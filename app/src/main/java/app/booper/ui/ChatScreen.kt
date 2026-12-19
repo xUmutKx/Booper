@@ -319,7 +319,7 @@ private fun Bubble(msg: Message, m: ChatMeta, obscureAll: Boolean, grouped: Bool
         msg.media.forEach { md ->
             val model = mediaModel(md.src)
             Box(Modifier.padding(vertical = 2.dp).widthIn(max = 290.dp).clip(RoundedCornerShape(r))
-                .combinedClickable(onClick = { if (obscure && !reveal) reveal = true else Nav.push(Screen.MediaView(md.src)) }, onLongClick = onLong)) {
+                .combinedClickable(onClick = { if (obscure && !reveal) { reveal = true } else { Nav.push(Screen.MediaView(md.src)) } }, onLongClick = onLong)) {
                 if (model != null && mv >= 0) AsyncImage(model, null, Modifier.widthIn(max = 290.dp).heightIn(max = if (md.type == "sticker") 160.dp else 420.dp)
                     .let { if (obscure && !reveal && Build.VERSION.SDK_INT >= 31) it.blur(24.dp) else it }, contentScale = ContentScale.Fit)
                 else Box(Modifier.size(220.dp, 160.dp).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) { Text(if (md.type == "video") "🎬" else "🖼️", fontSize = 32.sp) }
@@ -368,9 +368,9 @@ fun ChatInfoScreen(key: String) {
         item { MenuRow(Icons.Outlined.Bookmark, "Yer imleri", sub = "${m.bookmarks.size} mesaj") { dlg = "bm" } }
         item { MenuRow(if (m.muted) Icons.Outlined.Notifications else Icons.Outlined.NotificationsOff, if (m.muted) "Sesi aç" else "Sessize al") { Store.editMeta(key) { it.copy(muted = !it.muted) } } }
         item { MenuRow(Icons.Outlined.Bedtime, if (m.snoozeUntil > System.currentTimeMillis()) "Ertelemeyi kaldır" else "Ertele") {
-            if (m.snoozeUntil > System.currentTimeMillis()) Store.editMeta(key) { it.copy(snoozeUntil = 0) } else dlg = "snooze" } }
+            if (m.snoozeUntil > System.currentTimeMillis()) Store.editMeta(key) { it.copy(snoozeUntil = 0) } else { dlg = "snooze" } } }
         item { MenuRow(Icons.Outlined.AccessTime, if (m.reminderAt > 0) "Hatırlatıcıyı kaldır" else "Hatırlat") {
-            if (m.reminderAt > 0) Store.editMeta(key) { it.copy(reminderAt = 0) } else dlg = "remind" } }
+            if (m.reminderAt > 0) Store.editMeta(key) { it.copy(reminderAt = 0) } else { dlg = "remind" } } }
         item { MenuRow(Icons.Outlined.FormatPaint, "Görünüm", sub = "Bu sohbetin baloncuk rengi") { dlg = "color" } }
         item { MenuRow(Icons.AutoMirrored.Outlined.Label, "Etiketler") { dlg = "labels" } }
         item { MenuRow(Icons.Outlined.KeyboardDoubleArrowDown, if (m.lowPriority) "Düşük öncelikten çıkar" else "Düşük önceliğe taşı") { Store.editMeta(key) { it.copy(lowPriority = !it.lowPriority) } } }

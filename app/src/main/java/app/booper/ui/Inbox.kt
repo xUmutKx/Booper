@@ -329,10 +329,10 @@ fun ChatActions(key: String) {
             MenuRow(if (m.muted) Icons.Outlined.Notifications else Icons.Outlined.NotificationsOff, if (m.muted) "Sesi aç" else "Sessize al") { Store.editMeta(key) { it.copy(muted = !it.muted) }; close() }
             MenuRow(Icons.Outlined.KeyboardDoubleArrowDown, if (m.lowPriority) "Düşük öncelikten çıkar" else "Düşük önceliğe taşı") { Store.editMeta(key) { it.copy(lowPriority = !it.lowPriority) }; close() }
             MenuRow(Icons.Outlined.Bedtime, if (m.snoozeUntil > System.currentTimeMillis()) "Ertelemeyi kaldır" else "Ertele") {
-                if (m.snoozeUntil > System.currentTimeMillis()) { Store.editMeta(key) { it.copy(snoozeUntil = 0) }; close() } else dlg = "snooze"
+                if (m.snoozeUntil > System.currentTimeMillis()) { Store.editMeta(key) { it.copy(snoozeUntil = 0) }; close() } else { dlg = "snooze" }
             }
             MenuRow(Icons.Outlined.AccessTime, if (m.reminderAt > 0) "Hatırlatıcıyı kaldır" else "Hatırlat") {
-                if (m.reminderAt > 0) { Store.editMeta(key) { it.copy(reminderAt = 0) }; close() } else dlg = "remind"
+                if (m.reminderAt > 0) { Store.editMeta(key) { it.copy(reminderAt = 0) }; close() } else { dlg = "remind" }
             }
             MenuRow(Icons.AutoMirrored.Outlined.Label, "Etiketler") { dlg = "labels" }
             MenuRow(if (m.locked) Icons.Outlined.LockOpen else Icons.Outlined.Lock, if (m.locked) "Kilidi kaldır" else "Sohbeti kilitle") {
@@ -450,7 +450,7 @@ fun SpacesScreen() {
             item { MenuRow(Icons.Outlined.Bedtime, "Ertelenenler", selected = Ui.space == "snoozed") { go("snoozed") } }
             item { MenuRow(Icons.Outlined.Schedule, "Hesaplar & bağlantılar") { Nav.push(Screen.Accounts) } }
         }
-        ExtendedFloatingActionButton({ Ui.labelDialog = true; Nav.pop() }, Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(20.dp),
+        ExtendedFloatingActionButton(onClick = { Ui.labelDialog = true; Nav.pop() }, modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(20.dp),
             icon = { Icon(Icons.Outlined.Add, null) }, text = { Text("Yeni Space") }, containerColor = Color.White, contentColor = Color.Black)
     }
 }
