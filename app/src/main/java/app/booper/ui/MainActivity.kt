@@ -31,6 +31,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -142,7 +144,14 @@ fun LockScreen(unlock: () -> Unit) {
 @Composable
 fun Root() {
     BackHandler(Nav.stack.size > 1) { Nav.pop() }
-    AnimatedContent(Nav.top, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "nav") { s ->
+    var lastSize by remember { mutableStateOf(Nav.stack.size) }
+    val forward = Nav.stack.size >= lastSize
+    SideEffect { lastSize = Nav.stack.size }
+    AnimatedContent(Nav.top, transitionSpec = {
+        val spec = androidx.compose.animation.core.tween<androidx.compose.ui.unit.IntOffset>(260, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+        if (forward) (androidx.compose.animation.slideInHorizontally(spec) { it / 3 } + fadeIn()) togetherWith (androidx.compose.animation.slideOutHorizontally(spec) { -it / 6 } + fadeOut())
+        else (androidx.compose.animation.slideInHorizontally(spec) { -it / 6 } + fadeIn()) togetherWith (androidx.compose.animation.slideOutHorizontally(spec) { it / 3 } + fadeOut())
+    }, label = "nav") { s ->
         when (s) {
             Screen.Inbox -> InboxScreen()
             Screen.Spaces -> SpacesScreen()
