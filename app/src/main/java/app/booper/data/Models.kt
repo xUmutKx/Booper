@@ -34,6 +34,8 @@ enum class Network(
     GMESSAGES("gmessages", "Google Messages", "https://messages.google.com/web/conversations", 0xFF1A73E8, Kind.WEB, "SMS", "https://messages.google.com/web/authentication", false),
     SLACK("slack", "Slack", "https://app.slack.com/client", 0xFF611F69, Kind.WEB, "SL", "https://slack.com/signin"),
     LINKEDIN("linkedin", "LinkedIn", "https://www.linkedin.com/messaging/", 0xFF0A66C2, Kind.WEB, "IN", "https://www.linkedin.com/login"),
+    CHATGPT_WEB("chatgptweb", "ChatGPT · account", "https://chatgpt.com/", 0xFF10A37F, Kind.WEB, "GPT", "https://chatgpt.com/auth/login"),
+    CLAUDE_WEB("claudeweb", "Claude · account", "https://claude.ai/recents", 0xFFD97757, Kind.WEB, "CL", "https://claude.ai/login"),
     CHATGPT("chatgpt", "ChatGPT", "https://api.openai.com/v1/chat/completions", 0xFF10A37F, Kind.AI, "AI"),
     CLAUDE("claude", "Claude", "https://api.anthropic.com/v1/messages", 0xFFD97757, Kind.AI, "C"),
     GEMINI("gemini", "Gemini", "https://generativelanguage.googleapis.com/v1beta/models/", 0xFF4285F4, Kind.AI, "G");
