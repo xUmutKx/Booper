@@ -639,7 +639,7 @@ fun StorageScreen() {
     }
 }
 
-val iconSpecs = listOf("Default" to (0xFF2E5BFF to 0xFFFFFFFF), "Amoled" to (0xFF000000 to 0xFFFFFFFF), "Light" to (0xFFFFFFFF to 0xFF2E5BFF), "Mono" to (0xFFFFFFFF to 0xFF000000),
+val iconSpecs = listOf("Default" to (0xFF000000 to 0xFFFFFFFF), "Amoled" to (0xFF000000 to 0xFFFFFFFF), "Light" to (0xFFFFFFFF to 0xFF2E5BFF), "Mono" to (0xFFFFFFFF to 0xFF000000),
     "Red" to (0xFFFF2D55 to 0xFFFFFFFF), "Purple" to (0xFF9B4DFF to 0xFFFFFFFF), "Green" to (0xFF16C47F to 0xFF000000), "Sunset" to (0xFFFF7A1A to 0xFFFFFFFF))
 
 @Composable
@@ -662,8 +662,10 @@ fun AppIconScreen() {
                                 set { it.copy(icon = name) }
                                 Toast.makeText(ctx, L("Icon changed (the launcher updates in a few seconds)"), Toast.LENGTH_SHORT).show()
                             }, contentAlignment = Alignment.Center) {
-                            Box(Modifier.size(36.dp, 32.dp).clip(RoundedCornerShape(16.dp)).background(c.second.color()), contentAlignment = Alignment.Center) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) { repeat(2) { Box(Modifier.size(6.dp).clip(CircleShape).background(c.first.color())) } }
+                            val outline = name == "Default"
+                            Box(Modifier.size(36.dp, 32.dp).clip(RoundedCornerShape(16.dp)).let { if (outline) it.border(3.dp, c.second.color(), RoundedCornerShape(16.dp)) else it.background(c.second.color()) },
+                                contentAlignment = Alignment.Center) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) { repeat(2) { Box(Modifier.size(6.dp).clip(CircleShape).background(if (outline) c.second.color() else c.first.color())) } }
                             }
                         }
                     }

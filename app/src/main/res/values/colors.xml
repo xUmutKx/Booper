@@ -1,5 +1,5 @@
 <resources>
-    <color name="icbg_default">#2E5BFF</color>
+    <color name="icbg_default">#000000</color>
     <color name="icbg_amoled">#000000</color>
     <color name="icbg_light">#FFFFFF</color>
     <color name="icbg_mono">#FFFFFF</color>
