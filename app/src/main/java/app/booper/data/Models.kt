@@ -39,6 +39,8 @@ enum class Network(
     GEMINI("gemini", "Gemini", "https://generativelanguage.googleapis.com/v1beta/models/", 0xFF4285F4, Kind.AI, "G");
 
     val native get() = kind == Kind.NATIVE
+    /** Max characters per text message; longer texts are sent as a .txt file. */
+    val textLimit get() = when (this) { WHATSAPP -> 60000; TELEGRAM -> 4096; INSTAGRAM -> 1000; TIKTOK -> 6000; TWITTER -> 10000; DISCORD -> 2000; else -> 20000 }
     val defaultModel get() = when (this) { CHATGPT -> "gpt-5-mini"; CLAUDE -> "claude-sonnet-5-5"; GEMINI -> "gemini-2.5-flash"; else -> "" }
 
     companion object { fun of(id: String) = entries.firstOrNull { it.id == id } ?: WHATSAPP }

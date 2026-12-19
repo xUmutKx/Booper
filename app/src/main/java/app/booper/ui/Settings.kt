@@ -459,6 +459,13 @@ fun CustomizeScreen() {
         item { SwitchRow(Icons.Outlined.Link, L("Link previews"), null, s.linkPreviews) { v -> set { it.copy(linkPreviews = v) } } }
         item { SwitchRow(Icons.Outlined.Event, L("Date separators"), null, s.timeSeparators) { v -> set { it.copy(timeSeparators = v) } } }
         item { SwitchRow(Icons.Outlined.Reply, L("Swipe message to reply"), null, s.swipeReply) { v -> set { it.copy(swipeReply = v) } } }
+        item { SwitchRow(Icons.Outlined.TextFields, L("Send long texts as .txt"), L("When a message exceeds the network's limit"), s.longAsFile) { v -> set { it.copy(longAsFile = v) } } }
+        item {
+            Column(Modifier.padding(horizontal = 32.dp, vertical = 8.dp)) {
+                Text(L("Collapse long messages after") + ": " + if (s.collapseLines == 0) L("Never") else "${s.collapseLines} " + L("lines"))
+                Slider(s.collapseLines.toFloat(), { v -> set { it.copy(collapseLines = v.toInt()) } }, valueRange = 0f..12f, steps = 11)
+            }
+        }
         item {
             Column(Modifier.padding(horizontal = 32.dp, vertical = 8.dp)) {
                 Text(L("Send button"))

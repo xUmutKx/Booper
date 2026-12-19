@@ -19,6 +19,7 @@ import app.booper.data.Prefs
 import app.booper.data.Store
 import app.booper.service.ActionReceiver
 import app.booper.ui.MainActivity
+import app.booper.ui.QuickReplyActivity
 import java.util.Locale
 
 object Notifier {
@@ -83,7 +84,7 @@ object Notifier {
             else -> c.preview
         }
         val id = c.key.hashCode()
-        val target = if (Prefs.v.quickReply) app.booper.ui.QuickReplyActivity::class.java else MainActivity::class.java
+        val target = if (Prefs.v.quickReply) QuickReplyActivity::class.java else MainActivity::class.java
         val open = PendingIntent.getActivity(app, id, Intent(app, target).putExtra("chat", c.key)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val replyPi = PendingIntent.getBroadcast(app, id, Intent(app, ActionReceiver::class.java).setAction(ActionReceiver.REPLY).putExtra("chat", c.key),

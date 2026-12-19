@@ -23,6 +23,7 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import app.booper.data.Account
 import app.booper.data.Kind
+import app.booper.ui.L
 import app.booper.data.Chat
 import app.booper.data.Media
 import app.booper.data.Message
@@ -139,7 +140,7 @@ object Engine {
         }
         offscreen(s)
         wv.loadUrl(a.network.url)
-        Store.setStatus(a.id, app.booper.ui.L("Connecting…"))
+        Store.setStatus(a.id, L("Connecting…"))
         // watchdog: re-inject adapter if page replaced it (SPA reloads)
         main.postDelayed(object : Runnable {
             override fun run() {
@@ -232,7 +233,8 @@ object Engine {
         js(acc, "__booper.open(${q(id)})")
     }
     fun closeChat(key: String) {
-        if (kind(key) != Kind.WEB) return val acc = key.substringBefore('|'); sessions[acc]?.activeChat = null; js(acc, "__booper.close()") }
+        if (kind(key) != Kind.WEB) return
+        val acc = key.substringBefore('|'); sessions[acc]?.activeChat = null; js(acc, "__booper.close()") }
     fun loadMore(key: String) { if (kind(key) == Kind.NATIVE) Native.loadMore(key) else if (kind(key) == Kind.WEB) js(key.substringBefore('|'), "__booper.loadMore()") }
     private fun loadMoreWeb(key: String) = js(key.substringBefore('|'), "__booper.loadMore()")
     fun refresh(key: String) = js(key.substringBefore('|'), "__booper.tick(true)")
@@ -278,7 +280,7 @@ object Engine {
                 val o = JSONObject(json)
                 val li = o.optBoolean("loggedIn")
                 if (li != acc.loggedIn) Store.updateAccount(acc.copy(loggedIn = li))
-                Store.setStatus(accId, if (li) app.booper.ui.L("Connected") else app.booper.ui.L(o.optString("text", "Login required")))
+                Store.setStatus(accId, if (li) L("Connected") else L(o.optString("text", "Login required")))
                 o.optString("self").takeIf { it.isNotBlank() && it != acc.name && li }?.let { Store.updateAccount(Store.account(accId)!!.copy(name = it)) }
             }
             "chats" -> {
@@ -324,7 +326,7 @@ object Engine {
                 val o = JSONObject(json)
                 Notifier.fromWeb(acc, o.optString("title"), o.optString("body"), o.optString("tag"))
             }
-            "unknownChats" -> Store.setStatus(accId, app.booper.ui.L("Chat list not readable (adapter outdated)"))
+            "unknownChats" -> Store.setStatus(accId, L("Chat list not readable (adapter outdated)"))
         }
     }
 

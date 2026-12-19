@@ -264,6 +264,14 @@ fun ChatView(key: String, quick: Boolean, onClose: () -> Unit = { Nav.pop() }) {
 
     fun send() {
         val t = text.trim(); if (t.isEmpty()) return
+        val limit = acc?.network?.textLimit ?: 20000
+        if (t.length > limit && acc?.network?.kind != Kind.AI) {
+            if (s.longAsFile && acc?.network != Network.INSTAGRAM) {
+                Engine.sendFile(key, "message.txt", "text/plain", t.toByteArray(), t.take(80) + "…")
+                Toast.makeText(ctx, L("Too long for this network — sent as a .txt file"), Toast.LENGTH_SHORT).show()
+            } else t.chunked(limit).forEach { Engine.send(key, it) }
+            text = ""; reply = null; return
+        }
         Engine.send(key, t, reply?.id ?: "")
         text = ""; reply = null
     }
@@ -461,8 +469,15 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, gro
                 Column(Modifier.widthIn(max = 330.dp).clip(shape).background(bg)
                     .combinedClickable(onClick = { if (obscure) reveal = !reveal }, onLongClick = { if (s.haptics) hap.performHapticFeedback(HapticFeedbackType.LongPress); onLong() })) {
                     if (url != null) LinkCard(url)
-                    Text(msg.text, color = fg, fontSize = s.msgFontSize.sp, lineHeight = (s.msgFontSize * 1.3f).sp,
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp).let { if (obscure && !reveal && Build.VERSION.SDK_INT >= 31) it.blur(8.dp) else it })
+                    var expanded by remember(msg.id) { mutableStateOf(false) }
+                    var overflow by remember(msg.id) { mutableStateOf(false) }
+                    val maxL = if (expanded || s.collapseLines <= 0) Int.MAX_VALUE else s.collapseLines
+                    Text(msg.text, color = fg, fontSize = s.msgFontSize.sp, lineHeight = (s.msgFontSize * 1.3f).sp, maxLines = maxL, overflow = TextOverflow.Ellipsis,
+                        onTextLayout = { if (!expanded) overflow = it.hasVisualOverflow },
+                        modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = if (overflow || expanded) 2.dp else 12.dp)
+                            .let { if (obscure && !reveal && Build.VERSION.SDK_INT >= 31) it.blur(8.dp) else it })
+                    if (overflow || expanded) Text(if (expanded) L("Show less") else L("Show more"), color = fg.copy(alpha = 0.7f), fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.clickable { expanded = !expanded }.padding(start = 18.dp, end = 18.dp, bottom = 12.dp, top = 2.dp))
                 }
                 if (quick && !msg.out) IconButton(onReply) { Icon(Icons.AutoMirrored.Outlined.Reply, null) }
             }

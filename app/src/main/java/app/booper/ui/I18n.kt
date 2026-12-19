@@ -5,6 +5,14 @@ import java.util.Locale
 
 /** Tiny i18n: English source strings, Turkish table. Settings › Language (System / English / Türkçe). */
 private val TR: Map<String, String> = hashMapOf(
+    "Too long for this network — sent as a .txt file" to "Bu ağ için çok uzun — .txt dosyası olarak gönderildi",
+    "Show more" to "Devamını göster",
+    "Show less" to "Daralt",
+    "Send long texts as .txt" to "Uzun metinleri .txt olarak gönder",
+    "When a message exceeds the network's limit" to "Mesaj ağın sınırını aşınca",
+    "Collapse long messages after" to "Uzun mesajları daralt",
+    "Never" to "Asla",
+    "lines" to "satır",
     "A free and open source (GPL-3.0) unified messenger that runs entirely on your phone: no server, no Google Play Services. WhatsApp, Telegram and Instagram connect natively through an in-app Go core; networks without any open protocol run in a hidden session behind the same native UI. Not affiliated with Beeper." to "Tamamen telefonunda çalışan, özgür ve açık kaynak (GPL-3.0) birleşik mesajlaşma uygulaması: sunucu yok, Google Play Servisleri yok. WhatsApp, Telegram ve Instagram uygulama içi Go çekirdeğiyle native bağlanır; açık protokolü olmayan ağlar aynı native arayüzün arkasında gizli oturumda çalışır. Beeper ile bağlantısı yoktur.",
     "AI assistant (your API key)" to "Yapay zekâ asistanı (kendi API anahtarın)",
     "AMOLED black" to "AMOLED siyah",
