@@ -394,6 +394,7 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
     val unread = c.unread > 0 || m.markedUnread
     val hap = LocalHapticFeedback.current
     val av = if (s.compact) 46.dp else s.avatarSize.dp
+    val mv by Engine.mediaVersion.collectAsState()
     Row(
         Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)
             .combinedClickable(onClick = { Nav.openChat(c.key) },
@@ -401,7 +402,7 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
             .padding(start = 16.dp),
         verticalAlignment = Alignment.Top
     ) {
-        Box(Modifier.padding(top = if (s.compact) 8.dp else 11.dp)) { Avatar(c.avatarSrc(), c.name(), av, acc?.network, m.locked, s.netBadges, c.accountId) }
+        Box(Modifier.padding(top = if (s.compact) 8.dp else 11.dp)) { Avatar(if (mv >= 0) c.avatarSrc() else null, c.name(), av, acc?.network, m.locked, s.netBadges, c.accountId) }
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Column(Modifier.padding(end = 16.dp, top = if (s.compact) 8.dp else 11.dp, bottom = if (s.compact) 8.dp else 11.dp)) {
