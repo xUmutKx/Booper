@@ -31,10 +31,13 @@ class SyncService : Service() {
         val n = NotificationCompat.Builder(this, Notifier.CH_SYNC)
             .setSmallIcon(R.drawable.ic_notify).setContentTitle(L("Booper is connected"))
             .setContentText(Store.accounts.value.count { it.enabled }.let { n -> "$n " + if (n == 1) L("account syncing on this device") else L("accounts syncing on this device") })
-            .setOngoing(true).setContentIntent(open).setPriority(NotificationCompat.PRIORITY_MIN).build()
+            .setOngoing(true).setSilent(true).setColor(0xFF000000.toInt()).setContentIntent(open).setPriority(NotificationCompat.PRIORITY_MIN).build()
         ServiceCompat.startForeground(this, 42, n, if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0)
         if (wake == null) wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "booper:sync")
         Engine.startAll()
+        if (!Prefs.v.persistentSyncNotif) android.os.Handler(mainLooper).postDelayed({
+            runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
+        }, 8000)
         return START_STICKY
     }
 

@@ -689,7 +689,6 @@ func (a *tgAccount) join(link string) (string, error) {
 		l = strings.TrimPrefix(l, p)
 	}
 	l = strings.SplitN(l, "?", 2)[0]
-	var upd tg.UpdatesClass
 	var err error
 	switch {
 	case strings.HasPrefix(l, "+"):
@@ -705,7 +704,7 @@ func (a *tgAccount) join(link string) (string, error) {
 		a.absorbLists(res.Users, res.Chats)
 		for _, c := range res.Chats {
 			if ch, ok := c.(*tg.Channel); ok {
-				upd, err = a.api.ChannelsJoinChannel(a.ctx, &tg.ChannelsJoinChannelRequest{Channel: &tg.InputChannel{ChannelID: ch.ID, AccessHash: ch.AccessHash}})
+				_, err = a.api.ChannelsJoinChannel(a.ctx, &tg.ChannelsJoinChannelRequest{Channel: &tg.InputChannel{ChannelID: ch.ID, AccessHash: ch.AccessHash}})
 				if err == nil {
 					a.loadDialogs(a.ctx)
 					return "h" + strconv.FormatInt(ch.ID, 10), nil
@@ -723,7 +722,6 @@ func (a *tgAccount) join(link string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	_ = upd
 	a.loadDialogs(a.ctx)
 	return "", nil
 }

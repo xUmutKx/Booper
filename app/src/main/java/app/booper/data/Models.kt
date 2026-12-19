@@ -129,3 +129,12 @@ data class Scheduled(val id: String, val chatKey: String, val text: String, val 
 }
 
 fun JSONArray?.strings(): List<String> = if (this == null) emptyList() else (0 until length()).map { getString(it) }
+
+/** User-drawn monochrome network glyphs (0 = letter tile). */
+val Network.glyph: Int get() = when (this) {
+    Network.WHATSAPP -> app.booper.R.drawable.ic_net_whatsapp
+    Network.TELEGRAM -> app.booper.R.drawable.ic_net_telegram
+    Network.INSTAGRAM -> app.booper.R.drawable.ic_net_instagram
+    Network.TIKTOK -> app.booper.R.drawable.ic_net_tiktok
+    else -> 0
+}

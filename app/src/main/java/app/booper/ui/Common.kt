@@ -24,6 +24,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -107,6 +108,7 @@ fun NetBadge(n: Network, modifier: Modifier = Modifier, size: Dp = 20.dp, accId:
         contentAlignment = Alignment.Center
     ) {
         if (custom != null && v >= 0) AsyncImage(custom, null, Modifier.fillMaxSize().clip(CircleShape), contentScale = ContentScale.Crop)
+        else if (n.glyph != 0) Icon(painterResource(n.glyph), null, Modifier.fillMaxSize(0.82f), tint = Color.White)
         else Text(n.short.take(3), color = Color.White, fontSize = (size.value * (if (n.short.length > 2) 0.26f else 0.34f)).sp,
             fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, lineHeight = (size.value * 0.4f).sp)
     }
@@ -120,6 +122,7 @@ fun NetTile(n: Network, size: Dp = 30.dp, accId: String? = null) {
     val shape = RoundedCornerShape(size * 0.28f)
     Box(Modifier.size(size).clip(shape).background(Color.Black).border(1.5.dp, Color.White, shape), contentAlignment = Alignment.Center) {
         if (custom != null && v >= 0) AsyncImage(custom, null, Modifier.fillMaxSize().clip(shape), contentScale = ContentScale.Crop)
+        else if (n.glyph != 0) Icon(painterResource(n.glyph), null, Modifier.fillMaxSize(0.78f), tint = Color.White)
         else Text(n.short.take(3), color = Color.White, fontSize = (size.value * (if (n.short.length > 2) 0.28f else 0.38f)).sp, fontWeight = FontWeight.Black)
     }
 }
