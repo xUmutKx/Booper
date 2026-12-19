@@ -40,6 +40,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.BatteryAlert
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.CameraAlt
@@ -575,6 +576,7 @@ fun NotificationsScreen() {
         item { SwitchRow(Icons.Outlined.Notifications, L("Notifications"), null, s.notifications) { v -> set { it.copy(notifications = v) } } }
         item { SwitchRow(Icons.Outlined.ChatBubbleOutline, L("Message preview"), null, s.notifPreview) { v -> set { it.copy(notifPreview = v) } } }
         item { SwitchRow(Icons.Outlined.Reply, L("Quick reply popup"), L("Tapping a notification opens a floating reply window"), s.quickReply) { v -> set { it.copy(quickReply = v) } } }
+        item { SwitchRow(Icons.Outlined.Keyboard, L("Inline reply in notification"), L("Off: Reply opens Booper's black reply window"), s.inlineReply) { v -> set { it.copy(inlineReply = v) } } }
         item { SwitchRow(Icons.Outlined.Sync, L("Background connection"), L("Keeps networks connected without Google services"), s.backgroundSync) { v ->
             set { it.copy(backgroundSync = v) }; if (v) SyncService.start(ctx) else SyncService.stop(ctx) } }
         item { SwitchRow(Icons.Outlined.NotificationsActive, L("Persistent connection notification"), L("Off: shown only while connecting"), s.persistentSyncNotif) { v ->

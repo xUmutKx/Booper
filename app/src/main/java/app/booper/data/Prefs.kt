@@ -73,14 +73,15 @@ data class Settings(
     val persistentSyncNotif: Boolean = false,
     val lockMode: Int = 0,
     val lockBubbles: Boolean = false,
-    val bubbles: Boolean = true
+    val bubbles: Boolean = true,
+    val inlineReply: Boolean = false   // system inline reply field (its colour follows the phone theme)
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("themeMode", themeMode); put("amoled", amoled); put("dyn", dynamicColor); put("accent", accent)
         put("bo", bubbleOut); put("bi", bubbleIn); put("bot", bubbleOutText); put("bit", bubbleInText); put("br", bubbleRadius)
         put("wp", chatWallpaper); put("fs", fontScale.toDouble()); put("compact", compact); put("fav", showFavorites); put("uo", unreadOnly)
         put("n", notifications); put("np", notifPreview); put("kw", keywords); put("noisy", noisyMode); put("dnd", bypassDnd)
-        put("bg", backgroundSync); put("psn", persistentSyncNotif); put("lkm", lockMode); put("lkb", lockBubbles); put("bub", bubbles); put("si", syncIntervalSec)
+        put("bg", backgroundSync); put("psn", persistentSyncNotif); put("lkm", lockMode); put("lkb", lockBubbles); put("bub", bubbles); put("irp", inlineReply); put("si", syncIntervalSec)
         put("al", appLock); put("alt", appLockTimeoutSec); put("cl", chatLock); put("inc", incognito); put("oa", obscureAll); put("ss", secureScreen)
         put("hap", haptics); put("ets", enterToSend); put("aic", archiveInComposer); put("fr", flippyReactions); put("jtd", jumpToDate)
         put("sbd", showBypassDnd); put("alm", autoLoadMedia); put("icon", icon)
@@ -105,7 +106,7 @@ data class Settings(
                 o.optInt("lang", 0), o.optString("swr", "archive"), o.optString("swl", "mute"), o.optInt("avs", 46).let { if (it == 60 || it == 52) 46 else it }, o.optBoolean("div", true), o.optBoolean("nb", true),
                 o.optBoolean("bt"), o.optInt("mfs", 16).let { if (it == 18) 16 else it }, o.optBoolean("cam", true), o.optBoolean("lp", true), o.optBoolean("qr", true),
                 o.optInt("sst", 0), o.optBoolean("sd", true), o.optBoolean("ts", true), o.optBoolean("swrp", true), o.optInt("cll", 5), o.optBoolean("laf", true), o.optString("igua"),
-                o.optBoolean("stg"), o.optInt("kmd"), o.optBoolean("adp", true), o.optBoolean("adv", true), o.optBoolean("ada", true), o.optBoolean("psn"), o.optInt("lkm", 0), o.optBoolean("lkb"), o.optBoolean("bub", true)
+                o.optBoolean("stg"), o.optInt("kmd"), o.optBoolean("adp", true), o.optBoolean("adv", true), o.optBoolean("ada", true), o.optBoolean("psn"), o.optInt("lkm", 0), o.optBoolean("lkb"), o.optBoolean("bub", true), o.optBoolean("irp")
             )
         }
     }

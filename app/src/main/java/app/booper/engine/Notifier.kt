@@ -80,7 +80,16 @@ object Notifier {
         message(acc, Chat(acc.id, "web:" + title, title, body))
     }
 
+    private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+
+    /** Builds off the main thread so avatar files/URLs can be loaded before posting. */
     private fun message(acc: Account, c: Chat, image: java.io.File? = null) {
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) worker.execute { runCatching { post(acc, c, image) } }
+        else runCatching { post(acc, c, image) }
+    }
+
+    private fun post(acc: Account, c: Chat, image: java.io.File? = null) {
         val m = Store.meta(c.key)
         if (Engine.visibleChat == c.key) return
         if (m.muted || c.mutedRemote || m.hidden) return
@@ -100,15 +109,22 @@ object Notifier {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val replyPi = PendingIntent.getBroadcast(app, id, Intent(app, ActionReceiver::class.java).setAction(ActionReceiver.REPLY).putExtra("chat", c.key),
             PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val quickPi = PendingIntent.getActivity(app, id + 3, Intent(app, QuickReplyActivity::class.java).putExtra("chat", c.key)
+            .setData(android.net.Uri.parse("booper://reply/" + android.net.Uri.encode(c.key)))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val readPi = PendingIntent.getBroadcast(app, id + 1, Intent(app, ActionReceiver::class.java).setAction(ActionReceiver.READ).putExtra("chat", c.key),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val hidden = m.locked
         val chatTitle = if (hidden) acc.network.title else Store.meta(c.key).nick.ifBlank { c.title }
         val senderName = c.preview.substringBefore(": ", "").takeIf { c.group && it.isNotBlank() && it.length < 40 } ?: chatTitle
         val text = if (senderName != chatTitle && body.startsWith("$senderName: ")) body.removePrefix("$senderName: ") else body
-        val avatar = (if (hidden) null else avatarBitmap(Engine.avatarOverride(c.key) ?: c.avatar)) ?: initialsBitmap(if (hidden) acc.network.title else chatTitle)
+        // Chat photo when there is one, otherwise an AMOLED circle with the first letter.
+        val photo = if (hidden) null else avatarBitmap(Engine.avatarOverride(c.key) ?: c.avatar ?: Store.chat(c.key)?.avatar)
+        val avatar = photo ?: initialsBitmap(if (hidden) acc.network.title else chatTitle)
+        // In groups the message author gets their own letter avatar; the group photo stays on the conversation.
+        val senderIcon = if (c.group && senderName != chatTitle) initialsBitmap(senderName) else avatar
         val person = androidx.core.app.Person.Builder().setName(senderName).setKey(c.key + senderName)
-            .apply { avatar?.let { setIcon(androidx.core.graphics.drawable.IconCompat.createWithBitmap(it)) } }.build()
+            .setIcon(androidx.core.graphics.drawable.IconCompat.createWithBitmap(senderIcon)).build()
         val me = androidx.core.app.Person.Builder().setName(acc.name).build()
         val msg = NotificationCompat.MessagingStyle.Message(text.ifBlank { "📷" }, System.currentTimeMillis(), person)
         if (image != null && !hidden && !(s.obscureAll || m.obscure)) runCatching {
@@ -143,27 +159,31 @@ object Notifier {
             .setAutoCancel(true)
             .setContentIntent(open)
             .setGroup(acc.id)
-            .addAction(NotificationCompat.Action.Builder(0, L("Reply"), replyPi)
-                .addRemoteInput(RemoteInput.Builder("reply").setLabel(L("Message")).build()).setAllowGeneratedReplies(true).build())
+            .addAction(if (s.inlineReply) NotificationCompat.Action.Builder(0, L("Reply"), replyPi)
+                .addRemoteInput(RemoteInput.Builder("reply").setLabel(L("Message")).build()).setAllowGeneratedReplies(true)
+                .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY).build()
+                else NotificationCompat.Action.Builder(0, L("Reply"), quickPi).setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
+                    .setShowsUserInterface(true).build())
             .addAction(0, L("Mark read"), readPi)
             .build()
         runCatching { NotificationManagerCompat.from(app).notify(id, n) }
-        if (s.noisyMode && !m.locked) speak("${c.title}: ${if (s.obscureAll || m.obscure) L("new message") else c.preview}")
+        if (s.noisyMode && !m.locked) main.post { speak("${c.title}: ${if (s.obscureAll || m.obscure) L("new message") else c.preview}") }
     }
 
     private val avatarCache = HashMap<String, android.graphics.Bitmap?>()
     /** Circular avatar for conversation-style notifications (file or https). */
     private fun avatarBitmap(src: String?): android.graphics.Bitmap? {
         if (src.isNullOrBlank()) return null
-        avatarCache[src]?.let { return it }
+        synchronized(avatarCache) { avatarCache[src] }?.let { return it }
         val bmp = runCatching {
             val f = Engine.mediaFile(src)
             val raw = if (f != null) android.graphics.BitmapFactory.decodeFile(f.absolutePath)
-            else if (src.startsWith("http")) (java.net.URL(src).openConnection().apply { connectTimeout = 3000; readTimeout = 3000 }).getInputStream().use { android.graphics.BitmapFactory.decodeStream(it) }
+            else if (src.startsWith("http")) (java.net.URL(src).openConnection().apply { connectTimeout = 4000; readTimeout = 4000 }).getInputStream().use { android.graphics.BitmapFactory.decodeStream(it) }
+            else if (src.startsWith("data:")) android.util.Base64.decode(src.substringAfter(','), android.util.Base64.DEFAULT).let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) }
             else null
             raw?.let { circle(it) }
         }.getOrNull()
-        avatarCache[src] = bmp
+        if (bmp != null) synchronized(avatarCache) { if (avatarCache.size > 300) avatarCache.clear(); avatarCache[src] = bmp }
         return bmp
     }
     /** AMOLED black circle with white initials, used when a chat has no photo. */
@@ -174,9 +194,10 @@ object Notifier {
         val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
         p.color = android.graphics.Color.BLACK; cv.drawCircle(size / 2f, size / 2f, size / 2f, p)
         p.style = android.graphics.Paint.Style.STROKE; p.strokeWidth = 3f; p.color = 0x55FFFFFF; cv.drawCircle(size / 2f, size / 2f, size / 2f - 2f, p)
-        val ini = title.split(' ', '-', '_').filter { it.isNotBlank() && it[0].isLetterOrDigit() }.take(2).joinToString("") { it.take(1).uppercase() }.ifBlank { "?" }
+        val cp = title.codePoints().toArray().firstOrNull { Character.isLetterOrDigit(it) }
+        val ini = cp?.let { String(Character.toChars(it)).uppercase(Locale.getDefault()) } ?: "?"
         p.style = android.graphics.Paint.Style.FILL; p.color = android.graphics.Color.WHITE; p.textAlign = android.graphics.Paint.Align.CENTER
-        p.textSize = size * 0.38f; p.typeface = android.graphics.Typeface.DEFAULT_BOLD
+        p.textSize = size * 0.46f; p.typeface = android.graphics.Typeface.DEFAULT_BOLD
         cv.drawText(ini, size / 2f, size / 2f - (p.ascent() + p.descent()) / 2f, p)
         return out
     }
