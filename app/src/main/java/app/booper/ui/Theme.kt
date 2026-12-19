@@ -9,6 +9,7 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import app.booper.data.Settings
 
@@ -20,14 +21,14 @@ fun BooperTheme(s: Settings, content: @Composable () -> Unit) {
     var scheme = when {
         s.dynamicColor && Build.VERSION.SDK_INT >= 31 -> if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
         dark -> darkColorScheme(
-            primary = accent, onPrimary = Color.White, secondary = accent, tertiary = accent,
+            primary = accent, onPrimary = if (accent.luminance() > 0.5f) Color.Black else Color.White, secondary = accent, tertiary = accent,
             background = Color(0xFF101114), surface = Color(0xFF101114), surfaceVariant = Color(0xFF202124),
             onBackground = Color.White, onSurface = Color.White, onSurfaceVariant = Color(0xFFB4B6BC),
             secondaryContainer = Color(0xFF26282C), onSecondaryContainer = Color.White,
             surfaceContainer = Color(0xFF17181B), surfaceContainerHigh = Color(0xFF1E1F22), surfaceContainerHighest = Color(0xFF26272B),
             surfaceContainerLow = Color(0xFF141518), outline = Color(0xFF55575C), outlineVariant = Color(0xFF2A2B2F)
         )
-        else -> lightColorScheme(primary = accent, secondary = accent, tertiary = accent, surfaceVariant = Color(0xFFEDEEF2))
+        else -> { val a = if (accent.luminance() > 0.8f) Color.Black else accent; lightColorScheme(primary = a, onPrimary = if (a.luminance() > 0.5f) Color.Black else Color.White, secondary = a, tertiary = a, surfaceVariant = Color(0xFFEDEEF2)) }
     }
     if (dark && s.amoled) scheme = scheme.copy(
         background = Color.Black, surface = Color.Black, surfaceContainerLowest = Color.Black, surfaceContainerLow = Color(0xFF0A0A0A),

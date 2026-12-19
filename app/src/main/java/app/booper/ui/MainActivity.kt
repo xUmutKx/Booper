@@ -139,7 +139,7 @@ fun Root() {
             is Screen.ChatInfo -> ChatInfoScreen(s.key)
             is Screen.MediaView -> MediaViewer(s.src)
             is Screen.Web -> WebScreen(s.accId)
-            is Screen.Login -> LoginScreen(s.accId)
+            is Screen.Login -> LoginScreen(s.accId, s.fresh)
             Screen.Customize -> CustomizeScreen()
             Screen.Settings -> SettingsScreen()
             Screen.Accounts -> AccountsScreen()
@@ -156,7 +156,7 @@ fun Root() {
 }
 
 
-/** Floating quick-reply window opened from notifications (Beeper-style). */
+/** Floating quick-reply window opened from notifications . */
 class QuickReplyActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

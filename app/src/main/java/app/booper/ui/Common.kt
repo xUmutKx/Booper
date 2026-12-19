@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -55,7 +56,7 @@ sealed class Screen {
     data class ChatInfo(val key: String) : Screen()
     data class MediaView(val src: String) : Screen()
     data class Web(val accId: String) : Screen()
-    data class Login(val accId: String) : Screen()
+    data class Login(val accId: String, val fresh: Boolean = false) : Screen()
     data object Settings : Screen()
     data object Accounts : Screen()
     data object Appearance : Screen()
@@ -76,7 +77,7 @@ fun Chat.name(): String = Store.meta(key).nick.ifBlank { title }
 fun Chat.avatarSrc(): String? = Engine.avatarOverride(key) ?: avatar
 
 @Composable
-fun Avatar(src: String?, title: String, size: Dp = 56.dp, network: Network? = null, obscure: Boolean = false, badge: Boolean = true) {
+fun Avatar(src: String?, title: String, size: Dp = 56.dp, network: Network? = null, obscure: Boolean = false, badge: Boolean = true, accId: String? = null) {
     val v by Engine.mediaVersion.collectAsState()
     Box(Modifier.size(size)) {
         val model: Any? = src?.let { s -> Engine.mediaFile(s) ?: s.takeIf { it.startsWith("http") } }
@@ -90,28 +91,35 @@ fun Avatar(src: String?, title: String, size: Dp = 56.dp, network: Network? = nu
             Text(initials, color = Color.White, fontWeight = FontWeight.Black, fontSize = (size.value * 0.36f).sp)
             if (model != null && v >= 0) AsyncImage(model, null, Modifier.size(size).clip(CircleShape), contentScale = ContentScale.Crop)
         }
-        if (network != null && badge) NetBadge(network, Modifier.align(Alignment.BottomEnd).offset(x = 3.dp, y = 3.dp), (size * 0.4f).coerceAtLeast(18.dp))
+        if (network != null && badge) NetBadge(network, Modifier.align(Alignment.BottomEnd).offset(x = 3.dp, y = 3.dp), (size * 0.4f).coerceAtLeast(18.dp), accId)
     }
 }
 
-/** Beeper-style monochrome network badge sitting on the avatar edge. */
+/** Small monochrome network badge on the avatar edge (custom per-account icon if set). */
 @Composable
-fun NetBadge(n: Network, modifier: Modifier = Modifier, size: Dp = 20.dp, colored: Boolean = false) {
+fun NetBadge(n: Network, modifier: Modifier = Modifier, size: Dp = 20.dp, accId: String? = null) {
+    val v by Engine.mediaVersion.collectAsState()
+    val custom = accId?.let { Engine.avatarOverride("acc|$it") }?.let { Engine.mediaFile(it) }
     Box(
-        modifier.size(size).clip(CircleShape).background(MaterialTheme.colorScheme.background).padding(2.dp).clip(CircleShape)
-            .background(if (colored) Color(n.color.toInt()) else Color(0xFF2A2A2D)),
+        modifier.size(size).clip(CircleShape).background(MaterialTheme.colorScheme.background).padding(2.dp).clip(CircleShape).background(Color.Black)
+            .border(1.dp, Color.White.copy(alpha = 0.85f), CircleShape),
         contentAlignment = Alignment.Center
     ) {
-        Text(n.short.take(3), color = Color.White, fontSize = (size.value * (if (n.short.length > 2) 0.28f else 0.36f)).sp,
+        if (custom != null && v >= 0) AsyncImage(custom, null, Modifier.fillMaxSize().clip(CircleShape), contentScale = ContentScale.Crop)
+        else Text(n.short.take(3), color = Color.White, fontSize = (size.value * (if (n.short.length > 2) 0.26f else 0.34f)).sp,
             fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, lineHeight = (size.value * 0.4f).sp)
     }
 }
 
-/** Rounded-square coloured network tile (Spaces list, account pickers). */
+/** Monochrome rounded-square network tile (Spaces, accounts); custom per-account icon if set. */
 @Composable
-fun NetTile(n: Network, size: Dp = 30.dp) {
-    Box(Modifier.size(size).clip(RoundedCornerShape(size * 0.26f)).background(Color(n.color.toInt())), contentAlignment = Alignment.Center) {
-        Text(n.short.take(3), color = Color.White, fontSize = (size.value * (if (n.short.length > 2) 0.3f else 0.4f)).sp, fontWeight = FontWeight.Black)
+fun NetTile(n: Network, size: Dp = 30.dp, accId: String? = null) {
+    val v by Engine.mediaVersion.collectAsState()
+    val custom = accId?.let { Engine.avatarOverride("acc|$it") }?.let { Engine.mediaFile(it) }
+    val shape = RoundedCornerShape(size * 0.28f)
+    Box(Modifier.size(size).clip(shape).background(Color.Black).border(1.5.dp, Color.White, shape), contentAlignment = Alignment.Center) {
+        if (custom != null && v >= 0) AsyncImage(custom, null, Modifier.fillMaxSize().clip(shape), contentScale = ContentScale.Crop)
+        else Text(n.short.take(3), color = Color.White, fontSize = (size.value * (if (n.short.length > 2) 0.28f else 0.38f)).sp, fontWeight = FontWeight.Black)
     }
 }
 

@@ -546,7 +546,7 @@ private fun LinkCard(url: String) {
     val ctx = LocalContext.current
     val o = og ?: return
     Column(Modifier.widthIn(max = 330.dp).clickable { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }) {
-        if (o.image.isNotBlank()) AsyncImage(o.image, null, Modifier.widthIn(max = 330.dp).heightIn(max = 220.dp).background(Color.White), contentScale = ContentScale.Crop)
+        if (o.image.isNotBlank()) AsyncImage(o.image, null, Modifier.widthIn(max = 330.dp).heightIn(max = 220.dp).background(Color.Black), contentScale = ContentScale.Crop)
         Column(Modifier.padding(start = 18.dp, end = 18.dp, top = 14.dp)) {
             Text(o.title, fontSize = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (o.desc.isNotBlank()) Text(o.desc, fontSize = 16.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
@@ -571,7 +571,7 @@ fun ChatInfoScreen(key: String) {
         item { Row(Modifier.fillMaxWidth().padding(10.dp)) { IconButton({ Nav.pop() }) { Icon(Icons.Outlined.Close, null, Modifier.size(30.dp)) } } }
         item {
             Box {
-                Avatar(c?.avatarSrc(), c?.name() ?: "", 112.dp, badge = false)
+                Box(Modifier.clip(CircleShape).clickable { c?.avatarSrc()?.let { Nav.push(Screen.MediaView(it)) } }) { Avatar(c?.avatarSrc(), c?.name() ?: "", 112.dp, badge = false) }
                 Box(Modifier.align(Alignment.BottomEnd).offset(x = 6.dp, y = 6.dp).size(40.dp).clip(CircleShape).background(Color.White)
                     .clickable { pickAvatar.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, contentAlignment = Alignment.Center) {
                     Icon(Icons.Outlined.PhotoCamera, null, tint = Color.Black, modifier = Modifier.size(22.dp))

@@ -10,7 +10,7 @@ data class Settings(
     val themeMode: Int = 2,            // 0 system, 1 light, 2 dark
     val amoled: Boolean = true,
     val dynamicColor: Boolean = false, // Material You
-    val accent: Long = 0xFF4B6BFF,
+    val accent: Long = 0xFFFFFFFF,
     val bubbleOut: Long = 0xFF1C1C1E,
     val bubbleIn: Long = 0xFF121212,
     val bubbleOutText: Long = 0xFFFFFFFF,
@@ -82,7 +82,7 @@ data class Settings(
         fun from(o: JSONObject): Settings {
             val d = Settings()
             return Settings(
-                o.optInt("themeMode", d.themeMode), o.optBoolean("amoled", d.amoled), o.optBoolean("dyn", d.dynamicColor), o.optLong("accent", d.accent),
+                o.optInt("themeMode", d.themeMode), o.optBoolean("amoled", d.amoled), o.optBoolean("dyn", d.dynamicColor), o.optLong("accent", d.accent).let { if (it == 0xFF4B6BFF) 0xFFFFFFFF else it },
                 o.optLong("bo", d.bubbleOut), o.optLong("bi", d.bubbleIn), o.optLong("bot", d.bubbleOutText), o.optLong("bit", d.bubbleInText), o.optInt("br", d.bubbleRadius),
                 o.optLong("wp", 0), o.optDouble("fs", 1.0).toFloat(), o.optBoolean("compact"), o.optBoolean("fav", true), o.optBoolean("uo"),
                 o.optBoolean("n", true), o.optBoolean("np", true), o.optString("kw"), o.optBoolean("noisy"), o.optBoolean("dnd"),

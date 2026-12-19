@@ -152,7 +152,7 @@ fun filterChats(space: String, all: List<Chat>, meta: Map<String, ChatMeta>, now
     }.sortedWith(compareByDescending<Chat> { m(it).pinned }.thenByDescending { if (it.order > 1_000_000_000_000L) it.order else timeRank(it.time, it.order) }).toList()
 }
 
-/** Swipe / quick actions shared by rows, sheets and settings. */
+/** Swipe / quick actions. */
 val swipeActions = listOf("archive", "mute", "pin", "read", "lowp", "snooze", "none")
 fun actionLabel(a: String) = when (a) {
     "archive" -> L("Archive"); "mute" -> L("Mute"); "pin" -> L("Pin"); "read" -> L("Read / unread")
@@ -219,7 +219,7 @@ fun InboxScreen() {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(18.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant).clickable { Nav.push(Screen.Login(a.id)) }.padding(14.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                NetTile(a.network, 32.dp); Spacer(Modifier.width(12.dp))
+                NetTile(a.network, 32.dp, a.id); Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(a.name, fontWeight = FontWeight.SemiBold)
                     Text(status[a.id] ?: L("Login required"), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -296,7 +296,7 @@ private fun Favorite(c: Chat, m: ChatMeta, s: Settings) {
         Box {
             Avatar(c.avatarSrc(), c.name(), 104.dp, null, m.locked)
             if (c.unread > 0 || m.markedUnread) Box(Modifier.align(Alignment.TopEnd).size(22.dp).clip(CircleShape).background(MaterialTheme.colorScheme.background).padding(3.dp).clip(CircleShape).background(MaterialTheme.colorScheme.onSurface))
-            if (acc != null && s.netBadges) NetBadge(acc.network, Modifier.align(Alignment.BottomEnd), 30.dp)
+            if (acc != null && s.netBadges) NetBadge(acc.network, Modifier.align(Alignment.BottomEnd), 30.dp, acc.id)
         }
         Spacer(Modifier.height(10.dp))
         Text(c.name(), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 18.sp)
@@ -343,7 +343,7 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
             .padding(start = 22.dp),
         verticalAlignment = Alignment.Top
     ) {
-        Box(Modifier.padding(top = if (s.compact) 10.dp else 14.dp)) { Avatar(c.avatarSrc(), c.name(), av, acc?.network, m.locked, s.netBadges) }
+        Box(Modifier.padding(top = if (s.compact) 10.dp else 14.dp)) { Avatar(c.avatarSrc(), c.name(), av, acc?.network, m.locked, s.netBadges, c.accountId) }
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {
             Column(Modifier.padding(end = 22.dp, top = if (s.compact) 10.dp else 14.dp, bottom = if (s.compact) 10.dp else 14.dp)) {
@@ -539,7 +539,7 @@ fun SpacesScreen() {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp).clip(RoundedCornerShape(24.dp))
                     .background(if (Ui.space == "acc:${a.id}") MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
                     .clickable { go("acc:${a.id}") }.padding(start = 18.dp, end = 8.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    NetTile(a.network, 32.dp); Spacer(Modifier.width(20.dp))
+                    NetTile(a.network, 32.dp, a.id); Spacer(Modifier.width(20.dp))
                     Text(a.name, fontSize = 19.sp, modifier = Modifier.weight(1f))
                     Count(unread { it.accountId == a.id })
                     Box {

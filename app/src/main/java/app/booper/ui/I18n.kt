@@ -5,6 +5,14 @@ import java.util.Locale
 
 /** Tiny i18n: English source strings, Turkish table. Settings › Language (System / English / Türkçe). */
 private val TR: Map<String, String> = hashMapOf(
+    "Messages go from your phone straight to the provider with your own key. The key is stored only on this device." to "Mesajlar telefonundan kendi anahtarınla doğrudan sağlayıcıya gider. Anahtar yalnızca bu cihazda saklanır.",
+    "Log in with your Instagram username and password. 2FA is supported." to "Instagram kullanıcı adı ve şifrenle giriş yap. 2FA desteklenir.",
+    "Reset icon" to "İkonu sıfırla",
+    "Icon" to "İkon",
+    "Advanced" to "Gelişmiş",
+    "Own API credentials (optional): my.telegram.org › API development tools." to "Kendi API bilgilerin (isteğe bağlı): my.telegram.org › API development tools.",
+    "Enter your phone number. Telegram sends a login code to your Telegram app." to "Telefon numaranı gir. Telegram giriş kodunu Telegram uygulamana (\"Telegram\" sohbetine) gönderir, SMS değil.",
+    "Booper links as a companion device. Enter your WhatsApp phone number to get an 8-character pairing code." to "Booper bağlı cihaz olarak eklenir. 8 karakterlik eşleme kodu almak için WhatsApp numaranı gir.",
     "Too long for this network — sent as a .txt file" to "Bu ağ için çok uzun — .txt dosyası olarak gönderildi",
     "Show more" to "Devamını göster",
     "Show less" to "Daralt",
@@ -249,7 +257,7 @@ private val TR: Map<String, String> = hashMapOf(
     "System notification settings" to "Sistem bildirim ayarları",
     "Tapping a notification opens a floating reply window" to "Bildirime dokununca yüzen yanıt penceresi açılır",
     "Telegram requires your own free API ID/hash for third-party clients: my.telegram.org › API development tools." to "Telegram, üçüncü parti istemciler için kendi ücretsiz API ID/hash bilgini istiyor: my.telegram.org › API development tools.",
-    "Telegram sent a login code to your Telegram app (or SMS)." to "Telegram giriş kodunu Telegram uygulamana (ya da SMS ile) gönderdi.",
+    "Telegram sent a login code to your Telegram app (or SMS)." to "Telegram giriş kodunu Telegram uygulamandaki \"Telegram\" sohbetine gönderdi (SMS gelmez).",
     "The session, cookies and local cache are deleted from this device." to "Oturum, çerezler ve yerel önbellek bu cihazdan silinir.",
     "Theme" to "Tema",
     "Theme, AMOLED, accent color, bubbles" to "Tema, AMOLED, vurgu rengi, baloncuklar",

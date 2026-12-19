@@ -86,7 +86,7 @@ data class Message(
     val ts: Long = 0
 )
 
-/** Local-only per-chat state (Beeper-style organisation). */
+/** Local-only per-chat state (pin, archive, labels, snooze…). */
 data class ChatMeta(
     val pinned: Boolean = false,
     val archived: Boolean = false,

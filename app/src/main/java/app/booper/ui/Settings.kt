@@ -186,11 +186,16 @@ fun AccountsScreen() {
     var add by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<String?>(null) }
     val ctx = LocalContext.current
+    var iconFor by remember { mutableStateOf<String?>(null) }
+    val pickIcon = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { u ->
+        val id = iconFor
+        if (u != null && id != null) ctx.contentResolver.openInputStream(u)?.use { Engine.setAvatarOverride("acc|$id", it.readBytes()) }
+    }
     SubPage(L("Accounts"), actions = { IconButton({ add = true }) { Icon(Icons.Outlined.PersonAdd, null) } }) {
         items(accounts, key = { it.id }) { a ->
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(RoundedCornerShape(22.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    NetTile(a.network, 40.dp); Spacer(Modifier.width(14.dp))
+                    NetTile(a.network, 40.dp, a.id); Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
                         Text(a.name, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                         Text("${kindLabel(a.network.kind)} · " + (status[a.id] ?: if (a.loggedIn) L("Connected") else L("Login required")), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -204,6 +209,8 @@ fun AccountsScreen() {
                     TextButton({ Nav.push(Screen.Login(a.id)) }) { Text(if (a.loggedIn) L("Connection") else L("Log in")) }
                     TextButton({ if (a.network.native) Native.connect(a.id) else Engine.reload(a.id) }) { Text(L("Reconnect")) }
                     TextButton({ Engine.logout(a.id); Store.updateAccount(a.copy(loggedIn = false)) }) { Text(L("Log out")) }
+                    TextButton({ iconFor = a.id; pickIcon.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) { Text(L("Icon")) }
+                    if (Engine.avatarOverride("acc|${a.id}") != null) TextButton({ Engine.setAvatarOverride("acc|${a.id}", null) }) { Text(L("Reset icon")) }
                     TextButton({ confirm = a.id }) { Text(L("Remove"), color = Color(0xFFFF5A5A)) }
                 }
             }
@@ -224,7 +231,7 @@ fun AccountsScreen() {
                     Row(Modifier.fillMaxWidth().clickable(enabled = !blocked) {
                         add = false; val a = Store.addAccount(n)
                         if (n.kind == Kind.WEB) Engine.ensure(a)
-                        SyncService.start(ctx); Nav.push(Screen.Login(a.id))
+                        SyncService.start(ctx); Nav.push(Screen.Login(a.id, fresh = true))
                     }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                         NetTile(n, 32.dp); Spacer(Modifier.width(14.dp))
                         Text(n.title, fontSize = 17.sp, color = if (blocked) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
@@ -244,8 +251,10 @@ fun kindLabel(k: Kind) = when (k) { Kind.NATIVE -> L("Native (on-device protocol
 
 /** Login entry point: native forms for WhatsApp/Telegram/Instagram, key form for AI, official page for web networks. */
 @Composable
-fun LoginScreen(accId: String) {
+fun LoginScreen(accId: String, fresh: Boolean = false) {
     val acc = Store.account(accId) ?: run { Nav.pop(); return }
+    // leaving a brand-new account without finishing login removes it again
+    DisposableEffect(accId) { onDispose { if (fresh && Store.account(accId)?.loggedIn != true) { Engine.logout(accId); Store.removeAccount(accId) } } }
     when (acc.network.kind) {
         Kind.WEB -> WebScreen(accId)
         Kind.AI -> AiSetup(accId)
@@ -273,6 +282,7 @@ private fun NativeLogin(accId: String) {
     var user by remember { mutableStateOf("") }
     var apiId by remember { mutableStateOf("") }
     var apiHash by remember { mutableStateOf("") }
+    var advanced by remember { mutableStateOf(false) }
     val ctx = LocalContext.current
     LaunchedEffect(ev.type) { if (ev.type == "done") { Toast.makeText(ctx, L("Connected") + " ✓", Toast.LENGTH_SHORT).show(); Nav.home() } }
     SubPage(acc.network.title) {
@@ -289,12 +299,12 @@ private fun NativeLogin(accId: String) {
                 if (ev.type == "code") {
                     item { Hint(L("Open WhatsApp on your phone › Settings › Linked devices › Link a device › Link with phone number instead, and enter:")) }
                     item {
-                        Text(ev.text.chunked(4).joinToString("-"), Modifier.fillMaxWidth().padding(24.dp).clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
+                        Text(ev.text.uppercase(), Modifier.fillMaxWidth().padding(24.dp).clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
                             .padding(vertical = 26.dp), fontSize = 40.sp, fontFamily = FontFamily.Monospace, textAlign = TextAlign.Center, fontWeight = FontWeight.Bold, letterSpacing = 4.sp)
                     }
                     item { Hint(L("Waiting for WhatsApp to confirm… your chats sync automatically after linking.")) }
                 } else {
-                    item { Hint(L("Same as Beeper: Booper links as a companion device. Enter your WhatsApp phone number to get an 8-character pairing code.")) }
+                    item { Hint(L("Booper links as a companion device. Enter your WhatsApp phone number to get an 8-character pairing code.")) }
                     item { Field(phone, L("Phone number with country code"), KeyboardType.Phone) { phone = it } }
                     item { Button({ Native.whatsappPhone(accId, phone) }, Modifier.padding(horizontal = 24.dp, vertical = 10.dp).fillMaxWidth()) { Text(L("Get pairing code")) } }
                 }
@@ -312,12 +322,21 @@ private fun NativeLogin(accId: String) {
                         item { Button({ Native.telegramPassword(accId, pw) }, Modifier.padding(horizontal = 24.dp, vertical = 10.dp).fillMaxWidth()) { Text(L("Sign in")) } }
                     }
                     else -> {
-                        item { Hint(L("Telegram requires your own free API ID/hash for third-party clients: my.telegram.org › API development tools.")) }
-                        item { TextButton({ ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://my.telegram.org/apps"))) }, Modifier.padding(horizontal = 16.dp)) { Text("my.telegram.org/apps") } }
-                        item { Field(apiId, "api_id", KeyboardType.Number) { apiId = it } }
-                        item { Field(apiHash, "api_hash") { apiHash = it } }
+                        val builtIn = BuildConfig.TG_API_ID > 0
+                        item { Hint(L("Enter your phone number. Telegram sends a login code to your Telegram app.")) }
                         item { Field(phone, L("Phone number with country code"), KeyboardType.Phone) { phone = it } }
-                        item { Button({ Native.telegramStart(accId, apiId.toLongOrNull() ?: 0, apiHash, phone) }, Modifier.padding(horizontal = 24.dp, vertical = 10.dp).fillMaxWidth()) { Text(L("Send code")) } }
+                        if (!builtIn || advanced) {
+                            item { Hint(L("Own API credentials (optional): my.telegram.org › API development tools.")) }
+                            item { Field(apiId, "api_id", KeyboardType.Number) { apiId = it } }
+                            item { Field(apiHash, "api_hash") { apiHash = it } }
+                        }
+                        item {
+                            Button({
+                                val id = apiId.toLongOrNull()?.takeIf { apiHash.isNotBlank() }
+                                Native.telegramStart(accId, id ?: BuildConfig.TG_API_ID, if (id != null) apiHash.trim() else BuildConfig.TG_API_HASH, phone)
+                            }, Modifier.padding(horizontal = 24.dp, vertical = 10.dp).fillMaxWidth()) { Text(L("Send code")) }
+                        }
+                        if (builtIn && !advanced) item { TextButton({ advanced = true }, Modifier.padding(horizontal = 16.dp)) { Text(L("Advanced")) } }
                     }
                 }
             }
@@ -329,7 +348,7 @@ private fun NativeLogin(accId: String) {
                         item { Button({ Native.instagramCode(accId, code, ev.type == "need_challenge") }, Modifier.padding(horizontal = 24.dp, vertical = 10.dp).fillMaxWidth()) { Text(L("Confirm")) } }
                     }
                     else -> {
-                        item { Hint(L("Direct login with Instagram's own mobile API: username and password, 2FA supported. Booper talks to Instagram directly — nothing goes through a server.")) }
+                        item { Hint(L("Log in with your Instagram username and password. 2FA is supported.")) }
                         item { Field(user, L("Username, e-mail or phone")) { user = it } }
                         item { Field(pw, L("Password"), KeyboardType.Password, true) { pw = it } }
                         item { Button({ Native.instagram(accId, user.trim(), pw) }, Modifier.padding(horizontal = 24.dp, vertical = 10.dp).fillMaxWidth()) { Text(L("Log in")) } }
@@ -350,7 +369,7 @@ private fun AiSetup(accId: String) {
     val keyUrl = when (acc.network) { Network.CHATGPT -> "https://platform.openai.com/api-keys"; Network.CLAUDE -> "https://console.anthropic.com/settings/keys"; else -> "https://aistudio.google.com/apikey" }
     SubPage(acc.network.title) {
         item { Row(Modifier.padding(24.dp), verticalAlignment = Alignment.CenterVertically) { NetTile(acc.network, 56.dp); Spacer(Modifier.width(16.dp)); Text(acc.name, fontSize = 22.sp) } }
-        item { Hint(L("Chats are sent straight from your phone to the provider's official API with your own key. The key is stored only on this device.")) }
+        item { Hint(L("Messages go from your phone straight to the provider with your own key. The key is stored only on this device.")) }
         item { TextButton({ ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(keyUrl))) }, Modifier.padding(horizontal = 16.dp)) { Text(L("Get an API key")) } }
         item { Field(key, "API key", secret = true) { key = it } }
         item { Field(model, L("Model")) { model = it } }
@@ -565,7 +584,7 @@ fun LabsScreen() {
     }
 }
 
-/** Beeper 4.69.0 arm64 native libraries, measured from the APK (MB). */
+/** Reference: Beeper 4.69.0 arm64 native libraries, measured from the APK (MB). */
 val beeperLibs = listOf("libgojni.so" to 131.66, "libavcodec.so" to 7.46, "libbarhopper_v3.so" to 4.72, "libaom.so" to 4.48, "libtextclassifier3_jni_tclib.so" to 3.51,
     "libcoder.so" to 1.95, "libx265.so" to 1.87, "libheif.so" to 1.81, "libavformat.so" to 1.71, "libc++_shared.so" to 1.20, "libde265.so" to 1.17, "libsentry.so" to 0.81,
     "libopuscodec.so" to 0.70, "librlottie.so" to 0.68, "libdav1d.so" to 0.68, "libswscale.so" to 0.66, "libffmpegkit.so" to 0.57, "libavutil.so" to 0.56, "libjlottie.so" to 0.42,

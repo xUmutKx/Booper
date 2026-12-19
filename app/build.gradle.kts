@@ -13,6 +13,9 @@ android {
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
         versionName = "0.2." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
         ndk { abiFilters += "arm64-v8a" }
+        // Telegram app credentials from repo secrets (TG_API_ID / TG_API_HASH); 0 = user enters own
+        buildConfigField("long", "TG_API_ID", (System.getenv("TG_API_ID")?.toLongOrNull() ?: 0L).toString() + "L")
+        buildConfigField("String", "TG_API_HASH", "\"" + (System.getenv("TG_API_HASH") ?: "") + "\"")
     }
     signingConfigs {
         create("foss") {

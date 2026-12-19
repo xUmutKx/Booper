@@ -409,6 +409,9 @@ func (a *waAccount) toMsg(e *events.Message) (jMsg, bool) {
 	case msg.GetPollCreationMessage() != nil:
 		m.Text = "📊 " + msg.GetPollCreationMessage().GetName()
 	}
+	if e.IsViewOnce && len(m.Media) > 0 {
+		m.Text = strings.TrimSpace("👁 " + m.Text)
+	}
 	if m.Text == "" && len(m.Media) == 0 {
 		return m, false
 	}
