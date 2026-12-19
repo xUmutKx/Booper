@@ -125,6 +125,15 @@ object Notifier {
             .setSubText(acc.name)
             .setStyle(style)
             .setShortcutId(c.key)
+            .apply {
+                if (Prefs.v.bubbles && Build.VERSION.SDK_INT >= 30) runCatching {
+                    val bi = PendingIntent.getActivity(app, id + 2, Intent(app, app.booper.ui.BubbleActivity::class.java).putExtra("chat", c.key).putExtra("bubble", true)
+                        .setData(android.net.Uri.parse("booper://bubble/" + android.net.Uri.encode(c.key))), PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+                    val icon = avatar?.let { androidx.core.graphics.drawable.IconCompat.createWithAdaptiveBitmap(it) }
+                        ?: androidx.core.graphics.drawable.IconCompat.createWithResource(app, R.drawable.ic_notify)
+                    setBubbleMetadata(NotificationCompat.BubbleMetadata.Builder(bi, icon).setDesiredHeight(640).setSuppressNotification(false).build())
+                }
+            }
             .setLocusId(androidx.core.content.LocusIdCompat(c.key))
             .apply { avatar?.let { setLargeIcon(it) } }
             .setColor(0xFF000000.toInt())

@@ -89,6 +89,8 @@ import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.HorizontalRule
 import androidx.compose.material.icons.outlined.Event
 import androidx.compose.material.icons.outlined.KeyboardReturn
+import androidx.compose.material3.RadioButtonDefaults
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -608,6 +610,23 @@ fun LabsScreen() {
         item { SwitchRow(Icons.Outlined.Vibration, L("Advanced haptic feedback"), null, s.haptics) { v -> set { it.copy(haptics = v) } } }
         item { SwitchRow(Icons.Outlined.Fingerprint, L("App lock"), null, s.appLock) { v -> Nav.auth(L("App lock")) { set { it.copy(appLock = v) } } } }
         item { SwitchRow(Icons.Outlined.Lock, L("Chat lock"), null, s.chatLock) { v -> set { it.copy(chatLock = v) } } }
+        item {
+            Column(Modifier.padding(horizontal = 30.dp, vertical = 8.dp)) {
+                Text(L("Ask for unlock"), fontSize = 15.sp)
+                listOf(L("Once until the app is closed"), L("After the timeout below"), L("Every time the app opens")).forEachIndexed { i, t ->
+                    Row(Modifier.fillMaxWidth().clickable { set { it.copy(lockMode = i) } }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(s.lockMode == i, { set { it.copy(lockMode = i) } }, colors = RadioButtonDefaults.colors(selectedColor = Color.White))
+                        Text(t, fontSize = 14.sp)
+                    }
+                }
+                if (s.lockMode == 1) {
+                    Text(L("Lock after") + ": ${s.appLockTimeoutSec} s", fontSize = 14.sp)
+                    BSlider(s.appLockTimeoutSec.toFloat(), { v -> set { it.copy(appLockTimeoutSec = v.toInt()) } }, 0f..600f)
+                }
+            }
+        }
+        item { SwitchRow(Icons.Outlined.ChatBubbleOutline, L("Chat bubbles"), L("Floating conversation bubbles from notifications"), s.bubbles) { v -> set { it.copy(bubbles = v) } } }
+        item { SwitchRow(Icons.Outlined.Fingerprint, L("Lock in bubbles"), L("Off: bubbles open without asking"), s.lockBubbles) { v -> set { it.copy(lockBubbles = v) } } }
         item { SwitchRow(Icons.Outlined.Archive, L("Archive in composer"), null, s.archiveInComposer) { v -> set { it.copy(archiveInComposer = v) } } }
         item { SwitchRow(Icons.Outlined.DoNotDisturbOn, L("Show bypass DND toggle"), null, s.showBypassDnd) { v -> set { it.copy(showBypassDnd = v) } } }
         item { SwitchRow(Icons.Outlined.FavoriteBorder, L("Flippy reactions"), null, s.flippyReactions) { v -> set { it.copy(flippyReactions = v) } } }
