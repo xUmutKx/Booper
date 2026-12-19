@@ -145,8 +145,8 @@ fun MenuRow(icon: ImageVector, text: String, sub: String? = null, selected: Bool
         Icon(icon, null, Modifier.size(24.dp))
         Spacer(Modifier.width(20.dp))
         Column(Modifier.weight(1f)) {
-            Text(text, fontSize = 17.sp)
-            if (sub != null) Text(sub, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(text, fontSize = 16.sp)
+            if (sub != null) Text(sub, fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         trailing?.invoke()
     }

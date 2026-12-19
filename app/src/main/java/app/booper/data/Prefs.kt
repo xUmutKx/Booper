@@ -53,7 +53,7 @@ data class Settings(
     val dividers: Boolean = true,
     val netBadges: Boolean = true,
     val bubbleTails: Boolean = false,
-    val msgFontSize: Int = 18,
+    val msgFontSize: Int = 16,
     val cameraButton: Boolean = true,
     val linkPreviews: Boolean = true,
     val quickReply: Boolean = true,
@@ -103,7 +103,7 @@ data class Settings(
                 o.optBoolean("hap", true), o.optBoolean("ets"), o.optBoolean("aic"), o.optBoolean("fr", true), o.optBoolean("jtd", true),
                 o.optBoolean("sbd"), o.optBoolean("alm", true), o.optString("icon", "Default"),
                 o.optInt("lang", 0), o.optString("swr", "archive"), o.optString("swl", "mute"), o.optInt("avs", 46).let { if (it == 60 || it == 52) 46 else it }, o.optBoolean("div", true), o.optBoolean("nb", true),
-                o.optBoolean("bt"), o.optInt("mfs", 18), o.optBoolean("cam", true), o.optBoolean("lp", true), o.optBoolean("qr", true),
+                o.optBoolean("bt"), o.optInt("mfs", 16).let { if (it == 18) 16 else it }, o.optBoolean("cam", true), o.optBoolean("lp", true), o.optBoolean("qr", true),
                 o.optInt("sst", 0), o.optBoolean("sd", true), o.optBoolean("ts", true), o.optBoolean("swrp", true), o.optInt("cll", 5), o.optBoolean("laf", true), o.optString("igua"),
                 o.optBoolean("stg"), o.optInt("kmd"), o.optBoolean("adp", true), o.optBoolean("adv", true), o.optBoolean("ada", true), o.optBoolean("psn"), o.optInt("lkm", 0), o.optBoolean("lkb"), o.optBoolean("bub", true)
             )

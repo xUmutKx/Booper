@@ -750,14 +750,6 @@ fun StorageScreen() {
                 if (a.network.kind == Kind.WEB) TextButton({ Engine.clearWebCache(a.id); tick++ }) { Text(L("Clear cache")) }
             }) {}
         }
-        item { Header(L("Why is Beeper 250 MB?")) }
-        item { Hint(L("Booper native core") + ": " + bytes(other["lib"] ?: 0) + " (WhatsApp + Telegram + Instagram)") }
-        items(beeperLibs) { (n, mb) ->
-            Row(Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 3.dp)) {
-                Text(n, Modifier.weight(1f), fontFamily = FontFamily.Monospace, fontSize = 12.sp)
-                Text("%.2f MB".format(mb), fontFamily = FontFamily.Monospace, fontSize = 12.sp)
-            }
-        }
     }
     confirm?.let { c ->
         AlertDialog(onDismissRequest = { confirm = null }, title = { Text(L("Clear") + " " + c.name + "?") }, text = { Text("${c.files.size} · ${bytes(c.bytes)}") },
