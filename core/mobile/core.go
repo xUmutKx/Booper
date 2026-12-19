@@ -1,0 +1,244 @@
+// Package mobile is Booper's on-device bridge core, exported to Android with gomobile.
+// Every network runs natively in-process (no server, no WebView). Events go to Kotlin as JSON.
+package mobile
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Listener is implemented in Kotlin.
+type Listener interface {
+	OnEvent(json string)
+}
+
+var (
+	listener Listener
+	dataDir  string
+	mediaDir string
+	mu       sync.Mutex
+	wa       = map[string]*waAccount{}
+	tgs      = map[string]*tgAccount{}
+)
+
+// Init must be called once before anything else.
+func Init(data, media string, l Listener) {
+	dataDir, mediaDir, listener = data, media, l
+	_ = os.MkdirAll(dataDir, 0o700)
+	_ = os.MkdirAll(mediaDir, 0o700)
+}
+
+// ---- JSON payloads shared with Kotlin ----
+
+type jChat struct {
+	ID      string `json:"id"`
+	Title   string `json:"title"`
+	Preview string `json:"preview"`
+	Time    string `json:"time"`
+	Unread  int    `json:"unread"`
+	Avatar  string `json:"avatar"`
+	Muted   bool   `json:"muted"`
+	Group   bool   `json:"group"`
+	TS      int64  `json:"ts"`
+}
+
+type jMedia struct {
+	Type string `json:"type"`
+	Src  string `json:"src"`
+	W    int    `json:"w"`
+	H    int    `json:"h"`
+	Dur  string `json:"dur"`
+}
+
+type jMsg struct {
+	ID     string   `json:"id"`
+	Out    bool     `json:"out"`
+	Text   string   `json:"text"`
+	Time   string   `json:"time"`
+	Date   string   `json:"date"`
+	Sender string   `json:"sender"`
+	Media  []jMedia `json:"media"`
+	Quote  string   `json:"quote"`
+	React  string   `json:"react"`
+	TS     int64    `json:"ts"`
+}
+
+func emit(typ, acc string, payload map[string]any) {
+	if listener == nil {
+		return
+	}
+	if payload == nil {
+		payload = map[string]any{}
+	}
+	payload["type"] = typ
+	payload["acc"] = acc
+	b, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	listener.OnEvent(string(b))
+}
+
+func state(acc string, loggedIn bool, text, self string) {
+	emit("state", acc, map[string]any{"loggedIn": loggedIn, "text": text, "self": self})
+}
+
+func fail(acc, where string, err error) {
+	if err != nil {
+		emit("error", acc, map[string]any{"where": where, "error": err.Error()})
+	}
+}
+
+func clock(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	t = t.Local()
+	now := time.Now()
+	if t.YearDay() == now.YearDay() && t.Year() == now.Year() {
+		return t.Format("15:04")
+	}
+	y := now.AddDate(0, 0, -1)
+	if t.YearDay() == y.YearDay() && t.Year() == y.Year() {
+		return "Yesterday"
+	}
+	if now.Sub(t) < 6*24*time.Hour {
+		return t.Format("Mon")
+	}
+	return t.Format("02.01.2006")
+}
+
+func hm(t time.Time) string  { return t.Local().Format("15:04") }
+func dmy(t time.Time) string { return t.Local().Format("02.01.2006") }
+func safe(s string) string {
+	return strings.NewReplacer("/", "_", ":", "_", "@", "_", "\\", "_").Replace(s)
+}
+func mediaPath(k string) string { return filepath.Join(mediaDir, k) }
+func durStr(sec int) string     { return fmt.Sprintf("%02d:%02d", sec/60, sec%60) }
+
+func preview(m jMsg) string {
+	if m.Text != "" {
+		return m.Text
+	}
+	for _, md := range m.Media {
+		switch md.Type {
+		case "image":
+			return "📷 Photo"
+		case "video":
+			return "🎬 Video"
+		case "audio":
+			return "🎤 Voice message"
+		case "sticker":
+			return "Sticker"
+		}
+	}
+	return ""
+}
+
+// ---- generic entry points (dispatch by account) ----
+
+// Connect starts an already-configured account (called on app start).
+func Connect(acc, network string) {
+	switch network {
+	case "whatsapp":
+		go func() { fail(acc, "connect", waEnsure(acc).connect()) }()
+	case "telegram":
+		go func() { fail(acc, "connect", tgEnsure(acc).start()) }()
+	case "instagram":
+		go func() { fail(acc, "connect", igEnsure(acc).connect()) }()
+	}
+}
+
+// SendText sends a text message. Returns the new message id.
+func SendText(acc, network, chat, text, replyTo string) (string, error) {
+	switch network {
+	case "whatsapp":
+		return waEnsure(acc).sendText(chat, text, replyTo)
+	case "telegram":
+		return tgEnsure(acc).sendText(chat, text, replyTo)
+	case "instagram":
+		return igEnsure(acc).sendText(chat, text, replyTo)
+	}
+	return "", fmt.Errorf("unsupported network %s", network)
+}
+
+// SendMedia uploads and sends a file (image/video/audio/document).
+func SendMedia(acc, network, chat, mime, name string, data []byte, caption string) (string, error) {
+	switch network {
+	case "whatsapp":
+		return waEnsure(acc).sendMedia(chat, mime, name, data, caption)
+	case "telegram":
+		return tgEnsure(acc).sendMedia(chat, mime, name, data, caption)
+	case "instagram":
+		return igEnsure(acc).sendMedia(chat, mime, name, data, caption)
+	}
+	return "", fmt.Errorf("unsupported network %s", network)
+}
+
+// MarkRead marks the chat as read on the network (sends read receipts).
+func MarkRead(acc, network, chat string) {
+	switch network {
+	case "whatsapp":
+		go waEnsure(acc).markRead(chat)
+	case "telegram":
+		go tgEnsure(acc).markRead(chat)
+	case "instagram":
+		go igEnsure(acc).markRead(chat)
+	}
+}
+
+// React sends an emoji reaction.
+func React(acc, network, chat, msgID, emoji string) {
+	switch network {
+	case "whatsapp":
+		go waEnsure(acc).react(chat, msgID, emoji)
+	case "telegram":
+		go tgEnsure(acc).react(chat, msgID, emoji)
+	case "instagram":
+		go igEnsure(acc).react(chat, msgID, emoji)
+	}
+}
+
+// LoadHistory asks for older messages (emitted as "messages").
+func LoadHistory(acc, network, chat string, limit int) {
+	switch network {
+	case "telegram":
+		go tgEnsure(acc).history(chat, limit)
+	case "instagram":
+		go igEnsure(acc).history(chat, limit)
+	case "whatsapp":
+		go waEnsure(acc).history(chat, limit)
+	}
+}
+
+// Logout logs out and deletes the local session.
+func Logout(acc, network string) {
+	switch network {
+	case "whatsapp":
+		waEnsure(acc).logout()
+	case "telegram":
+		tgEnsure(acc).logout()
+	case "instagram":
+		igEnsure(acc).logout()
+	}
+}
+
+// Version of the core, for the About screen.
+func Version() string { return "booper-core 0.2 (whatsmeow + gotd + instagram private api)" }
+
+// JoinLink joins a group/channel from an invite link (chat.whatsapp.com/…, t.me/+…, t.me/joinchat/…, t.me/name).
+// Returns the chat id that was joined.
+func JoinLink(acc, network, link string) (string, error) {
+	switch network {
+	case "whatsapp":
+		return waEnsure(acc).join(link)
+	case "telegram":
+		return tgEnsure(acc).join(link)
+	}
+	return "", fmt.Errorf("unsupported network %s", network)
+}

@@ -1,0 +1,716 @@
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+
+package app.booper.ui
+
+import android.Manifest
+import android.content.ClipData
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.MediaPlayer
+import android.media.MediaRecorder
+import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
+import android.provider.Settings as SysSettings
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.Label
+import androidx.compose.material.icons.automirrored.outlined.Reply
+import androidx.compose.material.icons.outlined.AccessTime
+import androidx.compose.material.icons.outlined.AccountCircle
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.outlined.Bedtime
+import androidx.compose.material.icons.outlined.Bookmark
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.Call
+import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.EmojiEmotions
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.FormatPaint
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.KeyboardDoubleArrowDown
+import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.NotificationsOff
+import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Stop
+import androidx.compose.material.icons.outlined.Update
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import coil.compose.AsyncImage
+import app.booper.data.ChatMeta
+import app.booper.data.Kind
+import app.booper.data.Message
+import app.booper.data.Network
+import app.booper.data.Prefs
+import app.booper.data.Scheduled
+import app.booper.data.Settings
+import app.booper.data.Store
+import app.booper.engine.Engine
+import app.booper.engine.Notifier
+import app.booper.service.ActionReceiver
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.UUID
+import kotlin.math.roundToInt
+
+private fun mediaModel(src: String): Any? = Engine.mediaFile(src) ?: src.takeIf { it.startsWith("http") }
+
+private val emojiSet: List<String> = run {
+    val s = "😀😂🥹😍🥰😘😎🤔😴😭😡👍👎🙏👏🔥❤️💔✨🎉🤝💯😅😇🤗😬🙄😱🤯🥳😏😉🤩😋😜🤤😷🤒🤧💪👀🙌👌✌️🤞👋🌹🌸⭐🌙☀️⚡❄️🍕🍔☕🍺🎂⚽🎮🎵📷💻📱🚗✈️🏠💰🎁"
+    val out = mutableListOf<String>(); val bi = java.text.BreakIterator.getCharacterInstance(); bi.setText(s)
+    var st = bi.first(); var en = bi.next()
+    while (en != java.text.BreakIterator.DONE) { out += s.substring(st, en); st = en; en = bi.next() }
+    out
+}
+
+/** Shared player for voice messages. */
+object Voice {
+    private var mp: MediaPlayer? = null
+    var playing by mutableStateOf<String?>(null)
+    fun toggle(id: String, f: File) {
+        if (playing == id) { stop(); return }
+        stop()
+        runCatching {
+            mp = MediaPlayer().apply { setDataSource(f.absolutePath); setOnCompletionListener { stop() }; prepare(); start() }
+            playing = id
+        }
+    }
+    fun stop() { runCatching { mp?.stop(); mp?.release() }; mp = null; playing = null }
+}
+
+@Composable
+fun ChatScreen(key: String) = ChatView(key, quick = false)
+
+@Composable
+fun ChatView(key: String, quick: Boolean, onClose: () -> Unit = { Nav.pop() }) {
+    val chat = Store.chat(key)
+    val acc = Store.account(key.substringBefore('|'))
+    val msgsAll by Store.messages.collectAsState()
+    val metaAll by Store.meta.collectAsState()
+    val s by Prefs.s.collectAsState()
+    val mv by Engine.mediaVersion.collectAsState()
+    val m = metaAll[key] ?: ChatMeta()
+    val msgs = msgsAll[key].orEmpty()
+    var text by remember { mutableStateOf("") }
+    var attach by remember { mutableStateOf(false) }
+    var emojis by remember { mutableStateOf(false) }
+    var schedule by remember { mutableStateOf(false) }
+    var selected by remember { mutableStateOf<Message?>(null) }
+    var reply by remember { mutableStateOf<Message?>(null) }
+    var search by remember { mutableStateOf<String?>(null) }
+    var recording by remember { mutableStateOf<MediaRecorder?>(null) }
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val list = rememberLazyListState()
+    val firstUnread = remember(key) { chat?.unread ?: 0 }
+    val camFile = remember { File(Engine.mediaDir(), "camera_${System.currentTimeMillis()}.jpg") }
+    val recFile = remember { File(Engine.mediaDir(), "voice_${System.currentTimeMillis()}.ogg") }
+
+    DisposableEffect(key) {
+        Engine.visibleChat = key
+        Engine.openChat(key)
+        Notifier.cancel(key)
+        Store.editMeta(key) { it.copy(markedUnread = false) }
+        Store.setChatField(key) { it.copy(unread = 0) }
+        onDispose {
+            Engine.visibleChat = null
+            Voice.stop()
+            Store.editMeta(key) { it.copy(lastSeenMsg = Store.messages.value[key]?.lastOrNull()?.id ?: it.lastSeenMsg) }
+            Engine.closeChat(key)
+        }
+    }
+    LaunchedEffect(msgs.size) { if (list.firstVisibleItemIndex < 3) list.animateScrollToItem(0) }
+    LaunchedEffect(list.canScrollForward, msgs.size) { if (!list.canScrollForward && msgs.size >= 20) Engine.loadMore(key) }
+
+    fun sendBytes(uri: Uri, forcedMime: String? = null) = scope.launch {
+        val cr = ctx.contentResolver
+        val mime = forcedMime ?: cr.getType(uri) ?: "application/octet-stream"
+        val bytes = withContext(Dispatchers.IO) { cr.openInputStream(uri)?.use { it.readBytes() } } ?: return@launch
+        if (bytes.size > 90 * 1024 * 1024) { Toast.makeText(ctx, L("File too large"), Toast.LENGTH_SHORT).show(); return@launch }
+        val name = uri.lastPathSegment?.substringAfterLast('/') ?: "file"
+        Engine.sendFile(key, name, mime, bytes, text.trim()); text = ""
+    }
+    val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { u -> if (u != null) sendBytes(u) }
+    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> if (u != null) sendBytes(u) }
+    val camUri = remember { FileProvider.getUriForFile(ctx, "app.booper.files", camFile) }
+    val takePic = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok -> if (ok) sendBytes(camUri, "image/jpeg") }
+    val camPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) takePic.launch(camUri) }
+    fun camera() {
+        attach = false
+        if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) takePic.launch(camUri) else camPerm.launch(Manifest.permission.CAMERA)
+    }
+    val micPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    fun toggleRecord() {
+        val r = recording
+        if (r != null) {
+            runCatching { r.stop() }; r.release(); recording = null
+            if (recFile.length() > 1000) Engine.sendFile(key, "voice.ogg", "audio/ogg; codecs=opus", recFile.readBytes(), "")
+            return
+        }
+        if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) { micPerm.launch(Manifest.permission.RECORD_AUDIO); return }
+        runCatching {
+            val rec = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(ctx) else @Suppress("DEPRECATION") MediaRecorder()
+            rec.setAudioSource(MediaRecorder.AudioSource.MIC)
+            if (Build.VERSION.SDK_INT >= 29) { rec.setOutputFormat(MediaRecorder.OutputFormat.OGG); rec.setAudioEncoder(MediaRecorder.AudioEncoder.OPUS) }
+            else { rec.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4); rec.setAudioEncoder(MediaRecorder.AudioEncoder.AAC) }
+            rec.setAudioSamplingRate(48000); rec.setAudioEncodingBitRate(32000)
+            rec.setOutputFile(recFile.absolutePath); rec.prepare(); rec.start(); recording = rec
+        }.onFailure { Toast.makeText(ctx, it.message, Toast.LENGTH_SHORT).show() }
+    }
+
+    fun send() {
+        val t = text.trim(); if (t.isEmpty()) return
+        val limit = acc?.network?.textLimit ?: 20000
+        if (t.length > limit && acc?.network?.kind != Kind.AI) {
+            if (s.longAsFile && acc?.network != Network.INSTAGRAM) {
+                Engine.sendFile(key, "message.txt", "text/plain", t.toByteArray(), t.take(80) + "…")
+                Toast.makeText(ctx, L("Too long for this network — sent as a .txt file"), Toast.LENGTH_SHORT).show()
+            } else t.chunked(limit).forEach { Engine.send(key, it) }
+            text = ""; reply = null; return
+        }
+        Engine.send(key, t, reply?.id ?: "")
+        text = ""; reply = null
+    }
+
+    val wall = if (s.chatWallpaper != 0L) s.chatWallpaper.color() else MaterialTheme.colorScheme.background
+    Column(Modifier.fillMaxSize().background(if (quick) Color.Black.copy(alpha = 0.92f) else wall).statusBarsPadding().imePadding()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (!quick) IconButton(onClose) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null, Modifier.size(28.dp)) } else Spacer(Modifier.width(48.dp))
+            if (search != null) {
+                TextField(search!!, { search = it }, Modifier.weight(1f), placeholder = { Text(L("Search in chat")) }, singleLine = true,
+                    colors = TextFieldDefaults.colors(focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent))
+                IconButton({ search = null }) { Icon(Icons.Outlined.Close, null) }
+            } else {
+                Row(Modifier.weight(1f).clickable { if (!quick) Nav.push(Screen.ChatInfo(key)) }, verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = if (quick) Arrangement.Center else Arrangement.Start) {
+                    Avatar(chat?.avatarSrc(), chat?.name() ?: "", 52.dp, badge = false)
+                    Spacer(Modifier.width(14.dp))
+                    Text(chat?.name() ?: L("Chat"), fontSize = 25.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (quick) IconButton(onClose) { Icon(Icons.Outlined.Close, null, Modifier.size(30.dp)) }
+                else {
+                    IconButton({ Toast.makeText(ctx, L("Calls open in the official app"), Toast.LENGTH_SHORT).show() }) { Icon(Icons.Outlined.Call, null, Modifier.size(28.dp)) }
+                    IconButton({ Nav.push(Screen.ChatInfo(key)) }) { Icon(Icons.Outlined.Info, null, Modifier.size(28.dp)) }
+                }
+            }
+        }
+        val shown = if (search.isNullOrBlank()) msgs else msgs.filter { it.text.contains(search!!, true) }
+        val rev = shown.asReversed()
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, reverseLayout = true, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
+            itemsIndexed(rev, key = { i, x -> x.id + "#" + i }) { i, msg ->
+                val older = rev.getOrNull(i + 1)
+                val grouped = older != null && older.out == msg.out && older.sender == msg.sender && (msg.ts - older.ts) < 5 * 60_000
+                Bubble(msg, m, s, grouped, chat?.group == true, msg.id in m.bookmarks, quick, mv, onLong = { selected = msg }, onReply = { reply = msg })
+                if (i == firstUnread - 1 && firstUnread > 0) NewDivider()
+                if (s.timeSeparators && msg.date.isNotBlank() && (older == null || older.date != msg.date)) DateHeader(dateLabel(msg.date))
+            }
+            if (msgs.isEmpty()) item {
+                Text(if (acc?.loggedIn == true || acc?.network?.kind == Kind.AI) L("No messages yet") else L("Account not connected"),
+                    Modifier.fillMaxWidth().padding(40.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        reply?.let { r ->
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.AutoMirrored.Outlined.Reply, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp))
+                Text(r.text.ifBlank { "📷" }, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                IconButton({ reply = null }, Modifier.size(28.dp)) { Icon(Icons.Outlined.Close, null) }
+            }
+        }
+        Row(Modifier.fillMaxWidth().let { if (!attach && !emojis) it.navigationBarsPadding() else it }.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(56.dp).clip(CircleShape).background(if (attach) Color.White else Color.Transparent).clickable { attach = !attach; emojis = false }, contentAlignment = Alignment.Center) {
+                Icon(if (attach) Icons.Outlined.Close else Icons.Outlined.Add, null, Modifier.size(32.dp), tint = if (attach) Color.Black else MaterialTheme.colorScheme.onSurface)
+            }
+            if (recording != null) {
+                Text("● " + L("Recording… tap stop to send"), Modifier.weight(1f).padding(start = 12.dp), color = Color(0xFFFF5A5A), fontSize = 17.sp)
+            } else TextField(text, { text = it }, Modifier.weight(1f).heightIn(max = 170.dp),
+                placeholder = { Text(L("Send a %s message").format(acc?.network?.title ?: ""), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 19.sp) },
+                colors = TextFieldDefaults.colors(focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
+                    focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
+                textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 19.sp),
+                maxLines = 6,
+                keyboardOptions = KeyboardOptions(imeAction = if (s.enterToSend) ImeAction.Send else ImeAction.Default),
+                keyboardActions = KeyboardActions(onSend = { send() }))
+            if (text.isBlank()) {
+                if (s.cameraButton && recording == null) IconButton({ camera() }) { Icon(Icons.Outlined.PhotoCamera, null, Modifier.size(28.dp)) }
+                IconButton({ toggleRecord() }) { Icon(if (recording != null) Icons.Outlined.Stop else Icons.Outlined.Mic, null, Modifier.size(30.dp)) }
+                if (s.archiveInComposer && !quick) IconButton({ Store.editMeta(key) { it.copy(archived = true) }; onClose() }) { Icon(Icons.Outlined.Archive, null) }
+            } else {
+                IconButton({ schedule = true }) { Icon(Icons.Outlined.Update, L("Send later"), Modifier.size(28.dp)) }
+                SendButton(s.sendStyle) { send() }
+            }
+        }
+        if (attach) LazyRow(Modifier.navigationBarsPadding().padding(bottom = 14.dp), contentPadding = PaddingValues(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            item { AttachBtn(Icons.Outlined.CameraAlt, L("Camera")) { camera() } }
+            item { AttachBtn(Icons.Outlined.PhotoLibrary, L("Gallery")) { attach = false; pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) } }
+            item { AttachBtn(Icons.Outlined.Folder, L("Files")) { attach = false; pickFile.launch(arrayOf("*/*")) } }
+            item { AttachBtn(Icons.Outlined.EmojiEmotions, L("Emojis")) { attach = false; emojis = true } }
+            item { AttachBtn(Icons.Outlined.LocationOn, L("Location")) {
+                attach = false
+                val lm = ctx.getSystemService(android.location.LocationManager::class.java)
+                val loc = runCatching { lm.getLastKnownLocation(android.location.LocationManager.NETWORK_PROVIDER) ?: lm.getLastKnownLocation(android.location.LocationManager.GPS_PROVIDER) }.getOrNull()
+                if (loc != null) Engine.send(key, "📍 https://maps.google.com/?q=${loc.latitude},${loc.longitude}")
+                else Toast.makeText(ctx, L("Location unavailable (allow location permission)"), Toast.LENGTH_SHORT).show()
+            } }
+        }
+        if (emojis) LazyRow(Modifier.navigationBarsPadding().padding(bottom = 10.dp), contentPadding = PaddingValues(horizontal = 12.dp)) {
+            items(emojiSet) { e -> Text(e, fontSize = 30.sp, modifier = Modifier.clip(CircleShape).clickable { text += e }.padding(8.dp)) }
+        }
+    }
+
+    selected?.let { msg ->
+        val clip = LocalClipboardManager.current
+        ModalBottomSheet({ selected = null }, containerColor = Color.Black) {
+            Column(Modifier.padding(bottom = 24.dp)) {
+                Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    listOf("❤️", "😂", "👍", "😮", "😢", "🙏", "🔥").forEach { e ->
+                        Text(e, fontSize = 32.sp, modifier = Modifier.clip(CircleShape).clickable { Engine.react(key, msg.id, e); selected = null }.padding(4.dp))
+                    }
+                }
+                MenuRow(Icons.AutoMirrored.Outlined.Reply, L("Reply")) { reply = msg; selected = null }
+                MenuRow(Icons.Outlined.ContentCopy, L("Copy")) { clip.setText(AnnotatedString(msg.text)); selected = null }
+                MenuRow(if (msg.id in m.bookmarks) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder, if (msg.id in m.bookmarks) L("Remove bookmark") else L("Bookmark")) {
+                    Store.editMeta(key) { if (msg.id in it.bookmarks) it.copy(bookmarks = it.bookmarks - msg.id) else it.copy(bookmarks = it.bookmarks + msg.id) }; selected = null
+                }
+                MenuRow(Icons.Outlined.Share, L("Share")) { ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, msg.text), null)); selected = null }
+            }
+        }
+    }
+    if (schedule) TimePickDialog(L("Send later"), { schedule = false }) { t ->
+        val sc = Scheduled(UUID.randomUUID().toString().take(8), key, text.trim(), t)
+        Store.schedule(sc); Notifier.alarm(t, ActionReceiver.SEND_LATER, sc.id, sc.id.hashCode()); text = ""
+        Toast.makeText(ctx, L("Scheduled"), Toast.LENGTH_SHORT).show()
+    }
+}
+
+@Composable
+private fun SendButton(style: Int, onClick: () -> Unit) {
+    if (style == 2) IconButton(onClick) { Icon(Icons.Outlined.ArrowUpward, null, tint = MaterialTheme.colorScheme.primary) }
+    else Box(Modifier.padding(start = 4.dp).size(54.dp).clip(CircleShape).background(if (style == 1) MaterialTheme.colorScheme.primary else Color.White).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center) { Icon(Icons.Outlined.ArrowUpward, null, Modifier.size(30.dp), tint = if (style == 1) MaterialTheme.colorScheme.onPrimary else Color.Black) }
+}
+
+@Composable
+private fun AttachBtn(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
+    Column(Modifier.clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(icon, null, Modifier.size(40.dp)); Spacer(Modifier.height(8.dp)); Text(label, fontSize = 19.sp)
+    }
+}
+
+@Composable
+private fun NewDivider() {
+    Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        HorizontalDivider(Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface)
+        Text(L("New"), Modifier.padding(horizontal = 18.dp), fontWeight = FontWeight.Bold, fontSize = 17.sp)
+        HorizontalDivider(Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface)
+    }
+}
+
+@Composable
+private fun DateHeader(t: String) {
+    Box(Modifier.fillMaxWidth().padding(vertical = 14.dp), contentAlignment = Alignment.Center) { Text(t, fontSize = 16.sp, letterSpacing = 0.5.sp) }
+}
+
+private fun bubbleShape(out: Boolean, r: Int, tails: Boolean, grouped: Boolean): Shape =
+    if (!tails || grouped) RoundedCornerShape(r.dp)
+    else if (out) RoundedCornerShape(r.dp, r.dp, 6.dp, r.dp) else RoundedCornerShape(r.dp, r.dp, r.dp, 6.dp)
+
+private val urlRe = Regex("""https?://[^\s]+""")
+
+@Composable
+private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, group: Boolean, bookmarked: Boolean, quick: Boolean, mv: Int,
+                   onLong: () -> Unit, onReply: () -> Unit) {
+    val hap = LocalHapticFeedback.current
+    val bg = if (msg.out) (if (m.bubbleColor != 0L) m.bubbleColor else s.bubbleOut).color() else s.bubbleIn.color()
+    val fg = if (msg.out) s.bubbleOutText.color() else s.bubbleInText.color()
+    val shape = bubbleShape(msg.out, s.bubbleRadius, s.bubbleTails, grouped)
+    val obscure = s.obscureAll || m.obscure
+    var reveal by remember { mutableStateOf(false) }
+    var drag by remember { mutableFloatStateOf(0f) }
+    val ctx = LocalContext.current
+    Column(Modifier.fillMaxWidth().padding(top = if (grouped) 4.dp else 12.dp)
+        .offset { IntOffset(drag.roundToInt(), 0) }
+        .let { mod ->
+            if (s.swipeReply) mod.pointerInput(msg.id) {
+                detectHorizontalDragGestures(onDragEnd = { if (drag > 140f) { if (s.haptics) hap.performHapticFeedback(HapticFeedbackType.LongPress); onReply() }; drag = 0f },
+                    onDragCancel = { drag = 0f }) { _, d -> drag = (drag + d).coerceIn(0f, 220f) }
+            } else mod
+        },
+        horizontalAlignment = if (msg.out) Alignment.End else Alignment.Start) {
+        if (group && !msg.out && !grouped && msg.sender.isNotBlank())
+            Text(msg.sender, fontSize = 14.sp, color = nameColor(msg.sender), modifier = Modifier.padding(start = 16.dp, bottom = 3.dp), fontWeight = FontWeight.SemiBold)
+        if (msg.quoted.isNotBlank()) Text(msg.quoted, fontSize = 14.sp, maxLines = 2, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp).widthIn(max = 300.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(10.dp))
+        msg.media.forEach { md ->
+            if (md.type == "audio") VoiceBubble(msg.id, md.src, md.dur, bg, fg, shape, onLong)
+            else {
+                val model = mediaModel(md.src)
+                Box(Modifier.padding(vertical = 2.dp).widthIn(max = 300.dp).clip(RoundedCornerShape(s.bubbleRadius.dp))
+                    .combinedClickable(onClick = {
+                        if (obscure && !reveal) { reveal = true }
+                        else if (md.type == "video") { openVideo(ctx, md.src.replace(".thumb.jpg", ".mp4")) }
+                        else { Nav.push(Screen.MediaView(md.src)) }
+                    }, onLongClick = onLong)) {
+                    if (model != null && mv >= 0) AsyncImage(model, null, Modifier.widthIn(max = 300.dp).heightIn(max = if (md.type == "sticker") 170.dp else 440.dp)
+                        .let { if (obscure && !reveal && Build.VERSION.SDK_INT >= 31) it.blur(24.dp) else it }, contentScale = ContentScale.Fit)
+                    else Box(Modifier.size(240.dp, 180.dp).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) { Text(if (md.type == "video") "🎬" else "🖼️", fontSize = 34.sp) }
+                    if (md.type == "video") Box(Modifier.align(Alignment.Center).size(56.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Outlined.PlayArrow, null, tint = Color.White, modifier = Modifier.size(36.dp))
+                    }
+                }
+            }
+        }
+        if (msg.text.isNotBlank()) {
+            val url = if (s.linkPreviews) urlRe.find(msg.text)?.value else null
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.widthIn(max = 330.dp).clip(shape).background(bg)
+                    .combinedClickable(onClick = { if (obscure) reveal = !reveal }, onLongClick = { if (s.haptics) hap.performHapticFeedback(HapticFeedbackType.LongPress); onLong() })) {
+                    if (url != null) LinkCard(url)
+                    var expanded by remember(msg.id) { mutableStateOf(false) }
+                    var overflow by remember(msg.id) { mutableStateOf(false) }
+                    val maxL = if (expanded || s.collapseLines <= 0) Int.MAX_VALUE else s.collapseLines
+                    Text(msg.text, color = fg, fontSize = s.msgFontSize.sp, lineHeight = (s.msgFontSize * 1.3f).sp, maxLines = maxL, overflow = TextOverflow.Ellipsis,
+                        onTextLayout = { if (!expanded) overflow = it.hasVisualOverflow },
+                        modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = if (overflow || expanded) 2.dp else 12.dp)
+                            .let { if (obscure && !reveal && Build.VERSION.SDK_INT >= 31) it.blur(8.dp) else it })
+                    if (overflow || expanded) Text(if (expanded) L("Show less") else L("Show more"), color = fg.copy(alpha = 0.7f), fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.clickable { expanded = !expanded }.padding(start = 18.dp, end = 18.dp, bottom = 12.dp, top = 2.dp))
+                }
+                if (quick && !msg.out) IconButton(onReply) { Icon(Icons.AutoMirrored.Outlined.Reply, null) }
+            }
+        }
+        if (msg.reactions.isNotBlank() || bookmarked || (!grouped && msg.time.isNotBlank())) Row(Modifier.padding(horizontal = 12.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (bookmarked) Icon(Icons.Outlined.Bookmark, null, Modifier.size(13.dp), tint = MaterialTheme.colorScheme.primary)
+            if (msg.reactions.isNotBlank()) Text(msg.reactions, fontSize = 15.sp, modifier = Modifier.padding(end = 6.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 6.dp))
+            if (!grouped && msg.time.isNotBlank()) Text(msg.time, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+private fun openVideo(ctx: Context, src: String) {
+    val f = Engine.mediaFile(src)
+    if (f == null) {
+        if (src.startsWith("http")) ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(src))) else Toast.makeText(ctx, L("Downloading…"), Toast.LENGTH_SHORT).show()
+        return
+    }
+    val uri = FileProvider.getUriForFile(ctx, "app.booper.files", f)
+    runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "video/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) }
+}
+
+@Composable
+private fun VoiceBubble(id: String, src: String, dur: String, bg: Color, fg: Color, shape: Shape, onLong: () -> Unit) {
+    val f = Engine.mediaFile(src)
+    val playing = Voice.playing == id
+    val ctx = LocalContext.current
+    val bars = remember(id) { val r = java.util.Random(id.hashCode().toLong()); List(34) { 0.25f + r.nextFloat() * 0.75f } }
+    Row(Modifier.padding(vertical = 2.dp).widthIn(max = 330.dp).clip(shape).background(bg)
+        .combinedClickable(onClick = {
+            when {
+                f != null -> Voice.toggle(id, f)
+                src.startsWith("http") -> ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(src)))
+                else -> Toast.makeText(ctx, L("Downloading…"), Toast.LENGTH_SHORT).show()
+            }
+        }, onLongClick = onLong).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, null, tint = fg, modifier = Modifier.size(32.dp))
+        Spacer(Modifier.width(10.dp))
+        Row(Modifier.height(34.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            bars.forEach { h -> Box(Modifier.width(3.dp).height((34 * h).dp).clip(RoundedCornerShape(2.dp)).background(fg.copy(alpha = if (playing) 1f else 0.85f))) }
+        }
+        Spacer(Modifier.width(10.dp))
+        Text(dur.ifBlank { "--:--" }, color = fg, fontSize = 17.sp)
+    }
+}
+
+private data class Og(val title: String, val desc: String, val image: String, val site: String)
+private val ogCache = HashMap<String, Og?>()
+
+private fun fetchOg(url: String): Og? = runCatching {
+    val c = URL(url).openConnection() as HttpURLConnection
+    c.setRequestProperty("User-Agent", "Mozilla/5.0 (compatible; Booper link preview)"); c.connectTimeout = 6000; c.readTimeout = 6000; c.instanceFollowRedirects = true
+    val bytes = c.inputStream.use { ins -> val buf = java.io.ByteArrayOutputStream(); val b = ByteArray(8192); var n = ins.read(b); while (n > 0 && buf.size() < 300_000) { buf.write(b, 0, n); n = ins.read(b) }; buf.toByteArray() }
+    val html = String(bytes, Charsets.UTF_8)
+    fun meta(p: String) = Regex("""<meta[^>]+(?:property|name)=["']$p["'][^>]+content=["']([^"']*)["']""", RegexOption.IGNORE_CASE).find(html)?.groupValues?.get(1)
+        ?: Regex("""<meta[^>]+content=["']([^"']*)["'][^>]+(?:property|name)=["']$p["']""", RegexOption.IGNORE_CASE).find(html)?.groupValues?.get(1)
+    val title = meta("og:title") ?: Regex("<title>([^<]*)</title>", RegexOption.IGNORE_CASE).find(html)?.groupValues?.get(1) ?: return@runCatching null
+    Og(android.text.Html.fromHtml(title, 0).toString(), android.text.Html.fromHtml(meta("og:description") ?: "", 0).toString(), meta("og:image") ?: "", URL(url).host.removePrefix("www."))
+}.getOrNull()
+
+@Composable
+private fun LinkCard(url: String) {
+    val og by produceState(initialValue = ogCache[url], url) {
+        if (!ogCache.containsKey(url)) { val r = withContext(Dispatchers.IO) { fetchOg(url) }; ogCache[url] = r; value = r }
+    }
+    val ctx = LocalContext.current
+    val o = og ?: return
+    Column(Modifier.widthIn(max = 330.dp).clickable { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }) {
+        if (o.image.isNotBlank()) AsyncImage(o.image, null, Modifier.widthIn(max = 330.dp).heightIn(max = 220.dp).background(Color.Black), contentScale = ContentScale.Crop)
+        Column(Modifier.padding(start = 18.dp, end = 18.dp, top = 14.dp)) {
+            Text(o.title, fontSize = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (o.desc.isNotBlank()) Text(o.desc, fontSize = 16.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
+            Text(o.site, fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+        }
+    }
+}
+
+@Composable
+fun ChatInfoScreen(key: String) {
+    val c = Store.chat(key)
+    val acc = Store.account(key.substringBefore('|'))
+    val metaAll by Store.meta.collectAsState()
+    val m = metaAll[key] ?: ChatMeta()
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var dlg by remember { mutableStateOf("") }
+    val pickAvatar = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { u ->
+        if (u != null) scope.launch { val b = withContext(Dispatchers.IO) { ctx.contentResolver.openInputStream(u)?.use { it.readBytes() } }; Engine.setAvatarOverride(key, b) }
+    }
+    LazyColumn(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally, contentPadding = PaddingValues(bottom = 40.dp)) {
+        item { Row(Modifier.fillMaxWidth().padding(10.dp)) { IconButton({ Nav.pop() }) { Icon(Icons.Outlined.Close, null, Modifier.size(30.dp)) } } }
+        item {
+            Box {
+                Box(Modifier.clip(CircleShape).clickable { c?.avatarSrc()?.let { Nav.push(Screen.MediaView(it)) } }) { Avatar(c?.avatarSrc(), c?.name() ?: "", 112.dp, badge = false) }
+                Box(Modifier.align(Alignment.BottomEnd).offset(x = 6.dp, y = 6.dp).size(40.dp).clip(CircleShape).background(Color.White)
+                    .clickable { pickAvatar.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, contentAlignment = Alignment.Center) {
+                    Icon(Icons.Outlined.PhotoCamera, null, tint = Color.Black, modifier = Modifier.size(22.dp))
+                }
+            }
+            Spacer(Modifier.height(22.dp))
+            Text(c?.name() ?: "", fontSize = 36.sp, modifier = Modifier.clickable { dlg = "nick" })
+            val digits = c?.id?.substringBefore("@").orEmpty()
+            val sub = if (acc?.network == Network.WHATSAPP && digits.isNotEmpty() && digits.all(Char::isDigit)) "+$digits" else acc?.name ?: ""
+            Text(sub, fontSize = 20.sp, modifier = Modifier.padding(top = 6.dp))
+            Row(Modifier.padding(vertical = 34.dp), horizontalArrangement = Arrangement.spacedBy(80.dp)) {
+                Column(Modifier.clickable { Toast.makeText(ctx, L("Calls open in the official app"), Toast.LENGTH_SHORT).show() }, horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Outlined.Call, null, Modifier.size(32.dp)); Spacer(Modifier.height(16.dp)); Text(L("Call"), fontSize = 20.sp)
+                }
+                Column(Modifier.clickable { dlg = "info" }, horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Outlined.AccountCircle, null, Modifier.size(32.dp)); Spacer(Modifier.height(16.dp)); Text(L("Info"), fontSize = 20.sp)
+                }
+            }
+        }
+        item { MenuRow(Icons.Outlined.Search, L("Search & Media")) { Nav.pop() } }
+        item { MenuRow(Icons.Outlined.Bookmark, L("Bookmarks"), trailing = { Icon(Icons.Outlined.ChevronRight, null) }) { dlg = "bm" } }
+        item { MenuRow(if (m.muted) Icons.Outlined.Notifications else Icons.Outlined.NotificationsOff, if (m.muted) L("Unmute") else L("Mute")) { Store.editMeta(key) { it.copy(muted = !it.muted) } } }
+        item { MenuRow(Icons.Outlined.Bedtime, if (m.snoozeUntil > System.currentTimeMillis()) L("Unsnooze") else L("Snooze")) {
+            if (m.snoozeUntil > System.currentTimeMillis()) Store.editMeta(key) { it.copy(snoozeUntil = 0) } else { dlg = "snooze" } } }
+        item { MenuRow(Icons.Outlined.FormatPaint, L("Appearance")) { dlg = "color" } }
+        item { Spacer(Modifier.height(18.dp)) }
+        item { MenuRow(Icons.Outlined.KeyboardDoubleArrowDown, if (m.lowPriority) L("Remove from Low Priority") else L("Move to Low Priority")) { Store.editMeta(key) { it.copy(lowPriority = !it.lowPriority) } } }
+        item { MenuRow(Icons.Outlined.Notifications, L("System notification settings")) {
+            ctx.startActivity(Intent(SysSettings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(SysSettings.EXTRA_APP_PACKAGE, ctx.packageName).putExtra(SysSettings.EXTRA_CHANNEL_ID, Notifier.CH_MSG))
+        } }
+        item { MenuRow(Icons.Outlined.VisibilityOff, L("Obscure Messages"), trailing = { BSwitch(m.obscure) { v -> Store.editMeta(key) { it.copy(obscure = v) } } }) { Store.editMeta(key) { it.copy(obscure = !it.obscure) } } }
+        item { MenuRow(Icons.Outlined.AccessTime, if (m.reminderAt > 0) L("Remove reminder") else L("Remind me")) {
+            if (m.reminderAt > 0) Store.editMeta(key) { it.copy(reminderAt = 0) } else { dlg = "remind" } } }
+        item { MenuRow(Icons.AutoMirrored.Outlined.Label, L("Labels")) { dlg = "labels" } }
+        item { MenuRow(Icons.Outlined.Archive, if (m.archived) L("Unarchive") else L("Archive")) { Store.editMeta(key) { it.copy(archived = !it.archived) } } }
+        item { MenuRow(Icons.Outlined.Lock, L("Chat lock"), trailing = { BSwitch(m.locked) { v -> Nav.auth(L("Chat lock")) { Store.editMeta(key) { it.copy(locked = v) } } } }) {
+            Nav.auth(L("Chat lock")) { Store.editMeta(key) { it.copy(locked = !it.locked) } } } }
+        item { MenuRow(Icons.Outlined.Edit, L("Nickname"), sub = m.nick.ifBlank { null }) { dlg = "nick" } }
+        if (Engine.avatarOverride(key) != null) item { MenuRow(Icons.Outlined.Delete, L("Remove custom photo")) { Engine.setAvatarOverride(key, null) } }
+    }
+    when (dlg) {
+        "snooze" -> TimePickDialog(L("Snooze"), { dlg = "" }) { t -> Store.editMeta(key) { it.copy(snoozeUntil = t) } }
+        "remind" -> TimePickDialog(L("Remind me"), { dlg = "" }) { t -> Store.editMeta(key) { it.copy(reminderAt = t) }; Notifier.alarm(t, ActionReceiver.REMIND, key, key.hashCode() + 11) }
+        "labels" -> LabelPicker(key) { dlg = "" }
+        "color" -> ColorPickDialog(L("Bubble color for this chat"), m.bubbleColor, { dlg = "" }) { col -> Store.editMeta(key) { it.copy(bubbleColor = col) } }
+        "nick" -> NickDialog(m.nick, c?.title ?: "", { dlg = "" }) { n -> Store.editMeta(key) { it.copy(nick = n) } }
+        "info" -> AlertDialog(onDismissRequest = { dlg = "" }, confirmButton = { TextButton({ dlg = "" }) { Text(L("Close")) } }, title = { Text(c?.title ?: "") }, text = {
+            Text("${acc?.network?.title} · ${acc?.name}\nID: ${c?.id}\n${L("Messages stored")}: ${Store.messages.value[key]?.size ?: 0}")
+        })
+        "bm" -> AlertDialog(onDismissRequest = { dlg = "" }, confirmButton = { TextButton({ dlg = "" }) { Text(L("Close")) } }, title = { Text(L("Bookmarks")) }, text = {
+            val ms = Store.messages.value[key].orEmpty().filter { it.id in m.bookmarks }
+            LazyColumn { items(ms) { Text(it.text.ifBlank { "🖼️" }, Modifier.padding(vertical = 8.dp)) }; if (ms.isEmpty()) item { Text(L("No bookmarks")) } }
+        })
+    }
+}
+
+@Composable
+private fun NickDialog(current: String, hint: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
+    var t by remember { mutableStateOf(current) }
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(L("Nickname")) },
+        text = { OutlinedTextField(t, { t = it }, singleLine = true, placeholder = { Text(hint) }) },
+        confirmButton = { TextButton({ onSave(t.trim()); onDismiss() }) { Text(L("Save")) } })
+}
+
+val swatches = listOf(0xFF1C1C1E, 0xFF2E5BFF, 0xFF4B6BFF, 0xFF0B84FF, 0xFF16C47F, 0xFF25D366, 0xFF9B4DFF, 0xFFE1306C,
+    0xFFFF2D55, 0xFFFF7A1A, 0xFFF2B705, 0xFF2EC4B6, 0xFF3A3A3C, 0xFF000000, 0xFFFFFFFF, 0xFF5E5CE6)
+
+@Composable
+fun ColorPickDialog(title: String, current: Long, onDismiss: () -> Unit, allowReset: Boolean = true, onPick: (Long) -> Unit) {
+    var hex by remember { mutableStateOf(if (current != 0L) "%06X".format(current and 0xFFFFFF) else "") }
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(title) },
+        confirmButton = { TextButton({ hex.toLongOrNull(16)?.let { onPick(if (hex.length <= 6) it or 0xFF000000 else it) }; onDismiss() }) { Text(L("Apply")) } },
+        dismissButton = { if (allowReset) TextButton({ onPick(0); onDismiss() }) { Text(L("Default")) } },
+        text = {
+            Column {
+                swatches.chunked(8).forEach { row ->
+                    Row(Modifier.padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        row.forEach { c -> Box(Modifier.size(30.dp).clip(CircleShape).background(c.color()).clickable { onPick(c); onDismiss() }) }
+                    }
+                }
+                TextField(hex, { hex = it.uppercase().filter { ch -> ch.isDigit() || ch in 'A'..'F' }.take(8) }, label = { Text("HEX (RRGGBB)") }, singleLine = true)
+            }
+        })
+}
+
+@Composable
+fun MediaViewer(src: String) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var scale by remember { mutableFloatStateOf(1f) }
+    var off by remember { mutableStateOf(Offset.Zero) }
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        AsyncImage(mediaModel(src), null, Modifier.fillMaxSize().pointerInput(Unit) {
+            detectTransformGestures { _, pan, zoom, _ -> scale = (scale * zoom).coerceIn(1f, 6f); off = if (scale == 1f) Offset.Zero else off + pan }
+        }.graphicsLayer(scaleX = scale, scaleY = scale, translationX = off.x, translationY = off.y), contentScale = ContentScale.Fit)
+        Row(Modifier.fillMaxWidth().statusBarsPadding().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null, tint = Color.White) }
+            Spacer(Modifier.weight(1f))
+            IconButton({ scope.launch { localCopy(src)?.let { share(ctx, it) } } }) { Icon(Icons.Outlined.Share, null, tint = Color.White) }
+            IconButton({ scope.launch { val f = localCopy(src); val ok = f != null && saveToGallery(ctx, f); Toast.makeText(ctx, if (ok) L("Saved to gallery") else L("Could not save"), Toast.LENGTH_SHORT).show() } }) {
+                Icon(Icons.Outlined.Download, null, tint = Color.White)
+            }
+        }
+    }
+}
+
+private suspend fun localCopy(src: String): File? = withContext(Dispatchers.IO) {
+    Engine.mediaFile(src) ?: runCatching {
+        val f = File(Engine.mediaDir(), Engine.hash(src) + ".bin"); if (!f.exists()) URL(src).openStream().use { i -> f.outputStream().use { i.copyTo(it) } }; f
+    }.getOrNull()
+}
+
+private fun share(ctx: Context, f: File) {
+    val uri = FileProvider.getUriForFile(ctx, "app.booper.files", f)
+    ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("image/*").putExtra(Intent.EXTRA_STREAM, uri)
+        .also { it.clipData = ClipData.newRawUri("", uri) }.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
+}
+
+private suspend fun saveToGallery(ctx: Context, f: File): Boolean = withContext(Dispatchers.IO) {
+    runCatching {
+        val cv = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, "Booper_${System.currentTimeMillis()}.jpg")
+            put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+            if (Build.VERSION.SDK_INT >= 29) put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Booper")
+        }
+        val uri = ctx.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv)!!
+        ctx.contentResolver.openOutputStream(uri)!!.use { o -> f.inputStream().use { it.copyTo(o) } }
+        true
+    }.getOrDefault(false)
+}
+
+@Composable
+fun SendLaterScreen() {
+    val sched by Store.scheduled.collectAsState()
+    SubPage(L("Send Later")) {
+        if (sched.isEmpty()) item { Text(L("No scheduled messages. Type a message in a chat and tap the clock."), Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        items(sched, key = { it.id }) { sc ->
+            MenuRow(Icons.Outlined.Update, sc.text, sub = "${Store.chat(sc.chatKey)?.name() ?: "?"} · ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(sc.at))}",
+                trailing = { IconButton({ Store.unschedule(sc.id) }) { Icon(Icons.Outlined.Delete, null) } }) { Nav.openChat(sc.chatKey) }
+        }
+    }
+}

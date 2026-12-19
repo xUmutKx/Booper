@@ -1,0 +1,727 @@
+package mobile
+
+// Native Instagram Direct client over Instagram's private mobile API (the same API the Android app uses).
+// Login: username + password (+2FA / challenge code). Realtime: inbox polling.
+
+import (
+	"bytes"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+var igUA = igUADefault
+
+const (
+	igAPI       = "https://i.instagram.com/api/v1/"
+	igAppID     = "567067343352427"
+	igUADefault = "Instagram 410.0.0.53.71 Android (35/15; 450dpi; 1080x2340; samsung; SM-S928B; e3q; qcom; en_US; 851208772)"
+)
+
+type igSession struct {
+	UUID      string `json:"uuid"`
+	PhoneID   string `json:"phone_id"`
+	AndroidID string `json:"android_id"`
+	AdID      string `json:"adid"`
+	Auth      string `json:"auth"`
+	MID       string `json:"mid"`
+	UserID    string `json:"user_id"`
+	Username  string `json:"username"`
+	Claim     string `json:"claim"`
+	// pending login state
+	TwoFactorID string `json:"tf_id,omitempty"`
+	TOTP        bool   `json:"totp,omitempty"`
+	Challenge   string `json:"challenge,omitempty"`
+}
+
+type igAccount struct {
+	id      string
+	mu      sync.Mutex
+	s       igSession
+	http    *http.Client
+	keyID   int
+	pubKey  string
+	stop    chan struct{}
+	lastIDs map[string]string
+	viewer  string
+	every   time.Duration
+}
+
+var igs = map[string]*igAccount{}
+
+func igEnsure(acc string) *igAccount {
+	mu.Lock()
+	defer mu.Unlock()
+	if a, ok := igs[acc]; ok {
+		return a
+	}
+	a := &igAccount{id: acc, http: &http.Client{Timeout: 30 * time.Second}, lastIDs: map[string]string{}, every: 6 * time.Second}
+	a.load()
+	igs[acc] = a
+	return a
+}
+
+func (a *igAccount) path() string { return filepath.Join(dataDir, "ig_"+safe(a.id)+".json") }
+func (a *igAccount) load() {
+	if b, err := os.ReadFile(a.path()); err == nil {
+		_ = json.Unmarshal(b, &a.s)
+	}
+	if a.s.UUID == "" {
+		a.s.UUID, a.s.PhoneID, a.s.AdID = uuid4(), uuid4(), uuid4()
+		r := make([]byte, 8)
+		_, _ = rand.Read(r)
+		a.s.AndroidID = "android-" + hex.EncodeToString(r)
+		a.save()
+	}
+}
+func (a *igAccount) save() {
+	b, _ := json.Marshal(a.s)
+	_ = os.WriteFile(a.path(), b, 0o600)
+}
+
+func uuid4() string {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
+}
+
+func jazoest(s string) string {
+	n := 0
+	for _, c := range s {
+		n += int(c)
+	}
+	return "2" + strconv.Itoa(n)
+}
+
+func signed(v map[string]any) url.Values {
+	b, _ := json.Marshal(v)
+	return url.Values{"signed_body": {"SIGNATURE." + string(b)}}
+}
+
+// do performs a request and returns the decoded JSON object.
+func (a *igAccount) do(method, path string, form url.Values) (map[string]any, int, error) {
+	var body io.Reader
+	if form != nil {
+		body = strings.NewReader(form.Encode())
+	}
+	u := path
+	if !strings.HasPrefix(path, "http") {
+		u = igAPI + path
+	}
+	req, err := http.NewRequest(method, u, body)
+	if err != nil {
+		return nil, 0, err
+	}
+	h := req.Header
+	h.Set("User-Agent", igUA)
+	h.Set("X-IG-App-ID", igAppID)
+	h.Set("X-IG-Device-ID", a.s.UUID)
+	h.Set("X-IG-Family-Device-ID", a.s.PhoneID)
+	h.Set("X-IG-Android-ID", a.s.AndroidID)
+	h.Set("X-IG-Connection-Type", "WIFI")
+	h.Set("X-IG-Capabilities", "3brTv10=")
+	h.Set("X-IG-App-Locale", "en_US")
+	h.Set("X-IG-Device-Locale", "en_US")
+	h.Set("X-IG-Timezone-Offset", strconv.Itoa(func() int { _, o := time.Now().Zone(); return o }()))
+	h.Set("X-FB-HTTP-Engine", "Liger")
+	h.Set("Accept-Language", "en-US")
+	if a.s.MID != "" {
+		h.Set("X-MID", a.s.MID)
+	}
+	if a.s.Auth != "" {
+		h.Set("Authorization", a.s.Auth)
+		h.Set("IG-U-DS-USER-ID", a.s.UserID)
+		h.Set("IG-INTENDED-USER-ID", a.s.UserID)
+	}
+	if a.s.Claim != "" {
+		h.Set("X-IG-WWW-Claim", a.s.Claim)
+	}
+	if form != nil {
+		h.Set("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+	}
+	resp, err := a.http.Do(req)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer resp.Body.Close()
+	if v := resp.Header.Get("ig-set-x-mid"); v != "" {
+		a.s.MID = v
+	}
+	if v := resp.Header.Get("ig-set-authorization"); v != "" && !strings.HasSuffix(v, ":") {
+		a.s.Auth = v
+	}
+	if v := resp.Header.Get("x-ig-set-www-claim"); v != "" {
+		a.s.Claim = v
+	}
+	if v := resp.Header.Get("ig-set-password-encryption-key-id"); v != "" {
+		a.keyID, _ = strconv.Atoi(v)
+		a.pubKey = resp.Header.Get("ig-set-password-encryption-pub-key")
+	}
+	if v := resp.Header.Get("ig-set-ig-u-ds-user-id"); v != "" {
+		a.s.UserID = v
+	}
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	var out map[string]any
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&out); err != nil {
+		return nil, resp.StatusCode, fmt.Errorf("instagram %d: %s", resp.StatusCode, strings.TrimSpace(string(raw[:min(len(raw), 200)])))
+	}
+	return out, resp.StatusCode, nil
+}
+
+// encrypt implements Instagram's #PWD_INSTAGRAM:4 password envelope (AES-GCM + RSA).
+func (a *igAccount) encrypt(pw string) string {
+	ts := strconv.FormatInt(time.Now().Unix(), 10)
+	if a.pubKey == "" {
+		return "#PWD_INSTAGRAM:0:" + ts + ":" + pw
+	}
+	pemBytes, err := base64.StdEncoding.DecodeString(a.pubKey)
+	if err != nil {
+		return "#PWD_INSTAGRAM:0:" + ts + ":" + pw
+	}
+	blk, _ := pem.Decode(pemBytes)
+	if blk == nil {
+		return "#PWD_INSTAGRAM:0:" + ts + ":" + pw
+	}
+	pubAny, err := x509.ParsePKIXPublicKey(blk.Bytes)
+	pub, ok := pubAny.(*rsa.PublicKey)
+	if err != nil || !ok {
+		return "#PWD_INSTAGRAM:0:" + ts + ":" + pw
+	}
+	key := make([]byte, 32)
+	iv := make([]byte, 12)
+	_, _ = rand.Read(key)
+	_, _ = rand.Read(iv)
+	rsaEnc, err := rsa.EncryptPKCS1v15(rand.Reader, pub, key)
+	if err != nil {
+		return "#PWD_INSTAGRAM:0:" + ts + ":" + pw
+	}
+	c, _ := aes.NewCipher(key)
+	g, _ := cipher.NewGCM(c)
+	sealed := g.Seal(nil, iv, []byte(pw), []byte(ts))
+	ct, tag := sealed[:len(sealed)-16], sealed[len(sealed)-16:]
+	var buf bytes.Buffer
+	buf.WriteByte(1)
+	buf.WriteByte(byte(a.keyID))
+	buf.Write(iv)
+	l := make([]byte, 2)
+	binary.LittleEndian.PutUint16(l, uint16(len(rsaEnc)))
+	buf.Write(l)
+	buf.Write(rsaEnc)
+	buf.Write(tag)
+	buf.Write(ct)
+	return "#PWD_INSTAGRAM:4:" + ts + ":" + base64.StdEncoding.EncodeToString(buf.Bytes())
+}
+
+func str(v any) string {
+	switch x := v.(type) {
+	case string:
+		return x
+	case json.Number:
+		return x.String()
+	case bool:
+		return strconv.FormatBool(x)
+	case nil:
+		return ""
+	}
+	return fmt.Sprint(v)
+}
+func num(v any) int64 { n, _ := strconv.ParseInt(str(v), 10, 64); return n }
+func obj(v any) map[string]any {
+	m, _ := v.(map[string]any)
+	return m
+}
+func arr(v any) []any {
+	l, _ := v.([]any)
+	return l
+}
+
+// IGLogin logs in with username/password. Returns "ok", "2fa", "2fa_totp" or "challenge".
+func InstagramLogin(acc, username, password string) (string, error) {
+	a := igEnsure(acc)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.s.Username = username
+	_, _, _ = a.do("POST", "qe/sync/", signed(map[string]any{"id": a.s.UUID, "server_config_retrieval": "1"}))
+	res, code, err := a.do("POST", "accounts/login/", signed(map[string]any{
+		"jazoest": jazoest(a.s.PhoneID), "country_codes": `[{"country_code":"90","source":["default"]}]`, "phone_id": a.s.PhoneID,
+		"enc_password": a.encrypt(password), "username": username, "adid": a.s.AdID, "guid": a.s.UUID, "device_id": a.s.AndroidID,
+		"google_tokens": "[]", "login_attempt_count": "0",
+	}))
+	if err != nil {
+		return "", err
+	}
+	return a.afterLogin(res, code)
+}
+
+func (a *igAccount) afterLogin(res map[string]any, code int) (string, error) {
+	if u := obj(res["logged_in_user"]); u != nil {
+		a.s.UserID = str(u["pk"])
+		a.s.TwoFactorID, a.s.Challenge = "", ""
+		a.save()
+		state(a.id, true, "Connected", str(u["username"]))
+		go a.startPolling()
+		return "ok", nil
+	}
+	if res["two_factor_required"] == true {
+		tf := obj(res["two_factor_info"])
+		a.s.TwoFactorID = str(tf["two_factor_identifier"])
+		a.s.TOTP = tf["totp_two_factor_on"] == true
+		a.save()
+		if a.s.TOTP {
+			return "2fa_totp", nil
+		}
+		return "2fa", nil
+	}
+	if ch := obj(res["challenge"]); ch != nil || str(res["message"]) == "challenge_required" {
+		a.s.Challenge = str(ch["api_path"])
+		a.save()
+		// ask Instagram to send a code by email (1) — falls back to SMS server-side when no email
+		if a.s.Challenge != "" {
+			_, _, _ = a.do("POST", strings.TrimPrefix(a.s.Challenge, "/api/v1/"), url.Values{"choice": {"1"}, "_uuid": {a.s.UUID}, "device_id": {a.s.AndroidID}})
+		}
+		return "challenge", nil
+	}
+	msg := str(res["message"])
+	if msg == "" {
+		msg = fmt.Sprintf("login failed (%d)", code)
+	}
+	return "", fmt.Errorf("%s", msg)
+}
+
+// IGTwoFactor submits the 2FA code (SMS or authenticator).
+func InstagramTwoFactor(acc, code string) (string, error) {
+	a := igEnsure(acc)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	method := "1"
+	if a.s.TOTP {
+		method = "3"
+	}
+	res, c, err := a.do("POST", "accounts/two_factor_login/", signed(map[string]any{
+		"verification_code": strings.ReplaceAll(code, " ", ""), "phone_id": a.s.PhoneID, "two_factor_identifier": a.s.TwoFactorID,
+		"username": a.s.Username, "trust_this_device": "1", "guid": a.s.UUID, "device_id": a.s.AndroidID, "waterfall_id": uuid4(),
+		"verification_method": method,
+	}))
+	if err != nil {
+		return "", err
+	}
+	return a.afterLogin(res, c)
+}
+
+// IGChallenge submits the security code Instagram e-mailed / texted for a "suspicious login" challenge.
+func InstagramChallenge(acc, code string) (string, error) {
+	a := igEnsure(acc)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.s.Challenge == "" {
+		return "", fmt.Errorf("no pending challenge")
+	}
+	res, c, err := a.do("POST", strings.TrimPrefix(a.s.Challenge, "/api/v1/"), url.Values{"security_code": {strings.TrimSpace(code)}, "_uuid": {a.s.UUID}, "device_id": {a.s.AndroidID}})
+	if err != nil {
+		return "", err
+	}
+	if str(res["status"]) == "ok" && res["logged_in_user"] == nil && a.s.Auth != "" {
+		a.s.Challenge = ""
+		a.save()
+		state(a.id, true, "Connected", a.s.Username)
+		go a.startPolling()
+		return "ok", nil
+	}
+	return a.afterLogin(res, c)
+}
+
+// InstagramUserAgent overrides the app User-Agent (fixes "Your version of Instagram is out of date"). Empty = default.
+func InstagramUserAgent(ua string) {
+	if strings.TrimSpace(ua) == "" {
+		igUA = igUADefault
+	} else {
+		igUA = strings.TrimSpace(ua)
+	}
+}
+
+// IGSetInterval changes the polling interval (seconds) – lower in foreground, higher in background.
+func InstagramInterval(acc string, seconds int) {
+	if seconds < 2 {
+		seconds = 2
+	}
+	igEnsure(acc).every = time.Duration(seconds) * time.Second
+}
+
+func (a *igAccount) connect() error {
+	if a.s.Auth == "" {
+		state(a.id, false, "Login required", "")
+		return nil
+	}
+	state(a.id, true, "Connected", a.s.Username)
+	go a.startPolling()
+	return nil
+}
+
+func (a *igAccount) startPolling() {
+	a.mu.Lock()
+	if a.stop != nil {
+		a.mu.Unlock()
+		return
+	}
+	a.stop = make(chan struct{})
+	stop := a.stop
+	a.mu.Unlock()
+	first := true
+	for {
+		if err := a.poll(first); err != nil {
+			fail(a.id, "inbox", err)
+		}
+		first = false
+		select {
+		case <-stop:
+			return
+		case <-time.After(a.every):
+		}
+	}
+}
+
+func (a *igAccount) poll(first bool) error {
+	res, code, err := a.do("GET", "direct_v2/inbox/?visual_message_return_type=unseen&thread_message_limit=10&persistentBadging=true&limit=40&fetch_reason=manual_refresh", nil)
+	if err != nil {
+		return err
+	}
+	if code == 401 || code == 403 || str(res["message"]) == "login_required" {
+		state(a.id, false, "Session expired, log in again", "")
+		a.mu.Lock()
+		if a.stop != nil {
+			close(a.stop)
+			a.stop = nil
+		}
+		a.mu.Unlock()
+		return nil
+	}
+	if v := str(res["viewer"]); v != "" {
+		a.viewer = v
+	}
+	inbox := obj(res["inbox"])
+	var chats []jChat
+	for _, t := range arr(inbox["threads"]) {
+		th := obj(t)
+		c, msgs, changed := a.thread(th)
+		chats = append(chats, c)
+		if changed && !first {
+			for _, m := range msgs {
+				if m.TS > 0 {
+					emit("message", a.id, map[string]any{"chat": c.ID, "msg": m})
+				}
+			}
+			cc := c
+			emit("chat", a.id, map[string]any{"chat": cc})
+		} else if first && len(msgs) > 0 {
+			emit("messages", a.id, map[string]any{"chat": c.ID, "msgs": msgs})
+		}
+	}
+	if first {
+		emit("chats", a.id, map[string]any{"chats": chats})
+	}
+	// message requests (pending inbox)
+	if first {
+		if pr, _, err := a.do("GET", "direct_v2/pending_inbox/?visual_message_return_type=unseen&persistentBadging=true", nil); err == nil {
+			var req []jChat
+			for _, t := range arr(obj(pr["inbox"])["threads"]) {
+				c, _, _ := a.thread(obj(t))
+				c.Title = c.Title + " · Request"
+				req = append(req, c)
+			}
+			if len(req) > 0 {
+				emit("chats", a.id, map[string]any{"chats": req})
+			}
+		}
+	}
+	return nil
+}
+
+func (a *igAccount) thread(th map[string]any) (jChat, []jMsg, bool) {
+	id := str(th["thread_id"])
+	users := arr(th["users"])
+	names := map[string]string{}
+	avatar := ""
+	for _, u := range users {
+		uu := obj(u)
+		n := str(uu["full_name"])
+		if n == "" {
+			n = str(uu["username"])
+		}
+		names[str(uu["pk"])] = n
+		if avatar == "" {
+			avatar = str(uu["profile_pic_url"])
+		}
+	}
+	title := str(th["thread_title"])
+	group := th["is_group"] == true
+	c := jChat{ID: id, Title: title, Group: group, Muted: th["muted"] == true, Avatar: avatar}
+	items := arr(th["items"])
+	var msgs []jMsg
+	for _, it := range items {
+		if m, ok := a.item(obj(it), names, group); ok {
+			msgs = append(msgs, m)
+		}
+	}
+	sort.Slice(msgs, func(i, j int) bool { return msgs[i].TS < msgs[j].TS })
+	if len(msgs) > 0 {
+		last := msgs[len(msgs)-1]
+		c.Preview = preview(last)
+		if group && !last.Out && last.Sender != "" {
+			c.Preview = last.Sender + ": " + c.Preview
+		}
+		c.TS = last.TS
+		c.Time = clock(time.UnixMilli(last.TS))
+	} else if ts := num(th["last_activity_at"]); ts > 0 {
+		c.TS = ts / 1000
+		c.Time = clock(time.UnixMilli(c.TS))
+	}
+	// unread: items from others newer than what the viewer has seen
+	seen := int64(0)
+	if ls := obj(th["last_seen_at"]); ls != nil {
+		seen = num(obj(ls[a.s.UserID])["timestamp"]) / 1000
+	}
+	if num(th["read_state"]) == 1 || seen > 0 {
+		for _, m := range msgs {
+			if !m.Out && m.TS > seen {
+				c.Unread++
+			}
+		}
+	}
+	lastID := ""
+	if len(items) > 0 {
+		lastID = str(obj(items[0])["item_id"])
+	}
+	a.mu.Lock()
+	changed := a.lastIDs[id] != "" && a.lastIDs[id] != lastID
+	a.lastIDs[id] = lastID
+	a.mu.Unlock()
+	return c, msgs, changed
+}
+
+func (a *igAccount) item(it map[string]any, names map[string]string, group bool) (jMsg, bool) {
+	uid := str(it["user_id"])
+	ts := num(it["timestamp"]) / 1000 // µs -> ms
+	t := time.UnixMilli(ts)
+	m := jMsg{ID: str(it["item_id"]), Out: uid == a.s.UserID, Time: hm(t), Date: dmy(t), TS: ts}
+	if group && !m.Out {
+		m.Sender = names[uid]
+	}
+	for _, r := range arr(obj(it["reactions"])["emojis"]) {
+		m.React += str(obj(r)["emoji"])
+	}
+	switch str(it["item_type"]) {
+	case "text":
+		m.Text = str(it["text"])
+	case "link":
+		m.Text = str(obj(it["link"])["text"])
+	case "like":
+		m.Text = "❤️"
+	case "media", "raven_media", "visual_media":
+		md := obj(it["media"])
+		once := str(it["item_type"]) != "media"
+		if md == nil {
+			md = obj(obj(it["visual_media"])["media"])
+		}
+		if once {
+			m.Text = "👁"
+			if vm := str(obj(it["visual_media"])["view_mode"]); vm == "replayable" {
+				m.Text = "👁 ↻"
+			}
+		}
+		if md == nil {
+			m.Text = "📷 Photo (view once)"
+			break
+		}
+		if c := arr(obj(md["image_versions2"])["candidates"]); len(c) > 0 {
+			cc := obj(c[0])
+			typ := "image"
+			if num(md["media_type"]) == 2 {
+				typ = "video"
+			}
+			m.Media = []jMedia{{Type: typ, Src: str(cc["url"]), W: int(num(cc["width"])), H: int(num(cc["height"]))}}
+		}
+	case "voice_media":
+		au := obj(obj(obj(it["voice_media"])["media"])["audio"])
+		m.Media = []jMedia{{Type: "audio", Src: str(au["audio_src"]), Dur: durStr(int(num(au["duration"]) / 1000))}}
+	case "animated_media":
+		im := obj(obj(obj(it["animated_media"])["images"])["fixed_height"])
+		m.Media = []jMedia{{Type: "sticker", Src: str(im["url"])}}
+	case "clip", "media_share", "xma_media_share", "story_share", "reel_share", "xma_clip":
+		m.Text = "🎬 Shared a post"
+		if cl := obj(obj(it["clip"])["clip"]); cl != nil {
+			if c := arr(obj(cl["image_versions2"])["candidates"]); len(c) > 0 {
+				m.Media = []jMedia{{Type: "image", Src: str(obj(c[0])["url"])}}
+			}
+			if cap := obj(cl["caption"]); cap != nil {
+				m.Text = "🎬 " + str(cap["text"])
+			}
+		}
+	case "action_log", "placeholder":
+		return m, false
+	default:
+		if s := str(it["text"]); s != "" {
+			m.Text = s
+		} else {
+			m.Text = "[" + str(it["item_type"]) + "]"
+		}
+	}
+	if m.Text == "" && len(m.Media) == 0 {
+		return m, false
+	}
+	return m, true
+}
+
+func (a *igAccount) history(chat string, limit int) {
+	res, _, err := a.do("GET", "direct_v2/threads/"+url.PathEscape(chat)+"/?visual_message_return_type=unseen&direction=older&limit="+strconv.Itoa(max(limit, 20)), nil)
+	if err != nil {
+		fail(a.id, "history", err)
+		return
+	}
+	th := obj(res["thread"])
+	_, msgs, _ := a.thread(th)
+	emit("messages", a.id, map[string]any{"chat": chat, "msgs": msgs})
+}
+
+func (a *igAccount) sendText(chat, text, replyTo string) (string, error) {
+	ctx := strconv.FormatInt(time.Now().UnixNano()>>1, 10)
+	form := url.Values{
+		"action": {"send_item"}, "is_x_transport_forward": {"false"}, "thread_ids": {"[" + chat + "]"}, "text": {text},
+		"client_context": {ctx}, "mutation_token": {ctx}, "offline_threading_id": {ctx}, "_uuid": {a.s.UUID}, "device_id": {a.s.AndroidID},
+	}
+	if replyTo != "" {
+		form.Set("replied_to_item_id", replyTo)
+		form.Set("replied_to_client_context", replyTo)
+	}
+	path := "direct_v2/threads/broadcast/text/"
+	if strings.Contains(text, "http://") || strings.Contains(text, "https://") {
+		path = "direct_v2/threads/broadcast/link/"
+		form.Set("link_text", text)
+		form.Set("link_urls", `["`+firstURL(text)+`"]`)
+	}
+	res, _, err := a.do("POST", path, form)
+	if err != nil {
+		return "", err
+	}
+	if str(res["status"]) != "ok" {
+		return "", fmt.Errorf("instagram: %s", str(res["message"]))
+	}
+	id := str(obj(res["payload"])["item_id"])
+	now := time.Now()
+	m := jMsg{ID: id, Out: true, Text: text, Time: hm(now), Date: dmy(now), TS: now.UnixMilli()}
+	emit("message", a.id, map[string]any{"chat": chat, "msg": m})
+	a.mu.Lock()
+	a.lastIDs[chat] = id
+	a.mu.Unlock()
+	return id, nil
+}
+
+func firstURL(s string) string {
+	for _, w := range strings.Fields(s) {
+		if strings.HasPrefix(w, "http://") || strings.HasPrefix(w, "https://") {
+			return w
+		}
+	}
+	return ""
+}
+
+// sendMedia uploads a photo with rupload and broadcasts it.
+func (a *igAccount) sendMedia(chat, mime, name string, data []byte, caption string) (string, error) {
+	if !strings.HasPrefix(mime, "image/") {
+		return "", fmt.Errorf("Instagram: only photos are supported for now")
+	}
+	uploadID := strconv.FormatInt(time.Now().UnixMilli(), 10)
+	entity := uploadID + "_0_" + strconv.FormatInt(time.Now().UnixNano()%9999999999, 10)
+	params, _ := json.Marshal(map[string]any{"upload_id": uploadID, "media_type": "1", "retry_context": `{"num_step_auto_retry":0,"num_reupload":0,"num_step_manual_retry":0}`,
+		"image_compression": `{"lib_name":"moz","lib_version":"3.1.m","quality":"80"}`, "xsharing_user_ids": "[]"})
+	req, _ := http.NewRequest("POST", "https://i.instagram.com/rupload_igphoto/"+entity, bytes.NewReader(data))
+	req.Header.Set("User-Agent", igUA)
+	req.Header.Set("X-IG-App-ID", igAppID)
+	req.Header.Set("Authorization", a.s.Auth)
+	req.Header.Set("X-Instagram-Rupload-Params", string(params))
+	req.Header.Set("X_FB_PHOTO_WATERFALL_ID", uuid4())
+	req.Header.Set("X-Entity-Type", "image/jpeg")
+	req.Header.Set("Offset", "0")
+	req.Header.Set("X-Entity-Name", entity)
+	req.Header.Set("X-Entity-Length", strconv.Itoa(len(data)))
+	req.Header.Set("Content-Type", "application/octet-stream")
+	resp, err := a.http.Do(req)
+	if err != nil {
+		return "", err
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return "", fmt.Errorf("instagram upload failed (%d)", resp.StatusCode)
+	}
+	ctx := strconv.FormatInt(time.Now().UnixNano()>>1, 10)
+	res, _, err := a.do("POST", "direct_v2/threads/broadcast/configure_photo/", url.Values{
+		"action": {"send_item"}, "thread_ids": {"[" + chat + "]"}, "upload_id": {uploadID}, "allow_full_aspect_ratio": {"true"},
+		"client_context": {ctx}, "mutation_token": {ctx}, "_uuid": {a.s.UUID}, "device_id": {a.s.AndroidID},
+	})
+	if err != nil {
+		return "", err
+	}
+	if caption != "" {
+		_, _ = a.sendText(chat, caption, "")
+	}
+	go func() { time.Sleep(time.Second); a.history(chat, 20) }()
+	return str(obj(res["payload"])["item_id"]), nil
+}
+
+func (a *igAccount) markRead(chat string) {
+	a.mu.Lock()
+	item := a.lastIDs[chat]
+	a.mu.Unlock()
+	if item == "" {
+		return
+	}
+	_, _, err := a.do("POST", "direct_v2/threads/"+url.PathEscape(chat)+"/items/"+url.PathEscape(item)+"/seen/", url.Values{
+		"action": {"mark_seen"}, "thread_id": {chat}, "item_id": {item}, "_uuid": {a.s.UUID}, "use_unified_inbox": {"true"},
+	})
+	fail(a.id, "markRead", err)
+}
+
+func (a *igAccount) react(chat, msgID, emoji string) {
+	ctx := strconv.FormatInt(time.Now().UnixNano()>>1, 10)
+	_, _, err := a.do("POST", "direct_v2/threads/broadcast/reaction/", url.Values{
+		"action": {"send_item"}, "item_type": {"reaction"}, "reaction_type": {"like"}, "reaction_status": {"created"}, "node_type": {"item"},
+		"emoji": {emoji}, "item_id": {msgID}, "thread_ids": {"[" + chat + "]"}, "client_context": {ctx}, "mutation_token": {ctx}, "_uuid": {a.s.UUID},
+	})
+	fail(a.id, "react", err)
+}
+
+func (a *igAccount) logout() {
+	_, _, _ = a.do("POST", "accounts/logout/", url.Values{"phone_id": {a.s.PhoneID}, "_uuid": {a.s.UUID}, "guid": {a.s.UUID}, "device_id": {a.s.AndroidID}})
+	a.mu.Lock()
+	if a.stop != nil {
+		close(a.stop)
+		a.stop = nil
+	}
+	a.mu.Unlock()
+	_ = os.Remove(a.path())
+	mu.Lock()
+	delete(igs, a.id)
+	mu.Unlock()
+	state(a.id, false, "Logged out", "")
+}

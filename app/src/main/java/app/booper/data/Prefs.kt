@@ -1,0 +1,120 @@
+package app.booper.data
+
+import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import org.json.JSONObject
+
+/** All user settings. Stored as one JSON blob so it can be exported/imported. */
+data class Settings(
+    val themeMode: Int = 2,            // 0 system, 1 light, 2 dark
+    val amoled: Boolean = true,
+    val dynamicColor: Boolean = false, // Material You
+    val accent: Long = 0xFFFFFFFF,
+    val bubbleOut: Long = 0xFF1C1C1E,
+    val bubbleIn: Long = 0xFF121212,
+    val bubbleOutText: Long = 0xFFFFFFFF,
+    val bubbleInText: Long = 0xFFFFFFFF,
+    val bubbleRadius: Int = 22,
+    val chatWallpaper: Long = 0,
+    val fontScale: Float = 1f,
+    val compact: Boolean = false,
+    val showFavorites: Boolean = true,
+    val unreadOnly: Boolean = false,
+    // notifications
+    val notifications: Boolean = true,
+    val notifPreview: Boolean = true,
+    val keywords: String = "",
+    val noisyMode: Boolean = false,
+    val bypassDnd: Boolean = false,
+    val backgroundSync: Boolean = true,
+    val syncIntervalSec: Int = 3,
+    // privacy
+    val appLock: Boolean = false,
+    val appLockTimeoutSec: Int = 30,
+    val chatLock: Boolean = true,
+    val incognito: Boolean = false,      // never auto-open chats in background (no read receipts)
+    val obscureAll: Boolean = false,
+    val secureScreen: Boolean = false,
+    // labs
+    val haptics: Boolean = true,
+    val enterToSend: Boolean = false,
+    val archiveInComposer: Boolean = false,
+    val flippyReactions: Boolean = true,
+    val jumpToDate: Boolean = true,
+    val showBypassDnd: Boolean = false,
+    val autoLoadMedia: Boolean = true,
+    val icon: String = "Default",
+    // v0.2 customisation
+    val lang: Int = 0,                 // 0 system, 1 English, 2 Türkçe
+    val swipeRight: String = "archive",
+    val swipeLeft: String = "mute",
+    val avatarSize: Int = 60,
+    val dividers: Boolean = true,
+    val netBadges: Boolean = true,
+    val bubbleTails: Boolean = false,
+    val msgFontSize: Int = 18,
+    val cameraButton: Boolean = true,
+    val linkPreviews: Boolean = true,
+    val quickReply: Boolean = true,
+    val sendStyle: Int = 0,            // 0 white circle arrow, 1 accent circle, 2 plain icon
+    val senderDots: Boolean = true,
+    val timeSeparators: Boolean = true,
+    val swipeReply: Boolean = true,
+    val collapseLines: Int = 5,        // 0 = never collapse long messages
+    val longAsFile: Boolean = true,    // too long for the network → send as .txt
+    val igUserAgent: String = ""
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("themeMode", themeMode); put("amoled", amoled); put("dyn", dynamicColor); put("accent", accent)
+        put("bo", bubbleOut); put("bi", bubbleIn); put("bot", bubbleOutText); put("bit", bubbleInText); put("br", bubbleRadius)
+        put("wp", chatWallpaper); put("fs", fontScale.toDouble()); put("compact", compact); put("fav", showFavorites); put("uo", unreadOnly)
+        put("n", notifications); put("np", notifPreview); put("kw", keywords); put("noisy", noisyMode); put("dnd", bypassDnd)
+        put("bg", backgroundSync); put("si", syncIntervalSec)
+        put("al", appLock); put("alt", appLockTimeoutSec); put("cl", chatLock); put("inc", incognito); put("oa", obscureAll); put("ss", secureScreen)
+        put("hap", haptics); put("ets", enterToSend); put("aic", archiveInComposer); put("fr", flippyReactions); put("jtd", jumpToDate)
+        put("sbd", showBypassDnd); put("alm", autoLoadMedia); put("icon", icon)
+        put("lang", lang); put("swr", swipeRight); put("swl", swipeLeft); put("avs", avatarSize); put("div", dividers); put("nb", netBadges)
+        put("bt", bubbleTails); put("mfs", msgFontSize); put("cam", cameraButton); put("lp", linkPreviews); put("qr", quickReply)
+        put("sst", sendStyle); put("sd", senderDots); put("ts", timeSeparators); put("swrp", swipeReply); put("cll", collapseLines); put("laf", longAsFile); put("igua", igUserAgent)
+    }
+
+    companion object {
+        fun from(o: JSONObject): Settings {
+            val d = Settings()
+            return Settings(
+                o.optInt("themeMode", d.themeMode), o.optBoolean("amoled", d.amoled), o.optBoolean("dyn", d.dynamicColor), o.optLong("accent", d.accent).let { if (it == 0xFF4B6BFF) 0xFFFFFFFF else it },
+                o.optLong("bo", d.bubbleOut), o.optLong("bi", d.bubbleIn), o.optLong("bot", d.bubbleOutText), o.optLong("bit", d.bubbleInText), o.optInt("br", d.bubbleRadius),
+                o.optLong("wp", 0), o.optDouble("fs", 1.0).toFloat(), o.optBoolean("compact"), o.optBoolean("fav", true), o.optBoolean("uo"),
+                o.optBoolean("n", true), o.optBoolean("np", true), o.optString("kw"), o.optBoolean("noisy"), o.optBoolean("dnd"),
+                o.optBoolean("bg", true), o.optInt("si", 3),
+                o.optBoolean("al"), o.optInt("alt", 30), o.optBoolean("cl", true), o.optBoolean("inc"), o.optBoolean("oa"), o.optBoolean("ss"),
+                o.optBoolean("hap", true), o.optBoolean("ets"), o.optBoolean("aic"), o.optBoolean("fr", true), o.optBoolean("jtd", true),
+                o.optBoolean("sbd"), o.optBoolean("alm", true), o.optString("icon", "Default"),
+                o.optInt("lang", 0), o.optString("swr", "archive"), o.optString("swl", "mute"), o.optInt("avs", 60), o.optBoolean("div", true), o.optBoolean("nb", true),
+                o.optBoolean("bt"), o.optInt("mfs", 18), o.optBoolean("cam", true), o.optBoolean("lp", true), o.optBoolean("qr", true),
+                o.optInt("sst", 0), o.optBoolean("sd", true), o.optBoolean("ts", true), o.optBoolean("swrp", true), o.optInt("cll", 5), o.optBoolean("laf", true), o.optString("igua")
+            )
+        }
+    }
+}
+
+object Prefs {
+    private lateinit var ctx: Context
+    private val _s = MutableStateFlow(Settings())
+    val s: StateFlow<Settings> get() = _s
+    val v: Settings get() = _s.value
+
+    fun init(c: Context) {
+        ctx = c
+        val raw = c.getSharedPreferences("booper", 0).getString("settings", null)
+        if (raw != null) runCatching { _s.value = Settings.from(JSONObject(raw)) }
+    }
+
+    fun update(f: (Settings) -> Settings) {
+        _s.value = f(_s.value)
+        ctx.getSharedPreferences("booper", 0).edit().putString("settings", _s.value.toJson().toString()).apply()
+    }
+
+    fun import(json: String) = update { Settings.from(JSONObject(json)) }
+}

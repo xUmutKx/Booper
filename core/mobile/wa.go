@@ -1,0 +1,634 @@
+package mobile
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/store/sqlstore"
+	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
+	"google.golang.org/protobuf/proto"
+	_ "modernc.org/sqlite"
+)
+
+type waAccount struct {
+	id      string
+	mu      sync.Mutex
+	client  *whatsmeow.Client
+	db      *sql.DB
+	senders map[string]types.JID // msgID -> sender (for reactions / receipts)
+	last    map[string][2]string // chat -> {lastIncomingID, senderJID}
+	avatars map[string]bool
+}
+
+func waEnsure(acc string) *waAccount {
+	mu.Lock()
+	defer mu.Unlock()
+	if a, ok := wa[acc]; ok {
+		return a
+	}
+	a := &waAccount{id: acc, senders: map[string]types.JID{}, last: map[string][2]string{}, avatars: map[string]bool{}}
+	wa[acc] = a
+	return a
+}
+
+func (a *waAccount) dbPath() string { return filepath.Join(dataDir, "wa_"+safe(a.id)+".db") }
+
+func (a *waAccount) init() error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.client != nil {
+		return nil
+	}
+	ctx := context.Background()
+	db, err := sql.Open("sqlite", "file:"+a.dbPath()+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)")
+	if err != nil {
+		return err
+	}
+	container := sqlstore.NewWithDB(db, "sqlite3", nil)
+	if err = container.Upgrade(ctx); err != nil {
+		return fmt.Errorf("db upgrade: %w", err)
+	}
+	device, err := container.GetFirstDevice(ctx)
+	if err != nil {
+		return err
+	}
+	a.db = db
+	a.client = whatsmeow.NewClient(device, nil)
+	a.client.EnableAutoReconnect = true
+	a.client.AddEventHandler(a.handle)
+	return nil
+}
+
+func (a *waAccount) connect() error {
+	if err := a.init(); err != nil {
+		return err
+	}
+	if a.client.Store.ID == nil {
+		state(a.id, false, "Login required", "")
+		return nil
+	}
+	if a.client.IsConnected() {
+		return nil
+	}
+	state(a.id, true, "Connecting…", "")
+	return a.client.Connect()
+}
+
+// ---- login (same flow as the official "Link with phone number") ----
+
+// WALoginPhone links this device using a phone number and returns the 8-character pairing code
+// the user types into WhatsApp › Linked devices › Link with phone number.
+func LoginWhatsAppPhone(acc, phone string) (string, error) {
+	a := waEnsure(acc)
+	if err := a.init(); err != nil {
+		return "", err
+	}
+	cli := a.client
+	if cli.Store.ID != nil {
+		return "", fmt.Errorf("already logged in")
+	}
+	cli.Disconnect()
+	ctx := context.Background()
+	qr, err := cli.GetQRChannel(ctx)
+	if err != nil {
+		return "", err
+	}
+	if err = cli.Connect(); err != nil {
+		return "", err
+	}
+	// wait for the first QR event: the socket is then ready for pairing
+	first := make(chan struct{}, 1)
+	go func() {
+		sent := false
+		for item := range qr {
+			switch item.Event {
+			case "code":
+				emit("qr", acc, map[string]any{"code": item.Code})
+				if !sent {
+					sent = true
+					first <- struct{}{}
+				}
+			case "success":
+				emit("paired", acc, nil)
+			case "timeout":
+				emit("login_error", acc, map[string]any{"error": "Pairing timed out, try again"})
+			default:
+				if item.Error != nil {
+					emit("login_error", acc, map[string]any{"error": item.Error.Error()})
+				}
+			}
+		}
+	}()
+	select {
+	case <-first:
+	case <-time.After(25 * time.Second):
+		return "", fmt.Errorf("WhatsApp did not respond")
+	}
+	digits := strings.Map(func(r rune) rune {
+		if r >= '0' && r <= '9' {
+			return r
+		}
+		return -1
+	}, phone)
+	return cli.PairPhone(ctx, digits, true, whatsmeow.PairClientChrome, "Chrome (Linux)")
+}
+
+// WALoginQR starts QR login; codes are emitted as "qr" events (useful with a second screen).
+func LoginWhatsAppQR(acc string) error {
+	a := waEnsure(acc)
+	if err := a.init(); err != nil {
+		return err
+	}
+	cli := a.client
+	if cli.Store.ID != nil {
+		return nil
+	}
+	cli.Disconnect()
+	qr, err := cli.GetQRChannel(context.Background())
+	if err != nil {
+		return err
+	}
+	go func() {
+		for item := range qr {
+			switch item.Event {
+			case "code":
+				emit("qr", acc, map[string]any{"code": item.Code})
+			case "success":
+				emit("paired", acc, nil)
+			case "timeout":
+				emit("login_error", acc, map[string]any{"error": "QR timed out"})
+			}
+		}
+	}()
+	return cli.Connect()
+}
+
+// ---- events ----
+
+func (a *waAccount) handle(evt any) {
+	switch e := evt.(type) {
+	case *events.Connected:
+		name := a.client.Store.PushName
+		state(a.id, true, "Connected", name)
+		go a.contactsToChats()
+	case *events.PairSuccess:
+		state(a.id, true, "Syncing chats…", e.BusinessName)
+	case *events.LoggedOut:
+		state(a.id, false, "Logged out from phone", "")
+	case *events.Disconnected:
+		emit("status", a.id, map[string]any{"text": "Reconnecting…"})
+	case *events.StreamReplaced:
+		state(a.id, false, "Session replaced by another client", "")
+	case *events.HistorySync:
+		a.historySync(e)
+	case *events.Message:
+		m, ok := a.toMsg(e)
+		if !ok {
+			return
+		}
+		chat := e.Info.Chat.String()
+		emit("message", a.id, map[string]any{"chat": chat, "msg": m})
+		c := jChat{ID: chat, Title: a.chatName(e.Info.Chat, e.Info.PushName, e.Info.IsFromMe), Preview: a.senderPrefix(e, preview(m)),
+			Time: clock(e.Info.Timestamp), Group: e.Info.IsGroup, TS: e.Info.Timestamp.UnixMilli()}
+		if !e.Info.IsFromMe {
+			c.Unread = -1 // Kotlin: increment
+		}
+		emit("chat", a.id, map[string]any{"chat": c})
+		a.avatarLater(e.Info.Chat)
+	case *events.Receipt:
+		if e.Type == types.ReceiptTypeRead || e.Type == types.ReceiptTypeReadSelf {
+			emit("receipt", a.id, map[string]any{"chat": e.Chat.String(), "ids": e.MessageIDs, "self": e.Type == types.ReceiptTypeReadSelf})
+		}
+	case *events.PushName:
+		// contact names update lazily on next message
+	}
+}
+
+func (a *waAccount) senderPrefix(e *events.Message, p string) string {
+	if e.Info.IsGroup && !e.Info.IsFromMe {
+		if n := a.senderName(e.Info.Sender, e.Info.SenderAlt, e.Info.PushName); n != "" {
+			return n + ": " + p
+		}
+	}
+	return p
+}
+
+// senderName resolves a readable name: saved contact > push name > phone number (LID senders are mapped to their phone JID).
+func (a *waAccount) senderName(sender, alt types.JID, push string) string {
+	ctx := context.Background()
+	for _, j := range []types.JID{sender, alt} {
+		if j.IsEmpty() {
+			continue
+		}
+		if c, err := a.client.Store.Contacts.GetContact(ctx, j); err == nil && c.Found {
+			for _, n := range []string{c.FullName, c.FirstName, c.BusinessName, c.PushName} {
+				if n != "" {
+					return n
+				}
+			}
+		}
+	}
+	if push != "" && push != "-" {
+		return push
+	}
+	if alt.Server == types.DefaultUserServer {
+		return "+" + alt.User
+	}
+	if sender.Server == types.DefaultUserServer {
+		return "+" + sender.User
+	}
+	if sender.Server == types.HiddenUserServer && a.client.Store.LIDs != nil {
+		if pn, err := a.client.Store.LIDs.GetPNForLID(ctx, sender); err == nil && !pn.IsEmpty() {
+			if c, err := a.client.Store.Contacts.GetContact(ctx, pn); err == nil && c.Found && c.FullName != "" {
+				return c.FullName
+			}
+			return "+" + pn.User
+		}
+	}
+	return ""
+}
+
+func (a *waAccount) chatName(jid types.JID, pushName string, fromMe bool) string {
+	ctx := context.Background()
+	if jid.Server == types.GroupServer {
+		if info, err := a.client.GetGroupInfo(ctx, jid); err == nil && info.Name != "" {
+			return info.Name
+		}
+		return jid.User
+	}
+	if c, err := a.client.Store.Contacts.GetContact(ctx, jid); err == nil && c.Found {
+		for _, n := range []string{c.FullName, c.FirstName, c.BusinessName, c.PushName} {
+			if n != "" {
+				return n
+			}
+		}
+	}
+	if !fromMe && pushName != "" {
+		return pushName
+	}
+	return "+" + jid.User
+}
+
+func (a *waAccount) contactsToChats() {
+	// make sure every contact we know about has a name in the UI (chats themselves come from history sync)
+	ctx := context.Background()
+	contacts, err := a.client.Store.Contacts.GetAllContacts(ctx)
+	if err != nil {
+		return
+	}
+	names := map[string]string{}
+	for jid, c := range contacts {
+		n := c.FullName
+		if n == "" {
+			n = c.PushName
+		}
+		if n != "" {
+			names[jid.String()] = n
+		}
+	}
+	emit("names", a.id, map[string]any{"names": names})
+}
+
+func (a *waAccount) historySync(e *events.HistorySync) {
+	var chats []jChat
+	for _, conv := range e.Data.GetConversations() {
+		jid, err := types.ParseJID(conv.GetID())
+		if err != nil || jid.Server == types.BroadcastServer {
+			continue
+		}
+		var msgs []jMsg
+		for _, hm := range conv.GetMessages() {
+			evt, err := a.client.ParseWebMessage(jid, hm.GetMessage())
+			if err != nil {
+				continue
+			}
+			if m, ok := a.toMsg(evt); ok {
+				msgs = append(msgs, m)
+			}
+		}
+		sort.Slice(msgs, func(i, j int) bool { return msgs[i].TS < msgs[j].TS })
+		title := conv.GetName()
+		if title == "" {
+			title = conv.GetDisplayName()
+		}
+		if title == "" {
+			title = a.chatName(jid, "", true)
+		}
+		ts := time.Unix(int64(conv.GetConversationTimestamp()), 0)
+		c := jChat{ID: jid.String(), Title: title, Unread: int(conv.GetUnreadCount()), Group: jid.Server == types.GroupServer,
+			Time: clock(ts), TS: ts.UnixMilli()}
+		if conv.GetMuteEndTime() > uint64(time.Now().Unix()) {
+			c.Muted = true
+		}
+		if len(msgs) > 0 {
+			last := msgs[len(msgs)-1]
+			c.Preview = preview(last)
+			if c.Group && !last.Out && last.Sender != "" {
+				c.Preview = last.Sender + ": " + c.Preview
+			}
+			if c.TS == 0 {
+				c.TS = last.TS
+				c.Time = clock(time.UnixMilli(last.TS))
+			}
+			emit("messages", a.id, map[string]any{"chat": c.ID, "msgs": msgs})
+		}
+		chats = append(chats, c)
+		a.avatarLater(jid)
+	}
+	if len(chats) > 0 {
+		emit("chats", a.id, map[string]any{"chats": chats})
+	}
+}
+
+func (a *waAccount) avatarLater(jid types.JID) {
+	a.mu.Lock()
+	if a.avatars[jid.String()] {
+		a.mu.Unlock()
+		return
+	}
+	a.avatars[jid.String()] = true
+	a.mu.Unlock()
+	go func() {
+		time.Sleep(time.Duration(len(a.avatars)%20) * 300 * time.Millisecond)
+		info, err := a.client.GetProfilePictureInfo(context.Background(), jid, &whatsmeow.GetProfilePictureParams{Preview: true})
+		if err == nil && info != nil && info.URL != "" {
+			emit("avatar", a.id, map[string]any{"chat": jid.String(), "url": info.URL})
+		}
+	}()
+}
+
+func textOf(m *waE2E.Message) (string, string) {
+	if m == nil {
+		return "", ""
+	}
+	if t := m.GetConversation(); t != "" {
+		return t, ""
+	}
+	if x := m.GetExtendedTextMessage(); x != nil {
+		q := ""
+		if ci := x.GetContextInfo(); ci != nil && ci.GetQuotedMessage() != nil {
+			q, _ = textOf(ci.GetQuotedMessage())
+		}
+		return x.GetText(), q
+	}
+	return "", ""
+}
+
+func (a *waAccount) toMsg(e *events.Message) (jMsg, bool) {
+	msg := e.Message
+	if msg == nil || msg.GetProtocolMessage() != nil {
+		return jMsg{}, false
+	}
+	if r := msg.GetReactionMessage(); r != nil {
+		emit("reaction", a.id, map[string]any{"chat": e.Info.Chat.String(), "id": r.GetKey().GetID(), "emoji": r.GetText()})
+		return jMsg{}, false
+	}
+	a.mu.Lock()
+	a.senders[e.Info.ID] = e.Info.Sender
+	if !e.Info.IsFromMe {
+		a.last[e.Info.Chat.String()] = [2]string{e.Info.ID, e.Info.Sender.String()}
+	}
+	a.mu.Unlock()
+	text, quote := textOf(msg)
+	m := jMsg{ID: e.Info.ID, Out: e.Info.IsFromMe, Text: text, Quote: quote, Time: hm(e.Info.Timestamp), Date: dmy(e.Info.Timestamp), TS: e.Info.Timestamp.UnixMilli()}
+	if e.Info.IsGroup && !e.Info.IsFromMe {
+		m.Sender = a.senderName(e.Info.Sender, e.Info.SenderAlt, e.Info.PushName)
+	}
+	key := "wa_" + safe(e.Info.ID)
+	switch {
+	case msg.GetImageMessage() != nil:
+		im := msg.GetImageMessage()
+		m.Text = im.GetCaption()
+		m.Media = []jMedia{{Type: "image", Src: "bm:" + key + ".jpg", W: int(im.GetWidth()), H: int(im.GetHeight())}}
+		a.fetch(key+".jpg", im, im.GetJPEGThumbnail())
+	case msg.GetStickerMessage() != nil:
+		st := msg.GetStickerMessage()
+		m.Media = []jMedia{{Type: "sticker", Src: "bm:" + key + ".webp", W: int(st.GetWidth()), H: int(st.GetHeight())}}
+		a.fetch(key+".webp", st, nil)
+	case msg.GetVideoMessage() != nil:
+		v := msg.GetVideoMessage()
+		m.Text = v.GetCaption()
+		m.Media = []jMedia{{Type: "video", Src: "bm:" + key + ".thumb.jpg", Dur: durStr(int(v.GetSeconds()))}}
+		if th := v.GetJPEGThumbnail(); len(th) > 0 {
+			_ = os.WriteFile(mediaPath(key+".thumb.jpg"), th, 0o600)
+		}
+		if v.GetFileLength() < 25<<20 {
+			a.fetch(key+".mp4", v, nil)
+		}
+	case msg.GetAudioMessage() != nil:
+		au := msg.GetAudioMessage()
+		m.Media = []jMedia{{Type: "audio", Src: "bm:" + key + ".ogg", Dur: durStr(int(au.GetSeconds()))}}
+		a.fetch(key+".ogg", au, nil)
+	case msg.GetDocumentMessage() != nil:
+		d := msg.GetDocumentMessage()
+		m.Text = "📄 " + d.GetFileName()
+		if d.GetCaption() != "" {
+			m.Text += "\n" + d.GetCaption()
+		}
+	case msg.GetLocationMessage() != nil:
+		l := msg.GetLocationMessage()
+		m.Text = fmt.Sprintf("📍 https://maps.google.com/?q=%f,%f", l.GetDegreesLatitude(), l.GetDegreesLongitude())
+	case msg.GetContactMessage() != nil:
+		m.Text = "👤 " + msg.GetContactMessage().GetDisplayName()
+	case msg.GetPollCreationMessage() != nil:
+		m.Text = "📊 " + msg.GetPollCreationMessage().GetName()
+	}
+	if e.IsViewOnce && len(m.Media) > 0 {
+		m.Text = strings.TrimSpace("👁 " + m.Text)
+	}
+	if m.Text == "" && len(m.Media) == 0 {
+		return m, false
+	}
+	return m, true
+}
+
+// fetch downloads media in the background; Kotlin re-renders on "media".
+func (a *waAccount) fetch(name string, dl whatsmeow.DownloadableMessage, thumb []byte) {
+	p := mediaPath(name)
+	if _, err := os.Stat(p); err == nil {
+		return
+	}
+	if len(thumb) > 0 {
+		_ = os.WriteFile(p, thumb, 0o600)
+	}
+	go func() {
+		data, err := a.client.Download(context.Background(), dl)
+		if err != nil {
+			return
+		}
+		tmp := p + ".part"
+		if os.WriteFile(tmp, data, 0o600) == nil {
+			_ = os.Rename(tmp, p)
+			emit("media", a.id, map[string]any{"key": name})
+		}
+	}()
+}
+
+func parseJID(chat string) (types.JID, error) { return types.ParseJID(chat) }
+
+func (a *waAccount) sendText(chat, text, replyTo string) (string, error) {
+	if err := a.init(); err != nil {
+		return "", err
+	}
+	jid, err := parseJID(chat)
+	if err != nil {
+		return "", err
+	}
+	msg := &waE2E.Message{Conversation: proto.String(text)}
+	if replyTo != "" {
+		a.mu.Lock()
+		sender := a.senders[replyTo]
+		a.mu.Unlock()
+		ci := &waE2E.ContextInfo{StanzaID: proto.String(replyTo), QuotedMessage: &waE2E.Message{Conversation: proto.String("")}}
+		if !sender.IsEmpty() {
+			ci.Participant = proto.String(sender.String())
+		}
+		msg = &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: proto.String(text), ContextInfo: ci}}
+	}
+	resp, err := a.client.SendMessage(context.Background(), jid, msg)
+	if err != nil {
+		return "", err
+	}
+	m := jMsg{ID: resp.ID, Out: true, Text: text, Time: hm(resp.Timestamp), Date: dmy(resp.Timestamp), TS: resp.Timestamp.UnixMilli()}
+	emit("message", a.id, map[string]any{"chat": chat, "msg": m})
+	emit("chat", a.id, map[string]any{"chat": jChat{ID: chat, Preview: text, Time: clock(resp.Timestamp), TS: m.TS}})
+	return resp.ID, nil
+}
+
+func (a *waAccount) sendMedia(chat, mime, name string, data []byte, caption string) (string, error) {
+	if err := a.init(); err != nil {
+		return "", err
+	}
+	jid, err := parseJID(chat)
+	if err != nil {
+		return "", err
+	}
+	ctx := context.Background()
+	var msg *waE2E.Message
+	kind := "document"
+	switch {
+	case strings.HasPrefix(mime, "image/"):
+		kind = "image"
+	case strings.HasPrefix(mime, "video/"):
+		kind = "video"
+	case strings.HasPrefix(mime, "audio/"):
+		kind = "audio"
+	}
+	mt := map[string]whatsmeow.MediaType{"image": whatsmeow.MediaImage, "video": whatsmeow.MediaVideo, "audio": whatsmeow.MediaAudio, "document": whatsmeow.MediaDocument}[kind]
+	up, err := a.client.Upload(ctx, data, mt)
+	if err != nil {
+		return "", err
+	}
+	ln := proto.Uint64(uint64(len(data)))
+	switch kind {
+	case "image":
+		msg = &waE2E.Message{ImageMessage: &waE2E.ImageMessage{Caption: proto.String(caption), Mimetype: proto.String(mime), URL: &up.URL, DirectPath: &up.DirectPath,
+			MediaKey: up.MediaKey, FileEncSHA256: up.FileEncSHA256, FileSHA256: up.FileSHA256, FileLength: ln}}
+	case "video":
+		msg = &waE2E.Message{VideoMessage: &waE2E.VideoMessage{Caption: proto.String(caption), Mimetype: proto.String(mime), URL: &up.URL, DirectPath: &up.DirectPath,
+			MediaKey: up.MediaKey, FileEncSHA256: up.FileEncSHA256, FileSHA256: up.FileSHA256, FileLength: ln}}
+	case "audio":
+		msg = &waE2E.Message{AudioMessage: &waE2E.AudioMessage{Mimetype: proto.String(mime), PTT: proto.Bool(strings.Contains(mime, "ogg")), URL: &up.URL, DirectPath: &up.DirectPath,
+			MediaKey: up.MediaKey, FileEncSHA256: up.FileEncSHA256, FileSHA256: up.FileSHA256, FileLength: ln}}
+	default:
+		msg = &waE2E.Message{DocumentMessage: &waE2E.DocumentMessage{Caption: proto.String(caption), FileName: proto.String(name), Title: proto.String(name), Mimetype: proto.String(mime),
+			URL: &up.URL, DirectPath: &up.DirectPath, MediaKey: up.MediaKey, FileEncSHA256: up.FileEncSHA256, FileSHA256: up.FileSHA256, FileLength: ln}}
+	}
+	resp, err := a.client.SendMessage(ctx, jid, msg)
+	if err != nil {
+		return "", err
+	}
+	key := "wa_" + safe(resp.ID)
+	m := jMsg{ID: resp.ID, Out: true, Text: caption, Time: hm(resp.Timestamp), Date: dmy(resp.Timestamp), TS: resp.Timestamp.UnixMilli()}
+	ext := map[string]string{"image": ".jpg", "video": ".mp4", "audio": ".ogg"}[kind]
+	if ext != "" {
+		_ = os.WriteFile(mediaPath(key+ext), data, 0o600)
+		m.Media = []jMedia{{Type: kind, Src: "bm:" + key + ext}}
+	} else {
+		m.Text = "📄 " + name
+	}
+	emit("message", a.id, map[string]any{"chat": chat, "msg": m})
+	return resp.ID, nil
+}
+
+func (a *waAccount) markRead(chat string) {
+	if a.init() != nil {
+		return
+	}
+	a.mu.Lock()
+	l, ok := a.last[chat]
+	a.mu.Unlock()
+	jid, err := parseJID(chat)
+	if !ok || err != nil {
+		return
+	}
+	sender, _ := types.ParseJID(l[1])
+	fail(a.id, "markRead", a.client.MarkRead(context.Background(), []types.MessageID{l[0]}, time.Now(), jid, sender))
+}
+
+func (a *waAccount) react(chat, msgID, emoji string) {
+	if a.init() != nil {
+		return
+	}
+	jid, err := parseJID(chat)
+	if err != nil {
+		return
+	}
+	a.mu.Lock()
+	sender, ok := a.senders[msgID]
+	a.mu.Unlock()
+	if !ok {
+		sender = jid
+	}
+	_, err = a.client.SendMessage(context.Background(), jid, a.client.BuildReaction(jid, sender, msgID, emoji))
+	fail(a.id, "react", err)
+}
+
+func (a *waAccount) history(chat string, limit int) {
+	// WhatsApp delivers history through on-demand history sync from the phone; the result arrives as HistorySync.
+	// (Requires knowing the oldest message; best effort, ignored if unknown.)
+}
+
+func (a *waAccount) logout() {
+	if a.client != nil {
+		_ = a.client.Logout(context.Background())
+		a.client.Disconnect()
+	}
+	if a.db != nil {
+		_ = a.db.Close()
+	}
+	_ = os.Remove(a.dbPath())
+	mu.Lock()
+	delete(wa, a.id)
+	mu.Unlock()
+	state(a.id, false, "Logged out", "")
+}
+
+func (a *waAccount) join(link string) (string, error) {
+	if err := a.init(); err != nil {
+		return "", err
+	}
+	code := link
+	if i := strings.LastIndex(link, "/"); i >= 0 {
+		code = link[i+1:]
+	}
+	code = strings.TrimSpace(strings.SplitN(code, "?", 2)[0])
+	jid, err := a.client.JoinGroupWithLink(context.Background(), code)
+	if err != nil {
+		return "", err
+	}
+	title := a.chatName(jid, "", true)
+	emit("chat", a.id, map[string]any{"chat": jChat{ID: jid.String(), Title: title, Group: true, Time: clock(time.Now()), TS: time.Now().UnixMilli()}})
+	a.avatarLater(jid)
+	return jid.String(), nil
+}

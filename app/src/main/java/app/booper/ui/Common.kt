@@ -1,0 +1,230 @@
+package app.booper.ui
+
+import android.os.Build
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import app.booper.data.Chat
+import app.booper.data.Network
+import app.booper.data.Store
+import app.booper.engine.Engine
+import java.util.Calendar
+import java.util.Locale
+
+/** Back-stack destinations. */
+sealed class Screen {
+    data object Inbox : Screen()
+    data object Spaces : Screen()
+    data class Chat(val key: String) : Screen()
+    data class ChatInfo(val key: String) : Screen()
+    data class MediaView(val src: String) : Screen()
+    data class Web(val accId: String) : Screen()
+    data class Login(val accId: String, val fresh: Boolean = false) : Screen()
+    data object Settings : Screen()
+    data object Accounts : Screen()
+    data object Appearance : Screen()
+    data object Customize : Screen()
+    data object Notifications : Screen()
+    data object Privacy : Screen()
+    data object Labs : Screen()
+    data object Storage : Screen()
+    data object AppIcon : Screen()
+    data object SendLater : Screen()
+    data object About : Screen()
+}
+
+fun Long.color() = Color(this.toInt())
+
+/** Display name: local nickname wins over the network title. */
+fun Chat.name(): String = Store.meta(key).nick.ifBlank { title }
+fun Chat.avatarSrc(): String? = Engine.avatarOverride(key) ?: avatar
+
+@Composable
+fun Avatar(src: String?, title: String, size: Dp = 56.dp, network: Network? = null, obscure: Boolean = false, badge: Boolean = true, accId: String? = null) {
+    val v by Engine.mediaVersion.collectAsState()
+    Box(Modifier.size(size)) {
+        val model: Any? = src?.let { s -> Engine.mediaFile(s) ?: s.takeIf { it.startsWith("http") } }
+        val initials = title.split(' ', '-', '_', ',').filter { it.isNotBlank() && it[0].isLetterOrDigit() }.take(2)
+            .joinToString("") { it.take(1).uppercase(Locale.getDefault()) }.ifBlank { title.take(1).ifBlank { "?" } }
+        val bg = palette[(title.hashCode() and 0x7fffffff) % palette.size]
+        Box(
+            Modifier.size(size).clip(CircleShape).background(bg).let { if (obscure && Build.VERSION.SDK_INT >= 31) it.blur(12.dp) else it },
+            contentAlignment = Alignment.Center
+        ) {
+            Text(initials, color = Color.White, fontWeight = FontWeight.Black, fontSize = (size.value * 0.36f).sp)
+            if (model != null && v >= 0) AsyncImage(model, null, Modifier.size(size).clip(CircleShape), contentScale = ContentScale.Crop)
+        }
+        if (network != null && badge) NetBadge(network, Modifier.align(Alignment.BottomEnd).offset(x = 3.dp, y = 3.dp), (size * 0.4f).coerceAtLeast(18.dp), accId)
+    }
+}
+
+/** Small monochrome network badge on the avatar edge (custom per-account icon if set). */
+@Composable
+fun NetBadge(n: Network, modifier: Modifier = Modifier, size: Dp = 20.dp, accId: String? = null) {
+    val v by Engine.mediaVersion.collectAsState()
+    val custom = accId?.let { Engine.avatarOverride("acc|$it") }?.let { Engine.mediaFile(it) }
+    Box(
+        modifier.size(size).clip(CircleShape).background(MaterialTheme.colorScheme.background).padding(2.dp).clip(CircleShape).background(Color.Black)
+            .border(1.dp, Color.White.copy(alpha = 0.85f), CircleShape),
+        contentAlignment = Alignment.Center
+    ) {
+        if (custom != null && v >= 0) AsyncImage(custom, null, Modifier.fillMaxSize().clip(CircleShape), contentScale = ContentScale.Crop)
+        else Text(n.short.take(3), color = Color.White, fontSize = (size.value * (if (n.short.length > 2) 0.26f else 0.34f)).sp,
+            fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, lineHeight = (size.value * 0.4f).sp)
+    }
+}
+
+/** Monochrome rounded-square network tile (Spaces, accounts); custom per-account icon if set. */
+@Composable
+fun NetTile(n: Network, size: Dp = 30.dp, accId: String? = null) {
+    val v by Engine.mediaVersion.collectAsState()
+    val custom = accId?.let { Engine.avatarOverride("acc|$it") }?.let { Engine.mediaFile(it) }
+    val shape = RoundedCornerShape(size * 0.28f)
+    Box(Modifier.size(size).clip(shape).background(Color.Black).border(1.5.dp, Color.White, shape), contentAlignment = Alignment.Center) {
+        if (custom != null && v >= 0) AsyncImage(custom, null, Modifier.fillMaxSize().clip(shape), contentScale = ContentScale.Crop)
+        else Text(n.short.take(3), color = Color.White, fontSize = (size.value * (if (n.short.length > 2) 0.28f else 0.38f)).sp, fontWeight = FontWeight.Black)
+    }
+}
+
+val palette = listOf(Color(0xFF8E7CFF), Color(0xFFFF7A1A), Color(0xFF2EC4B6), Color(0xFFE0457B), Color(0xFF4B6BFF), Color(0xFF16C47F), Color(0xFFF2B705), Color(0xFF9B4DFF))
+fun nameColor(s: String) = palette[(s.hashCode() and 0x7fffffff) % palette.size]
+
+fun Modifier.dashedBorder(color: Color, radius: Dp = 22.dp, width: Dp = 2.dp) = drawBehind {
+    drawRoundRect(color, style = Stroke(width.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f))), cornerRadius = CornerRadius(radius.toPx()))
+}
+
+@Composable
+fun MenuRow(icon: ImageVector, text: String, sub: String? = null, selected: Boolean = false, trailing: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp).clip(RoundedCornerShape(24.dp))
+            .background(if (selected) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
+            .clickable(onClick = onClick).padding(horizontal = 18.dp, vertical = if (sub == null) 14.dp else 11.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, null, Modifier.size(24.dp))
+        Spacer(Modifier.width(20.dp))
+        Column(Modifier.weight(1f)) {
+            Text(text, fontSize = 17.sp)
+            if (sub != null) Text(sub, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        trailing?.invoke()
+    }
+}
+
+@Composable
+fun BSwitch(checked: Boolean, onChange: (Boolean) -> Unit) = Switch(
+    checked, onChange,
+    colors = SwitchDefaults.colors(
+        checkedThumbColor = Color.White, checkedTrackColor = Color.Black, checkedBorderColor = Color.White,
+        uncheckedThumbColor = Color.White, uncheckedTrackColor = Color.Black, uncheckedBorderColor = Color.White
+    )
+)
+
+@Composable
+fun SwitchRow(icon: ImageVector, text: String, sub: String? = null, checked: Boolean, onChange: (Boolean) -> Unit) =
+    MenuRow(icon, text, sub, trailing = { BSwitch(checked, onChange) }) { onChange(!checked) }
+
+@Composable
+fun Pill(text: String, selected: Boolean, onClick: () -> Unit) {
+    Text(text, Modifier.clip(RoundedCornerShape(20.dp)).background(if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.surfaceVariant)
+        .clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 9.dp),
+        color = if (selected) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurface, fontSize = 15.sp)
+}
+
+fun bytes(b: Long): String = when {
+    b >= 1L shl 30 -> String.format(Locale.US, "%.2f GB", b / (1L shl 30).toDouble())
+    b >= 1L shl 20 -> String.format(Locale.US, "%.1f MB", b / (1L shl 20).toDouble())
+    b >= 1L shl 10 -> String.format(Locale.US, "%.0f KB", b / 1024.0)
+    else -> "$b B"
+}
+
+/** Turns web-client time labels ("21:17", "Dün", "Mon", "12.11.2026", "3h") into a sortable epoch. */
+fun timeRank(t: String, fallback: Long): Long {
+    val s = t.trim().lowercase(Locale.getDefault())
+    val now = Calendar.getInstance()
+    fun cal(f: Calendar.() -> Unit) = (now.clone() as Calendar).apply(f).timeInMillis
+    Regex("""^(\d{1,2})[:.](\d{2})\s*(am|pm|öö|ös)?$""").find(s)?.let { m ->
+        var h = m.groupValues[1].toInt(); val mi = m.groupValues[2].toInt()
+        val ap = m.groupValues[3]; if ((ap == "pm" || ap == "ös") && h < 12) h += 12; if ((ap == "am" || ap == "öö") && h == 12) h = 0
+        var v = cal { set(Calendar.HOUR_OF_DAY, h); set(Calendar.MINUTE, mi); set(Calendar.SECOND, 0) }
+        if (v > now.timeInMillis + 60_000) v -= 86_400_000
+        return v
+    }
+    if (s in setOf("dün", "yesterday")) return cal { add(Calendar.DAY_OF_YEAR, -1); set(Calendar.HOUR_OF_DAY, 12) } - (fallback % 1000)
+    if (s in setOf("şimdi", "now", "bugün", "today")) return now.timeInMillis
+    val days = listOf(listOf("paz", "sun", "pazar", "sunday"), listOf("pzt", "mon", "pazartesi", "monday"), listOf("sal", "tue", "salı", "tuesday"),
+        listOf("çar", "wed", "çarşamba", "wednesday"), listOf("per", "thu", "perşembe", "thursday"), listOf("cum", "fri", "cuma", "friday"), listOf("cmt", "sat", "cumartesi", "saturday"))
+    days.indexOfFirst { s in it }.takeIf { it >= 0 }?.let { d ->
+        val today = now.get(Calendar.DAY_OF_WEEK) - 1
+        var diff = today - d; if (diff <= 0) diff += 7
+        return cal { add(Calendar.DAY_OF_YEAR, -diff); set(Calendar.HOUR_OF_DAY, 12) } - (fallback % 1000)
+    }
+    Regex("""^(\d{1,2})[./](\d{1,2})[./](\d{2,4})$""").find(s)?.let { m ->
+        var y = m.groupValues[3].toInt(); if (y < 100) y += 2000
+        return Calendar.getInstance().apply { set(y, m.groupValues[2].toInt() - 1, m.groupValues[1].toInt(), 12, 0) }.timeInMillis - (fallback % 1000)
+    }
+    Regex("""^(\d+)\s?(s|sn|m|dk|min|h|sa|saat|d|g|gün|w|hf|hafta|y)\b""").find(s)?.let { m ->
+        val n = m.groupValues[1].toLong()
+        val mult = when (m.groupValues[2]) { "s", "sn" -> 1_000L; "m", "dk", "min" -> 60_000L; "h", "sa", "saat" -> 3_600_000L; "d", "g", "gün" -> 86_400_000L; "w", "hf", "hafta" -> 604_800_000L; else -> 31_536_000_000L }
+        return now.timeInMillis - n * mult
+    }
+    return fallback - 400L * 86_400_000L
+}
+
+/** "19.12.2026" -> "Today" / "Yesterday" / as-is. */
+fun dateLabel(d: String): String {
+    val m = Regex("""^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})$""").find(d.trim()) ?: return d
+    val c = Calendar.getInstance()
+    var y = m.groupValues[3].toInt(); if (y < 100) y += 2000
+    val day = m.groupValues[1].toInt(); val mon = m.groupValues[2].toInt()
+    val today = c.get(Calendar.DAY_OF_MONTH) == day && c.get(Calendar.MONTH) + 1 == mon && c.get(Calendar.YEAR) == y
+    c.add(Calendar.DAY_OF_YEAR, -1)
+    val yest = c.get(Calendar.DAY_OF_MONTH) == day && c.get(Calendar.MONTH) + 1 == mon && c.get(Calendar.YEAR) == y
+    return when { today -> L("Today"); yest -> L("Yesterday"); else -> d }
+}
+
+@Composable
+fun BSlider(value: Float, onChange: (Float) -> Unit, range: ClosedFloatingPointRange<Float>, steps: Int = 0) = androidx.compose.material3.Slider(
+    value, onChange, valueRange = range, steps = steps,
+    colors = androidx.compose.material3.SliderDefaults.colors(
+        thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color(0xFF3A3A3C),
+        activeTickColor = Color.Black, inactiveTickColor = Color(0xFF8A8A8E)
+    )
+)

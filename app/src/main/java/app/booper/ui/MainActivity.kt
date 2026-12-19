@@ -1,0 +1,180 @@
+package app.booper.ui
+
+import android.Manifest
+import android.content.Intent
+import android.os.Build
+import android.os.Bundle
+import android.os.SystemClock
+import android.view.WindowManager
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
+import app.booper.data.Prefs
+import app.booper.data.Store
+import app.booper.engine.Engine
+import app.booper.service.SyncService
+
+object Nav {
+    val stack = mutableStateListOf<Screen>(Screen.Inbox)
+    val top get() = stack.last()
+    fun push(s: Screen) { stack.add(s) }
+    fun pop() { if (stack.size > 1) stack.removeAt(stack.lastIndex) }
+    fun replace(s: Screen) { pop(); push(s) }
+    fun home() { while (stack.size > 1) stack.removeAt(stack.lastIndex) }
+    var activity: MainActivity? = null
+
+    /** Biometric / device-credential gate (no Google services needed). */
+    fun auth(title: String, ok: () -> Unit) {
+        val a = activity ?: return ok()
+        val bm = BiometricManager.from(a)
+        val auths = BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        if (Build.VERSION.SDK_INT >= 30 && bm.canAuthenticate(auths) != BiometricManager.BIOMETRIC_SUCCESS) return ok()
+        val info = BiometricPrompt.PromptInfo.Builder().setTitle(title).apply {
+            if (Build.VERSION.SDK_INT >= 30) setAllowedAuthenticators(auths) else @Suppress("DEPRECATION") setDeviceCredentialAllowed(true)
+        }.build()
+        BiometricPrompt(a, ContextCompat.getMainExecutor(a), object : BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = ok()
+        }).authenticate(info)
+    }
+
+    fun openChat(key: String) {
+        if (Store.meta(key).locked && Prefs.v.chatLock) auth(L("Locked chat")) { push(Screen.Chat(key)) } else push(Screen.Chat(key))
+    }
+}
+
+class MainActivity : FragmentActivity() {
+    private var locked by mutableStateOf(false)
+    private var stoppedAt = 0L
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        Nav.activity = this
+        locked = Prefs.v.appLock
+        if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+        handle(intent)
+        SyncService.start(this)
+        setContent {
+            val s by Prefs.s.collectAsState()
+            LaunchedEffect(s.secureScreen) {
+                if (s.secureScreen) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE) else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+            BooperTheme(s) {
+                val d = LocalDensity.current
+                CompositionLocalProvider(LocalDensity provides Density(d.density, d.fontScale * s.fontScale)) {
+                    androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background, contentColor = MaterialTheme.colorScheme.onBackground) {
+                        if (locked) LockScreen { Nav.auth(L("Unlock Booper")) { locked = false } }
+                        else Root()
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); handle(intent) }
+    private fun handle(i: Intent?) {
+        i?.getStringExtra("chat")?.let { Nav.home(); Nav.openChat(it) }
+        i?.data?.toString()?.takeIf { "whatsapp.com" in it || "t.me" in it || "telegram.me" in it || it.startsWith("tg:") }?.let { Nav.home(); Ui.joinLink = it }
+    }
+
+    override fun onStop() { super.onStop(); stoppedAt = SystemClock.elapsedRealtime() }
+    override fun onStart() {
+        super.onStart()
+        val s = Prefs.v
+        if (s.appLock && stoppedAt > 0 && SystemClock.elapsedRealtime() - stoppedAt > s.appLockTimeoutSec * 1000L) locked = true
+    }
+    override fun onDestroy() { if (Nav.activity === this) Nav.activity = null; super.onDestroy() }
+}
+
+@Composable
+fun LockScreen(unlock: () -> Unit) {
+    LaunchedEffect(Unit) { unlock() }
+    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        Icon(Icons.Outlined.Lock, null, Modifier.size(64.dp))
+        Spacer(Modifier.height(24.dp))
+        Button(onClick = unlock) { Text(L("Unlock")) }
+    }
+}
+
+@Composable
+fun Root() {
+    BackHandler(Nav.stack.size > 1) { Nav.pop() }
+    AnimatedContent(Nav.top, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "nav") { s ->
+        when (s) {
+            Screen.Inbox -> InboxScreen()
+            Screen.Spaces -> SpacesScreen()
+            is Screen.Chat -> ChatScreen(s.key)
+            is Screen.ChatInfo -> ChatInfoScreen(s.key)
+            is Screen.MediaView -> MediaViewer(s.src)
+            is Screen.Web -> WebScreen(s.accId)
+            is Screen.Login -> LoginScreen(s.accId, s.fresh)
+            Screen.Customize -> CustomizeScreen()
+            Screen.Settings -> SettingsScreen()
+            Screen.Accounts -> AccountsScreen()
+            Screen.Appearance -> AppearanceScreen()
+            Screen.Notifications -> NotificationsScreen()
+            Screen.Privacy -> PrivacyScreen()
+            Screen.Labs -> LabsScreen()
+            Screen.Storage -> StorageScreen()
+            Screen.AppIcon -> AppIconScreen()
+            Screen.SendLater -> SendLaterScreen()
+            Screen.About -> AboutScreen()
+        }
+    }
+}
+
+
+/** Floating quick-reply window opened from notifications . */
+class QuickReplyActivity : FragmentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        val key = intent.getStringExtra("chat") ?: run { finish(); return }
+        if (Prefs.v.appLock || (Store.meta(key).locked && Prefs.v.chatLock)) {
+            startActivity(Intent(this, MainActivity::class.java).putExtra("chat", key)); finish(); return
+        }
+        setContent {
+            val s by Prefs.s.collectAsState()
+            BooperTheme(s) {
+                androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = androidx.compose.ui.graphics.Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground) {
+                    ChatView(key, quick = true, onClose = { finish() })
+                }
+            }
+        }
+    }
+}
