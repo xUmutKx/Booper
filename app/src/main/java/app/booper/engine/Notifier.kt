@@ -105,7 +105,7 @@ object Notifier {
         val chatTitle = if (hidden) acc.network.title else Store.meta(c.key).nick.ifBlank { c.title }
         val senderName = c.preview.substringBefore(": ", "").takeIf { c.group && it.isNotBlank() && it.length < 40 } ?: chatTitle
         val text = if (senderName != chatTitle && body.startsWith("$senderName: ")) body.removePrefix("$senderName: ") else body
-        val avatar = if (hidden) null else avatarBitmap(app.booper.engine.Engine.avatarOverride(c.key) ?: c.avatar)
+        val avatar = if (hidden) null else avatarBitmap(Engine.avatarOverride(c.key) ?: c.avatar)
         val person = androidx.core.app.Person.Builder().setName(senderName).setKey(c.key + senderName)
             .apply { avatar?.let { setIcon(androidx.core.graphics.drawable.IconCompat.createWithBitmap(it)) } }.build()
         val me = androidx.core.app.Person.Builder().setName(acc.name).build()
@@ -147,7 +147,7 @@ object Notifier {
         if (src.isNullOrBlank()) return null
         avatarCache[src]?.let { return it }
         val bmp = runCatching {
-            val f = app.booper.engine.Engine.mediaFile(src)
+            val f = Engine.mediaFile(src)
             val raw = if (f != null) android.graphics.BitmapFactory.decodeFile(f.absolutePath)
             else if (src.startsWith("http")) (java.net.URL(src).openConnection().apply { connectTimeout = 3000; readTimeout = 3000 }).getInputStream().use { android.graphics.BitmapFactory.decodeStream(it) }
             else null
