@@ -594,11 +594,11 @@ fun SpacesScreen() {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 130.dp)) {
             item {
                 Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 20.dp, top = 10.dp, bottom = 22.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton({ Nav.pop() }) { Icon(Icons.Outlined.Close, null, Modifier.size(30.dp)) }
-                    Text(L("Spaces"), fontSize = 30.sp, modifier = Modifier.weight(1f).padding(start = 14.dp))
-                    OutlinedButton({ edit = !edit }, contentPadding = PaddingValues(horizontal = 22.dp, vertical = 12.dp)) { Text(if (edit) L("Done") else L("Edit"), fontSize = 18.sp) }
+                    IconButton({ Nav.pop() }) { Icon(Icons.Outlined.Close, null, Modifier.size(24.dp)) }
+                    Text(L("Spaces"), fontSize = 24.sp, modifier = Modifier.weight(1f).padding(start = 14.dp))
+                    OutlinedButton({ edit = !edit }, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)) { Text(if (edit) L("Done") else L("Edit"), fontSize = 14.sp) }
                     Spacer(Modifier.width(10.dp))
-                    OutlinedButton({ Nav.push(Screen.Settings) }, contentPadding = PaddingValues(14.dp)) { Icon(Icons.Outlined.Settings, null) }
+                    OutlinedButton({ Nav.push(Screen.Settings) }, contentPadding = PaddingValues(8.dp), modifier = Modifier.size(40.dp)) { Icon(Icons.Outlined.Settings, null, Modifier.size(20.dp)) }
                 }
             }
             item { MenuRow(Icons.Outlined.Inbox, L("Inbox"), selected = Ui.space == "inbox", trailing = { Count(unread { meta[it.key]?.archived != true }) }) { go("inbox") } }
@@ -611,9 +611,9 @@ fun SpacesScreen() {
             items(accounts, key = { "a" + it.id }) { a ->
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp).clip(RoundedCornerShape(24.dp))
                     .background(if (Ui.space == "acc:${a.id}") MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
-                    .clickable { go("acc:${a.id}") }.padding(start = 18.dp, end = 8.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    NetTile(a.network, 32.dp, a.id); Spacer(Modifier.width(20.dp))
-                    Text(a.name, fontSize = 19.sp, modifier = Modifier.weight(1f))
+                    .clickable { go("acc:${a.id}") }.padding(start = 18.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    NetTile(a.network, 24.dp, a.id); Spacer(Modifier.width(20.dp))
+                    Text(a.name, fontSize = 17.sp, modifier = Modifier.weight(1f))
                     Count(unread { it.accountId == a.id })
                     Box {
                         IconButton({ menuFor = a.id }) { Icon(Icons.Outlined.MoreHoriz, null) }
@@ -635,7 +635,7 @@ fun SpacesScreen() {
             item { MenuRow(Icons.Outlined.Lock, L("Locked chats"), selected = Ui.space == "locked") { Nav.auth(L("Locked chats")) { go("locked") } } }
         }
         ExtendedFloatingActionButton(onClick = { Ui.labelDialog = true; Nav.pop() }, modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(22.dp),
-            icon = { Icon(Icons.Outlined.Add, null, Modifier.size(30.dp)) }, text = { Text(L("New Space"), fontSize = 19.sp) },
+            icon = { Icon(Icons.Outlined.Add, null, Modifier.size(22.dp)) }, text = { Text(L("New Space"), fontSize = 15.sp) },
             containerColor = Color.White, contentColor = Color.Black, shape = RoundedCornerShape(30.dp))
     }
 }

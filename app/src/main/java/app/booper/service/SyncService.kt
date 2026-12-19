@@ -41,6 +41,7 @@ class SyncService : Service() {
         return START_STICKY
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) { MainActivity.sessionUnlocked = false; super.onTaskRemoved(rootIntent) }
     override fun onDestroy() { wake?.let { if (it.isHeld) it.release() }; super.onDestroy() }
 
     companion object {

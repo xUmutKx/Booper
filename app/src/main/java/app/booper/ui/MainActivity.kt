@@ -86,13 +86,17 @@ class MainActivity : FragmentActivity() {
     }
 
     private var locked by mutableStateOf(false)
-    private var stoppedAt = 0L
+    companion object {
+        /** Unlocked for this app session (reset when the app is closed / removed from recents). */
+        @Volatile var sessionUnlocked = false
+        var stoppedAt = 0L
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         Nav.activity = this
-        locked = Prefs.v.appLock
+        locked = Prefs.v.appLock && !(Prefs.v.lockMode == 0 && sessionUnlocked)
         requestPermissions((if (Build.VERSION.SDK_INT >= 33) arrayOf(Manifest.permission.POST_NOTIFICATIONS) else emptyArray()) + Manifest.permission.READ_CONTACTS, 1)
         handle(intent)
         SyncService.start(this)
@@ -105,7 +109,7 @@ class MainActivity : FragmentActivity() {
                 val d = LocalDensity.current
                 CompositionLocalProvider(LocalDensity provides Density(d.density, d.fontScale * s.fontScale)) {
                     androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background, contentColor = MaterialTheme.colorScheme.onBackground) {
-                        if (locked) LockScreen { Nav.auth(L("Unlock Booper")) { locked = false } }
+                        if (locked) LockScreen { Nav.auth(L("Unlock Booper")) { locked = false; sessionUnlocked = true } }
                         else Root()
                     }
                 }
@@ -131,9 +135,17 @@ class MainActivity : FragmentActivity() {
     override fun onStart() {
         super.onStart()
         val s = Prefs.v
-        if (s.appLock && stoppedAt > 0 && SystemClock.elapsedRealtime() - stoppedAt > s.appLockTimeoutSec * 1000L) locked = true
+        if (!s.appLock || stoppedAt == 0L) return
+        when (s.lockMode) {
+            0 -> if (!sessionUnlocked) locked = true
+            1 -> if (SystemClock.elapsedRealtime() - stoppedAt > s.appLockTimeoutSec * 1000L) { locked = true; sessionUnlocked = false }
+            else -> { locked = true; sessionUnlocked = false }
+        }
     }
-    override fun onDestroy() { if (Nav.activity === this) Nav.activity = null; super.onDestroy() }
+    override fun onDestroy() {
+        if (isFinishing && !isChangingConfigurations) sessionUnlocked = false
+        if (Nav.activity === this) Nav.activity = null; super.onDestroy()
+    }
 }
 
 @Composable
@@ -188,14 +200,42 @@ class QuickReplyActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val key = intent.getStringExtra("chat") ?: run { finish(); return }
-        if (Prefs.v.appLock || (Store.meta(key).locked && Prefs.v.chatLock)) {
+        val bubble = intent.getBooleanExtra("bubble", false) || (Build.VERSION.SDK_INT >= 31 && isLaunchedFromBubble)
+        val needLock = if (bubble) Prefs.v.lockBubbles && (Prefs.v.appLock || (Store.meta(key).locked && Prefs.v.chatLock))
+            else (Prefs.v.appLock && !(Prefs.v.lockMode == 0 && MainActivity.sessionUnlocked)) || (Store.meta(key).locked && Prefs.v.chatLock)
+        if (needLock) {
             startActivity(Intent(this, MainActivity::class.java).putExtra("chat", key)); finish(); return
         }
         setContent {
             val s by Prefs.s.collectAsState()
             BooperTheme(s) {
                 androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = androidx.compose.ui.graphics.Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground) {
-                    ChatView(key, quick = true, onClose = { finish() })
+                    ChatView(key, quick = !bubble, onClose = { finish() })
+                }
+            }
+        }
+    }
+}
+
+
+/** Chat inside an Android conversation bubble (no lock prompt unless enabled in Labs). */
+class BubbleActivity : FragmentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        val key = intent.getStringExtra("chat") ?: run { finish(); return }
+        val s0 = Prefs.v
+        var locked by mutableStateOf(s0.lockBubbles && (s0.appLock || (Store.meta(key).locked && s0.chatLock)))
+        setContent {
+            val s by Prefs.s.collectAsState()
+            BooperTheme(s) {
+                androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background, contentColor = MaterialTheme.colorScheme.onBackground) {
+                    if (locked) LockScreen {
+                        androidx.biometric.BiometricPrompt(this, androidx.core.content.ContextCompat.getMainExecutor(this), object : androidx.biometric.BiometricPrompt.AuthenticationCallback() {
+                            override fun onAuthenticationSucceeded(r: androidx.biometric.BiometricPrompt.AuthenticationResult) { locked = false }
+                        }).authenticate(androidx.biometric.BiometricPrompt.PromptInfo.Builder().setTitle(L("Unlock Booper"))
+                            .setAllowedAuthenticators(androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK or androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL).build())
+                    } else ChatView(key, quick = false, onClose = { finish() })
                 }
             }
         }
