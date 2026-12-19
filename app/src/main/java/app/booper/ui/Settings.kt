@@ -86,6 +86,7 @@ import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.Wallpaper
 import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material.icons.outlined.Badge
+import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.HorizontalRule
 import androidx.compose.material.icons.outlined.Event
 import androidx.compose.material.icons.outlined.KeyboardReturn
@@ -164,6 +165,17 @@ fun SettingsScreen() {
         if (u != null) runCatching { Prefs.import(ctx.contentResolver.openInputStream(u)!!.bufferedReader().readText()) }
             .onSuccess { Toast.makeText(ctx, L("Settings imported"), Toast.LENGTH_SHORT).show() }
     }
+    val backupOut = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { u ->
+        if (u != null) Thread { val r = runCatching { app.booper.engine.Backup.export(ctx, u) }
+            android.os.Handler(android.os.Looper.getMainLooper()).post { Toast.makeText(ctx, if (r.isSuccess) L("Backup saved") else r.exceptionOrNull()?.message, Toast.LENGTH_LONG).show() } }.start()
+    }
+    val backupIn = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u ->
+        if (u != null) Thread { val r = runCatching { app.booper.engine.Backup.import(ctx, u) }
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                Toast.makeText(ctx, if (r.isSuccess) L("Backup restored, restarting") else r.exceptionOrNull()?.message, Toast.LENGTH_LONG).show()
+                if (r.isSuccess) { ctx.startActivity(ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)!!.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK)); Runtime.getRuntime().exit(0) }
+            } }.start()
+    }
     var q by remember { mutableStateOf("") }
     val index = remember(s.lang) { settingsIndex() }
     SubPage(L("Settings")) {
@@ -188,6 +200,9 @@ fun SettingsScreen() {
         item { MenuRow(Icons.Outlined.Science, L("Labs")) { Nav.push(Screen.Labs) } }
         item { MenuRow(Icons.Outlined.Upload, L("Export settings")) { export.launch("booper-settings.json") } }
         item { MenuRow(Icons.Outlined.Download, L("Import settings")) { importer.launch(arrayOf("application/json", "*/*")) } }
+        item { MenuRow(Icons.Outlined.Upload, L("Back up all data"), sub = L("Accounts, sessions, chats and settings (.zip)")) { backupOut.launch("booper-backup.zip") } }
+        item { MenuRow(Icons.Outlined.Download, L("Restore backup")) { backupIn.launch(arrayOf("application/zip", "*/*")) } }
+        item { MenuRow(Icons.Outlined.BugReport, L("Crash log"), sub = L("View, copy or share error logs")) { Nav.push(Screen.CrashLog) } }
         item { MenuRow(Icons.Outlined.Info, L("About"), sub = "Booper ${BuildConfig.VERSION_NAME} · GPL-3.0") { Nav.push(Screen.About) } }
     }
     if (lang) AlertDialog(onDismissRequest = { lang = false }, confirmButton = { TextButton({ lang = false }) { Text(L("Close")) } }, title = { Text(L("Language")) }, text = {
@@ -830,4 +845,29 @@ private fun settingsIndex(): List<Triple<String, String, Screen>> {
         Triple(L("Advanced haptic feedback"), lb, Screen.Labs), Triple(L("Enter to send"), lb, Screen.Labs), Triple(L("Archive in composer"), lb, Screen.Labs),
         Triple(L("Send Later"), L("Spaces"), Screen.SendLater), Triple(L("About"), L("Settings"), Screen.About)
     )
+}
+
+
+@Composable
+fun CrashLogScreen() {
+    val ctx = LocalContext.current
+    var text by remember { mutableStateOf(L("Loading…")) }
+    LaunchedEffect(Unit) { text = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { app.booper.engine.Backup.report(ctx) } }
+    SubPage(L("Crash log")) {
+        item {
+            Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Pill(L("Copy"), false) {
+                    (ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager)
+                        .setPrimaryClip(android.content.ClipData.newPlainText("booper log", text))
+                }
+                Pill(L("Share"), false) {
+                    val f = java.io.File(ctx.cacheDir, "booper-log.txt").apply { writeText(text) }
+                    val u = androidx.core.content.FileProvider.getUriForFile(ctx, "app.booper.files", f)
+                    ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM, u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
+                }
+                Pill(L("Clear"), false) { app.booper.engine.Backup.crashFile(ctx).delete(); text = "" }
+            }
+        }
+        item { Text(text, Modifier.padding(16.dp), fontSize = 11.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, lineHeight = 14.sp) }
+    }
 }

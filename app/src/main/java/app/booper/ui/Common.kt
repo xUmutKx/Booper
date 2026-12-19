@@ -71,6 +71,7 @@ sealed class Screen {
     data object SendLater : Screen()
     data object NewChat : Screen()
     data object About : Screen()
+    data object CrashLog : Screen()
 }
 
 fun Long.color() = Color(this.toInt())

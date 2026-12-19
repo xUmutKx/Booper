@@ -61,16 +61,27 @@ object Nav {
     var activity: MainActivity? = null
 
     /** Biometric / device-credential gate (no Google services needed). */
+    /** True while our own biometric / PIN prompt is showing, so its activity switch doesn't re-lock the app. */
+    @Volatile var authing = false
+    @Volatile var authEndedAt = 0L
+
     fun auth(title: String, ok: () -> Unit) {
         val a = activity ?: return ok()
+        if (authing) return
         val bm = BiometricManager.from(a)
         val auths = BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL
         if (Build.VERSION.SDK_INT >= 30 && bm.canAuthenticate(auths) != BiometricManager.BIOMETRIC_SUCCESS) return ok()
         val info = BiometricPrompt.PromptInfo.Builder().setTitle(title).apply {
             if (Build.VERSION.SDK_INT >= 30) setAllowedAuthenticators(auths) else @Suppress("DEPRECATION") setDeviceCredentialAllowed(true)
         }.build()
+        authing = true
         BiometricPrompt(a, ContextCompat.getMainExecutor(a), object : BiometricPrompt.AuthenticationCallback() {
-            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = ok()
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                authing = false; authEndedAt = SystemClock.elapsedRealtime(); ok()
+            }
+            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                authing = false; authEndedAt = SystemClock.elapsedRealtime()
+            }
         }).authenticate(info)
     }
 
@@ -96,7 +107,7 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         Nav.activity = this
-        locked = Prefs.v.appLock && !(Prefs.v.lockMode == 0 && sessionUnlocked)
+        locked = Prefs.v.appLock && !(Prefs.v.lockMode != 2 && sessionUnlocked)
         requestPermissions((if (Build.VERSION.SDK_INT >= 33) arrayOf(Manifest.permission.POST_NOTIFICATIONS) else emptyArray()) + Manifest.permission.READ_CONTACTS, 1)
         handle(intent)
         SyncService.start(this)
@@ -131,11 +142,12 @@ class MainActivity : FragmentActivity() {
         i?.data?.toString()?.takeIf { "whatsapp.com" in it || "t.me" in it || "telegram.me" in it || it.startsWith("tg:") }?.let { Nav.home(); Ui.joinLink = it }
     }
 
-    override fun onStop() { super.onStop(); stoppedAt = SystemClock.elapsedRealtime() }
+    override fun onStop() { super.onStop(); if (!Nav.authing) stoppedAt = SystemClock.elapsedRealtime() }
     override fun onStart() {
         super.onStart()
         val s = Prefs.v
-        if (!s.appLock || stoppedAt == 0L) return
+        if (!s.appLock || stoppedAt == 0L || Nav.authing || locked) return
+        if (SystemClock.elapsedRealtime() - Nav.authEndedAt < 3000) return
         when (s.lockMode) {
             0 -> if (!sessionUnlocked) locked = true
             1 -> if (SystemClock.elapsedRealtime() - stoppedAt > s.appLockTimeoutSec * 1000L) { locked = true; sessionUnlocked = false }
@@ -189,6 +201,7 @@ fun Root() {
             Screen.AppIcon -> AppIconScreen()
             Screen.SendLater -> SendLaterScreen()
             Screen.About -> AboutScreen()
+            Screen.CrashLog -> CrashLogScreen()
         }
     }
 }

@@ -10,6 +10,7 @@ import app.booper.service.SyncService
 class BooperApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        app.booper.engine.Backup.installCrashLogger(this)
         Prefs.init(this)
         Store.init(this)
         Notifier.init(this)
