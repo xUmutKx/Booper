@@ -407,8 +407,8 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
             Column(Modifier.padding(end = 16.dp, top = if (s.compact) 8.dp else 11.dp, bottom = if (s.compact) 8.dp else 11.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (m.pinned) Icon(Icons.Outlined.PushPin, null, Modifier.size(15.dp).padding(end = 3.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(c.name(), Modifier.weight(1f, false), color = MaterialTheme.colorScheme.onSurface, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        fontWeight = if (unread) FontWeight.SemiBold else FontWeight.Normal)
+                    Text(app.booper.engine.Contacts.name(c.name()), Modifier.weight(1f, false), color = MaterialTheme.colorScheme.onSurface, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        fontWeight = if (unread) FontWeight.Medium else FontWeight.Normal)
                     if (m.muted || c.mutedRemote) Icon(Icons.Outlined.NotificationsOff, null, Modifier.padding(start = 8.dp).size(17.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (m.locked) Icon(Icons.Outlined.Lock, null, Modifier.padding(start = 6.dp).size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.weight(1f))
@@ -417,20 +417,20 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
                 Spacer(Modifier.height(3.dp))
                 Row(verticalAlignment = Alignment.Top) {
                     val hidden = m.obscure || s.obscureAll
-                    val mm = if (s.senderDots && !m.locked) senderRe.find(c.preview) else null
+                    val mm = if (s.senderDots && !m.locked) senderRe.find(app.booper.engine.Contacts.preview(c.preview)) else null
                     Row(Modifier.weight(1f).let { if (hidden && !m.locked && Build.VERSION.SDK_INT >= 31) it.blur(6.dp) else it }, verticalAlignment = Alignment.Top) {
                         if (mm != null) {
                             val who = mm.groupValues[1].trim()
-                            Box(Modifier.padding(top = 3.dp, end = 6.dp).size(18.dp).clip(CircleShape).background(Color.Black).border(1.dp, Color.White.copy(alpha = 0.5f), CircleShape), contentAlignment = Alignment.Center) {
-                                Text(who.take(1).uppercase() + ".", fontSize = 9.sp, color = Color.White, fontWeight = FontWeight.Black)
+                            Box(Modifier.padding(top = 2.dp, end = 5.dp).size(16.dp).clip(CircleShape).background(Color(0xFF2A2A2A)), contentAlignment = Alignment.Center) {
+                                Text(who.take(1).uppercase(), fontSize = 9.sp, color = Color.White, fontWeight = FontWeight.Bold)
                             }
                         }
                         Text(if (m.locked) "🔒 " + L("Locked chat") else if (mm != null) "${mm.groupValues[1].trim()}: ${mm.groupValues[2]}" else c.preview,
                             fontSize = 14.sp, lineHeight = 19.sp, maxLines = if (s.compact) 1 else 2, overflow = TextOverflow.Ellipsis,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (unread) 1f else 0.82f))
                     }
-                    if (unread) Box(Modifier.padding(start = 10.dp, top = 2.dp).clip(CircleShape).background(MaterialTheme.colorScheme.onSurface).padding(horizontal = 9.dp, vertical = 1.dp)) {
-                        Text(if (c.unread > 0) c.unread.toString() else " ", color = MaterialTheme.colorScheme.surface, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    if (unread) Box(Modifier.padding(start = 8.dp, top = 2.dp).clip(CircleShape).background(MaterialTheme.colorScheme.onSurface).padding(horizontal = 6.dp)) {
+                        Text(if (c.unread > 0) c.unread.toString() else " ", color = MaterialTheme.colorScheme.surface, fontSize = 11.sp, lineHeight = 15.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
                 m.labels.mapNotNull { id -> Store.labels.value.firstOrNull { it.id == id } }.takeIf { it.isNotEmpty() }?.let { ls ->

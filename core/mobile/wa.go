@@ -28,6 +28,9 @@ type waAccount struct {
 	senders map[string]types.JID // msgID -> sender (for reactions / receipts)
 	last    map[string][2]string // chat -> {lastIncomingID, senderJID}
 	avatars map[string]bool
+	lidPN   map[string]types.JID // LID user -> phone JID (from group participant lists)
+	lidName map[string]string
+	learned map[string]bool
 }
 
 func waEnsure(acc string) *waAccount {
@@ -36,7 +39,7 @@ func waEnsure(acc string) *waAccount {
 	if a, ok := wa[acc]; ok {
 		return a
 	}
-	a := &waAccount{id: acc, senders: map[string]types.JID{}, last: map[string][2]string{}, avatars: map[string]bool{}}
+	a := &waAccount{id: acc, senders: map[string]types.JID{}, last: map[string][2]string{}, avatars: map[string]bool{}, lidPN: map[string]types.JID{}, lidName: map[string]string{}, learned: map[string]bool{}}
 	wa[acc] = a
 	return a
 }
@@ -214,8 +217,52 @@ func (a *waAccount) handle(evt any) {
 	}
 }
 
+// learnGroup caches LID -> phone number for a group's participants so senders show names instead of LID digits.
+func (a *waAccount) learnGroup(g types.JID) {
+	if g.Server != types.GroupServer {
+		return
+	}
+	a.mu.Lock()
+	done := a.learned[g.User]
+	a.learned[g.User] = true
+	a.mu.Unlock()
+	if done {
+		return
+	}
+	info, err := a.client.GetGroupInfo(context.Background(), g)
+	if err != nil {
+		a.mu.Lock()
+		delete(a.learned, g.User)
+		a.mu.Unlock()
+		return
+	}
+	a.learnParticipants(info)
+}
+
+func (a *waAccount) learnParticipants(info *types.GroupInfo) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.learned[info.JID.User] = true
+	for _, p := range info.Participants {
+		lid := p.LID
+		if lid.IsEmpty() && p.JID.Server == types.HiddenUserServer {
+			lid = p.JID
+		}
+		if lid.IsEmpty() {
+			continue
+		}
+		if !p.PhoneNumber.IsEmpty() {
+			a.lidPN[lid.User] = p.PhoneNumber
+		}
+		if p.DisplayName != "" {
+			a.lidName[lid.User] = p.DisplayName
+		}
+	}
+}
+
 func (a *waAccount) senderPrefix(e *events.Message, p string) string {
 	if e.Info.IsGroup && !e.Info.IsFromMe {
+		a.learnGroup(e.Info.Chat)
 		if n := a.senderName(e.Info.Sender, e.Info.SenderAlt, e.Info.PushName); n != "" {
 			return n + ": " + p
 		}
@@ -236,6 +283,30 @@ func (a *waAccount) senderName(sender, alt types.JID, push string) string {
 					return n
 				}
 			}
+		}
+	}
+	if sender.Server == types.HiddenUserServer {
+		a.mu.Lock()
+		pn, ok := a.lidPN[sender.User]
+		dn := a.lidName[sender.User]
+		a.mu.Unlock()
+		if ok {
+			if c, err := a.client.Store.Contacts.GetContact(ctx, pn); err == nil && c.Found {
+				for _, n := range []string{c.FullName, c.FirstName, c.BusinessName, c.PushName} {
+					if n != "" {
+						return n
+					}
+				}
+			}
+		}
+		if push != "" && push != "-" {
+			return push
+		}
+		if dn != "" {
+			return dn
+		}
+		if ok {
+			return "+" + pn.User
 		}
 	}
 	if push != "" && push != "-" {
@@ -262,6 +333,7 @@ func (a *waAccount) chatName(jid types.JID, pushName string, fromMe bool) string
 	ctx := context.Background()
 	if jid.Server == types.GroupServer {
 		if info, err := a.client.GetGroupInfo(ctx, jid); err == nil && info.Name != "" {
+			a.learnParticipants(info)
 			return info.Name
 		}
 		return jid.User
@@ -402,6 +474,7 @@ func (a *waAccount) toMsg(e *events.Message) (jMsg, bool) {
 	text, quote := textOf(msg)
 	m := jMsg{ID: e.Info.ID, Out: e.Info.IsFromMe, Text: text, Quote: quote, Time: hm(e.Info.Timestamp), Date: dmy(e.Info.Timestamp), TS: e.Info.Timestamp.UnixMilli()}
 	if e.Info.IsGroup && !e.Info.IsFromMe {
+		a.learnGroup(e.Info.Chat)
 		m.Sender = a.senderName(e.Info.Sender, e.Info.SenderAlt, e.Info.PushName)
 	}
 	key := "wa_" + safe(e.Info.ID)
