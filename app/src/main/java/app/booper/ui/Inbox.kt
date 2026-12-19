@@ -374,7 +374,7 @@ private fun SwipeRow(c: Chat, m: ChatMeta, s: Settings) {
             val p = state.progress.coerceIn(0f, 1f)
             val armed = p > 0.32f
             val scale by androidx.compose.animation.core.animateFloatAsState(if (armed) 1.25f else 0.8f + p, label = "swipeIcon")
-            val bg by androidx.compose.animation.animateColorAsState(if (armed) actionColor(act) else Color(0xFF1C1C1E), label = "swipeBg")
+            val bg = Color.Black
             if (dir != SwipeToDismissBoxValue.Settled) Box(Modifier.fillMaxSize().background(bg).padding(horizontal = 30.dp),
                 contentAlignment = if (dir == SwipeToDismissBoxValue.StartToEnd) Alignment.CenterStart else Alignment.CenterEnd) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -398,21 +398,21 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
         Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)
             .combinedClickable(onClick = { Nav.openChat(c.key) },
                 onLongClick = { if (s.haptics) hap.performHapticFeedback(HapticFeedbackType.LongPress); Ui.sheetFor = c.key })
-            .padding(start = 22.dp),
+            .padding(start = 16.dp),
         verticalAlignment = Alignment.Top
     ) {
-        Box(Modifier.padding(top = if (s.compact) 10.dp else 14.dp)) { Avatar(c.avatarSrc(), c.name(), av, acc?.network, m.locked, s.netBadges, c.accountId) }
-        Spacer(Modifier.width(16.dp))
+        Box(Modifier.padding(top = if (s.compact) 8.dp else 11.dp)) { Avatar(c.avatarSrc(), c.name(), av, acc?.network, m.locked, s.netBadges, c.accountId) }
+        Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Column(Modifier.padding(end = 22.dp, top = if (s.compact) 10.dp else 14.dp, bottom = if (s.compact) 10.dp else 14.dp)) {
+            Column(Modifier.padding(end = 16.dp, top = if (s.compact) 8.dp else 11.dp, bottom = if (s.compact) 8.dp else 11.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (m.pinned) Icon(Icons.Outlined.PushPin, null, Modifier.size(15.dp).padding(end = 3.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(c.name(), Modifier.weight(1f, false), fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    Text(c.name(), Modifier.weight(1f, false), color = MaterialTheme.colorScheme.onSurface, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         fontWeight = if (unread) FontWeight.SemiBold else FontWeight.Normal)
                     if (m.muted || c.mutedRemote) Icon(Icons.Outlined.NotificationsOff, null, Modifier.padding(start = 8.dp).size(17.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (m.locked) Icon(Icons.Outlined.Lock, null, Modifier.padding(start = 6.dp).size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.weight(1f))
-                    Text(c.time, fontSize = 13.sp, letterSpacing = 0.3.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (unread) 1f else 0.85f))
+                    Text(c.time, fontSize = 12.sp, letterSpacing = 0.3.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (unread) 1f else 0.85f))
                 }
                 Spacer(Modifier.height(3.dp))
                 Row(verticalAlignment = Alignment.Top) {
@@ -421,12 +421,12 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
                     Row(Modifier.weight(1f).let { if (hidden && !m.locked && Build.VERSION.SDK_INT >= 31) it.blur(6.dp) else it }, verticalAlignment = Alignment.Top) {
                         if (mm != null) {
                             val who = mm.groupValues[1].trim()
-                            Box(Modifier.padding(top = 3.dp, end = 6.dp).size(20.dp).clip(CircleShape).background(nameColor(who)), contentAlignment = Alignment.Center) {
+                            Box(Modifier.padding(top = 3.dp, end = 6.dp).size(18.dp).clip(CircleShape).background(Color.Black).border(1.dp, Color.White.copy(alpha = 0.5f), CircleShape), contentAlignment = Alignment.Center) {
                                 Text(who.take(1).uppercase() + ".", fontSize = 9.sp, color = Color.White, fontWeight = FontWeight.Black)
                             }
                         }
                         Text(if (m.locked) "🔒 " + L("Locked chat") else if (mm != null) "${mm.groupValues[1].trim()}: ${mm.groupValues[2]}" else c.preview,
-                            fontSize = 15.sp, lineHeight = 20.sp, maxLines = if (s.compact) 1 else 2, overflow = TextOverflow.Ellipsis,
+                            fontSize = 14.sp, lineHeight = 19.sp, maxLines = if (s.compact) 1 else 2, overflow = TextOverflow.Ellipsis,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (unread) 1f else 0.82f))
                     }
                     if (unread) Box(Modifier.padding(start = 10.dp, top = 2.dp).clip(CircleShape).background(MaterialTheme.colorScheme.onSurface).padding(horizontal = 9.dp, vertical = 1.dp)) {

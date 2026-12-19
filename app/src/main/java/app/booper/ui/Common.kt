@@ -85,12 +85,11 @@ fun Avatar(src: String?, title: String, size: Dp = 56.dp, network: Network? = nu
         val model: Any? = src?.let { s -> Engine.mediaFile(s) ?: s.takeIf { it.startsWith("http") } }
         val initials = title.split(' ', '-', '_', ',').filter { it.isNotBlank() && it[0].isLetterOrDigit() }.take(2)
             .joinToString("") { it.take(1).uppercase(Locale.getDefault()) }.ifBlank { title.take(1).ifBlank { "?" } }
-        val bg = palette[(title.hashCode() and 0x7fffffff) % palette.size]
         Box(
-            Modifier.size(size).clip(CircleShape).background(bg).let { if (obscure && Build.VERSION.SDK_INT >= 31) it.blur(12.dp) else it },
+            Modifier.size(size).clip(CircleShape).background(Color.Black).border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape).let { if (obscure && Build.VERSION.SDK_INT >= 31) it.blur(12.dp) else it },
             contentAlignment = Alignment.Center
         ) {
-            Text(initials, color = Color.White, fontWeight = FontWeight.Black, fontSize = (size.value * 0.36f).sp)
+            Text(initials, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = (size.value * 0.34f).sp)
             if (model != null && v >= 0) AsyncImage(model, null, Modifier.size(size).clip(CircleShape), contentScale = ContentScale.Crop)
         }
         if (network != null && badge) NetBadge(network, Modifier.align(Alignment.BottomEnd).offset(x = 3.dp, y = 3.dp), (size * 0.4f).coerceAtLeast(18.dp), accId)
