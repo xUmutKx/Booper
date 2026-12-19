@@ -313,7 +313,7 @@ fun ChatView(key: String, quick: Boolean, onClose: () -> Unit = { Nav.pop() }) {
             itemsIndexed(rev, key = { i, x -> x.id + "#" + i }) { i, msg ->
                 val older = rev.getOrNull(i + 1)
                 val grouped = older != null && older.out == msg.out && older.sender == msg.sender && (msg.ts - older.ts) < 5 * 60_000
-                Bubble(msg, m, s, grouped, chat?.group == true, msg.id in m.bookmarks, quick, mv, onLong = { selected = msg }, onReply = { reply = msg })
+                Box(Modifier.animateItem()) { Bubble(msg, m, s, grouped, chat?.group == true, msg.id in m.bookmarks, quick, mv, onLong = { selected = msg }, onReply = { reply = msg }) }
                 if (i == firstUnread - 1 && firstUnread > 0) NewDivider()
                 if (s.timeSeparators && msg.date.isNotBlank() && (older == null || older.date != msg.date)) DateHeader(dateLabel(msg.date))
             }

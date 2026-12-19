@@ -259,7 +259,7 @@ fun InboxScreen() {
                 }
                 Spacer(Modifier.height(14.dp))
             }
-            items(rest, key = { it.key }) { c -> SwipeRow(c, meta[c.key] ?: ChatMeta(), s) }
+            items(rest, key = { it.key }) { c -> Box(Modifier.animateItem()) { SwipeRow(c, meta[c.key] ?: ChatMeta(), s) } }
             if (list.isEmpty()) item {
                 Text(if (Ui.space == "requests") L("Message requests and chats from unknown numbers show up here.") else L("No chats here"),
                     Modifier.fillMaxWidth().padding(40.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)

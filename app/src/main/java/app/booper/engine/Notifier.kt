@@ -92,12 +92,26 @@ object Notifier {
             PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val readPi = PendingIntent.getBroadcast(app, id + 1, Intent(app, ActionReceiver::class.java).setAction(ActionReceiver.READ).putExtra("chat", c.key),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val hidden = m.locked
+        val chatTitle = if (hidden) acc.network.title else Store.meta(c.key).nick.ifBlank { c.title }
+        val senderName = c.preview.substringBefore(": ", "").takeIf { c.group && it.isNotBlank() && it.length < 40 } ?: chatTitle
+        val text = if (senderName != chatTitle && body.startsWith("$senderName: ")) body.removePrefix("$senderName: ") else body
+        val avatar = if (hidden) null else avatarBitmap(app.booper.engine.Engine.avatarOverride(c.key) ?: c.avatar)
+        val person = androidx.core.app.Person.Builder().setName(senderName).setKey(c.key + senderName)
+            .apply { avatar?.let { setIcon(androidx.core.graphics.drawable.IconCompat.createWithBitmap(it)) } }.build()
+        val me = androidx.core.app.Person.Builder().setName(acc.name).build()
+        val style = NotificationCompat.MessagingStyle(me).setConversationTitle(if (c.group) chatTitle else null).setGroupConversation(c.group)
+            .addMessage(text, System.currentTimeMillis(), person)
+        shortcut(c.key, chatTitle, avatar)
         val n = NotificationCompat.Builder(app, if (hit || (s.bypassDnd && s.showBypassDnd)) CH_KEY else CH_MSG)
             .setSmallIcon(R.drawable.ic_notify)
-            .setContentTitle(if (m.locked) acc.network.title else c.title)
+            .setContentTitle(chatTitle)
             .setContentText(body)
             .setSubText(acc.name)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setStyle(style)
+            .setShortcutId(c.key)
+            .setLocusId(androidx.core.content.LocusIdCompat(c.key))
+            .apply { avatar?.let { setLargeIcon(it) } }
             .setColor(acc.network.color.toInt())
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -110,6 +124,41 @@ object Notifier {
             .build()
         runCatching { NotificationManagerCompat.from(app).notify(id, n) }
         if (s.noisyMode && !m.locked) speak("${c.title}: ${if (s.obscureAll || m.obscure) L("new message") else c.preview}")
+    }
+
+    private val avatarCache = HashMap<String, android.graphics.Bitmap?>()
+    /** Circular avatar for conversation-style notifications (file or https). */
+    private fun avatarBitmap(src: String?): android.graphics.Bitmap? {
+        if (src.isNullOrBlank()) return null
+        avatarCache[src]?.let { return it }
+        val bmp = runCatching {
+            val f = app.booper.engine.Engine.mediaFile(src)
+            val raw = if (f != null) android.graphics.BitmapFactory.decodeFile(f.absolutePath)
+            else if (src.startsWith("http")) (java.net.URL(src).openConnection().apply { connectTimeout = 3000; readTimeout = 3000 }).getInputStream().use { android.graphics.BitmapFactory.decodeStream(it) }
+            else null
+            raw?.let { circle(it) }
+        }.getOrNull()
+        avatarCache[src] = bmp
+        return bmp
+    }
+    private fun circle(b: android.graphics.Bitmap): android.graphics.Bitmap {
+        val size = minOf(b.width, b.height, 256)
+        val out = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
+        val cv = android.graphics.Canvas(out)
+        val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        cv.drawCircle(size / 2f, size / 2f, size / 2f, p)
+        p.xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.SRC_IN)
+        cv.drawBitmap(b, null, android.graphics.Rect(0, 0, size, size), p)
+        return out
+    }
+    /** Long-lived conversation shortcut so Android shows the message in the "Conversations" section. */
+    private fun shortcut(key: String, title: String, avatar: android.graphics.Bitmap?) = runCatching {
+        val intent = Intent(app, MainActivity::class.java).setAction(Intent.ACTION_VIEW).putExtra("chat", key)
+        val sc = androidx.core.content.pm.ShortcutInfoCompat.Builder(app, key).setShortLabel(title.take(25)).setLongLived(true).setIntent(intent)
+            .setLocusId(androidx.core.content.LocusIdCompat(key))
+            .setIcon(avatar?.let { androidx.core.graphics.drawable.IconCompat.createWithBitmap(it) } ?: androidx.core.graphics.drawable.IconCompat.createWithResource(app, R.mipmap.ic_default))
+            .setPerson(androidx.core.app.Person.Builder().setName(title).build()).build()
+        androidx.core.content.pm.ShortcutManagerCompat.pushDynamicShortcut(app, sc)
     }
 
     fun cancel(key: String) = NotificationManagerCompat.from(app).cancel(key.hashCode())
