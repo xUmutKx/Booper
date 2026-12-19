@@ -1,0 +1,38 @@
+package app.booper.ui
+
+import android.os.Build
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import app.booper.data.Settings
+
+@Composable
+fun BooperTheme(s: Settings, content: @Composable () -> Unit) {
+    val dark = when (s.themeMode) { 1 -> false; 2 -> true; else -> isSystemInDarkTheme() }
+    val ctx = LocalContext.current
+    val accent = s.accent.color()
+    var scheme = when {
+        s.dynamicColor && Build.VERSION.SDK_INT >= 31 -> if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
+        dark -> darkColorScheme(
+            primary = accent, onPrimary = Color.White, secondary = accent, tertiary = accent,
+            background = Color(0xFF101114), surface = Color(0xFF101114), surfaceVariant = Color(0xFF202124),
+            onBackground = Color.White, onSurface = Color.White, onSurfaceVariant = Color(0xFFB4B6BC),
+            secondaryContainer = Color(0xFF26282C), onSecondaryContainer = Color.White,
+            surfaceContainer = Color(0xFF17181B), surfaceContainerHigh = Color(0xFF1E1F22), surfaceContainerHighest = Color(0xFF26272B),
+            surfaceContainerLow = Color(0xFF141518), outline = Color(0xFF55575C), outlineVariant = Color(0xFF2A2B2F)
+        )
+        else -> lightColorScheme(primary = accent, secondary = accent, tertiary = accent, surfaceVariant = Color(0xFFEDEEF2))
+    }
+    if (dark && s.amoled) scheme = scheme.copy(
+        background = Color.Black, surface = Color.Black, surfaceContainerLowest = Color.Black, surfaceContainerLow = Color(0xFF0A0A0A),
+        surfaceContainer = Color(0xFF111111), surfaceContainerHigh = Color(0xFF171717), surfaceContainerHighest = Color(0xFF1E1E1E),
+        surfaceVariant = Color(0xFF1C1C1E)
+    )
+    MaterialTheme(colorScheme = scheme, content = content)
+}

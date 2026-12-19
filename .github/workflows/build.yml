@@ -1,0 +1,31 @@
+name: build
+on:
+  push: { branches: [main] }
+  workflow_dispatch:
+permissions: { contents: write }
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.11.1" }
+      - name: Build
+        run: gradle :app:assembleRelease --no-daemon --stacktrace 2>&1 | tee build.log; exit ${PIPESTATUS[0]}
+      - name: Annotate errors
+        if: failure()
+        run: |
+          grep -E "^e: |error:|What went wrong" -A3 build.log | head -60 | while IFS= read -r l; do echo "::error::${l//%/%25}"; done
+      - name: Rename
+        run: cp app/build/outputs/apk/release/app-release.apk Booper.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: Booper, path: Booper.apk }
+      - name: Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.1.${{ github.run_number }}
+          name: Booper 0.1.${{ github.run_number }}
+          files: Booper.apk
+          make_latest: true

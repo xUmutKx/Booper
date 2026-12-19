@@ -1,0 +1,298 @@
+package app.booper.engine
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.MutableContextWrapper
+import android.graphics.Bitmap
+import android.os.Handler
+import android.os.Looper
+import android.util.Base64
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.ConsoleMessage
+import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.webkit.ProfileStore
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import app.booper.data.Account
+import app.booper.data.Chat
+import app.booper.data.Media
+import app.booper.data.Message
+import app.booper.data.Prefs
+import app.booper.data.Store
+import app.booper.data.strings
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.security.MessageDigest
+
+/**
+ * The on-device "bridge". One hidden WebView per account runs the network's official web client;
+ * a JS adapter reads chat list / messages from the DOM and drives the composer. No server involved.
+ */
+object Engine {
+    private lateinit var app: Context
+    private val main = Handler(Looper.getMainLooper())
+    private val sessions = HashMap<String, Session>()
+    val mediaVersion = MutableStateFlow(0)
+    /** chatKey currently on screen (no notification for it) */
+    @Volatile var visibleChat: String? = null
+    val multiProfile: Boolean by lazy { runCatching { WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) }.getOrDefault(false) }
+
+    private val common by lazy { app.assets.open("js/common.js").bufferedReader().readText() }
+    private val shim by lazy { app.assets.open("js/shim.js").bufferedReader().readText() }
+    private fun adapter(net: String) = runCatching { app.assets.open("js/$net.js").bufferedReader().readText() }.getOrDefault("")
+
+    const val DESKTOP_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+    fun mediaDir() = File(app.cacheDir, "media").apply { mkdirs() }
+    fun mediaFile(src: String): File? = if (src.startsWith("bm:")) File(mediaDir(), src.drop(3)).takeIf { it.exists() } else null
+
+    class Session(val account: Account, val web: WebView, val ctx: MutableContextWrapper) {
+        var activeChat: String? = null
+        var visible = false
+        var lastChats: Map<String, Chat> = emptyMap()
+    }
+
+    fun init(c: Context) {
+        app = c.applicationContext
+    }
+
+    fun startAll() = main.post { Store.accounts.value.filter { it.enabled }.forEach { ensure(it) } }
+
+    fun session(accId: String): Session? = sessions[accId]
+
+    @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
+    fun ensure(a: Account): Session {
+        sessions[a.id]?.let { return it }
+        val ctx = MutableContextWrapper(app)
+        val wv = WebView(ctx)
+        if (multiProfile) runCatching {
+            ProfileStore.getInstance().getOrCreateProfile("acc_${a.id}")
+            WebViewCompat.setProfile(wv, "acc_${a.id}")
+        }
+        val s = Session(a, wv, ctx)
+        sessions[a.id] = s
+        wv.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            databaseEnabled = true
+            mediaPlaybackRequiresUserGesture = false
+            loadWithOverviewMode = true
+            useWideViewPort = true
+            builtInZoomControls = true
+            displayZoomControls = false
+            setSupportZoom(true)
+            cacheMode = WebSettings.LOAD_DEFAULT
+            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            userAgentString = DESKTOP_UA
+            setSupportMultipleWindows(false)
+        }
+        cookies(s).apply { setAcceptCookie(true); setAcceptThirdPartyCookies(wv, true) }
+        wv.addJavascriptInterface(JsBridge(a.id), "BooperNative")
+        val boot = "window.__BOOPER_NET='${a.network.id}';\n$shim"
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            WebViewCompat.addDocumentStartJavaScript(wv, boot, setOf("*"))
+        }
+        wv.webViewClient = object : WebViewClient() {
+            override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) view.evaluateJavascript(boot, null)
+            }
+            override fun onPageFinished(view: WebView, url: String?) { inject(s) }
+            override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean {
+                val u = req.url.toString()
+                return if (u.startsWith("http")) false else true
+            }
+        }
+        wv.webChromeClient = object : WebChromeClient() {
+            override fun onPermissionRequest(request: PermissionRequest) { request.grant(request.resources) }
+            override fun onConsoleMessage(m: ConsoleMessage): Boolean {
+                if (m.message().startsWith("[booper]")) android.util.Log.d("Booper", "${a.network.id}: ${m.message()}")
+                return true
+            }
+        }
+        offscreen(s)
+        wv.loadUrl(a.network.url)
+        Store.setStatus(a.id, "Bağlanıyor…")
+        // watchdog: re-inject adapter if page replaced it (SPA reloads)
+        main.postDelayed(object : Runnable {
+            override fun run() {
+                if (sessions[a.id] !== s) return
+                inject(s); main.postDelayed(this, 15_000)
+            }
+        }, 15_000)
+        return s
+    }
+
+    /** Hidden WebViews still need real dimensions so virtualised chat lists render. */
+    private fun offscreen(s: Session) {
+        val d = app.resources.displayMetrics.density
+        val w = (1366 * d).toInt(); val h = (2000 * d).toInt()
+        s.web.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY))
+        s.web.layout(0, 0, w, h)
+        s.web.onResume(); s.web.resumeTimers()
+    }
+
+    private fun inject(s: Session) {
+        val js = "(function(){if(window.__booper&&window.__booper.ver===3)return;\n$common\n${adapter(s.account.network.id)}\n__booper.start(${Prefs.v.syncIntervalSec * 1000});})();"
+        s.web.evaluateJavascript(js, null)
+    }
+
+    fun cookies(s: Session): CookieManager =
+        if (multiProfile) runCatching { ProfileStore.getInstance().getProfile("acc_${s.account.id}")!!.cookieManager }.getOrElse { CookieManager.getInstance() }
+        else CookieManager.getInstance()
+
+    // ---------- visible mode (login / full web view)
+    fun attach(accId: String, parent: ViewGroup, activity: Context) {
+        val s = sessions[accId] ?: Store.account(accId)?.let { ensure(it) } ?: return
+        (s.web.parent as? ViewGroup)?.removeView(s.web)
+        s.ctx.baseContext = activity
+        s.visible = true
+        parent.addView(s.web, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+    }
+
+    fun detach(accId: String) {
+        val s = sessions[accId] ?: return
+        (s.web.parent as? ViewGroup)?.removeView(s.web)
+        s.ctx.baseContext = app
+        s.visible = false
+        offscreen(s)
+    }
+
+    fun reload(accId: String) = main.post { sessions[accId]?.web?.loadUrl(sessions[accId]!!.account.network.url) }
+
+    fun stop(accId: String) = main.post {
+        sessions.remove(accId)?.web?.apply { (parent as? ViewGroup)?.removeView(this); destroy() }
+    }
+
+    fun logout(accId: String) = main.post {
+        val s = sessions[accId] ?: return@post
+        cookies(s).removeAllCookies(null)
+        s.web.clearCache(true)
+        s.web.evaluateJavascript("try{localStorage.clear();sessionStorage.clear();indexedDB.databases().then(d=>d.forEach(x=>indexedDB.deleteDatabase(x.name)))}catch(e){}", null)
+        main.postDelayed({ stop(accId); if (multiProfile) runCatching { ProfileStore.getInstance().deleteProfile("acc_$accId") } }, 800)
+    }
+
+    // ---------- commands
+    private fun js(accId: String, code: String) = main.post { sessions[accId]?.web?.evaluateJavascript("try{$code}catch(e){console.log('[booper] '+e)}", null) }
+    private fun q(s: String) = JSONObject.quote(s)
+
+    fun openChat(key: String) {
+        val acc = key.substringBefore('|'); val id = key.substringAfter('|')
+        Store.account(acc)?.let { main.post { ensure(it) } }
+        sessions[acc]?.activeChat = key
+        js(acc, "__booper.open(${q(id)})")
+    }
+    fun closeChat(key: String) { val acc = key.substringBefore('|'); sessions[acc]?.activeChat = null; js(acc, "__booper.close()") }
+    fun loadMore(key: String) = js(key.substringBefore('|'), "__booper.loadMore()")
+    fun refresh(key: String) = js(key.substringBefore('|'), "__booper.tick(true)")
+
+    fun send(key: String, text: String) {
+        val acc = key.substringBefore('|'); val id = key.substringAfter('|')
+        val s = sessions[acc]
+        if (s?.activeChat == key) js(acc, "__booper.send(${q(text)})")
+        else {
+            openChat(key)
+            main.postDelayed({ js(acc, "__booper.send(${q(text)})") }, 2500)
+            main.postDelayed({ if (visibleChat != key) closeChat(key) }, 6000)
+        }
+    }
+
+    fun sendFile(key: String, name: String, mime: String, bytes: ByteArray, caption: String) {
+        val acc = key.substringBefore('|')
+        val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+        js(acc, "__booper.sendFile(${q(name)},${q(mime)},${q(b64)},${q(caption)})")
+    }
+
+    fun react(key: String, msgId: String, emoji: String) = js(key.substringBefore('|'), "__booper.react(${q(msgId)},${q(emoji)})")
+    fun markRead(key: String) = js(key.substringBefore('|'), "__booper.markRead(${q(key.substringAfter('|'))})")
+    fun call(key: String) = js(key.substringBefore('|'), "__booper.call()")
+
+    // ---------- inbound from JS
+    class JsBridge(private val accId: String) {
+        @JavascriptInterface
+        fun post(type: String, json: String) {
+            runCatching { handle(accId, type, json) }.onFailure { android.util.Log.w("Booper", "bridge $type", it) }
+        }
+    }
+
+    private fun handle(accId: String, type: String, json: String) {
+        val acc = Store.account(accId) ?: return
+        when (type) {
+            "state" -> {
+                val o = JSONObject(json)
+                val li = o.optBoolean("loggedIn")
+                if (li != acc.loggedIn) Store.updateAccount(acc.copy(loggedIn = li))
+                Store.setStatus(accId, o.optString("text", if (li) "Bağlı" else "Giriş gerekli"))
+                o.optString("self").takeIf { it.isNotBlank() && it != acc.name && li }?.let { Store.updateAccount(Store.account(accId)!!.copy(name = it)) }
+            }
+            "chats" -> {
+                val a = JSONArray(json)
+                val now = System.currentTimeMillis()
+                val list = (0 until a.length()).map { i ->
+                    val o = a.getJSONObject(i)
+                    Chat(accId, o.getString("id"), o.optString("title"), o.optString("preview"), o.optString("time"), o.optInt("unread"),
+                        o.optString("avatar").ifBlank { null }, o.optBoolean("muted"), o.optBoolean("group"), now - i)
+                }.distinctBy { it.id }
+                val s = sessions[accId]
+                val prev = s?.lastChats ?: emptyMap()
+                s?.lastChats = list.associateBy { it.id }
+                if (prev.isNotEmpty()) Notifier.diff(acc, prev, list)
+                // web lists are virtualised: keep chats that scrolled out of the DOM
+                val ids = list.map { it.id }.toHashSet()
+                val old = Store.chats.value[accId].orEmpty().filter { it.id !in ids }
+                Store.setChats(accId, (list + old).take(400))
+            }
+            "messages" -> {
+                val o = JSONObject(json)
+                val key = "$accId|${o.getString("chat")}"
+                val a = o.getJSONArray("msgs")
+                val list = (0 until a.length()).map { i ->
+                    val m = a.getJSONObject(i)
+                    val med = m.optJSONArray("media")
+                    Message(m.getString("id"), m.optBoolean("out"), m.optString("text"), m.optString("time"), m.optString("sender"),
+                        if (med == null) emptyList() else (0 until med.length()).map { j ->
+                            val x = med.getJSONObject(j); Media(x.optString("type", "image"), x.optString("src"), null, x.optInt("w"), x.optInt("h"))
+                        }, m.optString("react"), m.optString("quote"))
+                }
+                Store.setMessages(key, list)
+            }
+            "media" -> {
+                val o = JSONObject(json)
+                val data = o.getString("data").substringAfter("base64,", "")
+                if (data.isNotEmpty()) {
+                    File(mediaDir(), o.getString("key")).writeBytes(Base64.decode(data, Base64.DEFAULT))
+                    mediaVersion.value++
+                }
+            }
+            "notify" -> {
+                val o = JSONObject(json)
+                Notifier.fromWeb(acc, o.optString("title"), o.optString("body"), o.optString("tag"))
+            }
+            "unknownChats" -> Store.setStatus(accId, "Sohbet listesi okunamadı (adaptör güncel değil)")
+        }
+    }
+
+    fun hash(s: String): String = MessageDigest.getInstance("SHA-1").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }.take(16)
+
+    fun profileSize(accId: String): Long {
+        val base = app.dataDir
+        val dirs = base.listFiles()?.filter { it.name.startsWith("app_webview") } ?: emptyList()
+        // Profiles live in app_webview/Default/Profiles/acc_<id> (Chromium layout) – best effort
+        val prof = dirs.flatMap { d -> d.walkTopDown().maxDepth(4).filter { it.isDirectory && it.name == "acc_$accId" }.toList() }
+        return prof.sumOf { dirSize(it) }
+    }
+    fun dirSize(f: File): Long = if (!f.exists()) 0 else f.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+    fun webviewTotal(): Long = app.dataDir.listFiles()?.filter { it.name.startsWith("app_webview") }?.sumOf { dirSize(it) } ?: 0
+    fun clearMedia() { mediaDir().deleteRecursively(); mediaVersion.value++ }
+    fun clearWebCache(accId: String) = main.post { sessions[accId]?.web?.clearCache(true) }
+    fun stringsOf(a: JSONArray?) = a.strings()
+}
