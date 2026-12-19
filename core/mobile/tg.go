@@ -693,9 +693,9 @@ func (a *tgAccount) join(link string) (string, error) {
 	var err error
 	switch {
 	case strings.HasPrefix(l, "+"):
-		upd, err = a.api.MessagesImportChatInvite(a.ctx, strings.TrimPrefix(l, "+"))
+		_, err = a.api.MessagesImportChatInvite(a.ctx, strings.TrimPrefix(l, "+"))
 	case strings.HasPrefix(l, "joinchat/"):
-		upd, err = a.api.MessagesImportChatInvite(a.ctx, strings.TrimPrefix(l, "joinchat/"))
+		_, err = a.api.MessagesImportChatInvite(a.ctx, strings.TrimPrefix(l, "joinchat/"))
 	default:
 		name := strings.SplitN(l, "/", 2)[0]
 		res, rerr := a.api.ContactsResolveUsername(a.ctx, &tg.ContactsResolveUsernameRequest{Username: name})

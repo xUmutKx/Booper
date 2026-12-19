@@ -215,10 +215,47 @@ func (a *waAccount) handle(evt any) {
 }
 
 func (a *waAccount) senderPrefix(e *events.Message, p string) string {
-	if e.Info.IsGroup && !e.Info.IsFromMe && e.Info.PushName != "" {
-		return e.Info.PushName + ": " + p
+	if e.Info.IsGroup && !e.Info.IsFromMe {
+		if n := a.senderName(e.Info.Sender, e.Info.SenderAlt, e.Info.PushName); n != "" {
+			return n + ": " + p
+		}
 	}
 	return p
+}
+
+// senderName resolves a readable name: saved contact > push name > phone number (LID senders are mapped to their phone JID).
+func (a *waAccount) senderName(sender, alt types.JID, push string) string {
+	ctx := context.Background()
+	for _, j := range []types.JID{sender, alt} {
+		if j.IsEmpty() {
+			continue
+		}
+		if c, err := a.client.Store.Contacts.GetContact(ctx, j); err == nil && c.Found {
+			for _, n := range []string{c.FullName, c.FirstName, c.BusinessName, c.PushName} {
+				if n != "" {
+					return n
+				}
+			}
+		}
+	}
+	if push != "" && push != "-" {
+		return push
+	}
+	if alt.Server == types.DefaultUserServer {
+		return "+" + alt.User
+	}
+	if sender.Server == types.DefaultUserServer {
+		return "+" + sender.User
+	}
+	if sender.Server == types.HiddenUserServer && a.client.Store.LIDs != nil {
+		if pn, err := a.client.Store.LIDs.GetPNForLID(ctx, sender); err == nil && !pn.IsEmpty() {
+			if c, err := a.client.Store.Contacts.GetContact(ctx, pn); err == nil && c.Found && c.FullName != "" {
+				return c.FullName
+			}
+			return "+" + pn.User
+		}
+	}
+	return ""
 }
 
 func (a *waAccount) chatName(jid types.JID, pushName string, fromMe bool) string {
@@ -365,10 +402,7 @@ func (a *waAccount) toMsg(e *events.Message) (jMsg, bool) {
 	text, quote := textOf(msg)
 	m := jMsg{ID: e.Info.ID, Out: e.Info.IsFromMe, Text: text, Quote: quote, Time: hm(e.Info.Timestamp), Date: dmy(e.Info.Timestamp), TS: e.Info.Timestamp.UnixMilli()}
 	if e.Info.IsGroup && !e.Info.IsFromMe {
-		m.Sender = e.Info.PushName
-		if m.Sender == "" {
-			m.Sender = e.Info.Sender.User
-		}
+		m.Sender = a.senderName(e.Info.Sender, e.Info.SenderAlt, e.Info.PushName)
 	}
 	key := "wa_" + safe(e.Info.ID)
 	switch {

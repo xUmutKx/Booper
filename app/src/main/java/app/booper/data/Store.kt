@@ -56,6 +56,11 @@ object Store {
     }
 
     // ---------- accounts
+    fun removeChat(key: String) {
+        val acc = key.substringBefore('|')
+        chats.value[acc]?.let { l -> chats.value = chats.value + (acc to l.filterNot { it.key == key }) }
+        messages.value = messages.value - key; save()
+    }
     fun addChat(c: Chat) { chats.value = chats.value + (c.accountId to (listOf(c) + chats.value[c.accountId].orEmpty())); save() }
 
     fun addAccount(net: Network): Account {

@@ -363,7 +363,7 @@ fun ChatView(key: String, quick: Boolean, onClose: () -> Unit = { Nav.pop() }) {
 
     selected?.let { msg ->
         val clip = LocalClipboardManager.current
-        ModalBottomSheet({ selected = null }, containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
+        ModalBottomSheet({ selected = null }, containerColor = Color.Black) {
             Column(Modifier.padding(bottom = 24.dp)) {
                 Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     listOf("❤️", "😂", "👍", "😮", "😢", "🙏", "🔥").forEach { e ->

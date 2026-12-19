@@ -39,6 +39,7 @@ import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.KeyboardDoubleArrowDown
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
@@ -90,6 +91,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -201,7 +203,9 @@ fun InboxScreen() {
     val pinned = if (s.showFavorites && Ui.space == "inbox" && !Ui.searching) list.filter { meta[it.key]?.pinned == true } else emptyList()
     val rest = list - pinned.toSet()
 
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()) {
+    Box(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+        .let { if (Ui.sheetFor != null && Build.VERSION.SDK_INT >= 31) it.blur(18.dp) else it }.statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(start = 22.dp, end = 10.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             if (Ui.searching) {
                 TextField(Ui.query, { Ui.query = it }, Modifier.weight(1f), placeholder = { Text(L("Search chats")) }, singleLine = true,
@@ -209,7 +213,7 @@ fun InboxScreen() {
                 IconButton({ Ui.searching = false; Ui.query = "" }) { Icon(Icons.Outlined.Close, null) }
             } else {
                 Row(Modifier.weight(1f).clickable { Nav.push(Screen.Spaces) }, verticalAlignment = Alignment.CenterVertically) {
-                    Text(spaceTitle(Ui.space), fontSize = 31.sp, letterSpacing = 0.2.sp)
+                    Text(spaceTitle(Ui.space), fontSize = 27.sp)
                     Spacer(Modifier.width(4.dp))
                     Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.size(20.dp))
                 }
@@ -252,6 +256,7 @@ fun InboxScreen() {
         BottomBar(s.unreadOnly, s.compact)
     }
     Ui.sheetFor?.let { ChatActions(it) }
+    }
     if (Ui.labelDialog) CreateLabelDialog { Ui.labelDialog = false }
     if (Ui.newChat) NewChatDialog { Ui.newChat = false }
     Ui.joinLink?.let { JoinDialog(it) { Ui.joinLink = null } }
@@ -335,7 +340,7 @@ private fun Favorite(c: Chat, m: ChatMeta, s: Settings) {
             if (acc != null && s.netBadges) NetBadge(acc.network, Modifier.align(Alignment.BottomEnd), 30.dp, acc.id)
         }
         Spacer(Modifier.height(10.dp))
-        Text(c.name(), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 18.sp)
+        Text(c.name(), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 15.sp)
     }
 }
 
@@ -354,11 +359,16 @@ private fun SwipeRow(c: Chat, m: ChatMeta, s: Settings) {
         backgroundContent = {
             val dir = state.dismissDirection
             val act = if (dir == SwipeToDismissBoxValue.StartToEnd) s.swipeRight else s.swipeLeft
-            if (dir != SwipeToDismissBoxValue.Settled) Box(Modifier.fillMaxSize().background(actionColor(act)).padding(horizontal = 28.dp),
+            val p = state.progress.coerceIn(0f, 1f)
+            val armed = p > 0.32f
+            val scale by androidx.compose.animation.core.animateFloatAsState(if (armed) 1.25f else 0.8f + p, label = "swipeIcon")
+            val bg by androidx.compose.animation.animateColorAsState(if (armed) actionColor(act) else Color(0xFF1C1C1E), label = "swipeBg")
+            if (dir != SwipeToDismissBoxValue.Settled) Box(Modifier.fillMaxSize().background(bg).padding(horizontal = 30.dp),
                 contentAlignment = if (dir == SwipeToDismissBoxValue.StartToEnd) Alignment.CenterStart else Alignment.CenterEnd) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(actionIcon(act), null, tint = Color.White, modifier = Modifier.size(26.dp)); Spacer(Modifier.width(10.dp))
-                    Text(actionLabel(act), color = Color.White, fontWeight = FontWeight.SemiBold)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(actionIcon(act), null, tint = Color.White, modifier = Modifier.size(26.dp).graphicsLayer(scaleX = scale, scaleY = scale))
+                    Spacer(Modifier.height(4.dp))
+                    Text(actionLabel(act), color = Color.White.copy(alpha = p.coerceIn(0.4f, 1f)), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }) { ChatRow(c, m, s) }
@@ -385,12 +395,12 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
             Column(Modifier.padding(end = 22.dp, top = if (s.compact) 10.dp else 14.dp, bottom = if (s.compact) 10.dp else 14.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (m.pinned) Icon(Icons.Outlined.PushPin, null, Modifier.size(15.dp).padding(end = 3.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(c.name(), Modifier.weight(1f, false), fontSize = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    Text(c.name(), Modifier.weight(1f, false), fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         fontWeight = if (unread) FontWeight.SemiBold else FontWeight.Normal)
                     if (m.muted || c.mutedRemote) Icon(Icons.Outlined.NotificationsOff, null, Modifier.padding(start = 8.dp).size(17.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (m.locked) Icon(Icons.Outlined.Lock, null, Modifier.padding(start = 6.dp).size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.weight(1f))
-                    Text(c.time, fontSize = 15.sp, letterSpacing = 0.5.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (unread) 1f else 0.85f))
+                    Text(c.time, fontSize = 13.sp, letterSpacing = 0.3.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (unread) 1f else 0.85f))
                 }
                 Spacer(Modifier.height(3.dp))
                 Row(verticalAlignment = Alignment.Top) {
@@ -404,11 +414,11 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
                             }
                         }
                         Text(if (m.locked) "🔒 " + L("Locked chat") else if (mm != null) "${mm.groupValues[1].trim()}: ${mm.groupValues[2]}" else c.preview,
-                            fontSize = 17.sp, lineHeight = 23.sp, maxLines = if (s.compact) 1 else 2, overflow = TextOverflow.Ellipsis,
+                            fontSize = 15.sp, lineHeight = 20.sp, maxLines = if (s.compact) 1 else 2, overflow = TextOverflow.Ellipsis,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (unread) 1f else 0.82f))
                     }
                     if (unread) Box(Modifier.padding(start = 10.dp, top = 2.dp).clip(CircleShape).background(MaterialTheme.colorScheme.onSurface).padding(horizontal = 9.dp, vertical = 1.dp)) {
-                        Text(if (c.unread > 0) c.unread.toString() else " ", color = MaterialTheme.colorScheme.surface, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Text(if (c.unread > 0) c.unread.toString() else " ", color = MaterialTheme.colorScheme.surface, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
                 m.labels.mapNotNull { id -> Store.labels.value.firstOrNull { it.id == id } }.takeIf { it.isNotEmpty() }?.let { ls ->
@@ -460,42 +470,57 @@ fun TimePickDialog(title: String, onDismiss: () -> Unit, onPick: (Long) -> Unit)
 fun ChatActions(key: String) {
     val c = Store.chat(key) ?: run { Ui.sheetFor = null; return }
     val metaAll by Store.meta.collectAsState()
+    val s by Prefs.s.collectAsState()
     val m = metaAll[key] ?: ChatMeta()
     var dlg by remember { mutableStateOf("") }
     val close = { Ui.sheetFor = null }
     val now = System.currentTimeMillis()
-    ModalBottomSheet(onDismissRequest = close, containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
-        Column(Modifier.padding(bottom = 24.dp)) {
-            Row(Modifier.padding(horizontal = 24.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Avatar(c.avatarSrc(), c.name(), 46.dp, Store.account(c.accountId)?.network); Spacer(Modifier.width(14.dp))
-                Text(c.name(), fontSize = 21.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { shown = true }
+    androidx.activity.compose.BackHandler { close() }
+    val unread = c.unread > 0 || m.markedUnread
+    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)).clickable(interactionSource = null, indication = null) { close() }.statusBarsPadding()) {
+        androidx.compose.animation.AnimatedVisibility(shown, enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.scaleIn(initialScale = 0.92f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.1f, 0f))) {
+            Column(Modifier.padding(horizontal = 14.dp, vertical = 70.dp)) {
+                Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(30.dp)).background(Color.Black)) { ChatRow(c, m, s.copy(dividers = false)) }
+                Spacer(Modifier.height(12.dp))
+                Column(Modifier.fillMaxWidth(0.7f).clip(RoundedCornerShape(30.dp)).background(Color.Black).padding(vertical = 10.dp)) {
+                    MenuItem(if (m.archived) L("Unarchive") else L("Archive"), Icons.Outlined.Archive) { runAction("archive", c); close() }
+                    MenuItem(if (m.pinned) L("Unpin") else L("Pin"), Icons.Outlined.PushPin) { runAction("pin", c); close() }
+                    MenuItem(if (m.lowPriority) L("Remove from Low Priority") else L("Move to Low Priority"), Icons.Outlined.KeyboardDoubleArrowDown) { runAction("lowp", c); close() }
+                    MenuItem(if (m.reminderAt > 0) L("Remove reminder") else L("Remind Me"), Icons.Outlined.AccessTime) {
+                        if (m.reminderAt > 0) { Store.editMeta(key) { it.copy(reminderAt = 0) }; close() } else { dlg = "remind" }
+                    }
+                    MenuItem(if (m.snoozeUntil > now) L("Unsnooze") else L("Snooze"), Icons.Outlined.Bedtime) {
+                        if (m.snoozeUntil > now) { Store.editMeta(key) { it.copy(snoozeUntil = 0) }; close() } else { dlg = "snooze" }
+                    }
+                    MenuItem(if (unread) L("Mark as Read") else L("Mark as Unread"), if (unread) Icons.Outlined.MarkEmailRead else Icons.Outlined.MarkEmailUnread) { runAction("read", c); close() }
+                    MenuItem(if (m.muted) L("Unmute") else L("Mute"), if (m.muted) Icons.Outlined.Notifications else Icons.Outlined.NotificationsOff) { runAction("mute", c); close() }
+                    MenuItem(if (m.locked) L("Unlock chat") else L("Lock chat"), if (m.locked) Icons.Outlined.LockOpen else Icons.Outlined.Lock) {
+                        Nav.auth(L("Chat lock")) { Store.editMeta(key) { it.copy(locked = !it.locked) } }; close()
+                    }
+                    MenuItem(if (m.hidden) L("Show in Inbox") else L("Hide from Inbox"), Icons.Outlined.VisibilityOff) { Store.editMeta(key) { it.copy(hidden = !it.hidden) }; close() }
+                    MenuItem(L("Delete chat"), Icons.Outlined.Delete) { Store.removeChat(key); close() }
+                    HorizontalDivider(Modifier.padding(vertical = 6.dp), color = Color(0xFF3A3A3C))
+                    MenuItem(L("Label"), Icons.AutoMirrored.Outlined.Label, chevron = true) { dlg = "labels" }
+                }
             }
-            HorizontalDivider(Modifier.padding(vertical = 6.dp))
-            MenuRow(Icons.Outlined.PushPin, if (m.pinned) L("Unpin") else L("Pin to favorites")) { runAction("pin", c); close() }
-            MenuRow(if (c.unread > 0 || m.markedUnread) Icons.Outlined.MarkEmailRead else Icons.Outlined.MarkEmailUnread,
-                if (c.unread > 0 || m.markedUnread) L("Mark as read") else L("Mark as unread")) { runAction("read", c); close() }
-            MenuRow(Icons.Outlined.Archive, if (m.archived) L("Unarchive") else L("Archive")) { runAction("archive", c); close() }
-            MenuRow(if (m.muted) Icons.Outlined.Notifications else Icons.Outlined.NotificationsOff, if (m.muted) L("Unmute") else L("Mute")) { runAction("mute", c); close() }
-            MenuRow(Icons.Outlined.KeyboardDoubleArrowDown, if (m.lowPriority) L("Remove from Low Priority") else L("Move to Low Priority")) { runAction("lowp", c); close() }
-            MenuRow(Icons.Outlined.Bedtime, if (m.snoozeUntil > now) L("Unsnooze") else L("Snooze")) {
-                if (m.snoozeUntil > now) { Store.editMeta(key) { it.copy(snoozeUntil = 0) }; close() } else { dlg = "snooze" }
-            }
-            MenuRow(Icons.Outlined.AccessTime, if (m.reminderAt > 0) L("Remove reminder") else L("Remind me")) {
-                if (m.reminderAt > 0) { Store.editMeta(key) { it.copy(reminderAt = 0) }; close() } else { dlg = "remind" }
-            }
-            MenuRow(Icons.AutoMirrored.Outlined.Label, L("Labels")) { dlg = "labels" }
-            MenuRow(if (m.locked) Icons.Outlined.LockOpen else Icons.Outlined.Lock, if (m.locked) L("Unlock chat") else L("Lock chat")) {
-                Nav.auth(L("Chat lock")) { Store.editMeta(key) { it.copy(locked = !it.locked) } }; close()
-            }
-            MenuRow(Icons.Outlined.VisibilityOff, if (m.hidden) L("Show in Inbox") else L("Hide from Inbox")) { Store.editMeta(key) { it.copy(hidden = !it.hidden) }; close() }
         }
     }
     when (dlg) {
         "snooze" -> TimePickDialog(L("Snooze"), { dlg = "" }) { t -> Store.editMeta(key) { it.copy(snoozeUntil = t) }; close() }
-        "remind" -> TimePickDialog(L("Remind me"), { dlg = "" }) { t ->
+        "remind" -> TimePickDialog(L("Remind Me"), { dlg = "" }) { t ->
             Store.editMeta(key) { it.copy(reminderAt = t) }; Notifier.alarm(t, ActionReceiver.REMIND, key, key.hashCode() + 11); close()
         }
         "labels" -> LabelPicker(key) { dlg = "" }
+    }
+}
+
+@Composable
+private fun MenuItem(text: String, icon: ImageVector, chevron: Boolean = false, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 24.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, Modifier.weight(1f), fontSize = 17.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Icon(if (chevron) Icons.Outlined.KeyboardArrowRight else icon, null, Modifier.size(24.dp), tint = Color.White)
     }
 }
 

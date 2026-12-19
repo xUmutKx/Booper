@@ -5,6 +5,10 @@ import java.util.Locale
 
 /** Tiny i18n: English source strings, Turkish table. Settings › Language (System / English / Türkçe). */
 private val TR: Map<String, String> = hashMapOf(
+    "Remind Me" to "Hatırlat",
+    "Mark as Read" to "Okundu işaretle",
+    "Mark as Unread" to "Okunmadı işaretle",
+    "Delete chat" to "Sohbeti sil",
     "Search settings" to "Ayarlarda ara",
     "No results" to "Sonuç yok",
     "Join with link" to "Link ile katıl",
