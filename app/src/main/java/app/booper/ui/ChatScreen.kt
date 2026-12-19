@@ -299,14 +299,14 @@ fun ChatView(key: String, quick: Boolean, onClose: () -> Unit = { Nav.pop() }) {
             } else {
                 Row(Modifier.weight(1f).clickable { if (!quick) Nav.push(Screen.ChatInfo(key)) }, verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = if (quick) Arrangement.Center else Arrangement.Start) {
-                    Avatar(chat?.avatarSrc(), chat?.name() ?: "", 52.dp, badge = false)
-                    Spacer(Modifier.width(14.dp))
-                    Text(chat?.name() ?: L("Chat"), fontSize = 25.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Avatar(if (mv >= 0) chat?.avatarSrc() else null, chat?.name() ?: "", 38.dp, badge = false)
+                    Spacer(Modifier.width(12.dp))
+                    Text(chat?.name() ?: L("Chat"), fontSize = 18.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                if (quick) IconButton(onClose) { Icon(Icons.Outlined.Close, null, Modifier.size(30.dp)) }
+                if (quick) IconButton(onClose) { Icon(Icons.Outlined.Close, null, Modifier.size(24.dp)) }
                 else {
-                    IconButton({ Toast.makeText(ctx, L("Calls open in the official app"), Toast.LENGTH_SHORT).show() }) { Icon(Icons.Outlined.Call, null, Modifier.size(28.dp)) }
-                    IconButton({ Nav.push(Screen.ChatInfo(key)) }) { Icon(Icons.Outlined.Info, null, Modifier.size(28.dp)) }
+                    IconButton({ Toast.makeText(ctx, L("Calls open in the official app"), Toast.LENGTH_SHORT).show() }) { Icon(Icons.Outlined.Call, null, Modifier.size(22.dp)) }
+                    IconButton({ Nav.push(Screen.ChatInfo(key)) }) { Icon(Icons.Outlined.Info, null, Modifier.size(22.dp)) }
                 }
             }
         }
@@ -333,26 +333,25 @@ fun ChatView(key: String, quick: Boolean, onClose: () -> Unit = { Nav.pop() }) {
             }
         }
         Row(Modifier.fillMaxWidth().let { if (!attach && !emojis) it.navigationBarsPadding() else it }.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(56.dp).clip(CircleShape).background(if (attach) Color.White else Color.Transparent).clickable { attach = !attach; emojis = false }, contentAlignment = Alignment.Center) {
-                Icon(if (attach) Icons.Outlined.Close else Icons.Outlined.Add, null, Modifier.size(32.dp), tint = if (attach) Color.Black else MaterialTheme.colorScheme.onSurface)
+            Box(Modifier.size(42.dp).clip(CircleShape).background(if (attach) Color.White else Color.Transparent).clickable { attach = !attach; emojis = false }, contentAlignment = Alignment.Center) {
+                Icon(if (attach) Icons.Outlined.Close else Icons.Outlined.Add, null, Modifier.size(24.dp), tint = if (attach) Color.Black else MaterialTheme.colorScheme.onSurface)
             }
             if (recording != null) {
                 Text("● " + L("Recording… tap stop to send"), Modifier.weight(1f).padding(start = 12.dp), color = Color(0xFFFF5A5A), fontSize = 17.sp)
             } else TextField(text, { text = it }, Modifier.weight(1f).heightIn(max = 170.dp),
-                placeholder = { Text(L("Send a %s message").format(acc?.network?.title ?: ""), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 19.sp) },
+                placeholder = { Text(L("Send a %s message").format(acc?.network?.title ?: ""), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 15.sp) },
                 colors = TextFieldDefaults.colors(focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
                     focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
-                textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 19.sp),
+                textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
                 maxLines = 6,
                 keyboardOptions = KeyboardOptions(imeAction = if (s.enterToSend) ImeAction.Send else ImeAction.Default),
                 keyboardActions = KeyboardActions(onSend = { send() }))
             if (text.isBlank()) {
-                if (s.cameraButton && recording == null) IconButton({ camera() }) { Icon(Icons.Outlined.PhotoCamera, null, Modifier.size(28.dp)) }
-                IconButton({ toggleRecord() }) { Icon(if (recording != null) Icons.Outlined.Stop else Icons.Outlined.Mic, null, Modifier.size(30.dp)) }
+                if (s.cameraButton && recording == null) IconButton({ camera() }) { Icon(Icons.Outlined.PhotoCamera, null, Modifier.size(22.dp)) }
+                IconButton({ toggleRecord() }) { Icon(if (recording != null) Icons.Outlined.Stop else Icons.Outlined.Mic, null, Modifier.size(22.dp)) }
                 if (s.archiveInComposer && !quick) IconButton({ Store.editMeta(key) { it.copy(archived = true) }; onClose() }) { Icon(Icons.Outlined.Archive, null) }
             } else {
-                IconButton({ schedule = true }) { Icon(Icons.Outlined.Update, L("Send later"), Modifier.size(28.dp)) }
-                SendButton(s.sendStyle) { send() }
+                SendButton(s.sendStyle, onLong = { schedule = true }) { send() }
             }
         }
         if (attach) LazyRow(Modifier.navigationBarsPadding().padding(bottom = 14.dp), contentPadding = PaddingValues(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -400,10 +399,13 @@ fun ChatView(key: String, quick: Boolean, onClose: () -> Unit = { Nav.pop() }) {
 }
 
 @Composable
-private fun SendButton(style: Int, onClick: () -> Unit) {
-    if (style == 2) IconButton(onClick) { Icon(Icons.Outlined.ArrowUpward, null, tint = MaterialTheme.colorScheme.primary) }
-    else Box(Modifier.padding(start = 4.dp).size(54.dp).clip(CircleShape).background(if (style == 1) MaterialTheme.colorScheme.primary else Color.White).clickable(onClick = onClick),
-        contentAlignment = Alignment.Center) { Icon(Icons.Outlined.ArrowUpward, null, Modifier.size(30.dp), tint = if (style == 1) MaterialTheme.colorScheme.onPrimary else Color.Black) }
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+private fun SendButton(style: Int, onLong: () -> Unit = {}, onClick: () -> Unit) {
+    val hap = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val m = Modifier.combinedClickable(onClick = onClick, onLongClick = { hap.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); onLong() })
+    if (style == 2) Box(Modifier.size(42.dp).clip(CircleShape).then(m), contentAlignment = Alignment.Center) { Icon(Icons.Outlined.ArrowUpward, null, tint = MaterialTheme.colorScheme.primary) }
+    else Box(Modifier.padding(start = 4.dp).size(42.dp).clip(CircleShape).background(if (style == 1) MaterialTheme.colorScheme.primary else Color.White).then(m),
+        contentAlignment = Alignment.Center) { Icon(Icons.Outlined.ArrowUpward, null, Modifier.size(22.dp), tint = if (style == 1) MaterialTheme.colorScheme.onPrimary else Color.Black) }
 }
 
 @Composable

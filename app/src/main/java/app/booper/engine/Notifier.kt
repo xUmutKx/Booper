@@ -22,6 +22,7 @@ import app.booper.data.Store
 import app.booper.service.ActionReceiver
 import app.booper.ui.MainActivity
 import app.booper.ui.QuickReplyActivity
+import app.booper.ui.BubbleActivity
 import java.util.Locale
 
 object Notifier {
@@ -127,7 +128,7 @@ object Notifier {
             .setShortcutId(c.key)
             .apply {
                 if (Prefs.v.bubbles && Build.VERSION.SDK_INT >= 30) runCatching {
-                    val bi = PendingIntent.getActivity(app, id + 2, Intent(app, app.booper.ui.BubbleActivity::class.java).putExtra("chat", c.key).putExtra("bubble", true)
+                    val bi = PendingIntent.getActivity(app, id + 2, Intent(app, BubbleActivity::class.java).putExtra("chat", c.key).putExtra("bubble", true)
                         .setData(android.net.Uri.parse("booper://bubble/" + android.net.Uri.encode(c.key))), PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
                     val icon = avatar?.let { androidx.core.graphics.drawable.IconCompat.createWithAdaptiveBitmap(it) }
                         ?: androidx.core.graphics.drawable.IconCompat.createWithResource(app, R.drawable.ic_notify)
