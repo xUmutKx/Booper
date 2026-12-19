@@ -106,7 +106,7 @@ object Notifier {
         val chatTitle = if (hidden) acc.network.title else Store.meta(c.key).nick.ifBlank { c.title }
         val senderName = c.preview.substringBefore(": ", "").takeIf { c.group && it.isNotBlank() && it.length < 40 } ?: chatTitle
         val text = if (senderName != chatTitle && body.startsWith("$senderName: ")) body.removePrefix("$senderName: ") else body
-        val avatar = if (hidden) null else avatarBitmap(Engine.avatarOverride(c.key) ?: c.avatar)
+        val avatar = (if (hidden) null else avatarBitmap(Engine.avatarOverride(c.key) ?: c.avatar)) ?: initialsBitmap(if (hidden) acc.network.title else chatTitle)
         val person = androidx.core.app.Person.Builder().setName(senderName).setKey(c.key + senderName)
             .apply { avatar?.let { setIcon(androidx.core.graphics.drawable.IconCompat.createWithBitmap(it)) } }.build()
         val me = androidx.core.app.Person.Builder().setName(acc.name).build()
@@ -166,6 +166,20 @@ object Notifier {
         avatarCache[src] = bmp
         return bmp
     }
+    /** AMOLED black circle with white initials, used when a chat has no photo. */
+    private fun initialsBitmap(title: String): android.graphics.Bitmap {
+        val size = 192
+        val out = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
+        val cv = android.graphics.Canvas(out)
+        val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        p.color = android.graphics.Color.BLACK; cv.drawCircle(size / 2f, size / 2f, size / 2f, p)
+        p.style = android.graphics.Paint.Style.STROKE; p.strokeWidth = 3f; p.color = 0x55FFFFFF; cv.drawCircle(size / 2f, size / 2f, size / 2f - 2f, p)
+        val ini = title.split(' ', '-', '_').filter { it.isNotBlank() && it[0].isLetterOrDigit() }.take(2).joinToString("") { it.take(1).uppercase() }.ifBlank { "?" }
+        p.style = android.graphics.Paint.Style.FILL; p.color = android.graphics.Color.WHITE; p.textAlign = android.graphics.Paint.Align.CENTER
+        p.textSize = size * 0.38f; p.typeface = android.graphics.Typeface.DEFAULT_BOLD
+        cv.drawText(ini, size / 2f, size / 2f - (p.ascent() + p.descent()) / 2f, p)
+        return out
+    }
     private fun circle(b: android.graphics.Bitmap): android.graphics.Bitmap {
         val size = minOf(b.width, b.height, 256)
         val out = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
@@ -181,7 +195,7 @@ object Notifier {
         val intent = Intent(app, MainActivity::class.java).setAction(Intent.ACTION_VIEW).putExtra("chat", key)
         val sc = androidx.core.content.pm.ShortcutInfoCompat.Builder(app, key).setShortLabel(title.take(25)).setLongLived(true).setIntent(intent)
             .setLocusId(androidx.core.content.LocusIdCompat(key))
-            .setIcon(avatar?.let { androidx.core.graphics.drawable.IconCompat.createWithBitmap(it) } ?: androidx.core.graphics.drawable.IconCompat.createWithResource(app, R.mipmap.ic_default))
+            .setIcon(avatar?.let { androidx.core.graphics.drawable.IconCompat.createWithBitmap(it) } ?: androidx.core.graphics.drawable.IconCompat.createWithResource(app, R.drawable.ic_notify))
             .setPerson(androidx.core.app.Person.Builder().setName(title).build()).build()
         androidx.core.content.pm.ShortcutManagerCompat.pushDynamicShortcut(app, sc)
     }
