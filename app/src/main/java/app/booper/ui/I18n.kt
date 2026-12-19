@@ -234,6 +234,8 @@ private val TR: Map<String, String> = hashMapOf(
     "Privacy & lock" to "Gizlilik & kilit",
     "Pure #000 background" to "Saf #000 arka plan",
     "Quick reply popup" to "Hızlı yanıt penceresi",
+    "Inline reply in notification" to "Bildirim içinde yanıt",
+    "Off: Reply opens Booper's black reply window" to "Kapalı: Yanıtla, Booper'ın siyah yanıt penceresini açar",
     "Read / unread" to "Okundu / okunmadı",
     "Read notifications out loud" to "Bildirimleri sesli oku",
     "Recommended to stay connected in the background" to "Arka planda bağlı kalmak için önerilir",
