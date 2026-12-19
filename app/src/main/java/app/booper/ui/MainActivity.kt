@@ -80,6 +80,11 @@ object Nav {
 }
 
 class MainActivity : FragmentActivity() {
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        Thread { app.booper.engine.Contacts.load(applicationContext) }.start()
+    }
+
     private var locked by mutableStateOf(false)
     private var stoppedAt = 0L
 
@@ -88,7 +93,7 @@ class MainActivity : FragmentActivity() {
         enableEdgeToEdge()
         Nav.activity = this
         locked = Prefs.v.appLock
-        if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+        requestPermissions((if (Build.VERSION.SDK_INT >= 33) arrayOf(Manifest.permission.POST_NOTIFICATIONS) else emptyArray()) + Manifest.permission.READ_CONTACTS, 1)
         handle(intent)
         SyncService.start(this)
         setContent {

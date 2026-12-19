@@ -143,12 +143,12 @@ object Native : Listener {
         runCatching { handle(JSONObject(json)) }.onFailure { android.util.Log.w("Booper", "event", it) }
     }
 
-    private fun chatOf(acc: String, o: JSONObject) = Chat(acc, o.getString("id"), o.optString("title"), o.optString("preview"), o.optString("time"),
+    private fun chatOf(acc: String, o: JSONObject) = Chat(acc, o.getString("id"), Contacts.name(o.optString("title")), Contacts.preview(o.optString("preview")), o.optString("time"),
         o.optInt("unread"), o.optString("avatar").ifBlank { null }, o.optBoolean("muted"), o.optBoolean("group"), o.optLong("ts"))
 
     private fun msgOf(o: JSONObject): Message {
         val med = o.optJSONArray("media") ?: JSONArray()
-        return Message(o.getString("id"), o.optBoolean("out"), o.optString("text"), o.optString("time"), o.optString("sender"),
+        return Message(o.getString("id"), o.optBoolean("out"), o.optString("text"), o.optString("time"), Contacts.name(o.optString("sender")),
             (0 until med.length()).map { i -> med.getJSONObject(i).let { Media(it.optString("type"), it.optString("src"), null, it.optInt("w"), it.optInt("h"), it.optString("dur")) } },
             o.optString("react"), o.optString("quote"), o.optString("date"), o.optLong("ts"))
     }

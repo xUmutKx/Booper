@@ -93,7 +93,7 @@ fun Avatar(src: String?, title: String, size: Dp = 56.dp, network: Network? = nu
             Text(initials, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = (size.value * 0.34f).sp)
             if (model != null && v >= 0) AsyncImage(model, null, Modifier.size(size).clip(CircleShape), contentScale = ContentScale.Crop)
         }
-        if (network != null && badge) NetBadge(network, Modifier.align(Alignment.BottomEnd).offset(x = 3.dp, y = 3.dp), (size * 0.4f).coerceAtLeast(18.dp), accId)
+        if (network != null && badge) NetBadge(network, Modifier.align(Alignment.BottomEnd).offset(x = 2.dp, y = 2.dp), (size * 0.36f).coerceAtLeast(16.dp), accId)
     }
 }
 
@@ -103,12 +103,11 @@ fun NetBadge(n: Network, modifier: Modifier = Modifier, size: Dp = 20.dp, accId:
     val v by Engine.mediaVersion.collectAsState()
     val custom = accId?.let { Engine.avatarOverride("acc|$it") }?.let { Engine.mediaFile(it) }
     Box(
-        modifier.size(size).clip(CircleShape).background(MaterialTheme.colorScheme.background).padding(2.dp).clip(CircleShape).background(Color.Black)
-            .border(1.dp, Color.White.copy(alpha = 0.85f), CircleShape),
+        modifier.size(size).clip(CircleShape).background(Color.Black).padding(2.dp),
         contentAlignment = Alignment.Center
     ) {
         if (custom != null && v >= 0) AsyncImage(custom, null, Modifier.fillMaxSize().clip(CircleShape), contentScale = ContentScale.Crop)
-        else if (n.glyph != 0) Icon(painterResource(n.glyph), null, Modifier.fillMaxSize(0.82f), tint = Color.White)
+        else if (n.glyph != 0) Icon(painterResource(n.glyph), null, Modifier.fillMaxSize(), tint = Color.White)
         else Text(n.short.take(3), color = Color.White, fontSize = (size.value * (if (n.short.length > 2) 0.26f else 0.34f)).sp,
             fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, lineHeight = (size.value * 0.4f).sp)
     }

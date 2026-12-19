@@ -13,6 +13,7 @@ class BooperApp : Application() {
         Prefs.init(this)
         Store.init(this)
         Notifier.init(this)
+        Thread { app.booper.engine.Contacts.load(this) }.start()
         Engine.init(this)
         app.booper.engine.Native.init(this)
         Engine.startAll()
