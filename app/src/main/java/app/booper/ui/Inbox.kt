@@ -5,6 +5,7 @@ package app.booper.ui
 import android.os.Build
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -28,6 +29,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Label
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.AccessTime
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AddBox
@@ -122,7 +124,11 @@ object Ui {
     var labelDialog by mutableStateOf(false)
     var newChat by mutableStateOf(false)
     var joinLink by mutableStateOf<String?>(null)
+    var share by mutableStateOf<ShareData?>(null)
 }
+
+/** Content shared into Booper from another app (share sheet). */
+data class ShareData(val text: String, val uris: List<android.net.Uri>)
 
 fun spaceTitle(space: String): String = when {
     space == "inbox" -> L("Inbox"); space == "archive" -> L("Archive"); space == "lowp" -> L("Low Priority"); space == "snoozed" -> L("Snoozed")
@@ -217,7 +223,13 @@ fun InboxScreen() {
                     Spacer(Modifier.width(4.dp))
                     Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.size(20.dp))
                 }
-                IconButton({ if (accounts.isEmpty()) Nav.push(Screen.Accounts) else Ui.newChat = true }) { Icon(Icons.Outlined.EditNote, L("New chat"), Modifier.size(32.dp)) }
+                IconButton({ if (accounts.isEmpty()) Nav.push(Screen.Accounts) else Nav.push(Screen.NewChat) }) { Icon(Icons.Outlined.EditNote, L("New chat"), Modifier.size(30.dp)) }
+            }
+        }
+        Ui.share?.let { sh ->
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(18.dp)).background(Color.White).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(L("Choose a chat to share") + if (sh.uris.isNotEmpty()) " (${sh.uris.size})" else "", Modifier.weight(1f), color = Color.Black, fontWeight = FontWeight.SemiBold)
+                Text(L("Cancel"), color = Color.Black, modifier = Modifier.clickable { Ui.share = null })
             }
         }
         accounts.filter { it.enabled && !it.loggedIn && it.network.kind != Kind.AI }.forEach { a ->
@@ -630,3 +642,60 @@ fun SpacesScreen() {
 
 @Composable
 private fun Count(n: Int) { if (n > 0) Text(n.toString(), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(end = 8.dp)) }
+
+/** New chat / search screen: frequently contacted, all chats, join by link, phone number, AI. */
+@Composable
+fun NewChatScreen() {
+    val accounts by Store.accounts.collectAsState()
+    val chatsMap by Store.chats.collectAsState()
+    val msgs by Store.messages.collectAsState()
+    var q by remember { mutableStateOf("") }
+    val all = chatsMap.values.flatten()
+    val frequent = remember(msgs.size) { all.sortedByDescending { msgs[it.key]?.count { m -> m.out } ?: 0 }.take(5) }
+    val list = all.filter { q.isBlank() || it.name().contains(q, true) }.sortedByDescending { if (it.order > 1_000_000_000_000L) it.order else timeRank(it.time, it.order) }
+    val digits = q.filter { it.isDigit() }
+    val wa = accounts.firstOrNull { it.network == Network.WHATSAPP && it.loggedIn }
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null) }
+            TextField(q, { q = it }, Modifier.weight(1f), placeholder = { Text(L("Search"), fontSize = 20.sp) }, singleLine = true,
+                colors = TextFieldDefaults.colors(focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent, focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent))
+        }
+        LazyColumn(Modifier.weight(1f)) {
+            item { NewRow(Icons.Outlined.Add, L("Join with link")) { Nav.pop(); Ui.joinLink = q.takeIf { "/" in it } ?: "" } }
+            if (wa != null && digits.length >= 8) item {
+                NewRow(Icons.Outlined.Mail, L("Message") + " +$digits · WhatsApp") {
+                    val key = "${wa.id}|$digits@s.whatsapp.net"
+                    if (Store.chat(key) == null) Store.addChat(Chat(wa.id, "$digits@s.whatsapp.net", "+$digits", "", "", 0, null, false, false, System.currentTimeMillis()))
+                    Nav.pop(); Nav.openChat(key)
+                }
+            }
+            accounts.filter { it.network.kind == Kind.AI && it.loggedIn }.forEach { a -> item { NewRow(Icons.Outlined.Add, L("New chat") + " · " + a.name) { Nav.pop(); Nav.openChat(Ai.newChat(a)) } } }
+            if (q.isBlank() && frequent.isNotEmpty()) {
+                item { Text(L("Frequently Contacted"), Modifier.padding(start = 24.dp, top = 18.dp, bottom = 6.dp), fontSize = 16.sp) }
+                items(frequent, key = { "f" + it.key }) { c -> PickRow(c) }
+            }
+            item { Text(L("Inbox"), Modifier.padding(start = 24.dp, top = 18.dp, bottom = 6.dp), fontSize = 16.sp) }
+            items(list, key = { it.key }) { c -> PickRow(c) }
+        }
+    }
+}
+
+@Composable
+private fun NewRow(icon: ImageVector, text: String, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 24.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(52.dp).clip(CircleShape).background(Color(0xFF1C1C1E)), contentAlignment = Alignment.Center) { Icon(icon, null) }
+        Spacer(Modifier.width(16.dp)); Text(text, fontSize = 17.sp)
+    }
+}
+
+@Composable
+private fun PickRow(c: Chat) {
+    val acc = Store.account(c.accountId)
+    Row(Modifier.fillMaxWidth().clickable { Nav.pop(); Nav.openChat(c.key) }.padding(start = 22.dp, end = 18.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Avatar(c.avatarSrc(), c.name(), 52.dp, acc?.network, accId = c.accountId)
+        Spacer(Modifier.width(16.dp))
+        Text(c.name(), Modifier.weight(1f), fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Icon(Icons.Outlined.Add, null, Modifier.size(26.dp).border(2.dp, Color.White, CircleShape).padding(2.dp))
+    }
+}

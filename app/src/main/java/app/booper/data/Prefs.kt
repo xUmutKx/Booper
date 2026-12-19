@@ -63,7 +63,13 @@ data class Settings(
     val swipeReply: Boolean = true,
     val collapseLines: Int = 5,        // 0 = never collapse long messages
     val longAsFile: Boolean = true,    // too long for the network → send as .txt
-    val igUserAgent: String = ""
+    val igUserAgent: String = "",
+    // media & storage
+    val saveToGallery: Boolean = false,
+    val keepMediaDays: Int = 0,        // 0 = forever
+    val autoPhotos: Boolean = true,
+    val autoVideos: Boolean = true,
+    val autoAudio: Boolean = true
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("themeMode", themeMode); put("amoled", amoled); put("dyn", dynamicColor); put("accent", accent)
@@ -76,7 +82,8 @@ data class Settings(
         put("sbd", showBypassDnd); put("alm", autoLoadMedia); put("icon", icon)
         put("lang", lang); put("swr", swipeRight); put("swl", swipeLeft); put("avs", avatarSize); put("div", dividers); put("nb", netBadges)
         put("bt", bubbleTails); put("mfs", msgFontSize); put("cam", cameraButton); put("lp", linkPreviews); put("qr", quickReply)
-        put("sst", sendStyle); put("sd", senderDots); put("ts", timeSeparators); put("swrp", swipeReply); put("cll", collapseLines); put("laf", longAsFile); put("igua", igUserAgent)
+        put("sst", sendStyle); put("sd", senderDots); put("ts", timeSeparators); put("swrp", swipeReply); put("cll", collapseLines); put("laf", longAsFile); put("igua", igUserAgent); put("stg", saveToGallery); put("kmd", keepMediaDays)
+        put("adp", autoPhotos); put("adv", autoVideos); put("ada", autoAudio)
     }
 
     companion object {
@@ -93,7 +100,8 @@ data class Settings(
                 o.optBoolean("sbd"), o.optBoolean("alm", true), o.optString("icon", "Default"),
                 o.optInt("lang", 0), o.optString("swr", "archive"), o.optString("swl", "mute"), o.optInt("avs", 60), o.optBoolean("div", true), o.optBoolean("nb", true),
                 o.optBoolean("bt"), o.optInt("mfs", 18), o.optBoolean("cam", true), o.optBoolean("lp", true), o.optBoolean("qr", true),
-                o.optInt("sst", 0), o.optBoolean("sd", true), o.optBoolean("ts", true), o.optBoolean("swrp", true), o.optInt("cll", 5), o.optBoolean("laf", true), o.optString("igua")
+                o.optInt("sst", 0), o.optBoolean("sd", true), o.optBoolean("ts", true), o.optBoolean("swrp", true), o.optInt("cll", 5), o.optBoolean("laf", true), o.optString("igua"),
+                o.optBoolean("stg"), o.optInt("kmd"), o.optBoolean("adp", true), o.optBoolean("adv", true), o.optBoolean("ada", true)
             )
         }
     }
@@ -112,7 +120,10 @@ object Prefs {
     }
 
     fun update(f: (Settings) -> Settings) {
+        val old = _s.value
         _s.value = f(_s.value)
+        val n = _s.value
+        if (old.autoPhotos != n.autoPhotos || old.autoVideos != n.autoVideos || old.autoAudio != n.autoAudio) app.booper.engine.Native.applyAutoDownload()
         ctx.getSharedPreferences("booper", 0).edit().putString("settings", _s.value.toJson().toString()).apply()
     }
 

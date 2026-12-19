@@ -242,3 +242,25 @@ func JoinLink(acc, network, link string) (string, error) {
 	}
 	return "", fmt.Errorf("unsupported network %s", network)
 }
+
+var (
+	autoPhotos = true
+	autoVideos = true
+	autoAudio  = true
+)
+
+// SetAutoDownload controls which media kinds are downloaded automatically.
+func SetAutoDownload(photos, videos, audio bool) {
+	autoPhotos, autoVideos, autoAudio = photos, videos, audio
+}
+
+func autoFor(name string) bool {
+	switch {
+	case strings.HasSuffix(name, ".mp4"):
+		return autoVideos
+	case strings.HasSuffix(name, ".ogg"):
+		return autoAudio
+	default:
+		return autoPhotos
+	}
+}

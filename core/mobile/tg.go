@@ -484,7 +484,7 @@ func bestSize(p *tg.Photo) string {
 
 func (a *tgAccount) fetch(name string, loc tg.InputFileLocationClass) {
 	p := mediaPath(name)
-	if _, err := os.Stat(p); err == nil {
+	if _, err := os.Stat(p); err == nil || !autoFor(name) {
 		return
 	}
 	go func() {

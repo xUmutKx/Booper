@@ -29,11 +29,33 @@ object Native : Listener {
 
     fun init(c: Context) {
         if (ready) return
+        appCtx = c.applicationContext
         runCatching {
             Mobile.init(File(c.filesDir, "core").absolutePath, Engine.mediaDir().absolutePath, this)
             ready = true
+            applyAutoDownload()
         }.onFailure { android.util.Log.e("Booper", "core init", it) }
     }
+
+    fun applyAutoDownload() = runCatching { Prefs.v.let { Mobile.setAutoDownload(it.autoPhotos, it.autoVideos, it.autoAudio) } }
+
+    /** WhatsApp-style "save incoming media to gallery". */
+    private fun toGallery(key: String) {
+        if (!Prefs.v.saveToGallery || key.startsWith("camera_") || key.startsWith("voice_") || key.endsWith(".ogg") || key.contains(".thumb")) return
+        val f = File(Engine.mediaDir(), key).takeIf { it.exists() } ?: return
+        val video = key.endsWith(".mp4")
+        runCatching {
+            val cr = appCtx.contentResolver
+            val cv = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, "Booper_" + key.substringAfterLast('_'))
+                put(android.provider.MediaStore.MediaColumns.MIME_TYPE, if (video) "video/mp4" else if (key.endsWith(".webp")) "image/webp" else "image/jpeg")
+                if (android.os.Build.VERSION.SDK_INT >= 29) put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, (if (video) "Movies" else "Pictures") + "/Booper")
+            }
+            val uri = cr.insert(if (video) android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI else android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv) ?: return
+            cr.openOutputStream(uri)?.use { o -> f.inputStream().use { it.copyTo(o) } }
+        }
+    }
+    private lateinit var appCtx: Context
 
     fun version(): String = runCatching { Mobile.version() }.getOrDefault("core not loaded")
 
@@ -165,7 +187,7 @@ object Native : Listener {
                 val a = o.getJSONArray("msgs")
                 Store.mergeMessages("$acc|${o.getString("chat")}", (0 until a.length()).map { msgOf(a.getJSONObject(it)) })
             }
-            "media" -> Engine.mediaVersion.value++
+            "media" -> { Engine.mediaVersion.value++; io.launch { toGallery(o.optString("key")) } }
             "avatar" -> Store.setChatField("$acc|${o.getString("chat")}") { it.copy(avatar = o.getString("url")) }
             "names" -> {
                 val n = o.getJSONObject("names")

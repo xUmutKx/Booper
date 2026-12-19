@@ -67,6 +67,7 @@ sealed class Screen {
     data object Storage : Screen()
     data object AppIcon : Screen()
     data object SendLater : Screen()
+    data object NewChat : Screen()
     data object About : Screen()
 }
 

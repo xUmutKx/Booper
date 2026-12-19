@@ -461,6 +461,9 @@ func (a *waAccount) fetch(name string, dl whatsmeow.DownloadableMessage, thumb [
 	if len(thumb) > 0 {
 		_ = os.WriteFile(p, thumb, 0o600)
 	}
+	if !autoFor(name) {
+		return
+	}
 	go func() {
 		data, err := a.client.Download(context.Background(), dl)
 		if err != nil {
