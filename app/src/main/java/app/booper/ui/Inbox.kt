@@ -229,12 +229,11 @@ fun InboxScreen() {
         }
         if (accounts.isEmpty()) {
             Column(Modifier.fillMaxWidth().weight(1f).padding(32.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(L("All your chats in one place"), fontSize = 26.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(10.dp))
-                Text(L("No server, no Google services. WhatsApp, Telegram and Instagram connect natively from this device."),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 16.sp)
-                Spacer(Modifier.height(26.dp))
-                OutlinedButton({ Nav.push(Screen.Accounts) }) { Text(L("Add account")) }
+                androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(app.booper.R.drawable.fg_default), null, Modifier.size(150.dp))
+                Text(L("All your chats in one place"), fontSize = 26.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                Spacer(Modifier.height(30.dp))
+                androidx.compose.material3.Button({ Nav.push(Screen.Accounts) }, colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
+                    contentPadding = PaddingValues(horizontal = 32.dp, vertical = 16.dp)) { Text(L("Add account"), fontSize = 18.sp) }
             }
         } else LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 12.dp)) {
             if (pinned.isNotEmpty()) item {

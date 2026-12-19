@@ -97,7 +97,7 @@ class MainActivity : FragmentActivity() {
             BooperTheme(s) {
                 val d = LocalDensity.current
                 CompositionLocalProvider(LocalDensity provides Density(d.density, d.fontScale * s.fontScale)) {
-                    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                    androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background, contentColor = MaterialTheme.colorScheme.onBackground) {
                         if (locked) LockScreen { Nav.auth(L("Unlock Booper")) { locked = false } }
                         else Root()
                     }
@@ -167,7 +167,11 @@ class QuickReplyActivity : FragmentActivity() {
         }
         setContent {
             val s by Prefs.s.collectAsState()
-            BooperTheme(s) { ChatView(key, quick = true, onClose = { finish() }) }
+            BooperTheme(s) {
+                androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = androidx.compose.ui.graphics.Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground) {
+                    ChatView(key, quick = true, onClose = { finish() })
+                }
+            }
         }
     }
 }

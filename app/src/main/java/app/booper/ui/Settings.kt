@@ -663,6 +663,7 @@ fun AppIconScreen() {
                                 Toast.makeText(ctx, L("Icon changed (the launcher updates in a few seconds)"), Toast.LENGTH_SHORT).show()
                             }, contentAlignment = Alignment.Center) {
                             val outline = name == "Default"
+                            if (outline) { androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(app.booper.R.drawable.fg_default), null, Modifier.size(80.dp)); return@Box }
                             Box(Modifier.size(36.dp, 32.dp).clip(RoundedCornerShape(16.dp)).let { if (outline) it.border(3.dp, c.second.color(), RoundedCornerShape(16.dp)) else it.background(c.second.color()) },
                                 contentAlignment = Alignment.Center) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) { repeat(2) { Box(Modifier.size(6.dp).clip(CircleShape).background(if (outline) c.second.color() else c.first.color())) } }
