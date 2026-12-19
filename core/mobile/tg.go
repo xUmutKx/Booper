@@ -705,7 +705,7 @@ func (a *tgAccount) join(link string) (string, error) {
 		a.absorbLists(res.Users, res.Chats)
 		for _, c := range res.Chats {
 			if ch, ok := c.(*tg.Channel); ok {
-				upd, err = a.api.ChannelsJoinChannel(a.ctx, &tg.InputChannel{ChannelID: ch.ID, AccessHash: ch.AccessHash})
+				upd, err = a.api.ChannelsJoinChannel(a.ctx, &tg.ChannelsJoinChannelRequest{Channel: &tg.InputChannel{ChannelID: ch.ID, AccessHash: ch.AccessHash}})
 				if err == nil {
 					a.loadDialogs(a.ctx)
 					return "h" + strconv.FormatInt(ch.ID, 10), nil
