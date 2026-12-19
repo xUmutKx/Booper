@@ -15,6 +15,7 @@ import app.booper.R
 import app.booper.ui.L
 import app.booper.data.Account
 import app.booper.data.Chat
+import app.booper.data.Message
 import app.booper.data.Prefs
 import app.booper.data.Store
 import app.booper.service.ActionReceiver
@@ -52,7 +53,7 @@ object Notifier {
     }
 
     /** Native core: one notification per incoming message. */
-    fun native(acc: Account, key: String, m: app.booper.data.Message) {
+    fun native(acc: Account, key: String, m: Message) {
         val c = Store.chat(key) ?: Chat(acc.id, key.substringAfter('|'), m.sender.ifBlank { acc.network.title })
         val body = m.text.ifBlank { if (m.media.isNotEmpty()) when (m.media[0].type) { "audio" -> "🎤"; "video" -> "🎬"; else -> "📷" } else "" }
         message(acc, c.copy(preview = if (m.sender.isNotBlank()) "${m.sender}: $body" else body))
