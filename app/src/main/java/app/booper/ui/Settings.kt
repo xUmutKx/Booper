@@ -65,6 +65,8 @@ import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.Photo
+import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Reply
@@ -619,71 +621,111 @@ val beeperLibs = listOf("libgojni.so" to 131.66, "libavcodec.so" to 7.46, "libba
     "libopuscodec.so" to 0.70, "librlottie.so" to 0.68, "libdav1d.so" to 0.68, "libswscale.so" to 0.66, "libffmpegkit.so" to 0.57, "libavutil.so" to 0.56, "libjlottie.so" to 0.42,
     "libavfilter.so" to 0.30, "+ 11 small libs" to 0.34)
 
+private data class Cat(val name: String, val color: Color, val bytes: Long, val files: List<java.io.File>)
+
 @Composable
 fun StorageScreen() {
     val accounts by Store.accounts.collectAsState()
+    val st by Prefs.s.collectAsState()
     val ctx = LocalContext.current
     var tick by remember { mutableLongStateOf(0L) }
-    var sizes by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
+    var cats by remember { mutableStateOf<List<Cat>>(emptyList()) }
+    var other by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
+    var confirm by remember { mutableStateOf<Cat?>(null) }
     LaunchedEffect(tick) {
-        sizes = withContext(Dispatchers.IO) {
-            val m = HashMap<String, Long>()
-            m["webview"] = Engine.webviewTotal()
-            m["media"] = Engine.dirSize(Engine.mediaDir())
-            m["store"] = Store.storeBytes()
-            m["core"] = Engine.dirSize(java.io.File(ctx.filesDir, "core"))
-            m["apk"] = runCatching { java.io.File(ctx.applicationInfo.sourceDir).length() }.getOrDefault(0)
-            m["lib"] = runCatching { java.io.File(ctx.applicationInfo.nativeLibraryDir).listFiles()?.sumOf { it.length() } ?: 0L }.getOrDefault(0)
-            accounts.forEach { a ->
-                m["acc:" + a.id] = when (a.network.kind) {
-                    Kind.WEB -> Engine.profileSize(a.id)
-                    Kind.NATIVE -> java.io.File(ctx.filesDir, "core").listFiles()?.filter { it.name.contains(a.id) }?.sumOf { it.length() } ?: 0
-                    Kind.AI -> 0
-                } + (Engine.mediaDir().listFiles()?.filter { it.name.contains(a.id) }?.sumOf { it.length() } ?: 0)
-            }
-            m
+        withContext(Dispatchers.IO) {
+            val media = Engine.mediaDir().listFiles()?.toList().orEmpty()
+            fun pick(f: (String) -> Boolean) = media.filter { f(it.name) }
+            val photos = pick { it.endsWith(".jpg") || it.endsWith(".webp") || it.endsWith(".png") || it.endsWith(".bin") }.filterNot { it.name.contains(".thumb") }
+            val videos = pick { it.endsWith(".mp4") || it.contains(".thumb") }
+            val voice = pick { it.endsWith(".ogg") }
+            val files = media - photos.toSet() - videos.toSet() - voice.toSet()
+            cats = listOf(
+                Cat(L("Photos"), Color(0xFF4B6BFF), photos.sumOf { it.length() }, photos),
+                Cat(L("Videos"), Color(0xFFE1306C), videos.sumOf { it.length() }, videos),
+                Cat(L("Voice messages"), Color(0xFF16C47F), voice.sumOf { it.length() }, voice),
+                Cat(L("Files"), Color(0xFFFF7A1A), files.sumOf { it.length() }, files)
+            )
+            other = mapOf(
+                "apk" to runCatching { java.io.File(ctx.applicationInfo.sourceDir).length() }.getOrDefault(0),
+                "core" to Engine.dirSize(java.io.File(ctx.filesDir, "core")),
+                "web" to Engine.webviewTotal(),
+                "db" to Store.storeBytes(),
+                "lib" to runCatching { java.io.File(ctx.applicationInfo.nativeLibraryDir).listFiles()?.sumOf { it.length() } ?: 0L }.getOrDefault(0)
+            )
         }
     }
-    val total = listOf("apk", "webview", "media", "store", "core").sumOf { sizes[it] ?: 0 }
+    val mediaTotal = cats.sumOf { it.bytes }
+    val total = mediaTotal + (other["core"] ?: 0) + (other["web"] ?: 0) + (other["db"] ?: 0)
     SubPage(L("Storage"), actions = { IconButton({ tick++ }) { Icon(Icons.Outlined.Refresh, null) } }) {
         item {
-            Column(Modifier.fillMaxWidth().padding(16.dp).clip(RoundedCornerShape(22.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(20.dp)) {
-                Text(bytes(total), fontSize = 36.sp, fontWeight = FontWeight.Bold)
-                Text(L("Total (app + data)"), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(12.dp))
-                val parts = listOf(L("App (APK)") to (sizes["apk"] ?: 0), L("Native sessions") to (sizes["core"] ?: 0), L("Web sessions") to (sizes["webview"] ?: 0),
-                    L("Media cache") to (sizes["media"] ?: 0), L("Message database") to (sizes["store"] ?: 0))
-                val cols = listOf(Color(0xFF4B6BFF), Color(0xFFE1306C), Color(0xFF16C47F), Color(0xFFFF7A1A), Color(0xFF9B4DFF))
-                Row(Modifier.fillMaxWidth().height(12.dp).clip(RoundedCornerShape(6.dp))) {
-                    parts.forEachIndexed { i, p -> if (p.second > 0 && total > 0) Box(Modifier.weight(p.second.toFloat() / total).fillMaxSize().background(cols[i])) }
-                }
-                Spacer(Modifier.height(10.dp))
-                parts.forEachIndexed { i, p ->
-                    Row(Modifier.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(10.dp).clip(CircleShape).background(cols[i])); Spacer(Modifier.width(8.dp))
-                        Text(p.first, Modifier.weight(1f)); Text(bytes(p.second))
+            Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.size(190.dp), contentAlignment = Alignment.Center) {
+                    androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                        val parts = cats.map { it.bytes to it.color } + listOf((other["core"] ?: 0L) + (other["db"] ?: 0L) to Color(0xFF9B4DFF), (other["web"] ?: 0L) to Color(0xFF8A8A8E))
+                        val sum = parts.sumOf { it.first }.coerceAtLeast(1L)
+                        var start = -90f
+                        val stroke = androidx.compose.ui.graphics.drawscope.Stroke(width = 22.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Butt)
+                        if (parts.all { it.first == 0L }) drawArc(Color(0xFF1C1C1E), 0f, 360f, false, style = stroke)
+                        parts.forEach { (b, c) -> val sweep = 360f * b / sum; if (sweep > 0.5f) drawArc(c, start, sweep - 1.5f, false, style = stroke); start += sweep }
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(bytes(total), fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                        Text(L("used by Booper"), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
         }
+        items(cats, key = { it.name }) { c ->
+            Row(Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(12.dp).clip(CircleShape).background(c.color)); Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) { Text(c.name, fontSize = 16.sp); Text("${c.files.size} · ${bytes(c.bytes)}", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                if (c.bytes > 0) TextButton({ confirm = c }) { Text(L("Clear")) }
+            }
+        }
+        item {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(12.dp).clip(CircleShape).background(Color(0xFF9B4DFF))); Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) { Text(L("Messages & sessions"), fontSize = 16.sp); Text(bytes((other["core"] ?: 0) + (other["db"] ?: 0)), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                TextButton({ Store.clearCache(); tick++ }) { Text(L("Clear")) }
+            }
+        }
+        item {
+            Button({ cats.forEach { c -> c.files.forEach { it.delete() } }; Engine.mediaVersion.value++; tick++ },
+                Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp)) { Text(L("Clear all media") + " (" + bytes(mediaTotal) + ")") }
+        }
+        item { Header(L("Keep media")) }
+        item {
+            Row(Modifier.padding(horizontal = 26.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(3 to L("3 days"), 7 to L("1 week"), 30 to L("1 month"), 0 to L("Forever")).forEach { (d, n) -> Pill(n, st.keepMediaDays == d) { set { it.copy(keepMediaDays = d) } } }
+            }
+        }
+        item { Hint(L("Older media is removed from this device automatically; it stays on the network and can be downloaded again.")) }
+        item { Header(L("Automatic media download")) }
+        item { SwitchRow(Icons.Outlined.Photo, L("Photos"), null, st.autoPhotos) { v -> set { it.copy(autoPhotos = v) } } }
+        item { SwitchRow(Icons.Outlined.Movie, L("Videos"), null, st.autoVideos) { v -> set { it.copy(autoVideos = v) } } }
+        item { SwitchRow(Icons.Outlined.Mic, L("Voice messages"), null, st.autoAudio) { v -> set { it.copy(autoAudio = v) } } }
+        item { Header(L("Media visibility")) }
+        item { SwitchRow(Icons.Outlined.Image, L("Save to gallery"), L("Incoming photos and videos are copied to Pictures/Booper and Movies/Booper"), st.saveToGallery) { v -> set { it.copy(saveToGallery = v) } } }
         item { Header(L("Per account")) }
         items(accounts, key = { it.id }) { a ->
-            MenuRow(Icons.Outlined.Cloud, a.name, sub = "${a.network.title} · ${bytes(sizes["acc:" + a.id] ?: 0)}", trailing = {
+            MenuRow(Icons.Outlined.Cloud, a.name, sub = a.network.title, trailing = {
                 if (a.network.kind == Kind.WEB) TextButton({ Engine.clearWebCache(a.id); tick++ }) { Text(L("Clear cache")) }
             }) {}
         }
-        item { Header(L("Cleanup")) }
-        item { MenuRow(Icons.Outlined.Photo, L("Clear media cache"), sub = bytes(sizes["media"] ?: 0)) { Engine.clearMedia(); tick++ } }
-        item { MenuRow(Icons.Outlined.Delete, L("Clear message cache"), sub = L("Messages are re-synced from the networks")) { Store.clearCache(); tick++ } }
         item { Header(L("Why is Beeper 250 MB?")) }
-        item { Hint(L("Booper native core") + ": " + bytes(sizes["lib"] ?: 0) + " (WhatsApp + Telegram + Instagram)") }
+        item { Hint(L("Booper native core") + ": " + bytes(other["lib"] ?: 0) + " (WhatsApp + Telegram + Instagram)") }
         items(beeperLibs) { (n, mb) ->
             Row(Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 3.dp)) {
-                Text(n, Modifier.weight(1f), fontFamily = FontFamily.Monospace, fontSize = 13.sp)
-                Text("%.2f MB".format(mb), fontFamily = FontFamily.Monospace, fontSize = 13.sp)
+                Text(n, Modifier.weight(1f), fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                Text("%.2f MB".format(mb), fontFamily = FontFamily.Monospace, fontSize = 12.sp)
             }
         }
-        item { Hint(L("libgojni.so bundles ~20 Go bridges (WhatsApp, Telegram, Signal, Meta, Google Messages, Discord, Slack, X, LinkedIn, WeChat, Viber, KakaoTalk…). The rest is ffmpeg/HEIF codecs, ML Kit barcode, emoji font and Sentry.")) }
+    }
+    confirm?.let { c ->
+        AlertDialog(onDismissRequest = { confirm = null }, title = { Text(L("Clear") + " " + c.name + "?") }, text = { Text("${c.files.size} · ${bytes(c.bytes)}") },
+            confirmButton = { TextButton({ c.files.forEach { it.delete() }; Engine.mediaVersion.value++; confirm = null; tick++ }) { Text(L("Clear")) } },
+            dismissButton = { TextButton({ confirm = null }) { Text(L("Cancel")) } })
     }
 }
 

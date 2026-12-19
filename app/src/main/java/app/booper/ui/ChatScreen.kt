@@ -42,6 +42,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -234,6 +235,14 @@ fun ChatView(key: String, quick: Boolean, onClose: () -> Unit = { Nav.pop() }) {
         val name = uri.lastPathSegment?.substringAfterLast('/') ?: "file"
         Engine.sendFile(key, name, mime, bytes, text.trim()); text = ""
     }
+    LaunchedEffect(key) {
+        // content shared into Booper from another app
+        Ui.share?.let { sh ->
+            Ui.share = null
+            if (sh.text.isNotBlank()) Engine.send(key, sh.text)
+            sh.uris.forEach { u -> sendBytes(u, null) }
+        }
+    }
     val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { u -> if (u != null) sendBytes(u) }
     val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> if (u != null) sendBytes(u) }
     val camUri = remember { FileProvider.getUriForFile(ctx, "app.booper.files", camFile) }
@@ -356,6 +365,7 @@ fun ChatView(key: String, quick: Boolean, onClose: () -> Unit = { Nav.pop() }) {
                 else Toast.makeText(ctx, L("Location unavailable (allow location permission)"), Toast.LENGTH_SHORT).show()
             } }
         }
+        if (attach) RecentMedia { uri, mime -> attach = false; sendBytes(uri, mime) }
         if (emojis) LazyRow(Modifier.navigationBarsPadding().padding(bottom = 10.dp), contentPadding = PaddingValues(horizontal = 12.dp)) {
             items(emojiSet) { e -> Text(e, fontSize = 30.sp, modifier = Modifier.clip(CircleShape).clickable { text += e }.padding(8.dp)) }
         }
@@ -711,6 +721,52 @@ fun SendLaterScreen() {
         items(sched, key = { it.id }) { sc ->
             MenuRow(Icons.Outlined.Update, sc.text, sub = "${Store.chat(sc.chatKey)?.name() ?: "?"} · ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(sc.at))}",
                 trailing = { IconButton({ Store.unschedule(sc.id) }) { Icon(Icons.Outlined.Delete, null) } }) { Nav.openChat(sc.chatKey) }
+        }
+    }
+}
+
+/** Inline grid of the newest photos/videos on the device (like the official apps' attach sheet). */
+@Composable
+private fun RecentMedia(onPick: (Uri, String) -> Unit) {
+    val ctx = LocalContext.current
+    val perms = if (Build.VERSION.SDK_INT >= 33) arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO) else arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+    fun granted() = perms.any { ContextCompat.checkSelfPermission(ctx, it) == PackageManager.PERMISSION_GRANTED } ||
+        (Build.VERSION.SDK_INT >= 34 && ContextCompat.checkSelfPermission(ctx, "android.permission.READ_MEDIA_VISUAL_USER_SELECTED") == PackageManager.PERMISSION_GRANTED)
+    var ok by remember { mutableStateOf(granted()) }
+    val req = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { ok = granted() }
+    LaunchedEffect(Unit) { if (!ok) req.launch(perms) }
+    var media by remember { mutableStateOf<List<Pair<Uri, String>>>(emptyList()) }
+    LaunchedEffect(ok) {
+        if (!ok) return@LaunchedEffect
+        media = withContext(Dispatchers.IO) {
+            val out = mutableListOf<Pair<Uri, String>>()
+            val uri = MediaStore.Files.getContentUri("external")
+            val proj = arrayOf(MediaStore.Files.FileColumns._ID, MediaStore.Files.FileColumns.MIME_TYPE, MediaStore.Files.FileColumns.MEDIA_TYPE)
+            val sel = "${MediaStore.Files.FileColumns.MEDIA_TYPE}=${MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE} OR ${MediaStore.Files.FileColumns.MEDIA_TYPE}=${MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO}"
+            runCatching {
+                ctx.contentResolver.query(uri, proj, sel, null, "${MediaStore.Files.FileColumns.DATE_ADDED} DESC")?.use { c ->
+                    while (c.moveToNext() && out.size < 120) {
+                        val id = c.getLong(0); val mime = c.getString(1) ?: "image/*"
+                        val base = if (c.getInt(2) == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                        out += android.content.ContentUris.withAppendedId(base, id) to mime
+                    }
+                }
+            }
+            out
+        }
+    }
+    if (!ok) {
+        TextButton({ req.launch(perms) }, Modifier.padding(horizontal = 16.dp)) { Text(L("Allow access to photos")) }
+        return
+    }
+    androidx.compose.foundation.lazy.grid.LazyVerticalGrid(androidx.compose.foundation.lazy.grid.GridCells.Fixed(3), Modifier.fillMaxWidth().height(330.dp).navigationBarsPadding(),
+        contentPadding = PaddingValues(6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        items(media.size) { i ->
+            val (u, mime) = media[i]
+            Box(Modifier.aspectRatio(1f).clip(RoundedCornerShape(10.dp)).background(Color(0xFF111111)).clickable { onPick(u, mime) }) {
+                AsyncImage(u, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                if (mime.startsWith("video")) Icon(Icons.Outlined.PlayArrow, null, Modifier.align(Alignment.Center).size(30.dp), tint = Color.White)
+            }
         }
     }
 }

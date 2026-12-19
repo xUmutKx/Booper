@@ -16,6 +16,10 @@ class BooperApp : Application() {
         Engine.init(this)
         app.booper.engine.Native.init(this)
         Engine.startAll()
+        // keep-media policy: delete cached media older than N days
+        Prefs.v.keepMediaDays.takeIf { it > 0 }?.let { d ->
+            Thread { val cut = System.currentTimeMillis() - d * 86_400_000L; Engine.mediaDir().listFiles()?.filter { it.lastModified() < cut }?.forEach { it.delete() } }.start()
+        }
         SyncService.start(this)
     }
 }

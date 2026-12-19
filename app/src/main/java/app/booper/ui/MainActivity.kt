@@ -108,6 +108,14 @@ class MainActivity : FragmentActivity() {
 
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); handle(intent) }
     private fun handle(i: Intent?) {
+        if (i?.action == Intent.ACTION_SEND || i?.action == Intent.ACTION_SEND_MULTIPLE) {
+            val uris = mutableListOf<android.net.Uri>()
+            @Suppress("DEPRECATION")
+            if (i.action == Intent.ACTION_SEND) (i.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM))?.let { uris += it }
+            else i.getParcelableArrayListExtra<android.net.Uri>(Intent.EXTRA_STREAM)?.let { uris += it }
+            Ui.share = ShareData(i.getStringExtra(Intent.EXTRA_TEXT).orEmpty(), uris)
+            Nav.home(); return
+        }
         i?.getStringExtra("chat")?.let { Nav.home(); Nav.openChat(it) }
         i?.data?.toString()?.takeIf { "whatsapp.com" in it || "t.me" in it || "telegram.me" in it || it.startsWith("tg:") }?.let { Nav.home(); Ui.joinLink = it }
     }
@@ -144,6 +152,7 @@ fun Root() {
             is Screen.Web -> WebScreen(s.accId)
             is Screen.Login -> LoginScreen(s.accId, s.fresh)
             Screen.Customize -> CustomizeScreen()
+            Screen.NewChat -> NewChatScreen()
             Screen.Settings -> SettingsScreen()
             Screen.Accounts -> AccountsScreen()
             Screen.Appearance -> AppearanceScreen()
