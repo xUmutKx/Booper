@@ -22,6 +22,7 @@ import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import app.booper.data.Account
+import app.booper.data.Kind
 import app.booper.data.Chat
 import app.booper.data.Media
 import app.booper.data.Message
@@ -51,22 +52,38 @@ object Engine {
     private val shim by lazy { app.assets.open("js/shim.js").bufferedReader().readText() }
     private fun adapter(net: String) = runCatching { app.assets.open("js/$net.js").bufferedReader().readText() }.getOrDefault("")
 
+    const val MOBILE_UA = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
     const val DESKTOP_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
     fun mediaDir() = File(app.cacheDir, "media").apply { mkdirs() }
-    fun mediaFile(src: String): File? = if (src.startsWith("bm:")) File(mediaDir(), src.drop(3)).takeIf { it.exists() } else null
+    fun mediaFile(src: String): File? = when {
+        src.startsWith("bm:") -> File(mediaDir(), src.drop(3)).takeIf { it.exists() }
+        src.startsWith("av:") -> File(avatarDir(), src.drop(3)).takeIf { it.exists() }
+        else -> null
+    }
+    fun avatarDir() = File(app.filesDir, "avatars").apply { mkdirs() }
+    /** Local avatar override chosen by the user (chat info › camera badge). */
+    fun avatarOverride(key: String): String? { val h = hash(key); return if (File(avatarDir(), h).exists()) "av:$h" else null }
+    fun setAvatarOverride(key: String, bytes: ByteArray?) {
+        val f = File(avatarDir(), hash(key)); if (bytes == null) f.delete() else f.writeBytes(bytes); mediaVersion.value++
+    }
 
     class Session(val account: Account, val web: WebView, val ctx: MutableContextWrapper) {
         var activeChat: String? = null
         var visible = false
         var lastChats: Map<String, Chat> = emptyMap()
+        var mobile = false
     }
 
     fun init(c: Context) {
         app = c.applicationContext
     }
 
-    fun startAll() = main.post { Store.accounts.value.filter { it.enabled }.forEach { ensure(it) } }
+    fun startAll() {
+        main.post { Store.accounts.value.filter { it.enabled && it.network.kind == Kind.WEB }.forEach { ensure(it) } }
+        Native.connectAll()
+    }
+    private fun kind(key: String) = Store.account(key.substringBefore('|'))?.network?.kind ?: Kind.WEB
 
     fun session(accId: String): Session? = sessions[accId]
 
@@ -95,6 +112,7 @@ object Engine {
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             userAgentString = DESKTOP_UA
             setSupportMultipleWindows(false)
+            textZoom = 100
         }
         cookies(s).apply { setAcceptCookie(true); setAcceptThirdPartyCookies(wv, true) }
         wv.addJavascriptInterface(JsBridge(a.id), "BooperNative")
@@ -121,7 +139,7 @@ object Engine {
         }
         offscreen(s)
         wv.loadUrl(a.network.url)
-        Store.setStatus(a.id, "Bağlanıyor…")
+        Store.setStatus(a.id, app.booper.ui.L("Connecting…"))
         // watchdog: re-inject adapter if page replaced it (SPA reloads)
         main.postDelayed(object : Runnable {
             override fun run() {
@@ -157,13 +175,30 @@ object Engine {
         s.ctx.baseContext = activity
         s.visible = true
         parent.addView(s.web, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        // Login on the touch-friendly mobile site when the network allows it; background sync always runs the desktop client.
+        if (!s.account.loggedIn && !(Store.account(accId)?.loggedIn ?: false) && s.account.network.mobileLogin) setMobile(s, true, s.account.network.loginUrl)
     }
+
+    private fun setMobile(s: Session, on: Boolean, url: String) {
+        s.mobile = on
+        s.web.settings.userAgentString = if (on) MOBILE_UA else DESKTOP_UA
+        s.web.loadUrl(url)
+    }
+
+    /** Toolbar toggle in the web screen. */
+    fun toggleMobile(accId: String) = main.post {
+        val s = sessions[accId] ?: return@post
+        setMobile(s, !s.mobile, if (!s.mobile) s.account.network.loginUrl else s.account.network.url)
+    }
+    fun isMobile(accId: String) = sessions[accId]?.mobile == true
+    fun goLogin(accId: String) = main.post { sessions[accId]?.let { setMobile(it, it.account.network.mobileLogin, it.account.network.loginUrl) } }
 
     fun detach(accId: String) {
         val s = sessions[accId] ?: return
         (s.web.parent as? ViewGroup)?.removeView(s.web)
         s.ctx.baseContext = app
         s.visible = false
+        if (s.mobile) setMobile(s, false, s.account.network.url)
         offscreen(s)
     }
 
@@ -173,7 +208,11 @@ object Engine {
         sessions.remove(accId)?.web?.apply { (parent as? ViewGroup)?.removeView(this); destroy() }
     }
 
-    fun logout(accId: String) = main.post {
+    fun logout(accId: String) {
+        if (Store.account(accId)?.network?.kind == Kind.NATIVE) { Native.logout(accId); return }
+        logoutWeb(accId)
+    }
+    private fun logoutWeb(accId: String) = main.post {
         val s = sessions[accId] ?: return@post
         cookies(s).removeAllCookies(null)
         s.web.clearCache(true)
@@ -186,16 +225,20 @@ object Engine {
     private fun q(s: String) = JSONObject.quote(s)
 
     fun openChat(key: String) {
+        when (kind(key)) { Kind.NATIVE -> { Native.open(key); return }; Kind.AI -> return; else -> {} }
         val acc = key.substringBefore('|'); val id = key.substringAfter('|')
         Store.account(acc)?.let { main.post { ensure(it) } }
         sessions[acc]?.activeChat = key
         js(acc, "__booper.open(${q(id)})")
     }
-    fun closeChat(key: String) { val acc = key.substringBefore('|'); sessions[acc]?.activeChat = null; js(acc, "__booper.close()") }
-    fun loadMore(key: String) = js(key.substringBefore('|'), "__booper.loadMore()")
+    fun closeChat(key: String) {
+        if (kind(key) != Kind.WEB) return val acc = key.substringBefore('|'); sessions[acc]?.activeChat = null; js(acc, "__booper.close()") }
+    fun loadMore(key: String) { if (kind(key) == Kind.NATIVE) Native.loadMore(key) else if (kind(key) == Kind.WEB) js(key.substringBefore('|'), "__booper.loadMore()") }
+    private fun loadMoreWeb(key: String) = js(key.substringBefore('|'), "__booper.loadMore()")
     fun refresh(key: String) = js(key.substringBefore('|'), "__booper.tick(true)")
 
-    fun send(key: String, text: String) {
+    fun send(key: String, text: String, replyTo: String = "") {
+        when (kind(key)) { Kind.NATIVE -> { Native.send(key, text, replyTo); return }; Kind.AI -> { Ai.send(key, text); return }; else -> {} }
         val acc = key.substringBefore('|'); val id = key.substringAfter('|')
         val s = sessions[acc]
         if (s?.activeChat == key) js(acc, "__booper.send(${q(text)})")
@@ -207,13 +250,17 @@ object Engine {
     }
 
     fun sendFile(key: String, name: String, mime: String, bytes: ByteArray, caption: String) {
+        if (kind(key) == Kind.NATIVE) { Native.sendMedia(key, mime, name, bytes, caption); return }
         val acc = key.substringBefore('|')
         val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
         js(acc, "__booper.sendFile(${q(name)},${q(mime)},${q(b64)},${q(caption)})")
     }
 
-    fun react(key: String, msgId: String, emoji: String) = js(key.substringBefore('|'), "__booper.react(${q(msgId)},${q(emoji)})")
-    fun markRead(key: String) = js(key.substringBefore('|'), "__booper.markRead(${q(key.substringAfter('|'))})")
+    fun react(key: String, msgId: String, emoji: String) { if (kind(key) == Kind.NATIVE) Native.react(key, msgId, emoji) else reactWeb(key, msgId, emoji) }
+    private fun reactWeb(key: String, msgId: String, emoji: String) = js(key.substringBefore('|'), "__booper.react(${q(msgId)},${q(emoji)})")
+    fun markRead(key: String) { if (kind(key) == Kind.NATIVE) Native.markRead(key) else if (kind(key) == Kind.WEB) markReadWeb(key) }
+    private fun markReadWeb(key: String) = js(key.substringBefore('|'), "__booper.markRead(${q(key.substringAfter('|'))})")
+    fun playAudio(key: String, msgId: String) = js(key.substringBefore('|'), "__booper.play(${q(msgId)})")
     fun call(key: String) = js(key.substringBefore('|'), "__booper.call()")
 
     // ---------- inbound from JS
@@ -231,7 +278,7 @@ object Engine {
                 val o = JSONObject(json)
                 val li = o.optBoolean("loggedIn")
                 if (li != acc.loggedIn) Store.updateAccount(acc.copy(loggedIn = li))
-                Store.setStatus(accId, o.optString("text", if (li) "Bağlı" else "Giriş gerekli"))
+                Store.setStatus(accId, if (li) app.booper.ui.L("Connected") else app.booper.ui.L(o.optString("text", "Login required")))
                 o.optString("self").takeIf { it.isNotBlank() && it != acc.name && li }?.let { Store.updateAccount(Store.account(accId)!!.copy(name = it)) }
             }
             "chats" -> {
@@ -260,8 +307,8 @@ object Engine {
                     val med = m.optJSONArray("media")
                     Message(m.getString("id"), m.optBoolean("out"), m.optString("text"), m.optString("time"), m.optString("sender"),
                         if (med == null) emptyList() else (0 until med.length()).map { j ->
-                            val x = med.getJSONObject(j); Media(x.optString("type", "image"), x.optString("src"), null, x.optInt("w"), x.optInt("h"))
-                        }, m.optString("react"), m.optString("quote"))
+                            val x = med.getJSONObject(j); Media(x.optString("type", "image"), x.optString("src"), null, x.optInt("w"), x.optInt("h"), x.optString("dur"))
+                        }, m.optString("react"), m.optString("quote"), m.optString("date"))
                 }
                 Store.setMessages(key, list)
             }
@@ -277,7 +324,7 @@ object Engine {
                 val o = JSONObject(json)
                 Notifier.fromWeb(acc, o.optString("title"), o.optString("body"), o.optString("tag"))
             }
-            "unknownChats" -> Store.setStatus(accId, "Sohbet listesi okunamadı (adaptör güncel değil)")
+            "unknownChats" -> Store.setStatus(accId, app.booper.ui.L("Chat list not readable (adapter outdated)"))
         }
     }
 

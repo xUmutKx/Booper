@@ -56,6 +56,8 @@ object Store {
     }
 
     // ---------- accounts
+    fun addChat(c: Chat) { chats.value = chats.value + (c.accountId to (listOf(c) + chats.value[c.accountId].orEmpty())); save() }
+
     fun addAccount(net: Network): Account {
         val n = accounts.value.count { it.network == net }
         val a = Account(UUID.randomUUID().toString().take(8), net, if (n == 0) net.title else "${net.title} ${n + 1}")
@@ -81,6 +83,35 @@ object Store {
         if (merged == old) return
         messages.value = messages.value + (key to merged); save()
     }
+    /** Native core: union by id, ordered by timestamp. */
+    fun mergeMessages(key: String, list: List<Message>) {
+        val old = messages.value[key].orEmpty()
+        val ids = list.map { it.id }.toHashSet()
+        val merged = (old.filterNot { it.id in ids } + list).sortedBy { it.ts }.takeLast(3000)
+        messages.value = messages.value + (key to merged); save()
+    }
+    fun editMessage(key: String, id: String, f: (Message) -> Message) {
+        val l = messages.value[key] ?: return
+        messages.value = messages.value + (key to l.map { if (it.id == id) f(it) else it }); save()
+    }
+    /** Native core: insert or update one chat; unread = -1 means "one more". */
+    fun upsertChat(c: Chat, visible: Boolean) {
+        val acc = c.accountId
+        val list = chats.value[acc].orEmpty()
+        val old = list.firstOrNull { it.id == c.id }
+        val merged = if (old == null) c.copy(unread = if (c.unread < 0) (if (visible) 0 else 1) else c.unread, title = c.title.ifBlank { c.id })
+        else old.copy(
+            title = c.title.ifBlank { old.title }, preview = c.preview.ifBlank { old.preview }, time = c.time.ifBlank { old.time },
+            unread = when { visible -> 0; c.unread < 0 -> old.unread + 1; else -> c.unread },
+            avatar = c.avatar ?: old.avatar, order = if (c.order > 0) c.order else old.order, group = c.group || old.group, mutedRemote = c.mutedRemote || old.mutedRemote
+        )
+        chats.value = chats.value + (acc to (listOf(merged) + list.filterNot { it.id == c.id })); save()
+    }
+    fun setChatField(key: String, f: (Chat) -> Chat) {
+        val acc = key.substringBefore('|')
+        chats.value[acc]?.let { l -> chats.value = chats.value + (acc to l.map { if (it.key == key) f(it) else it }); save() }
+    }
+
     fun chat(key: String): Chat? {
         val acc = key.substringBefore('|')
         return chats.value[acc]?.firstOrNull { it.key == key }
@@ -132,17 +163,17 @@ object Store {
         o.optInt("u"), o.optString("av").ifBlank { null }, o.optBoolean("m"), o.optBoolean("g"), o.optLong("o"))
 
     fun msgJson(m: Message) = JSONObject().put("id", m.id).put("out", m.out).put("text", m.text).put("time", m.time)
-        .put("sender", m.sender).put("react", m.reactions).put("quote", m.quoted)
-        .put("media", JSONArray(m.media.map { JSONObject().put("type", it.type).put("src", it.src).put("local", it.local ?: "").put("w", it.w).put("h", it.h) }))
+        .put("sender", m.sender).put("react", m.reactions).put("quote", m.quoted).put("date", m.date).put("ts", m.ts)
+        .put("media", JSONArray(m.media.map { JSONObject().put("type", it.type).put("src", it.src).put("local", it.local ?: "").put("w", it.w).put("h", it.h).put("dur", it.dur) }))
     fun msgsFrom(a: JSONArray): List<Message> = (0 until a.length()).map { i ->
         val o = a.getJSONObject(i)
         val med = o.optJSONArray("media")
         Message(
             o.optString("id"), o.optBoolean("out"), o.optString("text"), o.optString("time"), o.optString("sender"),
             if (med == null) emptyList() else (0 until med.length()).map { j ->
-                val m = med.getJSONObject(j); Media(m.optString("type", "image"), m.optString("src"), m.optString("local").ifBlank { null }, m.optInt("w"), m.optInt("h"))
+                val m = med.getJSONObject(j); Media(m.optString("type", "image"), m.optString("src"), m.optString("local").ifBlank { null }, m.optInt("w"), m.optInt("h"), m.optString("dur"))
             },
-            o.optString("react"), o.optString("quote")
+            o.optString("react"), o.optString("quote"), o.optString("date"), o.optLong("ts")
         )
     }
 }

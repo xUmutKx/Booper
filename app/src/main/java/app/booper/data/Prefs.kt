@@ -44,7 +44,23 @@ data class Settings(
     val jumpToDate: Boolean = true,
     val showBypassDnd: Boolean = false,
     val autoLoadMedia: Boolean = true,
-    val icon: String = "Default"
+    val icon: String = "Default",
+    // v0.2 customisation
+    val lang: Int = 0,                 // 0 system, 1 English, 2 Türkçe
+    val swipeRight: String = "archive",
+    val swipeLeft: String = "mute",
+    val avatarSize: Int = 60,
+    val dividers: Boolean = true,
+    val netBadges: Boolean = true,
+    val bubbleTails: Boolean = false,
+    val msgFontSize: Int = 18,
+    val cameraButton: Boolean = true,
+    val linkPreviews: Boolean = true,
+    val quickReply: Boolean = true,
+    val sendStyle: Int = 0,            // 0 white circle arrow, 1 accent circle, 2 plain icon
+    val senderDots: Boolean = true,
+    val timeSeparators: Boolean = true,
+    val swipeReply: Boolean = true
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("themeMode", themeMode); put("amoled", amoled); put("dyn", dynamicColor); put("accent", accent)
@@ -55,6 +71,9 @@ data class Settings(
         put("al", appLock); put("alt", appLockTimeoutSec); put("cl", chatLock); put("inc", incognito); put("oa", obscureAll); put("ss", secureScreen)
         put("hap", haptics); put("ets", enterToSend); put("aic", archiveInComposer); put("fr", flippyReactions); put("jtd", jumpToDate)
         put("sbd", showBypassDnd); put("alm", autoLoadMedia); put("icon", icon)
+        put("lang", lang); put("swr", swipeRight); put("swl", swipeLeft); put("avs", avatarSize); put("div", dividers); put("nb", netBadges)
+        put("bt", bubbleTails); put("mfs", msgFontSize); put("cam", cameraButton); put("lp", linkPreviews); put("qr", quickReply)
+        put("sst", sendStyle); put("sd", senderDots); put("ts", timeSeparators); put("swrp", swipeReply)
     }
 
     companion object {
@@ -68,7 +87,10 @@ data class Settings(
                 o.optBoolean("bg", true), o.optInt("si", 3),
                 o.optBoolean("al"), o.optInt("alt", 30), o.optBoolean("cl", true), o.optBoolean("inc"), o.optBoolean("oa"), o.optBoolean("ss"),
                 o.optBoolean("hap", true), o.optBoolean("ets"), o.optBoolean("aic"), o.optBoolean("fr", true), o.optBoolean("jtd", true),
-                o.optBoolean("sbd"), o.optBoolean("alm", true), o.optString("icon", "Default")
+                o.optBoolean("sbd"), o.optBoolean("alm", true), o.optString("icon", "Default"),
+                o.optInt("lang", 0), o.optString("swr", "archive"), o.optString("swl", "mute"), o.optInt("avs", 60), o.optBoolean("div", true), o.optBoolean("nb", true),
+                o.optBoolean("bt"), o.optInt("mfs", 18), o.optBoolean("cam", true), o.optBoolean("lp", true), o.optBoolean("qr", true),
+                o.optInt("sst", 0), o.optBoolean("sd", true), o.optBoolean("ts", true), o.optBoolean("swrp", true)
             )
         }
     }

@@ -1,7 +1,7 @@
 Object.assign(B.A, {
   rowSel: 'nav[aria-label] ul[aria-label] a[href^="/channels/@me/"], a[href^="/channels/@me/"][data-list-item-id]',
   loggedInSel: 'nav[aria-label]',
-  loginHint: 'Discord hesabınla giriş yap (QR veya e-posta)',
+  loginHint: 'Login required',
   rowTitle(el) { const n = el.querySelector('[class*="name"]'); return n ? B.txt(n).split('\n')[0] : B.parseRow(el).title; },
   rowUnread(el) { const n = el.closest('li') && el.closest('li').querySelector('[class*="numberBadge"]'); return n ? (parseInt(B.txt(n)) || 1) : 0; },
   self() { const n = B.$('section[aria-label*="User area" i] [class*="nameTag"] div, section[aria-label*="Kullanıcı" i] [class*="nameTag"] div'); return n ? B.txt(n) : ''; },

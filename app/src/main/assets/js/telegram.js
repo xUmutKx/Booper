@@ -1,6 +1,6 @@
 Object.assign(B.A, {
   rowSel: '.chatlist .chatlist-chat',
-  loginHint: 'QR kod ya da telefon numarasıyla giriş yap',
+  loginHint: 'Login required',
   rowId(el) { return el.getAttribute('data-peer-id') || B.txt(el.querySelector('.peer-title')); },
   rowTitle(el) { return B.txt(el.querySelector('.peer-title')); },
   chats() {
@@ -26,9 +26,10 @@ Object.assign(B.A, {
       const msg = b.querySelector('.message');
       let text = msg ? (msg.childNodes.length ? Array.from(msg.childNodes).filter(n => !(n.classList && (n.classList.contains('time') || n.classList.contains('reactions')))).map(n => n.textContent).join('').trim() : '') : '';
       const media = B.$$('img.media-photo, video.media-video', b).map(m => ({ type: m.tagName === 'VIDEO' ? 'video' : 'image', src: m.tagName === 'VIDEO' ? (m.poster || m.src) : m.src, w: m.naturalWidth || 0, h: m.naturalHeight || 0 }));
-      if (!text && b.querySelector('.audio, audio-element')) text = '🎤 Sesli mesaj';
+      if (!text && b.querySelector('.audio, audio-element')) media.push({ type: 'audio', src: '', dur: B.txt(b.querySelector('.audio-time')) });
       const st = b.querySelector('.media-sticker-wrapper img, .media-sticker'); if (!text && !media.length && st && st.src) media.push({ type: 'sticker', src: st.src });
-      return { id: b.getAttribute('data-mid'), out: b.classList.contains('is-out'), text, time: B.txt(b.querySelector('.time-inner, .time')).replace(/[^\d:.]/g, ''),
+      const sec = b.closest('.bubbles-date-group'); const dt = sec ? B.txt(sec.querySelector('.bubble.service.is-date, .service-msg')) : '';
+      return { id: b.getAttribute('data-mid'), date: dt, out: b.classList.contains('is-out'), text, time: B.txt(b.querySelector('.time-inner, .time')).replace(/[^\d:.]/g, ''),
         sender: B.txt(b.querySelector('.name .peer-title')), media, react: B.txt(b.querySelector('.reactions')) };
     }).filter(m => m.text || m.media.length);
   },

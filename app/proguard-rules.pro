@@ -1,3 +1,6 @@
 -keepclassmembers class * { @android.webkit.JavascriptInterface <methods>; }
 -keep class app.booper.engine.JsBridge { *; }
 -dontwarn org.jetbrains.annotations.**
+-keep class go.** { *; }
+-keep class app.booper.go.** { *; }
+-keep class app.booper.engine.Native { *; }

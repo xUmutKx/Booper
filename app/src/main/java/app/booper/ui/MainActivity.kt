@@ -73,7 +73,7 @@ object Nav {
     }
 
     fun openChat(key: String) {
-        if (Store.meta(key).locked && Prefs.v.chatLock) auth("Kilitli sohbet") { push(Screen.Chat(key)) } else push(Screen.Chat(key))
+        if (Store.meta(key).locked && Prefs.v.chatLock) auth(L("Locked chat")) { push(Screen.Chat(key)) } else push(Screen.Chat(key))
     }
 }
 
@@ -98,7 +98,7 @@ class MainActivity : FragmentActivity() {
                 val d = LocalDensity.current
                 CompositionLocalProvider(LocalDensity provides Density(d.density, d.fontScale * s.fontScale)) {
                     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-                        if (locked) LockScreen { Nav.auth("Booper kilidini aç") { locked = false } }
+                        if (locked) LockScreen { Nav.auth(L("Unlock Booper")) { locked = false } }
                         else Root()
                     }
                 }
@@ -124,7 +124,7 @@ fun LockScreen(unlock: () -> Unit) {
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         Icon(Icons.Outlined.Lock, null, Modifier.size(64.dp))
         Spacer(Modifier.height(24.dp))
-        Button(onClick = unlock) { Text("Kilidi aç") }
+        Button(onClick = unlock) { Text(L("Unlock")) }
     }
 }
 
@@ -139,6 +139,8 @@ fun Root() {
             is Screen.ChatInfo -> ChatInfoScreen(s.key)
             is Screen.MediaView -> MediaViewer(s.src)
             is Screen.Web -> WebScreen(s.accId)
+            is Screen.Login -> LoginScreen(s.accId)
+            Screen.Customize -> CustomizeScreen()
             Screen.Settings -> SettingsScreen()
             Screen.Accounts -> AccountsScreen()
             Screen.Appearance -> AppearanceScreen()
@@ -149,6 +151,23 @@ fun Root() {
             Screen.AppIcon -> AppIconScreen()
             Screen.SendLater -> SendLaterScreen()
             Screen.About -> AboutScreen()
+        }
+    }
+}
+
+
+/** Floating quick-reply window opened from notifications (Beeper-style). */
+class QuickReplyActivity : FragmentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        val key = intent.getStringExtra("chat") ?: run { finish(); return }
+        if (Prefs.v.appLock || (Store.meta(key).locked && Prefs.v.chatLock)) {
+            startActivity(Intent(this, MainActivity::class.java).putExtra("chat", key)); finish(); return
+        }
+        setContent {
+            val s by Prefs.s.collectAsState()
+            BooperTheme(s) { ChatView(key, quick = true, onClose = { finish() }) }
         }
     }
 }

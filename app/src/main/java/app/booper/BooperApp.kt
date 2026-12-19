@@ -14,6 +14,7 @@ class BooperApp : Application() {
         Store.init(this)
         Notifier.init(this)
         Engine.init(this)
+        app.booper.engine.Native.init(this)
         Engine.startAll()
         SyncService.start(this)
     }

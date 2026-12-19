@@ -11,7 +11,8 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
-        versionName = "0.1." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
+        versionName = "0.2." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
+        ndk { abiFilters += "arm64-v8a" }
     }
     signingConfigs {
         create("foss") {
@@ -49,4 +50,6 @@ dependencies {
     implementation("androidx.fragment:fragment-ktx:1.8.5")
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    // Go core (WhatsApp/Telegram/Instagram), built by CI with gomobile from /core
+    implementation(files("libs/core.aar"))
 }

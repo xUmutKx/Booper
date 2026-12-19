@@ -12,6 +12,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.RemoteInput
 import app.booper.R
+import app.booper.ui.L
 import app.booper.data.Account
 import app.booper.data.Chat
 import app.booper.data.Prefs
@@ -31,10 +32,10 @@ object Notifier {
     fun init(c: Context) {
         app = c.applicationContext
         val nm = app.getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(CH_MSG, "Mesajlar", NotificationManager.IMPORTANCE_HIGH))
-        nm.createNotificationChannel(NotificationChannel(CH_KEY, "Anahtar kelimeler / Önemli", NotificationManager.IMPORTANCE_HIGH).apply { setBypassDnd(true) })
-        nm.createNotificationChannel(NotificationChannel(CH_REM, "Hatırlatıcılar", NotificationManager.IMPORTANCE_HIGH))
-        nm.createNotificationChannel(NotificationChannel(CH_SYNC, "Arka plan bağlantısı", NotificationManager.IMPORTANCE_MIN))
+        nm.createNotificationChannel(NotificationChannel(CH_MSG, L("Messages"), NotificationManager.IMPORTANCE_HIGH))
+        nm.createNotificationChannel(NotificationChannel(CH_KEY, L("Keywords / Important"), NotificationManager.IMPORTANCE_HIGH).apply { setBypassDnd(true) })
+        nm.createNotificationChannel(NotificationChannel(CH_REM, L("Reminders"), NotificationManager.IMPORTANCE_HIGH))
+        nm.createNotificationChannel(NotificationChannel(CH_SYNC, L("Background connection"), NotificationManager.IMPORTANCE_MIN))
     }
 
     private fun canPost() = Prefs.v.notifications && NotificationManagerCompat.from(app).areNotificationsEnabled()
@@ -47,6 +48,13 @@ object Notifier {
                 (p != null && c.unread > 0 && c.preview != p.preview)
             if (newer) message(acc, c)
         }
+    }
+
+    /** Native core: one notification per incoming message. */
+    fun native(acc: Account, key: String, m: app.booper.data.Message) {
+        val c = Store.chat(key) ?: Chat(acc.id, key.substringAfter('|'), m.sender.ifBlank { acc.network.title })
+        val body = m.text.ifBlank { if (m.media.isNotEmpty()) when (m.media[0].type) { "audio" -> "🎤"; "video" -> "🎬"; else -> "📷" } else "" }
+        message(acc, c.copy(preview = if (m.sender.isNotBlank()) "${m.sender}: $body" else body))
     }
 
     private val recentWeb = HashMap<String, Long>()
@@ -70,12 +78,13 @@ object Notifier {
         val kws = s.keywords.split(',').map { it.trim() }.filter { it.isNotEmpty() }
         val hit = kws.any { c.preview.contains(it, true) || c.title.contains(it, true) }
         val body = when {
-            m.locked || s.obscureAll || m.obscure -> "Yeni mesaj"
-            !s.notifPreview -> "Yeni mesaj"
+            m.locked || s.obscureAll || m.obscure -> L("New message")
+            !s.notifPreview -> L("New message")
             else -> c.preview
         }
         val id = c.key.hashCode()
-        val open = PendingIntent.getActivity(app, id, Intent(app, MainActivity::class.java).putExtra("chat", c.key)
+        val target = if (Prefs.v.quickReply) app.booper.ui.QuickReplyActivity::class.java else MainActivity::class.java
+        val open = PendingIntent.getActivity(app, id, Intent(app, target).putExtra("chat", c.key)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val replyPi = PendingIntent.getBroadcast(app, id, Intent(app, ActionReceiver::class.java).setAction(ActionReceiver.REPLY).putExtra("chat", c.key),
             PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -93,12 +102,12 @@ object Notifier {
             .setAutoCancel(true)
             .setContentIntent(open)
             .setGroup(acc.id)
-            .addAction(NotificationCompat.Action.Builder(0, "Yanıtla", replyPi)
-                .addRemoteInput(RemoteInput.Builder("reply").setLabel("Mesaj").build()).setAllowGeneratedReplies(true).build())
-            .addAction(0, "Okundu", readPi)
+            .addAction(NotificationCompat.Action.Builder(0, L("Reply"), replyPi)
+                .addRemoteInput(RemoteInput.Builder("reply").setLabel(L("Message")).build()).setAllowGeneratedReplies(true).build())
+            .addAction(0, L("Mark read"), readPi)
             .build()
         runCatching { NotificationManagerCompat.from(app).notify(id, n) }
-        if (s.noisyMode && !m.locked) speak("${c.title}: ${if (s.obscureAll || m.obscure) "yeni mesaj" else c.preview}")
+        if (s.noisyMode && !m.locked) speak("${c.title}: ${if (s.obscureAll || m.obscure) L("new message") else c.preview}")
     }
 
     fun cancel(key: String) = NotificationManagerCompat.from(app).cancel(key.hashCode())
@@ -116,8 +125,8 @@ object Notifier {
         if (!canPost()) return
         val open = PendingIntent.getActivity(app, key.hashCode() + 7, Intent(app, MainActivity::class.java).putExtra("chat", key)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val n = NotificationCompat.Builder(app, CH_REM).setSmallIcon(R.drawable.fg_mono).setContentTitle("Hatırlatıcı: $title")
-            .setContentText("Bu sohbete dönmeyi hatırla").setAutoCancel(true).setContentIntent(open).build()
+        val n = NotificationCompat.Builder(app, CH_REM).setSmallIcon(R.drawable.fg_mono).setContentTitle(L("Reminder") + ": $title")
+            .setContentText(L("Get back to this chat")).setAutoCancel(true).setContentIntent(open).build()
         runCatching { NotificationManagerCompat.from(app).notify(key.hashCode() + 7, n) }
     }
 

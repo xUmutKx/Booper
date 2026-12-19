@@ -1,6 +1,6 @@
 Object.assign(B.A, {
   rowSel: 'mws-conversation-list-item',
-  loginHint: 'Telefondaki Google Mesajlar ile QR kodu okut',
+  loginHint: 'Login required',
   rowId(el) { const a = el.querySelector('a[href*="/conversations/"]'); return a ? a.getAttribute('href') : B.txt(el.querySelector('.name')); },
   rowTitle(el) { return B.txt(el.querySelector('.name, [data-e2e-conversation-name]')) || B.parseRow(el).title; },
   rowPreview(el) { return B.txt(el.querySelector('.snippet-text, mws-conversation-snippet')).replace(/\n/g, ' '); },

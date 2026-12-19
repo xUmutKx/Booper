@@ -1,6 +1,6 @@
 Object.assign(B.A, {
   rowSel: '[data-qa-channel-sidebar-channel-id]',
-  loginHint: 'Slack çalışma alanına giriş yap',
+  loginHint: 'Login required',
   rowId(el) { return el.getAttribute('data-qa-channel-sidebar-channel-id'); },
   rowTitle(el) { return B.txt(el.querySelector('.p-channel_sidebar__name, [data-qa="channel_sidebar_name"]')) || B.parseRow(el).title; },
   rowUnread(el) { const m = el.querySelector('.p-channel_sidebar__badge, [data-qa="mention_badge"]'); return m ? (parseInt(B.txt(m)) || 1) : (/unread/.test(el.className) ? 1 : 0); },

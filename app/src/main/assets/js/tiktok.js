@@ -1,7 +1,7 @@
 Object.assign(B.A, {
   rowSel: '[data-e2e="chat-list-item"]',
   loggedInSel: '[data-e2e="profile-icon"], [data-e2e="nav-profile"]',
-  loginHint: 'TikTok hesabınla giriş yap',
+  loginHint: 'Login required',
   rowTitle(el) { const n = el.querySelector('[class*="InfoNickname"], [class*="nickname" i], p'); return n ? B.txt(n) : B.parseRow(el).title; },
   rowPreview(el) { const n = el.querySelector('[class*="InfoExtractTime"] span, [class*="InfoExtract"], [class*="Extract"]'); return n ? B.txt(n).replace(/\n/g, ' ') : ''; },
   rowId(el) { return this.rowTitle(el); },

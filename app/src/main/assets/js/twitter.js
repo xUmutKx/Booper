@@ -1,7 +1,7 @@
 Object.assign(B.A, {
   rowSel: '[data-testid="conversation"]',
   loggedInSel: '[data-testid="AppTabBar_DirectMessage_Link"], [data-testid="SideNav_AccountSwitcher_Button"]',
-  loginHint: 'X hesabınla giriş yap',
+  loginHint: 'Login required',
   rowTitle(el) { const n = el.querySelector('[data-testid="DM_Conversation_Avatar"]') ? B.parseRow(el).title : B.parseRow(el).title; return n; },
   rowId(el) { const a = el.querySelector('a[href*="/messages/"]'); return a ? a.getAttribute('href') : this.rowTitle(el); },
   rowUnread(el) { return el.querySelector('[aria-label*="unread" i]') ? 1 : 0; },

@@ -1,0 +1,663 @@
+package mobile
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gotd/td/session"
+	"github.com/gotd/td/telegram"
+	"github.com/gotd/td/telegram/auth"
+	"github.com/gotd/td/telegram/downloader"
+	"github.com/gotd/td/telegram/uploader"
+	"github.com/gotd/td/tg"
+)
+
+type tgAccount struct {
+	id       string
+	mu       sync.Mutex
+	appID    int
+	appHash  string
+	client   *telegram.Client
+	api      *tg.Client
+	ctx      context.Context
+	cancel   context.CancelFunc
+	ready    chan struct{}
+	phone    string
+	codeHash string
+	users    map[int64]*tg.User
+	chats    map[int64]*tg.Chat
+	channels map[int64]*tg.Channel
+	lastIn   map[string]int
+	selfID   int64
+}
+
+func tgEnsure(acc string) *tgAccount {
+	mu.Lock()
+	defer mu.Unlock()
+	if a, ok := tgs[acc]; ok {
+		return a
+	}
+	a := &tgAccount{id: acc, users: map[int64]*tg.User{}, chats: map[int64]*tg.Chat{}, channels: map[int64]*tg.Channel{}, lastIn: map[string]int{}}
+	tgs[acc] = a
+	return a
+}
+
+func (a *tgAccount) cfgPath() string     { return filepath.Join(dataDir, "tg_"+safe(a.id)+".cfg") }
+func (a *tgAccount) sessionPath() string { return filepath.Join(dataDir, "tg_"+safe(a.id)+".session") }
+
+// TGConfigure stores the api_id/api_hash (from my.telegram.org) for an account.
+func ConfigureTelegram(acc string, appID int, appHash string) error {
+	return os.WriteFile(tgEnsure(acc).cfgPath(), []byte(strconv.Itoa(appID)+"\n"+strings.TrimSpace(appHash)), 0o600)
+}
+
+func (a *tgAccount) loadCfg() error {
+	b, err := os.ReadFile(a.cfgPath())
+	if err != nil {
+		return fmt.Errorf("Telegram API ID/hash not set")
+	}
+	parts := strings.SplitN(string(b), "\n", 2)
+	if len(parts) != 2 {
+		return fmt.Errorf("bad config")
+	}
+	a.appID, _ = strconv.Atoi(parts[0])
+	a.appHash = parts[1]
+	return nil
+}
+
+// start runs the MTProto client in the background (idempotent).
+func (a *tgAccount) start() error {
+	a.mu.Lock()
+	if a.client != nil {
+		a.mu.Unlock()
+		return nil
+	}
+	if err := a.loadCfg(); err != nil {
+		a.mu.Unlock()
+		state(a.id, false, "Login required", "")
+		return nil
+	}
+	d := tg.NewUpdateDispatcher()
+	d.OnNewMessage(func(ctx context.Context, e tg.Entities, u *tg.UpdateNewMessage) error {
+		a.absorb(e)
+		if m, ok := u.Message.(*tg.Message); ok {
+			a.incoming(m)
+		}
+		return nil
+	})
+	d.OnNewChannelMessage(func(ctx context.Context, e tg.Entities, u *tg.UpdateNewChannelMessage) error {
+		a.absorb(e)
+		if m, ok := u.Message.(*tg.Message); ok {
+			a.incoming(m)
+		}
+		return nil
+	})
+	a.client = telegram.NewClient(a.appID, a.appHash, telegram.Options{
+		SessionStorage: &session.FileStorage{Path: a.sessionPath()},
+		UpdateHandler:  d,
+		Device:         telegram.DeviceConfig{DeviceModel: "Booper", SystemVersion: "Android", AppVersion: "0.2", SystemLangCode: "en", LangCode: "en"},
+	})
+	a.api = a.client.API()
+	a.ctx, a.cancel = context.WithCancel(context.Background())
+	a.ready = make(chan struct{})
+	ready := a.ready
+	a.mu.Unlock()
+	go func() {
+		for {
+			err := a.client.Run(a.ctx, func(ctx context.Context) error {
+				close(ready)
+				st, err := a.client.Auth().Status(ctx)
+				if err != nil {
+					return err
+				}
+				if st.Authorized {
+					a.onAuthorized(ctx)
+				} else {
+					state(a.id, false, "Login required", "")
+				}
+				<-ctx.Done()
+				return ctx.Err()
+			})
+			if a.ctx.Err() != nil {
+				return
+			}
+			fail(a.id, "telegram", err)
+			time.Sleep(5 * time.Second)
+			a.mu.Lock()
+			a.ready = make(chan struct{})
+			ready = a.ready
+			a.mu.Unlock()
+		}
+	}()
+	return nil
+}
+
+func (a *tgAccount) waitReady() error {
+	if err := a.start(); err != nil {
+		return err
+	}
+	a.mu.Lock()
+	r := a.ready
+	a.mu.Unlock()
+	if r == nil {
+		return fmt.Errorf("Telegram API ID/hash not set")
+	}
+	select {
+	case <-r:
+		return nil
+	case <-time.After(30 * time.Second):
+		return fmt.Errorf("Telegram connection timeout")
+	}
+}
+
+// TGSendCode starts phone login; the code arrives in the Telegram app (or SMS).
+func TelegramSendCode(acc, phone string) error {
+	a := tgEnsure(acc)
+	if err := a.waitReady(); err != nil {
+		return err
+	}
+	sent, err := a.client.Auth().SendCode(a.ctx, phone, auth.SendCodeOptions{})
+	if err != nil {
+		return err
+	}
+	switch s := sent.(type) {
+	case *tg.AuthSentCode:
+		a.phone, a.codeHash = phone, s.PhoneCodeHash
+		return nil
+	case *tg.AuthSentCodeSuccess:
+		a.onAuthorized(a.ctx)
+		return nil
+	}
+	return fmt.Errorf("unexpected response %T", sent)
+}
+
+// TGSignIn finishes login with the code. Returns "password" when 2FA is needed, "ok" when done.
+func TelegramSignIn(acc, code string) (string, error) {
+	a := tgEnsure(acc)
+	if err := a.waitReady(); err != nil {
+		return "", err
+	}
+	_, err := a.client.Auth().SignIn(a.ctx, a.phone, strings.TrimSpace(code), a.codeHash)
+	if errors.Is(err, auth.ErrPasswordAuthNeeded) {
+		return "password", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	go a.onAuthorized(a.ctx)
+	return "ok", nil
+}
+
+// TGPassword completes 2FA.
+func TelegramPassword(acc, password string) error {
+	a := tgEnsure(acc)
+	if err := a.waitReady(); err != nil {
+		return err
+	}
+	if _, err := a.client.Auth().Password(a.ctx, password); err != nil {
+		return err
+	}
+	go a.onAuthorized(a.ctx)
+	return nil
+}
+
+func (a *tgAccount) onAuthorized(ctx context.Context) {
+	self, err := a.client.Self(ctx)
+	name := ""
+	if err == nil {
+		a.selfID = self.ID
+		name = strings.TrimSpace(self.FirstName + " " + self.LastName)
+	}
+	state(a.id, true, "Connected", name)
+	a.loadDialogs(ctx)
+}
+
+func (a *tgAccount) absorb(e tg.Entities) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for id, u := range e.Users {
+		a.users[id] = u
+	}
+	for id, c := range e.Chats {
+		a.chats[id] = c
+	}
+	for id, c := range e.Channels {
+		a.channels[id] = c
+	}
+}
+
+func (a *tgAccount) absorbLists(users []tg.UserClass, chats []tg.ChatClass) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, u := range users {
+		if x, ok := u.(*tg.User); ok {
+			a.users[x.ID] = x
+		}
+	}
+	for _, c := range chats {
+		switch x := c.(type) {
+		case *tg.Chat:
+			a.chats[x.ID] = x
+		case *tg.Channel:
+			a.channels[x.ID] = x
+		}
+	}
+}
+
+func peerKey(p tg.PeerClass) string {
+	switch x := p.(type) {
+	case *tg.PeerUser:
+		return "u" + strconv.FormatInt(x.UserID, 10)
+	case *tg.PeerChat:
+		return "c" + strconv.FormatInt(x.ChatID, 10)
+	case *tg.PeerChannel:
+		return "h" + strconv.FormatInt(x.ChannelID, 10)
+	}
+	return ""
+}
+
+func (a *tgAccount) inputPeer(key string) (tg.InputPeerClass, error) {
+	if len(key) < 2 {
+		return nil, fmt.Errorf("bad peer")
+	}
+	id, err := strconv.ParseInt(key[1:], 10, 64)
+	if err != nil {
+		return nil, err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	switch key[0] {
+	case 'u':
+		if u, ok := a.users[id]; ok {
+			return &tg.InputPeerUser{UserID: id, AccessHash: u.AccessHash}, nil
+		}
+	case 'c':
+		return &tg.InputPeerChat{ChatID: id}, nil
+	case 'h':
+		if c, ok := a.channels[id]; ok {
+			return &tg.InputPeerChannel{ChannelID: id, AccessHash: c.AccessHash}, nil
+		}
+	}
+	return nil, fmt.Errorf("unknown peer %s (reload dialogs)", key)
+}
+
+func (a *tgAccount) peerTitle(key string) (string, bool) {
+	id, _ := strconv.ParseInt(key[1:], 10, 64)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	switch key[0] {
+	case 'u':
+		if u, ok := a.users[id]; ok {
+			n := strings.TrimSpace(u.FirstName + " " + u.LastName)
+			if n == "" {
+				n = u.Username
+			}
+			return n, false
+		}
+	case 'c':
+		if c, ok := a.chats[id]; ok {
+			return c.Title, true
+		}
+	case 'h':
+		if c, ok := a.channels[id]; ok {
+			return c.Title, true
+		}
+	}
+	return key, false
+}
+
+func (a *tgAccount) userName(id int64) string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if u, ok := a.users[id]; ok {
+		return strings.TrimSpace(u.FirstName + " " + u.LastName)
+	}
+	return ""
+}
+
+func (a *tgAccount) loadDialogs(ctx context.Context) {
+	res, err := a.api.MessagesGetDialogs(ctx, &tg.MessagesGetDialogsRequest{OffsetPeer: &tg.InputPeerEmpty{}, Limit: 100})
+	if err != nil {
+		fail(a.id, "dialogs", err)
+		return
+	}
+	var dialogs []tg.DialogClass
+	var msgs []tg.MessageClass
+	switch r := res.(type) {
+	case *tg.MessagesDialogs:
+		a.absorbLists(r.Users, r.Chats)
+		dialogs, msgs = r.Dialogs, r.Messages
+	case *tg.MessagesDialogsSlice:
+		a.absorbLists(r.Users, r.Chats)
+		dialogs, msgs = r.Dialogs, r.Messages
+	default:
+		return
+	}
+	top := map[string]*tg.Message{}
+	for _, m := range msgs {
+		if x, ok := m.(*tg.Message); ok {
+			top[peerKey(x.PeerID)+"/"+strconv.Itoa(x.ID)] = x
+		}
+	}
+	var chats []jChat
+	for _, dc := range dialogs {
+		d, ok := dc.(*tg.Dialog)
+		if !ok {
+			continue
+		}
+		k := peerKey(d.Peer)
+		title, group := a.peerTitle(k)
+		c := jChat{ID: k, Title: title, Unread: d.UnreadCount, Group: group}
+		if ns, ok := d.NotifySettings.GetMuteUntil(); ok && int64(ns) > time.Now().Unix() {
+			c.Muted = true
+		}
+		if m := top[k+"/"+strconv.Itoa(d.TopMessage)]; m != nil {
+			jm := a.toMsg(m, false)
+			c.Preview = preview(jm)
+			if group && !m.Out {
+				if n := a.fromName(m); n != "" {
+					c.Preview = n + ": " + c.Preview
+				}
+			}
+			t := time.Unix(int64(m.Date), 0)
+			c.Time, c.TS = clock(t), t.UnixMilli()
+		}
+		chats = append(chats, c)
+	}
+	emit("chats", a.id, map[string]any{"chats": chats})
+}
+
+func (a *tgAccount) fromName(m *tg.Message) string {
+	if p, ok := m.FromID.(*tg.PeerUser); ok {
+		return a.userName(p.UserID)
+	}
+	return ""
+}
+
+func (a *tgAccount) toMsg(m *tg.Message, download bool) jMsg {
+	t := time.Unix(int64(m.Date), 0)
+	k := peerKey(m.PeerID)
+	jm := jMsg{ID: strconv.Itoa(m.ID), Out: m.Out, Text: m.Message, Time: hm(t), Date: dmy(t), TS: t.UnixMilli()}
+	if _, group := a.peerTitle(k); group && !m.Out {
+		jm.Sender = a.fromName(m)
+	}
+	if r, ok := m.ReplyTo.(*tg.MessageReplyHeader); ok {
+		if id, ok := r.GetReplyToMsgID(); ok {
+			jm.Quote = "↩ #" + strconv.Itoa(id)
+		}
+	}
+	key := "tg_" + safe(a.id) + "_" + k + "_" + jm.ID
+	switch md := m.Media.(type) {
+	case *tg.MessageMediaPhoto:
+		if p, ok := md.Photo.(*tg.Photo); ok {
+			jm.Media = []jMedia{{Type: "image", Src: "bm:" + key + ".jpg"}}
+			if download {
+				a.fetch(key+".jpg", &tg.InputPhotoFileLocation{ID: p.ID, AccessHash: p.AccessHash, FileReference: p.FileReference, ThumbSize: bestSize(p)})
+			}
+		}
+	case *tg.MessageMediaDocument:
+		if doc, ok := md.Document.(*tg.Document); ok {
+			loc := &tg.InputDocumentFileLocation{ID: doc.ID, AccessHash: doc.AccessHash, FileReference: doc.FileReference}
+			kind, dur, name := "document", 0, ""
+			for _, at := range doc.Attributes {
+				switch x := at.(type) {
+				case *tg.DocumentAttributeAudio:
+					kind, dur = "audio", x.Duration
+				case *tg.DocumentAttributeVideo:
+					kind, dur = "video", int(x.Duration)
+				case *tg.DocumentAttributeSticker:
+					kind = "sticker"
+				case *tg.DocumentAttributeFilename:
+					name = x.FileName
+				}
+			}
+			switch kind {
+			case "audio":
+				jm.Media = []jMedia{{Type: "audio", Src: "bm:" + key + ".ogg", Dur: durStr(dur)}}
+				if download && doc.Size < 15<<20 {
+					a.fetch(key+".ogg", loc)
+				}
+			case "sticker":
+				if strings.Contains(doc.MimeType, "webp") {
+					jm.Media = []jMedia{{Type: "sticker", Src: "bm:" + key + ".webp"}}
+					if download {
+						a.fetch(key+".webp", loc)
+					}
+				} else if jm.Text == "" {
+					jm.Text = "Sticker"
+				}
+			case "video":
+				jm.Media = []jMedia{{Type: "video", Src: "bm:" + key + ".mp4", Dur: durStr(dur)}}
+				if download && doc.Size < 25<<20 {
+					a.fetch(key+".mp4", loc)
+				}
+			default:
+				if jm.Text == "" {
+					jm.Text = "📄 " + name
+				}
+			}
+		}
+	case *tg.MessageMediaGeo:
+		if g, ok := md.Geo.(*tg.GeoPoint); ok {
+			jm.Text = fmt.Sprintf("📍 https://maps.google.com/?q=%f,%f", g.Lat, g.Long)
+		}
+	}
+	return jm
+}
+
+func bestSize(p *tg.Photo) string {
+	best, area := "x", 0
+	for _, s := range p.Sizes {
+		if x, ok := s.(*tg.PhotoSize); ok && x.W*x.H > area && x.W <= 1280 {
+			best, area = x.Type, x.W*x.H
+		}
+	}
+	return best
+}
+
+func (a *tgAccount) fetch(name string, loc tg.InputFileLocationClass) {
+	p := mediaPath(name)
+	if _, err := os.Stat(p); err == nil {
+		return
+	}
+	go func() {
+		tmp := p + ".part"
+		if _, err := downloader.NewDownloader().Download(a.api, loc).ToPath(a.ctx, tmp); err == nil {
+			_ = os.Rename(tmp, p)
+			emit("media", a.id, map[string]any{"key": name})
+		}
+	}()
+}
+
+func (a *tgAccount) incoming(m *tg.Message) {
+	k := peerKey(m.PeerID)
+	if k == "" {
+		return
+	}
+	jm := a.toMsg(m, true)
+	if !m.Out {
+		a.mu.Lock()
+		a.lastIn[k] = m.ID
+		a.mu.Unlock()
+	}
+	emit("message", a.id, map[string]any{"chat": k, "msg": jm})
+	title, group := a.peerTitle(k)
+	c := jChat{ID: k, Title: title, Group: group, Preview: preview(jm), Time: clock(time.UnixMilli(jm.TS)), TS: jm.TS}
+	if group && !m.Out && jm.Sender != "" {
+		c.Preview = jm.Sender + ": " + c.Preview
+	}
+	if !m.Out {
+		c.Unread = -1
+	}
+	emit("chat", a.id, map[string]any{"chat": c})
+}
+
+func (a *tgAccount) history(chat string, limit int) {
+	if a.waitReady() != nil {
+		return
+	}
+	peer, err := a.inputPeer(chat)
+	if err != nil {
+		a.loadDialogs(a.ctx)
+		if peer, err = a.inputPeer(chat); err != nil {
+			fail(a.id, "history", err)
+			return
+		}
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	res, err := a.api.MessagesGetHistory(a.ctx, &tg.MessagesGetHistoryRequest{Peer: peer, Limit: limit})
+	if err != nil {
+		fail(a.id, "history", err)
+		return
+	}
+	var raw []tg.MessageClass
+	switch r := res.(type) {
+	case *tg.MessagesMessages:
+		a.absorbLists(r.Users, r.Chats)
+		raw = r.Messages
+	case *tg.MessagesMessagesSlice:
+		a.absorbLists(r.Users, r.Chats)
+		raw = r.Messages
+	case *tg.MessagesChannelMessages:
+		a.absorbLists(r.Users, r.Chats)
+		raw = r.Messages
+	}
+	var out []jMsg
+	for _, mc := range raw {
+		if m, ok := mc.(*tg.Message); ok {
+			out = append(out, a.toMsg(m, true))
+			if !m.Out {
+				a.mu.Lock()
+				if m.ID > a.lastIn[chat] {
+					a.lastIn[chat] = m.ID
+				}
+				a.mu.Unlock()
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].TS < out[j].TS })
+	emit("messages", a.id, map[string]any{"chat": chat, "msgs": out})
+}
+
+func randID() int64 {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	return int64(binary.LittleEndian.Uint64(b[:]) >> 1)
+}
+
+func (a *tgAccount) sendText(chat, text, replyTo string) (string, error) {
+	if err := a.waitReady(); err != nil {
+		return "", err
+	}
+	peer, err := a.inputPeer(chat)
+	if err != nil {
+		return "", err
+	}
+	req := &tg.MessagesSendMessageRequest{Peer: peer, Message: text, RandomID: randID()}
+	if id, err := strconv.Atoi(replyTo); err == nil && id > 0 {
+		req.SetReplyTo(&tg.InputReplyToMessage{ReplyToMsgID: id})
+	}
+	upd, err := a.api.MessagesSendMessage(a.ctx, req)
+	if err != nil {
+		return "", err
+	}
+	id := ""
+	now := time.Now()
+	if s, ok := upd.(*tg.UpdateShortSentMessage); ok {
+		id = strconv.Itoa(s.ID)
+		now = time.Unix(int64(s.Date), 0)
+	} else {
+		id = "local" + strconv.FormatInt(now.UnixNano(), 10)
+	}
+	m := jMsg{ID: id, Out: true, Text: text, Time: hm(now), Date: dmy(now), TS: now.UnixMilli()}
+	emit("message", a.id, map[string]any{"chat": chat, "msg": m})
+	emit("chat", a.id, map[string]any{"chat": jChat{ID: chat, Preview: text, Time: clock(now), TS: m.TS}})
+	return id, nil
+}
+
+func (a *tgAccount) sendMedia(chat, mime, name string, data []byte, caption string) (string, error) {
+	if err := a.waitReady(); err != nil {
+		return "", err
+	}
+	peer, err := a.inputPeer(chat)
+	if err != nil {
+		return "", err
+	}
+	f, err := uploader.NewUploader(a.api).FromBytes(a.ctx, name, data)
+	if err != nil {
+		return "", err
+	}
+	var media tg.InputMediaClass
+	if strings.HasPrefix(mime, "image/") && !strings.Contains(mime, "gif") {
+		media = &tg.InputMediaUploadedPhoto{File: f}
+	} else {
+		attrs := []tg.DocumentAttributeClass{&tg.DocumentAttributeFilename{FileName: name}}
+		if strings.HasPrefix(mime, "audio/") {
+			attrs = append(attrs, &tg.DocumentAttributeAudio{Voice: strings.Contains(mime, "ogg")})
+		}
+		media = &tg.InputMediaUploadedDocument{File: f, MimeType: mime, Attributes: attrs}
+	}
+	_, err = a.api.MessagesSendMedia(a.ctx, &tg.MessagesSendMediaRequest{Peer: peer, Media: media, Message: caption, RandomID: randID()})
+	if err != nil {
+		return "", err
+	}
+	go func() { time.Sleep(1500 * time.Millisecond); a.history(chat, 20) }()
+	return "", nil
+}
+
+func (a *tgAccount) markRead(chat string) {
+	if a.waitReady() != nil {
+		return
+	}
+	peer, err := a.inputPeer(chat)
+	if err != nil {
+		return
+	}
+	a.mu.Lock()
+	max := a.lastIn[chat]
+	a.mu.Unlock()
+	if ch, ok := peer.(*tg.InputPeerChannel); ok {
+		_, err = a.api.ChannelsReadHistory(a.ctx, &tg.ChannelsReadHistoryRequest{Channel: &tg.InputChannel{ChannelID: ch.ChannelID, AccessHash: ch.AccessHash}, MaxID: max})
+	} else {
+		_, err = a.api.MessagesReadHistory(a.ctx, &tg.MessagesReadHistoryRequest{Peer: peer, MaxID: max})
+	}
+	fail(a.id, "markRead", err)
+}
+
+func (a *tgAccount) react(chat, msgID, emoji string) {
+	if a.waitReady() != nil {
+		return
+	}
+	peer, err := a.inputPeer(chat)
+	id, err2 := strconv.Atoi(msgID)
+	if err != nil || err2 != nil {
+		return
+	}
+	_, err = a.api.MessagesSendReaction(a.ctx, &tg.MessagesSendReactionRequest{Peer: peer, MsgID: id, Reaction: []tg.ReactionClass{&tg.ReactionEmoji{Emoticon: emoji}}})
+	fail(a.id, "react", err)
+}
+
+func (a *tgAccount) logout() {
+	if a.api != nil && a.ctx != nil {
+		_, _ = a.api.AuthLogOut(a.ctx)
+	}
+	if a.cancel != nil {
+		a.cancel()
+	}
+	_ = os.Remove(a.sessionPath())
+	mu.Lock()
+	delete(tgs, a.id)
+	mu.Unlock()
+	state(a.id, false, "Logged out", "")
+}

@@ -1,0 +1,176 @@
+package app.booper.engine
+
+import android.content.Context
+import app.booper.data.Chat
+import app.booper.data.Media
+import app.booper.data.Message
+import app.booper.data.Prefs
+import app.booper.data.Store
+import app.booper.go.mobile.Listener
+import app.booper.go.mobile.Mobile
+import app.booper.ui.L
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+/** Login progress events coming from the Go core (pairing code, QR, 2FA prompts…). */
+data class LoginEvent(val type: String, val text: String = "")
+
+/** Bridge to the in-process Go core (gomobile AAR). No WebView, no server. */
+object Native : Listener {
+    private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    val login = MutableStateFlow<Map<String, LoginEvent>>(emptyMap())
+    @Volatile private var ready = false
+
+    fun init(c: Context) {
+        if (ready) return
+        runCatching {
+            Mobile.init(File(c.filesDir, "core").absolutePath, Engine.mediaDir().absolutePath, this)
+            ready = true
+        }.onFailure { android.util.Log.e("Booper", "core init", it) }
+    }
+
+    fun version(): String = runCatching { Mobile.version() }.getOrDefault("core not loaded")
+
+    fun connectAll() = io.launch {
+        Store.accounts.value.filter { it.enabled && it.network.native }.forEach { a -> runCatching { Mobile.connect(a.id, a.network.id) } }
+    }
+    fun connect(accId: String) = io.launch { Store.account(accId)?.let { runCatching { Mobile.connect(it.id, it.network.id) } } }
+
+    private fun net(key: String) = Store.account(key.substringBefore('|'))?.network?.id ?: ""
+    private fun chatId(key: String) = key.substringAfter('|')
+    private fun setLogin(acc: String, e: LoginEvent) { login.value = login.value + (acc to e) }
+
+    // ---- logins (each returns via login StateFlow / callback)
+    fun whatsappPhone(acc: String, phone: String) = io.launch {
+        setLogin(acc, LoginEvent("busy"))
+        runCatching { Mobile.loginWhatsAppPhone(acc, phone) }
+            .onSuccess { setLogin(acc, LoginEvent("code", it)) }
+            .onFailure { setLogin(acc, LoginEvent("error", it.message ?: "error")) }
+    }
+    fun whatsappQr(acc: String) = io.launch { runCatching { Mobile.loginWhatsAppQR(acc) }.onFailure { setLogin(acc, LoginEvent("error", it.message ?: "")) } }
+
+    fun telegramStart(acc: String, apiId: Long, hash: String, phone: String) = io.launch {
+        setLogin(acc, LoginEvent("busy"))
+        runCatching { Mobile.configureTelegram(acc, apiId, hash); Mobile.telegramSendCode(acc, phone) }
+            .onSuccess { setLogin(acc, LoginEvent("need_code")) }
+            .onFailure { setLogin(acc, LoginEvent("error", it.message ?: "error")) }
+    }
+    fun telegramCode(acc: String, code: String) = io.launch {
+        setLogin(acc, LoginEvent("busy"))
+        runCatching { Mobile.telegramSignIn(acc, code) }
+            .onSuccess { setLogin(acc, LoginEvent(if (it == "password") "need_password" else "done")) }
+            .onFailure { setLogin(acc, LoginEvent("error", it.message ?: "error")) }
+    }
+    fun telegramPassword(acc: String, pw: String) = io.launch {
+        setLogin(acc, LoginEvent("busy"))
+        runCatching { Mobile.telegramPassword(acc, pw) }
+            .onSuccess { setLogin(acc, LoginEvent("done")) }
+            .onFailure { setLogin(acc, LoginEvent("error", it.message ?: "error")) }
+    }
+    fun instagram(acc: String, user: String, pw: String) = io.launch {
+        setLogin(acc, LoginEvent("busy"))
+        runCatching { Mobile.instagramLogin(acc, user, pw) }.onSuccess { igResult(acc, it) }.onFailure { setLogin(acc, LoginEvent("error", it.message ?: "error")) }
+    }
+    fun instagramCode(acc: String, code: String, challenge: Boolean) = io.launch {
+        setLogin(acc, LoginEvent("busy"))
+        runCatching { if (challenge) Mobile.instagramChallenge(acc, code) else Mobile.instagramTwoFactor(acc, code) }
+            .onSuccess { igResult(acc, it) }.onFailure { setLogin(acc, LoginEvent("error", it.message ?: "error")) }
+    }
+    private fun igResult(acc: String, r: String) = setLogin(acc, when (r) {
+        "ok" -> LoginEvent("done"); "2fa" -> LoginEvent("need_code", L("SMS code")); "2fa_totp" -> LoginEvent("need_code", L("Authenticator code"))
+        else -> LoginEvent("need_challenge")
+    })
+
+    // ---- chat operations
+    fun open(key: String) = io.launch {
+        runCatching { Mobile.loadHistory(key.substringBefore('|'), net(key), chatId(key), 50L) }
+        if (!Prefs.v.incognito) markRead(key)
+    }
+    fun markRead(key: String) = io.launch { runCatching { Mobile.markRead(key.substringBefore('|'), net(key), chatId(key)) } }
+    fun loadMore(key: String) = io.launch { runCatching { Mobile.loadHistory(key.substringBefore('|'), net(key), chatId(key), 100L) } }
+    fun react(key: String, msg: String, emoji: String) = io.launch {
+        runCatching { Mobile.react(key.substringBefore('|'), net(key), chatId(key), msg, emoji) }
+        Store.editMessage(key, msg) { it.copy(reactions = emoji) }
+    }
+    fun send(key: String, text: String, replyTo: String = "") = io.launch {
+        runCatching { Mobile.sendText(key.substringBefore('|'), net(key), chatId(key), text, replyTo) }
+            .onFailure { Store.setStatus(key.substringBefore('|'), L("Send failed") + ": " + it.message) }
+    }
+    fun sendMedia(key: String, mime: String, name: String, data: ByteArray, caption: String) = io.launch {
+        runCatching { Mobile.sendMedia(key.substringBefore('|'), net(key), chatId(key), mime, name, data, caption) }
+            .onFailure { Store.setStatus(key.substringBefore('|'), L("Send failed") + ": " + it.message) }
+    }
+    fun logout(acc: String) = io.launch { Store.account(acc)?.let { runCatching { Mobile.logout(acc, it.network.id) } } }
+    fun interval(acc: String, sec: Int) = runCatching { Mobile.instagramInterval(acc, sec.toLong()) }
+
+    // ---- events from Go
+    override fun onEvent(json: String) {
+        runCatching { handle(JSONObject(json)) }.onFailure { android.util.Log.w("Booper", "event", it) }
+    }
+
+    private fun chatOf(acc: String, o: JSONObject) = Chat(acc, o.getString("id"), o.optString("title"), o.optString("preview"), o.optString("time"),
+        o.optInt("unread"), o.optString("avatar").ifBlank { null }, o.optBoolean("muted"), o.optBoolean("group"), o.optLong("ts"))
+
+    private fun msgOf(o: JSONObject): Message {
+        val med = o.optJSONArray("media") ?: JSONArray()
+        return Message(o.getString("id"), o.optBoolean("out"), o.optString("text"), o.optString("time"), o.optString("sender"),
+            (0 until med.length()).map { i -> med.getJSONObject(i).let { Media(it.optString("type"), it.optString("src"), null, it.optInt("w"), it.optInt("h"), it.optString("dur")) } },
+            o.optString("react"), o.optString("quote"), o.optString("date"), o.optLong("ts"))
+    }
+
+    private fun handle(o: JSONObject) {
+        val acc = o.getString("acc")
+        val account = Store.account(acc) ?: return
+        when (o.getString("type")) {
+            "state" -> {
+                val li = o.optBoolean("loggedIn")
+                val self = o.optString("self")
+                Store.updateAccount(account.copy(loggedIn = li, name = if (li && self.isNotBlank() && account.name.startsWith(account.network.title)) self else account.name))
+                Store.setStatus(acc, L(o.optString("text")))
+                if (li) setLogin(acc, LoginEvent("done"))
+            }
+            "status" -> Store.setStatus(acc, L(o.optString("text")))
+            "chats" -> {
+                val a = o.getJSONArray("chats")
+                val incoming = (0 until a.length()).map { chatOf(acc, a.getJSONObject(it)) }
+                val old = Store.chats.value[acc].orEmpty().associateBy { it.id }
+                val merged = incoming.map { c -> old[c.id]?.let { p -> c.copy(avatar = c.avatar ?: p.avatar, title = c.title.ifBlank { p.title }) } ?: c }
+                val ids = merged.map { it.id }.toHashSet()
+                Store.setChats(acc, merged + old.values.filter { it.id !in ids })
+            }
+            "chat" -> {
+                val c = chatOf(acc, o.getJSONObject("chat"))
+                Store.upsertChat(c, Engine.visibleChat == c.key)
+            }
+            "message" -> {
+                val key = "$acc|${o.getString("chat")}"
+                val m = msgOf(o.getJSONObject("msg"))
+                Store.mergeMessages(key, listOf(m))
+                if (!m.out) Notifier.native(account, key, m)
+            }
+            "messages" -> {
+                val a = o.getJSONArray("msgs")
+                Store.mergeMessages("$acc|${o.getString("chat")}", (0 until a.length()).map { msgOf(a.getJSONObject(it)) })
+            }
+            "media" -> Engine.mediaVersion.value++
+            "avatar" -> Store.setChatField("$acc|${o.getString("chat")}") { it.copy(avatar = o.getString("url")) }
+            "names" -> {
+                val n = o.getJSONObject("names")
+                Store.chats.value[acc]?.let { l ->
+                    Store.setChats(acc, l.map { c -> if (n.has(c.id) && (c.title.startsWith("+") || c.title == c.id)) c.copy(title = n.getString(c.id)) else c })
+                }
+            }
+            "reaction" -> Store.editMessage("$acc|${o.getString("chat")}", o.getString("id")) { it.copy(reactions = o.optString("emoji")) }
+            "qr" -> if (login.value[acc]?.type != "code") setLogin(acc, LoginEvent("qr", o.optString("code")))
+            "paired" -> setLogin(acc, LoginEvent("done"))
+            "login_error" -> setLogin(acc, LoginEvent("error", o.optString("error")))
+            "error" -> android.util.Log.w("Booper", "$acc ${o.optString("where")}: ${o.optString("error")}")
+        }
+    }
+}

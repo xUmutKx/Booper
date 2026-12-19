@@ -72,7 +72,7 @@ window.__booper = (function () {
   // ---------- default (generic) adapter, driven by selectors
   const A = B.A;
   A.loggedIn = () => !!(A.rowSel && B.$(A.rowSel)) || !!(A.loggedInSel && B.$(A.loggedInSel));
-  A.state = () => { const li = A.loggedIn(); return { loggedIn: li, text: li ? 'Bağlı' : (A.loginHint || 'Giriş yap'), self: A.self ? A.self() : '' }; };
+  A.state = () => { const li = A.loggedIn(); return { loggedIn: li, text: li ? 'Connected' : (A.loginHint || 'Login required'), self: A.self ? A.self() : '' }; };
   A.rows = () => A.rowSel ? B.$$(A.rowSel) : [];
   A.rowId = (el) => { const a = el.tagName === 'A' ? el : el.querySelector('a[href]'); return a ? a.getAttribute('href') : (A.rowTitle(el)); };
   A.rowTitle = (el) => B.parseRow(el).title;
@@ -142,6 +142,15 @@ window.__booper = (function () {
   B.markRead = (id) => { B.open(id); setTimeout(() => B.close(), 2500); };
   B.react = (id, e) => { if (A.react) A.react(id, e); };
   B.call = () => { if (A.call) A.call(); };
+  B.play = (id) => {
+    try {
+      const el = A.findMsg ? A.findMsg(id) : (document.querySelector('[data-id="' + CSS.escape(id) + '"], [data-mid="' + CSS.escape(id) + '"], #' + CSS.escape(id)));
+      if (!el) return;
+      const a = el.querySelector('audio'); if (a) { a.paused ? a.play() : a.pause(); return; }
+      const b = el.querySelector('[data-icon*="audio-play"], [data-icon*="play"], button[aria-label*="Play" i], button[aria-label*="Oynat" i], .audio-toggle, [class*="play" i]');
+      if (b) B.fire(b.closest('button,[role="button"]') || b);
+    } catch (e) { console.log('[booper] play ' + e); }
+  };
 
   B.tick = (force) => {
     try {
@@ -153,7 +162,7 @@ window.__booper = (function () {
       const cj = JSON.stringify(chats);
       if (cj !== B.lastChats || force) { B.lastChats = cj; if (chats.length) post('chats', chats); else if (force) post('unknownChats', {}); }
       if (B.active) {
-        const msgs = A.messages().slice(-250).map(m => { m.media = (m.media || []).map(x => ({ type: x.type || 'image', src: B.local(x.src), w: x.w || 0, h: x.h || 0 })); return m; });
+        const msgs = A.messages().slice(-250).map(m => { m.media = (m.media || []).map(x => ({ type: x.type || 'image', src: B.local(x.src), w: x.w || 0, h: x.h || 0, dur: x.dur || '' })); return m; });
         const mj = JSON.stringify(msgs);
         if (mj !== B.lastMsgs || force) { B.lastMsgs = mj; post('messages', { chat: B.active, msgs }); }
       }

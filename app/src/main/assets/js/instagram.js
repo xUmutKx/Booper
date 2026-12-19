@@ -1,7 +1,7 @@
 Object.assign(B.A, {
   rowSel: 'a[href*="/direct/t/"], div[aria-label*="Thread list" i] div[role="button"], div[aria-label*="Sohbet" i] div[role="listitem"] div[role="button"], div[role="list"] div[role="listitem"] div[role="button"]',
   loggedInSel: 'a[href="/direct/inbox/"], svg[aria-label="Direct"], svg[aria-label="Messenger"]',
-  loginHint: 'Instagram hesabınla giriş yap',
+  loginHint: 'Login required',
   rowId(el) { const a = el.tagName === 'A' ? el : el.querySelector('a[href*="/direct/t/"]'); return a ? a.getAttribute('href') : B.parseRow(el).title; },
   rowTitle(el) { const s = el.querySelector('span[dir="auto"] span, span[dir="auto"]'); return s ? B.txt(s) : B.parseRow(el).title; },
   rowUnread(el) { return /unread|okunmadı/i.test(el.getAttribute('aria-label') || '') || !!el.querySelector('[aria-label*="Unread" i], [aria-label*="okunmamış" i]') ? 1 : 0; },

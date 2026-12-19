@@ -1,7 +1,7 @@
 Object.assign(B.A, {
   rowSel: 'a[href*="/messages/t/"], a[href^="/t/"]',
   loggedInSel: 'div[role="navigation"] a[href*="/messages/"]',
-  loginHint: 'Facebook hesabınla giriş yap',
+  loginHint: 'Login required',
   rowTitle(el) { const s = el.querySelector('span[dir="auto"] span, span[dir="auto"]'); return s ? B.txt(s) : B.parseRow(el).title; },
   rowUnread(el) { return el.querySelector('[aria-label*="unread" i], [aria-label*="okunmamış" i]') ? 1 : 0; },
   paneSel: 'div[role="main"]',

@@ -1,6 +1,6 @@
 Object.assign(B.A, {
   rowSel: 'li.msg-conversation-listitem',
-  loginHint: 'LinkedIn hesabınla giriş yap',
+  loginHint: 'Login required',
   rowId(el) { const a = el.querySelector('a[href*="/messaging/thread/"]'); return a ? a.getAttribute('href') : this.rowTitle(el); },
   rowTitle(el) { return B.txt(el.querySelector('.msg-conversation-listitem__participant-names')) || B.parseRow(el).title; },
   rowPreview(el) { return B.txt(el.querySelector('.msg-conversation-card__message-snippet')).replace(/\n/g, ' '); },

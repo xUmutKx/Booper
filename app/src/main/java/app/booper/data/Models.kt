@@ -3,33 +3,54 @@ package app.booper.data
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Supported networks. Each one is driven on-device by a hidden WebView + JS adapter (assets/js/<id>.js). */
+/** How a network is connected. */
+enum class Kind { NATIVE, WEB, AI }
+
+/**
+ * Supported networks.
+ * NATIVE = in-process Go core (no browser): WhatsApp (whatsmeow), Telegram (gotd), Instagram (private mobile API).
+ * WEB    = networks without any open protocol library (TikTok etc.): official site in a hidden session, native UI on top.
+ * AI     = chat assistants over their official HTTP APIs with your own key.
+ */
 enum class Network(
     val id: String,
     val title: String,
     val url: String,
     val color: Long,
-    val desktop: Boolean = true,
-    val short: String
+    val kind: Kind,
+    val short: String,
+    val loginUrl: String = url,
+    /** WEB only: login on the touch-friendly mobile site. */
+    val mobileLogin: Boolean = true
 ) {
-    WHATSAPP("whatsapp", "WhatsApp", "https://web.whatsapp.com/", 0xFF25D366, true, "WA"),
-    INSTAGRAM("instagram", "Instagram", "https://www.instagram.com/direct/inbox/", 0xFFE1306C, true, "IG"),
-    MESSENGER("messenger", "Messenger", "https://www.facebook.com/messages/", 0xFF0084FF, true, "FB"),
-    TELEGRAM("telegram", "Telegram", "https://web.telegram.org/k/", 0xFF2AABEE, true, "TG"),
-    TIKTOK("tiktok", "TikTok", "https://www.tiktok.com/messages", 0xFFFE2C55, true, "TT"),
-    DISCORD("discord", "Discord", "https://discord.com/channels/@me", 0xFF5865F2, true, "DC"),
-    TWITTER("twitter", "X", "https://x.com/messages", 0xFF8A8A8A, true, "X"),
-    GMESSAGES("gmessages", "Google Messages", "https://messages.google.com/web/conversations", 0xFF1A73E8, true, "SMS"),
-    SLACK("slack", "Slack", "https://app.slack.com/client", 0xFF611F69, true, "SL"),
-    LINKEDIN("linkedin", "LinkedIn", "https://www.linkedin.com/messaging/", 0xFF0A66C2, true, "IN");
+    WHATSAPP("whatsapp", "WhatsApp", "", 0xFF25D366, Kind.NATIVE, "WA"),
+    TELEGRAM("telegram", "Telegram", "", 0xFF2AABEE, Kind.NATIVE, "TG"),
+    INSTAGRAM("instagram", "Instagram", "", 0xFFE1306C, Kind.NATIVE, "IG"),
+    TIKTOK("tiktok", "TikTok", "https://www.tiktok.com/messages", 0xFFFE2C55, Kind.WEB, "TT", "https://www.tiktok.com/login/phone-or-email/email"),
+    MESSENGER("messenger", "Messenger", "https://www.facebook.com/messages/", 0xFF0084FF, Kind.WEB, "FB", "https://m.facebook.com/login/"),
+    REDDIT("reddit", "Reddit", "https://chat.reddit.com/", 0xFFFF4500, Kind.WEB, "RD", "https://www.reddit.com/login/"),
+    DISCORD("discord", "Discord", "https://discord.com/channels/@me", 0xFF5865F2, Kind.WEB, "DC", "https://discord.com/login"),
+    TWITTER("twitter", "X", "https://x.com/messages", 0xFF8A8A8A, Kind.WEB, "X", "https://x.com/i/flow/login"),
+    GMESSAGES("gmessages", "Google Messages", "https://messages.google.com/web/conversations", 0xFF1A73E8, Kind.WEB, "SMS", "https://messages.google.com/web/authentication", false),
+    SLACK("slack", "Slack", "https://app.slack.com/client", 0xFF611F69, Kind.WEB, "SL", "https://slack.com/signin"),
+    LINKEDIN("linkedin", "LinkedIn", "https://www.linkedin.com/messaging/", 0xFF0A66C2, Kind.WEB, "IN", "https://www.linkedin.com/login"),
+    CHATGPT("chatgpt", "ChatGPT", "https://api.openai.com/v1/chat/completions", 0xFF10A37F, Kind.AI, "AI"),
+    CLAUDE("claude", "Claude", "https://api.anthropic.com/v1/messages", 0xFFD97757, Kind.AI, "C"),
+    GEMINI("gemini", "Gemini", "https://generativelanguage.googleapis.com/v1beta/models/", 0xFF4285F4, Kind.AI, "G");
+
+    val native get() = kind == Kind.NATIVE
+    val defaultModel get() = when (this) { CHATGPT -> "gpt-5-mini"; CLAUDE -> "claude-sonnet-5-5"; GEMINI -> "gemini-2.5-flash"; else -> "" }
 
     companion object { fun of(id: String) = entries.firstOrNull { it.id == id } ?: WHATSAPP }
 }
 
-data class Account(val id: String, val network: Network, val name: String, val enabled: Boolean = true, val loggedIn: Boolean = false) {
-    fun toJson() = JSONObject().put("id", id).put("net", network.id).put("name", name).put("en", enabled).put("li", loggedIn)
+data class Account(val id: String, val network: Network, val name: String, val enabled: Boolean = true, val loggedIn: Boolean = false,
+                   /** AI: api key / model; Telegram: api id+hash shown in settings */
+                   val key: String = "", val model: String = "") {
+    fun toJson() = JSONObject().put("id", id).put("net", network.id).put("name", name).put("en", enabled).put("li", loggedIn).put("k", key).put("mo", model)
     companion object {
-        fun from(o: JSONObject) = Account(o.getString("id"), Network.of(o.getString("net")), o.optString("name"), o.optBoolean("en", true), o.optBoolean("li"))
+        fun from(o: JSONObject) = Account(o.getString("id"), Network.of(o.getString("net")), o.optString("name"), o.optBoolean("en", true), o.optBoolean("li"),
+            o.optString("k"), o.optString("mo"))
     }
 }
 
@@ -48,7 +69,7 @@ data class Chat(
     val key get() = "$accountId|$id"
 }
 
-data class Media(val type: String, val src: String, val local: String? = null, val w: Int = 0, val h: Int = 0)
+data class Media(val type: String, val src: String, val local: String? = null, val w: Int = 0, val h: Int = 0, val dur: String = "")
 
 data class Message(
     val id: String,
@@ -58,7 +79,9 @@ data class Message(
     val sender: String = "",
     val media: List<Media> = emptyList(),
     val reactions: String = "",
-    val quoted: String = ""
+    val quoted: String = "",
+    val date: String = "",
+    val ts: Long = 0
 )
 
 /** Local-only per-chat state (Beeper-style organisation). */
@@ -76,19 +99,20 @@ data class ChatMeta(
     val reminderAt: Long = 0,
     val markedUnread: Boolean = false,
     val bookmarks: Set<String> = emptySet(),
-    val lastSeenMsg: String = ""
+    val lastSeenMsg: String = "",
+    val nick: String = ""
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("p", pinned).put("a", archived).put("lp", lowPriority).put("m", muted).put("s", snoozeUntil)
         .put("l", locked).put("o", obscure).put("h", hidden).put("lb", JSONArray(labels.toList()))
         .put("bc", bubbleColor).put("r", reminderAt).put("mu", markedUnread).put("bm", JSONArray(bookmarks.toList()))
-        .put("ls", lastSeenMsg)
+        .put("ls", lastSeenMsg).put("nk", nick)
 
     companion object {
         fun from(o: JSONObject) = ChatMeta(
             o.optBoolean("p"), o.optBoolean("a"), o.optBoolean("lp"), o.optBoolean("m"), o.optLong("s"),
             o.optBoolean("l"), o.optBoolean("o"), o.optBoolean("h"), o.optJSONArray("lb").strings().toSet(),
-            o.optLong("bc"), o.optLong("r"), o.optBoolean("mu"), o.optJSONArray("bm").strings().toSet(), o.optString("ls")
+            o.optLong("bc"), o.optLong("r"), o.optBoolean("mu"), o.optJSONArray("bm").strings().toSet(), o.optString("ls"), o.optString("nk")
         )
     }
 }

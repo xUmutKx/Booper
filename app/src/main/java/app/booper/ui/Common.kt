@@ -3,6 +3,7 @@ package app.booper.ui
 import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -25,7 +27,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -33,9 +39,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.clickable
 import coil.compose.AsyncImage
+import app.booper.data.Chat
 import app.booper.data.Network
+import app.booper.data.Store
 import app.booper.engine.Engine
 import java.util.Calendar
 import java.util.Locale
@@ -48,9 +55,11 @@ sealed class Screen {
     data class ChatInfo(val key: String) : Screen()
     data class MediaView(val src: String) : Screen()
     data class Web(val accId: String) : Screen()
+    data class Login(val accId: String) : Screen()
     data object Settings : Screen()
     data object Accounts : Screen()
     data object Appearance : Screen()
+    data object Customize : Screen()
     data object Notifications : Screen()
     data object Privacy : Screen()
     data object Labs : Screen()
@@ -62,12 +71,17 @@ sealed class Screen {
 
 fun Long.color() = Color(this.toInt())
 
+/** Display name: local nickname wins over the network title. */
+fun Chat.name(): String = Store.meta(key).nick.ifBlank { title }
+fun Chat.avatarSrc(): String? = Engine.avatarOverride(key) ?: avatar
+
 @Composable
-fun Avatar(src: String?, title: String, size: Dp = 56.dp, network: Network? = null, obscure: Boolean = false) {
+fun Avatar(src: String?, title: String, size: Dp = 56.dp, network: Network? = null, obscure: Boolean = false, badge: Boolean = true) {
     val v by Engine.mediaVersion.collectAsState()
     Box(Modifier.size(size)) {
         val model: Any? = src?.let { s -> Engine.mediaFile(s) ?: s.takeIf { it.startsWith("http") } }
-        val initials = title.split(' ', '-', '_').filter { it.isNotBlank() }.take(2).joinToString("") { it.take(1).uppercase(Locale.getDefault()) }.ifBlank { "?" }
+        val initials = title.split(' ', '-', '_', ',').filter { it.isNotBlank() && it[0].isLetterOrDigit() }.take(2)
+            .joinToString("") { it.take(1).uppercase(Locale.getDefault()) }.ifBlank { title.take(1).ifBlank { "?" } }
         val bg = palette[(title.hashCode() and 0x7fffffff) % palette.size]
         Box(
             Modifier.size(size).clip(CircleShape).background(bg).let { if (obscure && Build.VERSION.SDK_INT >= 31) it.blur(12.dp) else it },
@@ -76,32 +90,50 @@ fun Avatar(src: String?, title: String, size: Dp = 56.dp, network: Network? = nu
             Text(initials, color = Color.White, fontWeight = FontWeight.Black, fontSize = (size.value * 0.36f).sp)
             if (model != null && v >= 0) AsyncImage(model, null, Modifier.size(size).clip(CircleShape), contentScale = ContentScale.Crop)
         }
-        if (network != null) NetBadge(network, Modifier.align(Alignment.BottomEnd).offset(x = 2.dp, y = 2.dp), size * 0.38f)
+        if (network != null && badge) NetBadge(network, Modifier.align(Alignment.BottomEnd).offset(x = 3.dp, y = 3.dp), (size * 0.4f).coerceAtLeast(18.dp))
     }
 }
 
+/** Beeper-style monochrome network badge sitting on the avatar edge. */
 @Composable
-fun NetBadge(n: Network, modifier: Modifier = Modifier, size: Dp = 20.dp) {
+fun NetBadge(n: Network, modifier: Modifier = Modifier, size: Dp = 20.dp, colored: Boolean = false) {
     Box(
-        modifier.size(size).clip(CircleShape).background(Color(n.color.toInt())).border(2.dp, MaterialTheme.colorScheme.background, CircleShape),
+        modifier.size(size).clip(CircleShape).background(MaterialTheme.colorScheme.background).padding(2.dp).clip(CircleShape)
+            .background(if (colored) Color(n.color.toInt()) else Color(0xFF2A2A2D)),
         contentAlignment = Alignment.Center
-    ) { Text(n.short.take(2), color = Color.White, fontSize = (size.value * 0.36f).sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, lineHeight = (size.value * 0.4f).sp) }
+    ) {
+        Text(n.short.take(3), color = Color.White, fontSize = (size.value * (if (n.short.length > 2) 0.28f else 0.36f)).sp,
+            fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, lineHeight = (size.value * 0.4f).sp)
+    }
+}
+
+/** Rounded-square coloured network tile (Spaces list, account pickers). */
+@Composable
+fun NetTile(n: Network, size: Dp = 30.dp) {
+    Box(Modifier.size(size).clip(RoundedCornerShape(size * 0.26f)).background(Color(n.color.toInt())), contentAlignment = Alignment.Center) {
+        Text(n.short.take(3), color = Color.White, fontSize = (size.value * (if (n.short.length > 2) 0.3f else 0.4f)).sp, fontWeight = FontWeight.Black)
+    }
 }
 
 val palette = listOf(Color(0xFF8E7CFF), Color(0xFFFF7A1A), Color(0xFF2EC4B6), Color(0xFFE0457B), Color(0xFF4B6BFF), Color(0xFF16C47F), Color(0xFFF2B705), Color(0xFF9B4DFF))
+fun nameColor(s: String) = palette[(s.hashCode() and 0x7fffffff) % palette.size]
+
+fun Modifier.dashedBorder(color: Color, radius: Dp = 22.dp, width: Dp = 2.dp) = drawBehind {
+    drawRoundRect(color, style = Stroke(width.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f))), cornerRadius = CornerRadius(radius.toPx()))
+}
 
 @Composable
 fun MenuRow(icon: ImageVector, text: String, sub: String? = null, selected: Boolean = false, trailing: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp).clip(RoundedCornerShape(22.dp))
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp).clip(RoundedCornerShape(24.dp))
             .background(if (selected) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
-            .clickable(onClick = onClick).padding(horizontal = 18.dp, vertical = 16.dp),
+            .clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = if (sub == null) 17.dp else 13.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(icon, null, Modifier.size(26.dp))
-        Spacer(Modifier.width(22.dp))
+        Icon(icon, null, Modifier.size(27.dp))
+        Spacer(Modifier.width(24.dp))
         Column(Modifier.weight(1f)) {
-            Text(text, fontSize = 18.sp)
+            Text(text, fontSize = 19.sp, letterSpacing = 0.3.sp)
             if (sub != null) Text(sub, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         trailing?.invoke()
@@ -109,8 +141,24 @@ fun MenuRow(icon: ImageVector, text: String, sub: String? = null, selected: Bool
 }
 
 @Composable
+fun BSwitch(checked: Boolean, onChange: (Boolean) -> Unit) = Switch(
+    checked, onChange,
+    colors = SwitchDefaults.colors(
+        checkedThumbColor = Color.White, checkedTrackColor = Color.Black, checkedBorderColor = Color.White,
+        uncheckedThumbColor = Color.White, uncheckedTrackColor = Color.Black, uncheckedBorderColor = Color.White
+    )
+)
+
+@Composable
 fun SwitchRow(icon: ImageVector, text: String, sub: String? = null, checked: Boolean, onChange: (Boolean) -> Unit) =
-    MenuRow(icon, text, sub, trailing = { Switch(checked, onChange) }) { onChange(!checked) }
+    MenuRow(icon, text, sub, trailing = { BSwitch(checked, onChange) }) { onChange(!checked) }
+
+@Composable
+fun Pill(text: String, selected: Boolean, onClick: () -> Unit) {
+    Text(text, Modifier.clip(RoundedCornerShape(20.dp)).background(if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.surfaceVariant)
+        .clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 9.dp),
+        color = if (selected) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurface, fontSize = 15.sp)
+}
 
 fun bytes(b: Long): String = when {
     b >= 1L shl 30 -> String.format(Locale.US, "%.2f GB", b / (1L shl 30).toDouble())
@@ -119,7 +167,7 @@ fun bytes(b: Long): String = when {
     else -> "$b B"
 }
 
-/** Turns web-client time labels ("21:17", "Dün", "Pzt", "12.11.2026", "3h") into a sortable epoch. */
+/** Turns web-client time labels ("21:17", "Dün", "Mon", "12.11.2026", "3h") into a sortable epoch. */
 fun timeRank(t: String, fallback: Long): Long {
     val s = t.trim().lowercase(Locale.getDefault())
     val now = Calendar.getInstance()
@@ -150,4 +198,16 @@ fun timeRank(t: String, fallback: Long): Long {
         return now.timeInMillis - n * mult
     }
     return fallback - 400L * 86_400_000L
+}
+
+/** "19.12.2026" -> "Today" / "Yesterday" / as-is. */
+fun dateLabel(d: String): String {
+    val m = Regex("""^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})$""").find(d.trim()) ?: return d
+    val c = Calendar.getInstance()
+    var y = m.groupValues[3].toInt(); if (y < 100) y += 2000
+    val day = m.groupValues[1].toInt(); val mon = m.groupValues[2].toInt()
+    val today = c.get(Calendar.DAY_OF_MONTH) == day && c.get(Calendar.MONTH) + 1 == mon && c.get(Calendar.YEAR) == y
+    c.add(Calendar.DAY_OF_YEAR, -1)
+    val yest = c.get(Calendar.DAY_OF_MONTH) == day && c.get(Calendar.MONTH) + 1 == mon && c.get(Calendar.YEAR) == y
+    return when { today -> L("Today"); yest -> L("Yesterday"); else -> d }
 }

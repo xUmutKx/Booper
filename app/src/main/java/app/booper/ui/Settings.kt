@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -30,14 +31,19 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.BatteryAlert
-import androidx.compose.material.icons.outlined.Brightness4
-import androidx.compose.material.icons.outlined.Chat
+import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.ColorLens
 import androidx.compose.material.icons.outlined.Contrast
@@ -48,32 +54,38 @@ import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.FormatSize
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Key
-import androidx.compose.material.icons.outlined.KeyboardReturn
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.Logout
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.Photo
-import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.RecordVoiceOver
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Reply
 import androidx.compose.material.icons.outlined.Science
 import androidx.compose.material.icons.outlined.Screenshot
 import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material.icons.outlined.Swipe
 import androidx.compose.material.icons.outlined.Sync
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.material.icons.outlined.Vibration
+import androidx.compose.material.icons.outlined.ViewAgenda
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.Wallpaper
-import androidx.compose.material.icons.outlined.Archive
-import androidx.compose.material.icons.outlined.CalendarMonth
-import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.RoundedCorner
 import androidx.compose.material.icons.outlined.TextFields
+import androidx.compose.material.icons.outlined.Badge
+import androidx.compose.material.icons.outlined.HorizontalRule
+import androidx.compose.material.icons.outlined.Event
+import androidx.compose.material.icons.outlined.KeyboardReturn
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -95,59 +107,76 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.booper.BuildConfig
+import app.booper.data.Kind
 import app.booper.data.Network
 import app.booper.data.Prefs
 import app.booper.data.Settings
 import app.booper.data.Store
 import app.booper.engine.Engine
+import app.booper.engine.LoginEvent
+import app.booper.engine.Native
 import app.booper.service.SyncService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 @Composable
 fun SubPage(title: String, actions: @Composable () -> Unit = {}, content: LazyListScope.() -> Unit) {
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null) }
-            Text(title, fontSize = 24.sp, modifier = Modifier.weight(1f).padding(start = 8.dp))
+            Text(title, fontSize = 26.sp, modifier = Modifier.weight(1f).padding(start = 8.dp))
             actions()
         }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 48.dp), content = content)
+        LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(bottom = 48.dp), content = content)
     }
 }
 
 @Composable
-private fun Header(t: String) = Text(t, Modifier.padding(start = 30.dp, top = 22.dp, bottom = 6.dp), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+private fun Header(t: String) = Text(t, Modifier.padding(start = 32.dp, top = 24.dp, bottom = 6.dp), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
 
 private fun set(f: (Settings) -> Settings) = Prefs.update(f)
 
 @Composable
 fun SettingsScreen() {
     val ctx = LocalContext.current
+    val s by Prefs.s.collectAsState()
+    var lang by remember { mutableStateOf(false) }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { u ->
         if (u != null) ctx.contentResolver.openOutputStream(u)?.use { it.write(Prefs.v.toJson().toString(2).toByteArray()) }
     }
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u ->
         if (u != null) runCatching { Prefs.import(ctx.contentResolver.openInputStream(u)!!.bufferedReader().readText()) }
-            .onSuccess { Toast.makeText(ctx, "Ayarlar içe aktarıldı", Toast.LENGTH_SHORT).show() }
+            .onSuccess { Toast.makeText(ctx, L("Settings imported"), Toast.LENGTH_SHORT).show() }
     }
-    SubPage("Ayarlar") {
-        item { MenuRow(Icons.Outlined.Person, "Hesaplar", sub = "${Store.accounts.value.size} hesap · ağ başına sınırsız") { Nav.push(Screen.Accounts) } }
-        item { MenuRow(Icons.Outlined.Palette, "Görünüm", sub = "Tema, AMOLED, vurgu rengi, baloncuklar") { Nav.push(Screen.Appearance) } }
-        item { MenuRow(Icons.Outlined.Apps, "Uygulama simgesi") { Nav.push(Screen.AppIcon) } }
-        item { MenuRow(Icons.Outlined.Notifications, "Bildirimler", sub = "Anahtar kelimeler, sesli mod, DND") { Nav.push(Screen.Notifications) } }
-        item { MenuRow(Icons.Outlined.Lock, "Gizlilik & kilit", sub = "Uygulama kilidi, sohbet kilidi, gizli mod") { Nav.push(Screen.Privacy) } }
-        item { MenuRow(Icons.Outlined.Storage, "Depolama", sub = "Ağ başına veri, önbellek temizleme") { Nav.push(Screen.Storage) } }
-        item { MenuRow(Icons.Outlined.Science, "Labs") { Nav.push(Screen.Labs) } }
-        item { MenuRow(Icons.Outlined.Upload, "Ayarları dışa aktar") { export.launch("booper-settings.json") } }
-        item { MenuRow(Icons.Outlined.Download, "Ayarları içe aktar") { importer.launch(arrayOf("application/json", "*/*")) } }
-        item { MenuRow(Icons.Outlined.Info, "Hakkında", sub = "Booper ${BuildConfig.VERSION_NAME} · GPL-3.0 · FOSS") { Nav.push(Screen.About) } }
+    SubPage(L("Settings")) {
+        item { MenuRow(Icons.Outlined.Person, L("Accounts"), sub = "${Store.accounts.value.size} · " + L("unlimited per network")) { Nav.push(Screen.Accounts) } }
+        item { MenuRow(Icons.Outlined.Palette, L("Appearance"), sub = L("Theme, AMOLED, accent color, bubbles")) { Nav.push(Screen.Appearance) } }
+        item { MenuRow(Icons.Outlined.Tune, L("Customize"), sub = L("Swipe actions, inbox layout, composer")) { Nav.push(Screen.Customize) } }
+        item { MenuRow(Icons.Outlined.Apps, L("App icon")) { Nav.push(Screen.AppIcon) } }
+        item { MenuRow(Icons.Outlined.Language, L("Language"), sub = listOf(L("System"), "English", "Türkçe")[s.lang]) { lang = true } }
+        item { MenuRow(Icons.Outlined.Notifications, L("Notifications"), sub = L("Keywords, noisy mode, quick reply, DND")) { Nav.push(Screen.Notifications) } }
+        item { MenuRow(Icons.Outlined.Lock, L("Privacy & lock"), sub = L("App lock, chat lock, incognito")) { Nav.push(Screen.Privacy) } }
+        item { MenuRow(Icons.Outlined.Storage, L("Storage"), sub = L("Per-network data, cache cleanup")) { Nav.push(Screen.Storage) } }
+        item { MenuRow(Icons.Outlined.Science, L("Labs")) { Nav.push(Screen.Labs) } }
+        item { MenuRow(Icons.Outlined.Upload, L("Export settings")) { export.launch("booper-settings.json") } }
+        item { MenuRow(Icons.Outlined.Download, L("Import settings")) { importer.launch(arrayOf("application/json", "*/*")) } }
+        item { MenuRow(Icons.Outlined.Info, L("About"), sub = "Booper ${BuildConfig.VERSION_NAME} · GPL-3.0") { Nav.push(Screen.About) } }
     }
+    if (lang) AlertDialog(onDismissRequest = { lang = false }, confirmButton = { TextButton({ lang = false }) { Text(L("Close")) } }, title = { Text(L("Language")) }, text = {
+        Column { listOf(L("System"), "English", "Türkçe").forEachIndexed { i, n ->
+            Text(n, Modifier.fillMaxWidth().clickable { set { it.copy(lang = i) }; lang = false; Nav.activity?.recreate() }.padding(vertical = 14.dp), fontSize = 18.sp,
+                fontWeight = if (s.lang == i) FontWeight.Bold else FontWeight.Normal)
+        } }
+    })
 }
 
 @Composable
@@ -157,72 +186,206 @@ fun AccountsScreen() {
     var add by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<String?>(null) }
     val ctx = LocalContext.current
-    SubPage("Hesaplar", actions = { IconButton({ add = true }) { Icon(Icons.Outlined.PersonAdd, null) } }) {
-        if (!Engine.multiProfile) item {
-            Text("Bu cihazın WebView sürümü çoklu profil desteklemiyor: her ağdan 1 hesap. Android System WebView'i güncelle (110+).",
-                Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
-        }
+    SubPage(L("Accounts"), actions = { IconButton({ add = true }) { Icon(Icons.Outlined.PersonAdd, null) } }) {
         items(accounts, key = { it.id }) { a ->
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(16.dp)) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(RoundedCornerShape(22.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    NetBadge(a.network, size = 36.dp); Spacer(Modifier.width(14.dp))
+                    NetTile(a.network, 40.dp); Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
                         Text(a.name, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                        Text(status[a.id] ?: if (a.loggedIn) "Bağlı" else "Giriş gerekli", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("${kindLabel(a.network.kind)} · " + (status[a.id] ?: if (a.loggedIn) L("Connected") else L("Login required")), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    androidx.compose.material3.Switch(a.enabled, { v -> Store.updateAccount(a.copy(enabled = v)); if (v) Engine.ensure(a.copy(enabled = true)) else Engine.stop(a.id) })
+                    BSwitch(a.enabled) { v ->
+                        Store.updateAccount(a.copy(enabled = v))
+                        if (a.network.kind == Kind.WEB) { if (v) Engine.ensure(a.copy(enabled = true)) else Engine.stop(a.id) } else if (v) Native.connect(a.id)
+                    }
                 }
-                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton({ Nav.push(Screen.Web(a.id)) }) { Text(if (a.loggedIn) "Web" else "Giriş yap") }
-                    TextButton({ Engine.reload(a.id) }) { Text("Yenile") }
-                    TextButton({ Engine.logout(a.id); Store.updateAccount(a.copy(loggedIn = false)) }) { Text("Çıkış") }
-                    TextButton({ confirm = a.id }) { Text("Sil", color = Color(0xFFFF5A5A)) }
+                Row(Modifier.padding(top = 8.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton({ Nav.push(Screen.Login(a.id)) }) { Text(if (a.loggedIn) L("Connection") else L("Log in")) }
+                    TextButton({ if (a.network.native) Native.connect(a.id) else Engine.reload(a.id) }) { Text(L("Reconnect")) }
+                    TextButton({ Engine.logout(a.id); Store.updateAccount(a.copy(loggedIn = false)) }) { Text(L("Log out")) }
+                    TextButton({ confirm = a.id }) { Text(L("Remove"), color = Color(0xFFFF5A5A)) }
                 }
             }
         }
-        item { MenuRow(Icons.Outlined.PersonAdd, "Hesap ekle") { add = true } }
+        item { MenuRow(Icons.Outlined.PersonAdd, L("Add account")) { add = true } }
         item {
-            MenuRow(Icons.Outlined.BatteryAlert, "Pil optimizasyonunu kapat", sub = "Arka planda bağlı kalmak için önerilir") {
+            MenuRow(Icons.Outlined.BatteryAlert, L("Disable battery optimisation"), sub = L("Recommended to stay connected in the background")) {
                 runCatching { ctx.startActivity(Intent(SysSettings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${ctx.packageName}"))) }
             }
         }
     }
-    if (add) AlertDialog(onDismissRequest = { add = false }, confirmButton = { TextButton({ add = false }) { Text("Kapat") } }, title = { Text("Ağ seç") }, text = {
+    if (add) AlertDialog(onDismissRequest = { add = false }, confirmButton = { TextButton({ add = false }) { Text(L("Close")) } }, title = { Text(L("Choose network")) }, text = {
         LazyColumn {
-            items(Network.entries) { n ->
-                val blocked = !Engine.multiProfile && accounts.any { it.network == n }
-                Row(Modifier.fillMaxWidth().clickable(enabled = !blocked) {
-                    add = false; val a = Store.addAccount(n); Engine.ensure(a); SyncService.start(ctx); Nav.push(Screen.Web(a.id))
-                }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    NetBadge(n, size = 30.dp); Spacer(Modifier.width(14.dp))
-                    Text(n.title, fontSize = 17.sp, color = if (blocked) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
+            listOf(Kind.NATIVE, Kind.WEB, Kind.AI).forEach { k ->
+                item { Text(kindLabel(k), color = MaterialTheme.colorScheme.primary, fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp)) }
+                items(Network.entries.filter { it.kind == k }) { n ->
+                    val blocked = n.kind == Kind.WEB && !Engine.multiProfile && accounts.any { it.network == n }
+                    Row(Modifier.fillMaxWidth().clickable(enabled = !blocked) {
+                        add = false; val a = Store.addAccount(n)
+                        if (n.kind == Kind.WEB) Engine.ensure(a)
+                        SyncService.start(ctx); Nav.push(Screen.Login(a.id))
+                    }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        NetTile(n, 32.dp); Spacer(Modifier.width(14.dp))
+                        Text(n.title, fontSize = 17.sp, color = if (blocked) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
+                    }
                 }
             }
         }
     })
     confirm?.let { id ->
-        AlertDialog(onDismissRequest = { confirm = null }, title = { Text("Hesap silinsin mi?") }, text = { Text("Oturum, çerezler ve yerel önbellek bu cihazdan silinir.") },
-            confirmButton = { TextButton({ Engine.logout(id); Store.removeAccount(id); confirm = null }) { Text("Sil") } },
-            dismissButton = { TextButton({ confirm = null }) { Text("İptal") } })
+        AlertDialog(onDismissRequest = { confirm = null }, title = { Text(L("Remove account?")) }, text = { Text(L("The session, cookies and local cache are deleted from this device.")) },
+            confirmButton = { TextButton({ Engine.logout(id); Store.removeAccount(id); confirm = null }) { Text(L("Remove")) } },
+            dismissButton = { TextButton({ confirm = null }) { Text(L("Cancel")) } })
     }
 }
 
-/** Visible WebView: login (QR / password), calls, anything the native UI doesn't cover yet. */
+fun kindLabel(k: Kind) = when (k) { Kind.NATIVE -> L("Native (on-device protocol)"); Kind.WEB -> L("Web session (no open protocol)"); Kind.AI -> L("AI assistant (your API key)") }
+
+/** Login entry point: native forms for WhatsApp/Telegram/Instagram, key form for AI, official page for web networks. */
+@Composable
+fun LoginScreen(accId: String) {
+    val acc = Store.account(accId) ?: run { Nav.pop(); return }
+    when (acc.network.kind) {
+        Kind.WEB -> WebScreen(accId)
+        Kind.AI -> AiSetup(accId)
+        Kind.NATIVE -> NativeLogin(accId)
+    }
+}
+
+@Composable
+private fun Field(v: String, label: String, kb: KeyboardType = KeyboardType.Text, secret: Boolean = false, onChange: (String) -> Unit) =
+    OutlinedTextField(v, onChange, Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp), label = { Text(label) }, singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = kb), visualTransformation = if (secret) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None)
+
+@Composable
+private fun Hint(t: String) = Text(t, Modifier.padding(horizontal = 28.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 15.sp, lineHeight = 21.sp)
+
+@Composable
+private fun NativeLogin(accId: String) {
+    val acc = Store.account(accId)!!
+    val events by Native.login.collectAsState()
+    val ev = events[accId] ?: LoginEvent("idle")
+    val status by Store.status.collectAsState()
+    var phone by remember { mutableStateOf("+90") }
+    var code by remember { mutableStateOf("") }
+    var pw by remember { mutableStateOf("") }
+    var user by remember { mutableStateOf("") }
+    var apiId by remember { mutableStateOf("") }
+    var apiHash by remember { mutableStateOf("") }
+    val ctx = LocalContext.current
+    LaunchedEffect(ev.type) { if (ev.type == "done") { Toast.makeText(ctx, L("Connected") + " ✓", Toast.LENGTH_SHORT).show(); Nav.home() } }
+    SubPage(acc.network.title) {
+        item {
+            Row(Modifier.padding(24.dp), verticalAlignment = Alignment.CenterVertically) {
+                NetTile(acc.network, 56.dp); Spacer(Modifier.width(16.dp))
+                Column { Text(acc.name, fontSize = 22.sp); Text(status[accId] ?: if (acc.loggedIn) L("Connected") else L("Login required"), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            }
+        }
+        if (ev.type == "error") item { Text("⚠️ " + ev.text, Modifier.padding(horizontal = 28.dp), color = Color(0xFFFF6B6B)) }
+        if (ev.type == "busy") item { Hint(L("Working…")) }
+        when (acc.network) {
+            Network.WHATSAPP -> {
+                if (ev.type == "code") {
+                    item { Hint(L("Open WhatsApp on your phone › Settings › Linked devices › Link a device › Link with phone number instead, and enter:")) }
+                    item {
+                        Text(ev.text.chunked(4).joinToString("-"), Modifier.fillMaxWidth().padding(24.dp).clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
+                            .padding(vertical = 26.dp), fontSize = 40.sp, fontFamily = FontFamily.Monospace, textAlign = TextAlign.Center, fontWeight = FontWeight.Bold, letterSpacing = 4.sp)
+                    }
+                    item { Hint(L("Waiting for WhatsApp to confirm… your chats sync automatically after linking.")) }
+                } else {
+                    item { Hint(L("Same as Beeper: Booper links as a companion device. Enter your WhatsApp phone number to get an 8-character pairing code.")) }
+                    item { Field(phone, L("Phone number with country code"), KeyboardType.Phone) { phone = it } }
+                    item { Button({ Native.whatsappPhone(accId, phone) }, Modifier.padding(horizontal = 24.dp, vertical = 10.dp).fillMaxWidth()) { Text(L("Get pairing code")) } }
+                }
+            }
+            Network.TELEGRAM -> {
+                when (ev.type) {
+                    "need_code" -> {
+                        item { Hint(L("Telegram sent a login code to your Telegram app (or SMS).")) }
+                        item { Field(code, L("Code"), KeyboardType.Number) { code = it } }
+                        item { Button({ Native.telegramCode(accId, code) }, Modifier.padding(horizontal = 24.dp, vertical = 10.dp).fillMaxWidth()) { Text(L("Sign in")) } }
+                    }
+                    "need_password" -> {
+                        item { Hint(L("Two-step verification is on. Enter your Telegram cloud password.")) }
+                        item { Field(pw, L("Password"), KeyboardType.Password, true) { pw = it } }
+                        item { Button({ Native.telegramPassword(accId, pw) }, Modifier.padding(horizontal = 24.dp, vertical = 10.dp).fillMaxWidth()) { Text(L("Sign in")) } }
+                    }
+                    else -> {
+                        item { Hint(L("Telegram requires your own free API ID/hash for third-party clients: my.telegram.org › API development tools.")) }
+                        item { TextButton({ ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://my.telegram.org/apps"))) }, Modifier.padding(horizontal = 16.dp)) { Text("my.telegram.org/apps") } }
+                        item { Field(apiId, "api_id", KeyboardType.Number) { apiId = it } }
+                        item { Field(apiHash, "api_hash") { apiHash = it } }
+                        item { Field(phone, L("Phone number with country code"), KeyboardType.Phone) { phone = it } }
+                        item { Button({ Native.telegramStart(accId, apiId.toLongOrNull() ?: 0, apiHash, phone) }, Modifier.padding(horizontal = 24.dp, vertical = 10.dp).fillMaxWidth()) { Text(L("Send code")) } }
+                    }
+                }
+            }
+            Network.INSTAGRAM -> {
+                when (ev.type) {
+                    "need_code", "need_challenge" -> {
+                        item { Hint(if (ev.type == "need_challenge") L("Instagram wants to confirm it's you. Enter the security code it sent by e-mail/SMS (or approve the login in the Instagram app, then enter any code you received).") else ev.text) }
+                        item { Field(code, L("Code"), KeyboardType.Number) { code = it } }
+                        item { Button({ Native.instagramCode(accId, code, ev.type == "need_challenge") }, Modifier.padding(horizontal = 24.dp, vertical = 10.dp).fillMaxWidth()) { Text(L("Confirm")) } }
+                    }
+                    else -> {
+                        item { Hint(L("Direct login with Instagram's own mobile API: username and password, 2FA supported. Booper talks to Instagram directly — nothing goes through a server.")) }
+                        item { Field(user, L("Username, e-mail or phone")) { user = it } }
+                        item { Field(pw, L("Password"), KeyboardType.Password, true) { pw = it } }
+                        item { Button({ Native.instagram(accId, user.trim(), pw) }, Modifier.padding(horizontal = 24.dp, vertical = 10.dp).fillMaxWidth()) { Text(L("Log in")) } }
+                    }
+                }
+            }
+            else -> {}
+        }
+    }
+}
+
+@Composable
+private fun AiSetup(accId: String) {
+    val acc = Store.account(accId)!!
+    var key by remember { mutableStateOf(acc.key) }
+    var model by remember { mutableStateOf(acc.model.ifBlank { acc.network.defaultModel }) }
+    val ctx = LocalContext.current
+    val keyUrl = when (acc.network) { Network.CHATGPT -> "https://platform.openai.com/api-keys"; Network.CLAUDE -> "https://console.anthropic.com/settings/keys"; else -> "https://aistudio.google.com/apikey" }
+    SubPage(acc.network.title) {
+        item { Row(Modifier.padding(24.dp), verticalAlignment = Alignment.CenterVertically) { NetTile(acc.network, 56.dp); Spacer(Modifier.width(16.dp)); Text(acc.name, fontSize = 22.sp) } }
+        item { Hint(L("Chats are sent straight from your phone to the provider's official API with your own key. The key is stored only on this device.")) }
+        item { TextButton({ ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(keyUrl))) }, Modifier.padding(horizontal = 16.dp)) { Text(L("Get an API key")) } }
+        item { Field(key, "API key", secret = true) { key = it } }
+        item { Field(model, L("Model")) { model = it } }
+        item {
+            Button({
+                Store.updateAccount(acc.copy(key = key.trim(), model = model.trim(), loggedIn = key.isNotBlank()))
+                Store.setStatus(accId, L("Connected"))
+                if (Store.chats.value[accId].isNullOrEmpty()) app.booper.engine.Ai.newChat(Store.account(accId)!!)
+                Nav.home()
+            }, Modifier.padding(horizontal = 24.dp, vertical = 10.dp).fillMaxWidth()) { Text(L("Save")) }
+        }
+    }
+}
+
+/** Official login page for networks with no open protocol (TikTok, Messenger, Reddit, …). After login it runs hidden. */
 @Composable
 fun WebScreen(accId: String) {
     val acc = Store.account(accId) ?: run { Nav.pop(); return }
     val status by Store.status.collectAsState()
+    val accounts by Store.accounts.collectAsState()
     val ctx = LocalContext.current
+    val loggedIn = accounts.firstOrNull { it.id == accId }?.loggedIn == true
     DisposableEffect(accId) { onDispose { Engine.detach(accId) } }
-    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null) }
-            NetBadge(acc.network, size = 26.dp); Spacer(Modifier.width(10.dp))
+            NetTile(acc.network, 28.dp); Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(acc.name, fontSize = 18.sp)
                 Text(status[accId] ?: "", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             IconButton({ Engine.reload(accId) }) { Icon(Icons.Outlined.Refresh, null) }
+        }
+        if (loggedIn) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFF16C47F)).clickable { Nav.home() }.padding(14.dp)) {
+            Text(L("Connected — tap to go to your inbox"), color = Color.Black, fontWeight = FontWeight.SemiBold)
         }
         AndroidView({ c -> FrameLayout(c).also { Engine.attach(accId, it, ctx) } }, Modifier.fillMaxSize())
     }
@@ -232,47 +395,85 @@ fun WebScreen(accId: String) {
 fun AppearanceScreen() {
     val s by Prefs.s.collectAsState()
     var pick by remember { mutableStateOf("") }
-    SubPage("Görünüm") {
-        item { Header("Tema") }
+    SubPage(L("Appearance")) {
+        item { Header(L("Theme")) }
         item {
-            Row(Modifier.padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("Sistem", "Açık", "Koyu").forEachIndexed { i, n ->
-                    Text(n, Modifier.clip(RoundedCornerShape(20.dp)).background(if (s.themeMode == i) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
-                        .clickable { set { it.copy(themeMode = i) } }.padding(horizontal = 18.dp, vertical = 10.dp),
-                        color = if (s.themeMode == i) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface)
-                }
+            Row(Modifier.padding(horizontal = 26.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(L("System"), L("Light"), L("Dark")).forEachIndexed { i, n -> Pill(n, s.themeMode == i) { set { it.copy(themeMode = i) } } }
             }
         }
-        item { SwitchRow(Icons.Outlined.DarkMode, "AMOLED siyah", "Saf #000 arka plan", s.amoled) { v -> set { it.copy(amoled = v) } } }
-        if (Build.VERSION.SDK_INT >= 31) item { SwitchRow(Icons.Outlined.ColorLens, "Material You", "Duvar kağıdından dinamik renk", s.dynamicColor) { v -> set { it.copy(dynamicColor = v) } } }
-        item { MenuRow(Icons.Outlined.Palette, "Vurgu rengi", trailing = { Dot(s.accent) }) { pick = "accent" } }
-        item { Header("Sohbet") }
-        item { MenuRow(Icons.Outlined.Chat, "Giden baloncuk", trailing = { Dot(s.bubbleOut) }) { pick = "bo" } }
-        item { MenuRow(Icons.Outlined.Chat, "Gelen baloncuk", trailing = { Dot(s.bubbleIn) }) { pick = "bi" } }
-        item { MenuRow(Icons.Outlined.TextFields, "Giden yazı rengi", trailing = { Dot(s.bubbleOutText) }) { pick = "bot" } }
-        item { MenuRow(Icons.Outlined.TextFields, "Gelen yazı rengi", trailing = { Dot(s.bubbleInText) }) { pick = "bit" } }
-        item { MenuRow(Icons.Outlined.Wallpaper, "Sohbet arka planı", trailing = { Dot(s.chatWallpaper) }) { pick = "wp" } }
+        item { SwitchRow(Icons.Outlined.DarkMode, L("AMOLED black"), L("Pure #000 background"), s.amoled) { v -> set { it.copy(amoled = v) } } }
+        if (Build.VERSION.SDK_INT >= 31) item { SwitchRow(Icons.Outlined.ColorLens, "Material You", L("Dynamic colors from your wallpaper"), s.dynamicColor) { v -> set { it.copy(dynamicColor = v) } } }
+        item { MenuRow(Icons.Outlined.Palette, L("Accent color"), trailing = { Dot(s.accent) }) { pick = "accent" } }
+        item { Header(L("Chat")) }
+        item { MenuRow(Icons.Outlined.ChatBubbleOutline, L("Outgoing bubble"), trailing = { Dot(s.bubbleOut) }) { pick = "bo" } }
+        item { MenuRow(Icons.Outlined.ChatBubbleOutline, L("Incoming bubble"), trailing = { Dot(s.bubbleIn) }) { pick = "bi" } }
+        item { MenuRow(Icons.Outlined.TextFields, L("Outgoing text color"), trailing = { Dot(s.bubbleOutText) }) { pick = "bot" } }
+        item { MenuRow(Icons.Outlined.TextFields, L("Incoming text color"), trailing = { Dot(s.bubbleInText) }) { pick = "bit" } }
+        item { MenuRow(Icons.Outlined.Wallpaper, L("Chat background"), trailing = { Dot(s.chatWallpaper) }) { pick = "wp" } }
         item {
-            Column(Modifier.padding(horizontal = 30.dp)) {
-                Text("Baloncuk köşesi: ${s.bubbleRadius} dp")
-                Slider(s.bubbleRadius.toFloat(), { v -> set { it.copy(bubbleRadius = v.toInt()) } }, valueRange = 4f..28f)
-                Text("Yazı boyutu: ${"%.2f".format(s.fontScale)}x")
+            Column(Modifier.padding(horizontal = 32.dp)) {
+                Text(L("Bubble corners") + ": ${s.bubbleRadius} dp")
+                Slider(s.bubbleRadius.toFloat(), { v -> set { it.copy(bubbleRadius = v.toInt()) } }, valueRange = 4f..30f)
+                Text(L("Message text size") + ": ${s.msgFontSize} sp")
+                Slider(s.msgFontSize.toFloat(), { v -> set { it.copy(msgFontSize = v.toInt()) } }, valueRange = 13f..24f)
+                Text(L("App text scale") + ": " + "%.2f".format(s.fontScale) + "x")
                 Slider(s.fontScale, { v -> set { it.copy(fontScale = v) } }, valueRange = 0.8f..1.3f)
             }
         }
+        item { SwitchRow(Icons.Outlined.ChatBubbleOutline, L("Bubble tails"), null, s.bubbleTails) { v -> set { it.copy(bubbleTails = v) } } }
         item { PreviewBubbles(s) }
-        item { Header("Inbox") }
-        item { SwitchRow(Icons.Outlined.FavoriteBorder, "Favoriler satırı", "Sabitlenen sohbetler üstte büyük", s.showFavorites) { v -> set { it.copy(showFavorites = v) } } }
-        item { SwitchRow(Icons.Outlined.FormatSize, "Sıkı liste", null, s.compact) { v -> set { it.copy(compact = v) } } }
     }
     when (pick) {
-        "accent" -> ColorPickDialog("Vurgu rengi", s.accent, { pick = "" }, false) { c -> set { it.copy(accent = c) } }
-        "bo" -> ColorPickDialog("Giden baloncuk", s.bubbleOut, { pick = "" }, false) { c -> set { it.copy(bubbleOut = c) } }
-        "bi" -> ColorPickDialog("Gelen baloncuk", s.bubbleIn, { pick = "" }, false) { c -> set { it.copy(bubbleIn = c) } }
-        "bot" -> ColorPickDialog("Giden yazı", s.bubbleOutText, { pick = "" }, false) { c -> set { it.copy(bubbleOutText = c) } }
-        "bit" -> ColorPickDialog("Gelen yazı", s.bubbleInText, { pick = "" }, false) { c -> set { it.copy(bubbleInText = c) } }
-        "wp" -> ColorPickDialog("Arka plan", s.chatWallpaper, { pick = "" }) { c -> set { it.copy(chatWallpaper = c) } }
+        "accent" -> ColorPickDialog(L("Accent color"), s.accent, { pick = "" }, false) { c -> set { it.copy(accent = c) } }
+        "bo" -> ColorPickDialog(L("Outgoing bubble"), s.bubbleOut, { pick = "" }, false) { c -> set { it.copy(bubbleOut = c) } }
+        "bi" -> ColorPickDialog(L("Incoming bubble"), s.bubbleIn, { pick = "" }, false) { c -> set { it.copy(bubbleIn = c) } }
+        "bot" -> ColorPickDialog(L("Outgoing text color"), s.bubbleOutText, { pick = "" }, false) { c -> set { it.copy(bubbleOutText = c) } }
+        "bit" -> ColorPickDialog(L("Incoming text color"), s.bubbleInText, { pick = "" }, false) { c -> set { it.copy(bubbleInText = c) } }
+        "wp" -> ColorPickDialog(L("Chat background"), s.chatWallpaper, { pick = "" }) { c -> set { it.copy(chatWallpaper = c) } }
     }
+}
+
+@Composable
+fun CustomizeScreen() {
+    val s by Prefs.s.collectAsState()
+    var swipe by remember { mutableStateOf("") }
+    SubPage(L("Customize")) {
+        item { Header(L("Swipe actions")) }
+        item { MenuRow(Icons.Outlined.Swipe, L("Swipe right"), sub = actionLabel(s.swipeRight)) { swipe = "r" } }
+        item { MenuRow(Icons.Outlined.Swipe, L("Swipe left"), sub = actionLabel(s.swipeLeft)) { swipe = "l" } }
+        item { Header(L("Inbox")) }
+        item { SwitchRow(Icons.Outlined.FavoriteBorder, L("Favorites row"), L("Pinned chats as big avatars on top"), s.showFavorites) { v -> set { it.copy(showFavorites = v) } } }
+        item { SwitchRow(Icons.Outlined.ViewAgenda, L("Compact list"), null, s.compact) { v -> set { it.copy(compact = v) } } }
+        item { SwitchRow(Icons.Outlined.HorizontalRule, L("Dividers"), null, s.dividers) { v -> set { it.copy(dividers = v) } } }
+        item { SwitchRow(Icons.Outlined.Badge, L("Network badges on avatars"), null, s.netBadges) { v -> set { it.copy(netBadges = v) } } }
+        item { SwitchRow(Icons.Outlined.Person, L("Sender dots in previews"), null, s.senderDots) { v -> set { it.copy(senderDots = v) } } }
+        item {
+            Column(Modifier.padding(horizontal = 32.dp)) {
+                Text(L("Avatar size") + ": ${s.avatarSize} dp")
+                Slider(s.avatarSize.toFloat(), { v -> set { it.copy(avatarSize = v.toInt()) } }, valueRange = 40f..76f)
+            }
+        }
+        item { Header(L("Chat")) }
+        item { SwitchRow(Icons.Outlined.CameraAlt, L("Camera button in composer"), null, s.cameraButton) { v -> set { it.copy(cameraButton = v) } } }
+        item { SwitchRow(Icons.Outlined.Link, L("Link previews"), null, s.linkPreviews) { v -> set { it.copy(linkPreviews = v) } } }
+        item { SwitchRow(Icons.Outlined.Event, L("Date separators"), null, s.timeSeparators) { v -> set { it.copy(timeSeparators = v) } } }
+        item { SwitchRow(Icons.Outlined.Reply, L("Swipe message to reply"), null, s.swipeReply) { v -> set { it.copy(swipeReply = v) } } }
+        item {
+            Column(Modifier.padding(horizontal = 32.dp, vertical = 8.dp)) {
+                Text(L("Send button"))
+                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(L("White"), L("Accent"), L("Plain")).forEachIndexed { i, n -> Pill(n, s.sendStyle == i) { set { it.copy(sendStyle = i) } } }
+                }
+            }
+        }
+    }
+    if (swipe.isNotEmpty()) AlertDialog(onDismissRequest = { swipe = "" }, confirmButton = { TextButton({ swipe = "" }) { Text(L("Close")) } },
+        title = { Text(if (swipe == "r") L("Swipe right") else L("Swipe left")) }, text = {
+            Column { swipeActions.forEach { a -> Row(Modifier.fillMaxWidth().clickable { set { if (swipe == "r") it.copy(swipeRight = a) else it.copy(swipeLeft = a) }; swipe = "" }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(actionIcon(a), null, tint = actionColor(a)); Spacer(Modifier.width(14.dp)); Text(actionLabel(a), fontSize = 17.sp)
+            } } }
+        })
 }
 
 @Composable
@@ -282,10 +483,10 @@ private fun Dot(c: Long) = Box(Modifier.size(28.dp).clip(CircleShape).background
 private fun PreviewBubbles(s: Settings) {
     Column(Modifier.fillMaxWidth().padding(20.dp).clip(RoundedCornerShape(20.dp)).background(if (s.chatWallpaper != 0L) s.chatWallpaper.color() else MaterialTheme.colorScheme.background)
         .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp)).padding(14.dp)) {
-        Text("Selam! Bu gelen mesaj", color = s.bubbleInText.color(), modifier = Modifier.clip(RoundedCornerShape(s.bubbleRadius.dp)).background(s.bubbleIn.color()).padding(horizontal = 16.dp, vertical = 10.dp))
+        Text(L("Hey! This is an incoming message"), color = s.bubbleInText.color(), fontSize = s.msgFontSize.sp, modifier = Modifier.clip(RoundedCornerShape(s.bubbleRadius.dp)).background(s.bubbleIn.color()).padding(horizontal = 16.dp, vertical = 10.dp))
         Spacer(Modifier.height(6.dp))
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-            Text("Bu da giden mesaj ✨", color = s.bubbleOutText.color(), modifier = Modifier.clip(RoundedCornerShape(s.bubbleRadius.dp)).background(s.bubbleOut.color()).padding(horizontal = 16.dp, vertical = 10.dp))
+            Text(L("And this one is outgoing ✨"), color = s.bubbleOutText.color(), fontSize = s.msgFontSize.sp, modifier = Modifier.clip(RoundedCornerShape(s.bubbleRadius.dp)).background(s.bubbleOut.color()).padding(horizontal = 16.dp, vertical = 10.dp))
         }
     }
 }
@@ -295,68 +496,73 @@ fun NotificationsScreen() {
     val s by Prefs.s.collectAsState()
     val ctx = LocalContext.current
     var kw by remember { mutableStateOf(false) }
-    SubPage("Bildirimler") {
-        item { SwitchRow(Icons.Outlined.Notifications, "Bildirimler", null, s.notifications) { v -> set { it.copy(notifications = v) } } }
-        item { SwitchRow(Icons.Outlined.Chat, "Mesaj önizlemesi", null, s.notifPreview) { v -> set { it.copy(notifPreview = v) } } }
-        item { SwitchRow(Icons.Outlined.Sync, "Arka plan bağlantısı", "Google servisleri olmadan anlık mesaj için kalıcı bildirim", s.backgroundSync) { v ->
+    SubPage(L("Notifications")) {
+        item { SwitchRow(Icons.Outlined.Notifications, L("Notifications"), null, s.notifications) { v -> set { it.copy(notifications = v) } } }
+        item { SwitchRow(Icons.Outlined.ChatBubbleOutline, L("Message preview"), null, s.notifPreview) { v -> set { it.copy(notifPreview = v) } } }
+        item { SwitchRow(Icons.Outlined.Reply, L("Quick reply popup"), L("Tapping a notification opens a floating reply window"), s.quickReply) { v -> set { it.copy(quickReply = v) } } }
+        item { SwitchRow(Icons.Outlined.Sync, L("Background connection"), L("Keeps networks connected without Google services"), s.backgroundSync) { v ->
             set { it.copy(backgroundSync = v) }; if (v) SyncService.start(ctx) else SyncService.stop(ctx) } }
         item {
-            Column(Modifier.padding(horizontal = 30.dp)) {
-                Text("Senkron aralığı: ${s.syncIntervalSec} sn (pil ↔ hız)")
+            Column(Modifier.padding(horizontal = 32.dp)) {
+                Text(L("Sync interval") + ": ${s.syncIntervalSec} s")
                 Slider(s.syncIntervalSec.toFloat(), { v -> set { it.copy(syncIntervalSec = v.toInt()) } }, valueRange = 2f..30f)
             }
         }
-        item { MenuRow(Icons.Outlined.Key, "Bildirim anahtar kelimeleri", sub = s.keywords.ifBlank { "Yok" }) { kw = true } }
-        item { SwitchRow(Icons.Outlined.RecordVoiceOver, "Sesli mod", "Bildirimleri sesli oku (TTS)", s.noisyMode) { v -> set { it.copy(noisyMode = v) } } }
-        if (s.showBypassDnd) item { SwitchRow(Icons.Outlined.DoNotDisturbOn, "Rahatsız Etmeyin'i aş", "Tüm mesajlar önemli kanaldan gelir", s.bypassDnd) { v -> set { it.copy(bypassDnd = v) } } }
-        item { MenuRow(Icons.Outlined.Notifications, "Sistem bildirim ayarları") {
+        item { MenuRow(Icons.Outlined.Key, L("Notification keywords"), sub = s.keywords.ifBlank { L("None") }) { kw = true } }
+        item { SwitchRow(Icons.Outlined.RecordVoiceOver, L("Noisy mode"), L("Read notifications out loud"), s.noisyMode) { v -> set { it.copy(noisyMode = v) } } }
+        if (s.showBypassDnd) item { SwitchRow(Icons.Outlined.DoNotDisturbOn, L("Bypass Do Not Disturb"), null, s.bypassDnd) { v -> set { it.copy(bypassDnd = v) } } }
+        item { MenuRow(Icons.Outlined.Notifications, L("System notification settings")) {
             ctx.startActivity(Intent(SysSettings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(SysSettings.EXTRA_APP_PACKAGE, ctx.packageName)) } }
     }
     if (kw) {
         var t by remember { mutableStateOf(s.keywords) }
-        AlertDialog(onDismissRequest = { kw = false }, title = { Text("Anahtar kelimeler") },
-            text = { OutlinedTextField(t, { t = it }, label = { Text("virgülle ayır: acil, umut, yemek") }) },
-            confirmButton = { TextButton({ set { it.copy(keywords = t) }; kw = false }) { Text("Kaydet") } })
+        AlertDialog(onDismissRequest = { kw = false }, title = { Text(L("Notification keywords")) },
+            text = { OutlinedTextField(t, { t = it }, label = { Text(L("comma separated")) }) },
+            confirmButton = { TextButton({ set { it.copy(keywords = t) }; kw = false }) { Text(L("Save")) } })
     }
 }
 
 @Composable
 fun PrivacyScreen() {
     val s by Prefs.s.collectAsState()
-    SubPage("Gizlilik & kilit") {
-        item { SwitchRow(Icons.Outlined.Fingerprint, "Uygulama kilidi", "Açılışta biyometri / ekran kilidi", s.appLock) { v -> Nav.auth("Uygulama kilidi") { set { it.copy(appLock = v) } } } }
+    SubPage(L("Privacy & lock")) {
+        item { SwitchRow(Icons.Outlined.Fingerprint, L("App lock"), L("Biometrics / screen lock when opening"), s.appLock) { v -> Nav.auth(L("App lock")) { set { it.copy(appLock = v) } } } }
         if (s.appLock) item {
-            Column(Modifier.padding(horizontal = 30.dp)) {
-                Text("Kilitlenme süresi: ${s.appLockTimeoutSec} sn")
+            Column(Modifier.padding(horizontal = 32.dp)) {
+                Text(L("Lock after") + ": ${s.appLockTimeoutSec} s")
                 Slider(s.appLockTimeoutSec.toFloat(), { v -> set { it.copy(appLockTimeoutSec = v.toInt()) } }, valueRange = 0f..600f)
             }
         }
-        item { SwitchRow(Icons.Outlined.Lock, "Sohbet kilidi", "Kilitli sohbetleri biyometriyle aç", s.chatLock) { v -> set { it.copy(chatLock = v) } } }
-        item { SwitchRow(Icons.Outlined.VisibilityOff, "Gizli mod", "Okundu bilgisi için sohbet arka planda açılmaz; sadece sen açınca okunur", s.incognito) { v -> set { it.copy(incognito = v) } } }
-        item { SwitchRow(Icons.Outlined.Contrast, "Tüm mesajları bulanıklaştır", null, s.obscureAll) { v -> set { it.copy(obscureAll = v) } } }
-        item { SwitchRow(Icons.Outlined.Screenshot, "Ekran görüntüsünü engelle", "FLAG_SECURE", s.secureScreen) { v -> set { it.copy(secureScreen = v) } } }
+        item { SwitchRow(Icons.Outlined.Lock, L("Chat lock"), L("Open locked chats with biometrics"), s.chatLock) { v -> set { it.copy(chatLock = v) } } }
+        item { SwitchRow(Icons.Outlined.VisibilityOff, L("Incognito mode"), L("No read receipts until you mark a chat read"), s.incognito) { v -> set { it.copy(incognito = v) } } }
+        item { SwitchRow(Icons.Outlined.Contrast, L("Blur all messages"), null, s.obscureAll) { v -> set { it.copy(obscureAll = v) } } }
+        item { SwitchRow(Icons.Outlined.Screenshot, L("Block screenshots"), null, s.secureScreen) { v -> set { it.copy(secureScreen = v) } } }
     }
 }
 
 @Composable
 fun LabsScreen() {
     val s by Prefs.s.collectAsState()
-    SubPage("Labs") {
-        item {
-            Text("Deneysel özellikler. Değişebilir, kaldırılabilir.", Modifier.fillMaxWidth().padding(16.dp).border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp)).padding(16.dp))
-        }
-        item { SwitchRow(Icons.Outlined.Vibration, "Gelişmiş titreşim", null, s.haptics) { v -> set { it.copy(haptics = v) } } }
-        item { SwitchRow(Icons.Outlined.Fingerprint, "Uygulama kilidi", null, s.appLock) { v -> Nav.auth("Uygulama kilidi") { set { it.copy(appLock = v) } } } }
-        item { SwitchRow(Icons.Outlined.Lock, "Sohbet kilidi", null, s.chatLock) { v -> set { it.copy(chatLock = v) } } }
-        item { SwitchRow(Icons.Outlined.Archive, "Yazma alanında Arşivle", null, s.archiveInComposer) { v -> set { it.copy(archiveInComposer = v) } } }
-        item { SwitchRow(Icons.Outlined.DoNotDisturbOn, "DND aşma seçeneğini göster", null, s.showBypassDnd) { v -> set { it.copy(showBypassDnd = v) } } }
-        item { SwitchRow(Icons.Outlined.FavoriteBorder, "Flippy tepkiler", null, s.flippyReactions) { v -> set { it.copy(flippyReactions = v) } } }
-        item { SwitchRow(Icons.Outlined.KeyboardReturn, "Enter ile gönder", null, s.enterToSend) { v -> set { it.copy(enterToSend = v) } } }
-        item { SwitchRow(Icons.Outlined.RecordVoiceOver, "Sesli mod", null, s.noisyMode) { v -> set { it.copy(noisyMode = v) } } }
-        item { SwitchRow(Icons.Outlined.CalendarMonth, "Tarihe atla", null, s.jumpToDate) { v -> set { it.copy(jumpToDate = v) } } }
-        item { SwitchRow(Icons.Outlined.Image, "Medyayı otomatik yükle", null, s.autoLoadMedia) { v -> set { it.copy(autoLoadMedia = v) } } }
+    SubPage(L("Labs")) {
+        item { Text(L("Experimental features. They may change or be removed."), Modifier.fillMaxWidth().padding(16.dp).border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp)).padding(16.dp)) }
+        item { SwitchRow(Icons.Outlined.Vibration, L("Advanced haptic feedback"), null, s.haptics) { v -> set { it.copy(haptics = v) } } }
+        item { SwitchRow(Icons.Outlined.Fingerprint, L("App lock"), null, s.appLock) { v -> Nav.auth(L("App lock")) { set { it.copy(appLock = v) } } } }
+        item { SwitchRow(Icons.Outlined.Lock, L("Chat lock"), null, s.chatLock) { v -> set { it.copy(chatLock = v) } } }
+        item { SwitchRow(Icons.Outlined.Archive, L("Archive in composer"), null, s.archiveInComposer) { v -> set { it.copy(archiveInComposer = v) } } }
+        item { SwitchRow(Icons.Outlined.DoNotDisturbOn, L("Show bypass DND toggle"), null, s.showBypassDnd) { v -> set { it.copy(showBypassDnd = v) } } }
+        item { SwitchRow(Icons.Outlined.FavoriteBorder, L("Flippy reactions"), null, s.flippyReactions) { v -> set { it.copy(flippyReactions = v) } } }
+        item { SwitchRow(Icons.Outlined.KeyboardReturn, L("Enter to send"), null, s.enterToSend) { v -> set { it.copy(enterToSend = v) } } }
+        item { SwitchRow(Icons.Outlined.RecordVoiceOver, L("Noisy mode"), null, s.noisyMode) { v -> set { it.copy(noisyMode = v) } } }
+        item { SwitchRow(Icons.Outlined.CalendarMonth, L("Jump to date"), null, s.jumpToDate) { v -> set { it.copy(jumpToDate = v) } } }
+        item { SwitchRow(Icons.Outlined.Image, L("Auto-download media"), null, s.autoLoadMedia) { v -> set { it.copy(autoLoadMedia = v) } } }
     }
 }
+
+/** Beeper 4.69.0 arm64 native libraries, measured from the APK (MB). */
+val beeperLibs = listOf("libgojni.so" to 131.66, "libavcodec.so" to 7.46, "libbarhopper_v3.so" to 4.72, "libaom.so" to 4.48, "libtextclassifier3_jni_tclib.so" to 3.51,
+    "libcoder.so" to 1.95, "libx265.so" to 1.87, "libheif.so" to 1.81, "libavformat.so" to 1.71, "libc++_shared.so" to 1.20, "libde265.so" to 1.17, "libsentry.so" to 0.81,
+    "libopuscodec.so" to 0.70, "librlottie.so" to 0.68, "libdav1d.so" to 0.68, "libswscale.so" to 0.66, "libffmpegkit.so" to 0.57, "libavutil.so" to 0.56, "libjlottie.so" to 0.42,
+    "libavfilter.so" to 0.30, "+ 11 small libs" to 0.34)
 
 @Composable
 fun StorageScreen() {
@@ -370,21 +576,29 @@ fun StorageScreen() {
             m["webview"] = Engine.webviewTotal()
             m["media"] = Engine.dirSize(Engine.mediaDir())
             m["store"] = Store.storeBytes()
-            m["cache"] = Engine.dirSize(ctx.cacheDir)
+            m["core"] = Engine.dirSize(java.io.File(ctx.filesDir, "core"))
             m["apk"] = runCatching { java.io.File(ctx.applicationInfo.sourceDir).length() }.getOrDefault(0)
-            accounts.forEach { a -> m["acc:" + a.id] = Engine.profileSize(a.id) }
+            m["lib"] = runCatching { java.io.File(ctx.applicationInfo.nativeLibraryDir).listFiles()?.sumOf { it.length() } ?: 0L }.getOrDefault(0)
+            accounts.forEach { a ->
+                m["acc:" + a.id] = when (a.network.kind) {
+                    Kind.WEB -> Engine.profileSize(a.id)
+                    Kind.NATIVE -> java.io.File(ctx.filesDir, "core").listFiles()?.filter { it.name.contains(a.id) }?.sumOf { it.length() } ?: 0
+                    Kind.AI -> 0
+                } + (Engine.mediaDir().listFiles()?.filter { it.name.contains(a.id) }?.sumOf { it.length() } ?: 0)
+            }
             m
         }
     }
-    val total = (sizes["webview"] ?: 0) + (sizes["cache"] ?: 0) + (sizes["store"] ?: 0) + (sizes["apk"] ?: 0)
-    SubPage("Depolama", actions = { IconButton({ tick++ }) { Icon(Icons.Outlined.Refresh, null) } }) {
+    val total = listOf("apk", "webview", "media", "store", "core").sumOf { sizes[it] ?: 0 }
+    SubPage(L("Storage"), actions = { IconButton({ tick++ }) { Icon(Icons.Outlined.Refresh, null) } }) {
         item {
-            Column(Modifier.fillMaxWidth().padding(16.dp).clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(20.dp)) {
-                Text(bytes(total), fontSize = 34.sp, fontWeight = FontWeight.Bold)
-                Text("Toplam (uygulama + veriler)", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Column(Modifier.fillMaxWidth().padding(16.dp).clip(RoundedCornerShape(22.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(20.dp)) {
+                Text(bytes(total), fontSize = 36.sp, fontWeight = FontWeight.Bold)
+                Text(L("Total (app + data)"), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(12.dp))
-                val parts = listOf("Uygulama (APK)" to (sizes["apk"] ?: 0), "Web oturumları" to (sizes["webview"] ?: 0), "Medya önbelleği" to (sizes["media"] ?: 0), "Mesaj veritabanı" to (sizes["store"] ?: 0))
-                val cols = listOf(Color(0xFF4B6BFF), Color(0xFF16C47F), Color(0xFFFF7A1A), Color(0xFF9B4DFF))
+                val parts = listOf(L("App (APK)") to (sizes["apk"] ?: 0), L("Native sessions") to (sizes["core"] ?: 0), L("Web sessions") to (sizes["webview"] ?: 0),
+                    L("Media cache") to (sizes["media"] ?: 0), L("Message database") to (sizes["store"] ?: 0))
+                val cols = listOf(Color(0xFF4B6BFF), Color(0xFFE1306C), Color(0xFF16C47F), Color(0xFFFF7A1A), Color(0xFF9B4DFF))
                 Row(Modifier.fillMaxWidth().height(12.dp).clip(RoundedCornerShape(6.dp))) {
                     parts.forEachIndexed { i, p -> if (p.second > 0 && total > 0) Box(Modifier.weight(p.second.toFloat() / total).fillMaxSize().background(cols[i])) }
                 }
@@ -397,20 +611,24 @@ fun StorageScreen() {
                 }
             }
         }
-        item { Header("Ağ başına") }
+        item { Header(L("Per account")) }
         items(accounts, key = { it.id }) { a ->
             MenuRow(Icons.Outlined.Cloud, a.name, sub = "${a.network.title} · ${bytes(sizes["acc:" + a.id] ?: 0)}", trailing = {
-                TextButton({ Engine.clearWebCache(a.id); tick++ }) { Text("Önbelleği temizle") }
+                if (a.network.kind == Kind.WEB) TextButton({ Engine.clearWebCache(a.id); tick++ }) { Text(L("Clear cache")) }
             }) {}
         }
-        item { Header("Temizlik") }
-        item { MenuRow(Icons.Outlined.Photo, "Medya önbelleğini temizle", sub = bytes(sizes["media"] ?: 0)) { Engine.clearMedia(); tick++ } }
-        item { MenuRow(Icons.Outlined.Delete, "Mesaj önbelleğini temizle", sub = "Mesajlar ağdan tekrar okunur") { Store.clearCache(); tick++ } }
-        item {
-            Text("Not: Beeper 4.69 APK'sının ~218 MB'ı arm64 native kütüphaneler: libgojni.so tek başına 138 MB (WhatsApp/Telegram/Signal/Meta vb. Go köprüleri cihaza gömülü), " +
-                "ffmpeg/x265/aom/heif codec'leri ~20 MB, 10 MB emoji fontu, ML Kit barkod modelleri ve Sentry. Booper native kütüphane taşımaz; ağların kendi web istemcilerini sistem WebView'i ile çalıştırır.",
-                Modifier.padding(20.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        item { Header(L("Cleanup")) }
+        item { MenuRow(Icons.Outlined.Photo, L("Clear media cache"), sub = bytes(sizes["media"] ?: 0)) { Engine.clearMedia(); tick++ } }
+        item { MenuRow(Icons.Outlined.Delete, L("Clear message cache"), sub = L("Messages are re-synced from the networks")) { Store.clearCache(); tick++ } }
+        item { Header(L("Why is Beeper 250 MB?")) }
+        item { Hint(L("Booper native core") + ": " + bytes(sizes["lib"] ?: 0) + " (WhatsApp + Telegram + Instagram)") }
+        items(beeperLibs) { (n, mb) ->
+            Row(Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 3.dp)) {
+                Text(n, Modifier.weight(1f), fontFamily = FontFamily.Monospace, fontSize = 13.sp)
+                Text("%.2f MB".format(mb), fontFamily = FontFamily.Monospace, fontSize = 13.sp)
+            }
         }
+        item { Hint(L("libgojni.so bundles ~20 Go bridges (WhatsApp, Telegram, Signal, Meta, Google Messages, Discord, Slack, X, LinkedIn, WeChat, Viber, KakaoTalk…). The rest is ffmpeg/HEIF codecs, ML Kit barcode, emoji font and Sentry.")) }
     }
 }
 
@@ -421,23 +639,23 @@ val iconSpecs = listOf("Default" to (0xFF2E5BFF to 0xFFFFFFFF), "Amoled" to (0xF
 fun AppIconScreen() {
     val s by Prefs.s.collectAsState()
     val ctx = LocalContext.current
-    SubPage("Uygulama simgesi") {
-        item { Text("Simge seç", Modifier.padding(start = 24.dp, bottom = 12.dp), fontSize = 20.sp) }
+    SubPage(L("App icon")) {
+        item { Text(L("Pick an icon"), Modifier.padding(start = 28.dp, bottom = 12.dp), fontSize = 22.sp) }
         iconSpecs.chunked(4).forEach { row ->
             item {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
                     row.forEach { (name, c) ->
-                        Box(Modifier.size(78.dp).clip(RoundedCornerShape(22.dp)).border(if (s.icon == name) 3.dp else 0.dp, Color.White, RoundedCornerShape(22.dp))
-                            .padding(5.dp).clip(RoundedCornerShape(18.dp)).background(c.first.color()).clickable {
+                        Box(Modifier.size(80.dp).clip(RoundedCornerShape(24.dp)).border(if (s.icon == name) 3.dp else 0.dp, Color.White, RoundedCornerShape(24.dp))
+                            .padding(5.dp).clip(RoundedCornerShape(20.dp)).background(c.first.color()).clickable {
                                 val pm = ctx.packageManager
                                 iconSpecs.forEach { (n, _) ->
                                     pm.setComponentEnabledSetting(ComponentName(ctx, "app.booper.Icon$n"),
                                         if (n == name) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)
                                 }
                                 set { it.copy(icon = name) }
-                                Toast.makeText(ctx, "Simge değişti (başlatıcı birkaç saniye içinde günceller)", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(ctx, L("Icon changed (the launcher updates in a few seconds)"), Toast.LENGTH_SHORT).show()
                             }, contentAlignment = Alignment.Center) {
-                            Box(Modifier.size(34.dp, 30.dp).clip(RoundedCornerShape(16.dp)).background(c.second.color()), contentAlignment = Alignment.Center) {
+                            Box(Modifier.size(36.dp, 32.dp).clip(RoundedCornerShape(16.dp)).background(c.second.color()), contentAlignment = Alignment.Center) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) { repeat(2) { Box(Modifier.size(6.dp).clip(CircleShape).background(c.first.color())) } }
                             }
                         }
@@ -451,15 +669,14 @@ fun AppIconScreen() {
 @Composable
 fun AboutScreen() {
     val ctx = LocalContext.current
-    SubPage("Hakkında") {
+    SubPage(L("About")) {
         item {
-            Column(Modifier.padding(24.dp)) {
-                Text("Booper", fontSize = 32.sp, fontWeight = FontWeight.Bold)
-                Text("Sürüm ${BuildConfig.VERSION_NAME}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Column(Modifier.padding(26.dp)) {
+                Text("Booper", fontSize = 34.sp, fontWeight = FontWeight.Bold)
+                Text(L("Version") + " ${BuildConfig.VERSION_NAME}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(Native.version(), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
                 Spacer(Modifier.height(16.dp))
-                Text("Tamamen cihazda çalışan, sunucusuz, Google Play Servisleri gerektirmeyen açık kaynak (GPL-3.0) birleşik mesajlaşma istemcisi. " +
-                    "Her hesap, ağın resmi web istemcisini gizli bir WebView'de çalıştırır; Booper sohbetleri ve mesajları oradan okuyup yerel arayüzde gösterir. " +
-                    "Hiçbir veri üçüncü bir sunucuya gitmez. Beeper ile bağlantısı yoktur.")
+                Text(L("A free and open source (GPL-3.0) unified messenger that runs entirely on your phone: no server, no Google Play Services. WhatsApp, Telegram and Instagram connect natively through an in-app Go core; networks without any open protocol run in a hidden session behind the same native UI. Not affiliated with Beeper."))
                 Spacer(Modifier.height(16.dp))
                 TextButton({ ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/xUmutKx/Booper"))) }) { Text("github.com/xUmutKx/Booper") }
             }
