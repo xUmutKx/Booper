@@ -69,6 +69,7 @@ import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Reply
 import androidx.compose.material.icons.outlined.Science
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Screenshot
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Swipe
@@ -134,7 +135,7 @@ fun SubPage(title: String, actions: @Composable () -> Unit = {}, content: LazyLi
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null) }
-            Text(title, fontSize = 26.sp, modifier = Modifier.weight(1f).padding(start = 8.dp))
+            Text(title, fontSize = 22.sp, modifier = Modifier.weight(1f).padding(start = 8.dp))
             actions()
         }
         LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(bottom = 48.dp), content = content)
@@ -142,7 +143,7 @@ fun SubPage(title: String, actions: @Composable () -> Unit = {}, content: LazyLi
 }
 
 @Composable
-private fun Header(t: String) = Text(t, Modifier.padding(start = 32.dp, top = 24.dp, bottom = 6.dp), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+private fun Header(t: String) = Text(t, Modifier.padding(start = 30.dp, top = 22.dp, bottom = 4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
 
 private fun set(f: (Settings) -> Settings) = Prefs.update(f)
 
@@ -158,7 +159,19 @@ fun SettingsScreen() {
         if (u != null) runCatching { Prefs.import(ctx.contentResolver.openInputStream(u)!!.bufferedReader().readText()) }
             .onSuccess { Toast.makeText(ctx, L("Settings imported"), Toast.LENGTH_SHORT).show() }
     }
+    var q by remember { mutableStateOf("") }
+    val index = remember(s.lang) { settingsIndex() }
     SubPage(L("Settings")) {
+        item {
+            OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), singleLine = true,
+                placeholder = { Text(L("Search settings")) }, leadingIcon = { Icon(Icons.Outlined.Search, null) }, shape = RoundedCornerShape(28.dp))
+        }
+        if (q.isNotBlank()) {
+            val hits = index.filter { it.first.contains(q, true) || it.second.contains(q, true) }
+            items(hits) { (t, where, scr) -> MenuRow(Icons.Outlined.Search, t, sub = where) { Nav.push(scr) } }
+            if (hits.isEmpty()) item { Hint(L("No results")) }
+            return@SubPage
+        }
         item { MenuRow(Icons.Outlined.Person, L("Accounts"), sub = "${Store.accounts.value.size} · " + L("unlimited per network")) { Nav.push(Screen.Accounts) } }
         item { MenuRow(Icons.Outlined.Palette, L("Appearance"), sub = L("Theme, AMOLED, accent color, bubbles")) { Nav.push(Screen.Appearance) } }
         item { MenuRow(Icons.Outlined.Tune, L("Customize"), sub = L("Swipe actions, inbox layout, composer")) { Nav.push(Screen.Customize) } }
@@ -449,11 +462,11 @@ fun AppearanceScreen() {
         item {
             Column(Modifier.padding(horizontal = 32.dp)) {
                 Text(L("Bubble corners") + ": ${s.bubbleRadius} dp")
-                Slider(s.bubbleRadius.toFloat(), { v -> set { it.copy(bubbleRadius = v.toInt()) } }, valueRange = 4f..30f)
+                BSlider(s.bubbleRadius.toFloat(), { v -> set { it.copy(bubbleRadius = v.toInt()) } }, 4f..30f)
                 Text(L("Message text size") + ": ${s.msgFontSize} sp")
-                Slider(s.msgFontSize.toFloat(), { v -> set { it.copy(msgFontSize = v.toInt()) } }, valueRange = 13f..24f)
+                BSlider(s.msgFontSize.toFloat(), { v -> set { it.copy(msgFontSize = v.toInt()) } }, 13f..24f)
                 Text(L("App text scale") + ": " + "%.2f".format(s.fontScale) + "x")
-                Slider(s.fontScale, { v -> set { it.copy(fontScale = v) } }, valueRange = 0.8f..1.3f)
+                BSlider(s.fontScale, { v -> set { it.copy(fontScale = v) } }, 0.8f..1.3f)
             }
         }
         item { SwitchRow(Icons.Outlined.ChatBubbleOutline, L("Bubble tails"), null, s.bubbleTails) { v -> set { it.copy(bubbleTails = v) } } }
@@ -486,7 +499,7 @@ fun CustomizeScreen() {
         item {
             Column(Modifier.padding(horizontal = 32.dp)) {
                 Text(L("Avatar size") + ": ${s.avatarSize} dp")
-                Slider(s.avatarSize.toFloat(), { v -> set { it.copy(avatarSize = v.toInt()) } }, valueRange = 40f..76f)
+                BSlider(s.avatarSize.toFloat(), { v -> set { it.copy(avatarSize = v.toInt()) } }, 40f..76f)
             }
         }
         item { Header(L("Chat")) }
@@ -498,7 +511,7 @@ fun CustomizeScreen() {
         item {
             Column(Modifier.padding(horizontal = 32.dp, vertical = 8.dp)) {
                 Text(L("Collapse long messages after") + ": " + if (s.collapseLines == 0) L("Never") else "${s.collapseLines} " + L("lines"))
-                Slider(s.collapseLines.toFloat(), { v -> set { it.copy(collapseLines = v.toInt()) } }, valueRange = 0f..12f, steps = 11)
+                BSlider(s.collapseLines.toFloat(), { v -> set { it.copy(collapseLines = v.toInt()) } }, 0f..12f, steps = 11)
             }
         }
         item {
@@ -547,7 +560,7 @@ fun NotificationsScreen() {
         item {
             Column(Modifier.padding(horizontal = 32.dp)) {
                 Text(L("Sync interval") + ": ${s.syncIntervalSec} s")
-                Slider(s.syncIntervalSec.toFloat(), { v -> set { it.copy(syncIntervalSec = v.toInt()) } }, valueRange = 2f..30f)
+                BSlider(s.syncIntervalSec.toFloat(), { v -> set { it.copy(syncIntervalSec = v.toInt()) } }, 2f..30f)
             }
         }
         item { MenuRow(Icons.Outlined.Key, L("Notification keywords"), sub = s.keywords.ifBlank { L("None") }) { kw = true } }
@@ -572,7 +585,7 @@ fun PrivacyScreen() {
         if (s.appLock) item {
             Column(Modifier.padding(horizontal = 32.dp)) {
                 Text(L("Lock after") + ": ${s.appLockTimeoutSec} s")
-                Slider(s.appLockTimeoutSec.toFloat(), { v -> set { it.copy(appLockTimeoutSec = v.toInt()) } }, valueRange = 0f..600f)
+                BSlider(s.appLockTimeoutSec.toFloat(), { v -> set { it.copy(appLockTimeoutSec = v.toInt()) } }, 0f..600f)
             }
         }
         item { SwitchRow(Icons.Outlined.Lock, L("Chat lock"), L("Open locked chats with biometrics"), s.chatLock) { v -> set { it.copy(chatLock = v) } } }
@@ -728,4 +741,29 @@ fun AboutScreen() {
             }
         }
     }
+}
+
+/** Searchable index: (setting, section, destination). */
+private fun settingsIndex(): List<Triple<String, String, Screen>> {
+    val ap = L("Appearance"); val cu = L("Customize"); val no = L("Notifications"); val pr = L("Privacy & lock"); val lb = L("Labs"); val st = L("Storage")
+    return listOf(
+        Triple(L("Accounts"), L("Settings"), Screen.Accounts), Triple(L("Add account"), L("Accounts"), Screen.Accounts),
+        Triple(L("Theme"), ap, Screen.Appearance), Triple(L("AMOLED black"), ap, Screen.Appearance), Triple("Material You", ap, Screen.Appearance),
+        Triple(L("Accent color"), ap, Screen.Appearance), Triple(L("Outgoing bubble"), ap, Screen.Appearance), Triple(L("Incoming bubble"), ap, Screen.Appearance),
+        Triple(L("Chat background"), ap, Screen.Appearance), Triple(L("Bubble corners"), ap, Screen.Appearance), Triple(L("Message text size"), ap, Screen.Appearance),
+        Triple(L("App text scale"), ap, Screen.Appearance), Triple(L("Bubble tails"), ap, Screen.Appearance),
+        Triple(L("Swipe right"), cu, Screen.Customize), Triple(L("Swipe left"), cu, Screen.Customize), Triple(L("Favorites row"), cu, Screen.Customize),
+        Triple(L("Compact list"), cu, Screen.Customize), Triple(L("Dividers"), cu, Screen.Customize), Triple(L("Network badges on avatars"), cu, Screen.Customize),
+        Triple(L("Avatar size"), cu, Screen.Customize), Triple(L("Camera button in composer"), cu, Screen.Customize), Triple(L("Link previews"), cu, Screen.Customize),
+        Triple(L("Date separators"), cu, Screen.Customize), Triple(L("Swipe message to reply"), cu, Screen.Customize), Triple(L("Send button"), cu, Screen.Customize),
+        Triple(L("Send long texts as .txt"), cu, Screen.Customize), Triple(L("Collapse long messages after"), cu, Screen.Customize),
+        Triple(L("App icon"), L("Settings"), Screen.AppIcon), Triple(L("Language"), L("Settings"), Screen.Settings),
+        Triple(L("Notifications"), no, Screen.Notifications), Triple(L("Quick reply popup"), no, Screen.Notifications), Triple(L("Notification keywords"), no, Screen.Notifications),
+        Triple(L("Noisy mode"), no, Screen.Notifications), Triple(L("Background connection"), no, Screen.Notifications), Triple(L("Sync interval"), no, Screen.Notifications),
+        Triple(L("App lock"), pr, Screen.Privacy), Triple(L("Chat lock"), pr, Screen.Privacy), Triple(L("Incognito mode"), pr, Screen.Privacy),
+        Triple(L("Blur all messages"), pr, Screen.Privacy), Triple(L("Block screenshots"), pr, Screen.Privacy),
+        Triple(L("Storage"), st, Screen.Storage), Triple(L("Clear media cache"), st, Screen.Storage),
+        Triple(L("Advanced haptic feedback"), lb, Screen.Labs), Triple(L("Enter to send"), lb, Screen.Labs), Triple(L("Archive in composer"), lb, Screen.Labs),
+        Triple(L("Send Later"), L("Spaces"), Screen.SendLater), Triple(L("About"), L("Settings"), Screen.About)
+    )
 }

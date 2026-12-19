@@ -5,6 +5,8 @@ import java.util.Locale
 
 /** Tiny i18n: English source strings, Turkish table. Settings › Language (System / English / Türkçe). */
 private val TR: Map<String, String> = hashMapOf(
+    "Search settings" to "Ayarlarda ara",
+    "No results" to "Sonuç yok",
     "Join with link" to "Link ile katıl",
     "Join" to "Katıl",
     "Paste a WhatsApp or Telegram invite link" to "WhatsApp ya da Telegram davet linki yapıştır",

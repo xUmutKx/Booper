@@ -135,13 +135,13 @@ fun MenuRow(icon: ImageVector, text: String, sub: String? = null, selected: Bool
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp).clip(RoundedCornerShape(24.dp))
             .background(if (selected) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
-            .clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = if (sub == null) 17.dp else 13.dp),
+            .clickable(onClick = onClick).padding(horizontal = 18.dp, vertical = if (sub == null) 14.dp else 11.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(icon, null, Modifier.size(27.dp))
-        Spacer(Modifier.width(24.dp))
+        Icon(icon, null, Modifier.size(24.dp))
+        Spacer(Modifier.width(20.dp))
         Column(Modifier.weight(1f)) {
-            Text(text, fontSize = 19.sp, letterSpacing = 0.3.sp)
+            Text(text, fontSize = 17.sp)
             if (sub != null) Text(sub, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         trailing?.invoke()
@@ -219,3 +219,12 @@ fun dateLabel(d: String): String {
     val yest = c.get(Calendar.DAY_OF_MONTH) == day && c.get(Calendar.MONTH) + 1 == mon && c.get(Calendar.YEAR) == y
     return when { today -> L("Today"); yest -> L("Yesterday"); else -> d }
 }
+
+@Composable
+fun BSlider(value: Float, onChange: (Float) -> Unit, range: ClosedFloatingPointRange<Float>, steps: Int = 0) = androidx.compose.material3.Slider(
+    value, onChange, valueRange = range, steps = steps,
+    colors = androidx.compose.material3.SliderDefaults.colors(
+        thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color(0xFF3A3A3C),
+        activeTickColor = Color.Black, inactiveTickColor = Color(0xFF8A8A8E)
+    )
+)
