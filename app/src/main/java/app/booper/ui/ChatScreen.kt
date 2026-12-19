@@ -574,6 +574,21 @@ fun ChatInfoScreen(key: String) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var dlg by remember { mutableStateOf("") }
+    val exportChat = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { u ->
+        if (u != null) scope.launch(Dispatchers.IO) {
+            val msgs = Store.messages.value[key].orEmpty()
+            val txt = buildString {
+                appendLine("${c?.title ?: key} · ${acc?.network?.title ?: ""} · ${msgs.size}")
+                appendLine()
+                msgs.forEach { x ->
+                    append("[${x.date} ${x.time}] ").append(if (x.out) L("You") else x.sender.ifBlank { c?.title ?: "" }).append(": ").append(x.text)
+                    x.media.forEach { md -> append(" <${md.type}>") }
+                    appendLine()
+                }
+            }
+            ctx.contentResolver.openOutputStream(u)?.use { it.write(txt.toByteArray()) }
+        }
+    }
     val pickAvatar = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { u ->
         if (u != null) scope.launch { val b = withContext(Dispatchers.IO) { ctx.contentResolver.openInputStream(u)?.use { it.readBytes() } }; Engine.setAvatarOverride(key, b) }
     }
@@ -620,6 +635,7 @@ fun ChatInfoScreen(key: String) {
         item { MenuRow(Icons.Outlined.Lock, L("Chat lock"), trailing = { BSwitch(m.locked) { v -> Nav.auth(L("Chat lock")) { Store.editMeta(key) { it.copy(locked = v) } } } }) {
             Nav.auth(L("Chat lock")) { Store.editMeta(key) { it.copy(locked = !it.locked) } } } }
         item { MenuRow(Icons.Outlined.Edit, L("Nickname"), sub = m.nick.ifBlank { null }) { dlg = "nick" } }
+        item { MenuRow(Icons.Outlined.Download, L("Export chat"), sub = L("Back up this chat as a text file")) { exportChat.launch(((c?.title ?: "chat").replace(Regex("[^\\p{L}\\p{N} ._-]"), "") + ".txt")) } }
         if (Engine.avatarOverride(key) != null) item { MenuRow(Icons.Outlined.Delete, L("Remove custom photo")) { Engine.setAvatarOverride(key, null) } }
     }
     when (dlg) {
