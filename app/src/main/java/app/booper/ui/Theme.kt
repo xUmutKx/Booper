@@ -32,7 +32,7 @@ fun BooperTheme(s: Settings, content: @Composable () -> Unit) {
     }
     if (dark && s.amoled) scheme = scheme.copy(
         background = Color.Black, surface = Color.Black, surfaceContainerLowest = Color.Black, surfaceContainerLow = Color(0xFF0A0A0A),
-        surfaceContainer = Color(0xFF111111), surfaceContainerHigh = Color(0xFF171717), surfaceContainerHighest = Color(0xFF1E1E1E),
+        surfaceContainer = Color(0xFF0B0B0B), surfaceContainerHigh = Color(0xFF0B0B0B), surfaceContainerHighest = Color(0xFF161616),
         surfaceVariant = Color(0xFF1C1C1E)
     )
     MaterialTheme(colorScheme = scheme, content = content)

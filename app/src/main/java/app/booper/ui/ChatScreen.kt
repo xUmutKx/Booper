@@ -20,9 +20,12 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -574,6 +577,7 @@ fun ChatInfoScreen(key: String) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var dlg by remember { mutableStateOf("") }
+    val mv by Engine.mediaVersion.collectAsState()
     val exportChat = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { u ->
         if (u != null) scope.launch(Dispatchers.IO) {
             val msgs = Store.messages.value[key].orEmpty()
@@ -593,26 +597,27 @@ fun ChatInfoScreen(key: String) {
         if (u != null) scope.launch { val b = withContext(Dispatchers.IO) { ctx.contentResolver.openInputStream(u)?.use { it.readBytes() } }; Engine.setAvatarOverride(key, b) }
     }
     LazyColumn(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally, contentPadding = PaddingValues(bottom = 40.dp)) {
-        item { Row(Modifier.fillMaxWidth().padding(10.dp)) { IconButton({ Nav.pop() }) { Icon(Icons.Outlined.Close, null, Modifier.size(30.dp)) } } }
+        item { Row(Modifier.fillMaxWidth().padding(10.dp)) { IconButton({ Nav.pop() }) { Icon(Icons.Outlined.Close, null, Modifier.size(24.dp)) } } }
         item {
             Box {
-                Box(Modifier.clip(CircleShape).clickable { c?.avatarSrc()?.let { Nav.push(Screen.MediaView(it)) } }) { Avatar(c?.avatarSrc(), c?.name() ?: "", 112.dp, badge = false) }
-                Box(Modifier.align(Alignment.BottomEnd).offset(x = 6.dp, y = 6.dp).size(40.dp).clip(CircleShape).background(Color.White)
+                val avs = if (mv >= 0) c?.avatarSrc() else null
+                Box(Modifier.clip(CircleShape).clickable { avs?.let { Nav.push(Screen.MediaView(it)) } }) { Avatar(avs, c?.name() ?: "", 88.dp, badge = false) }
+                Box(Modifier.align(Alignment.BottomEnd).offset(x = 4.dp, y = 4.dp).size(30.dp).clip(CircleShape).background(Color.White)
                     .clickable { pickAvatar.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, contentAlignment = Alignment.Center) {
-                    Icon(Icons.Outlined.PhotoCamera, null, tint = Color.Black, modifier = Modifier.size(22.dp))
+                    Icon(Icons.Outlined.PhotoCamera, null, tint = Color.Black, modifier = Modifier.size(16.dp))
                 }
             }
-            Spacer(Modifier.height(22.dp))
-            Text(c?.name() ?: "", fontSize = 36.sp, modifier = Modifier.clickable { dlg = "nick" })
+            Spacer(Modifier.height(14.dp))
+            Text(c?.name() ?: "", fontSize = 22.sp, fontWeight = FontWeight.Medium, modifier = Modifier.clickable { dlg = "nick" })
             val digits = c?.id?.substringBefore("@").orEmpty()
             val sub = if (acc?.network == Network.WHATSAPP && digits.isNotEmpty() && digits.all(Char::isDigit)) "+$digits" else acc?.name ?: ""
-            Text(sub, fontSize = 20.sp, modifier = Modifier.padding(top = 6.dp))
-            Row(Modifier.padding(vertical = 34.dp), horizontalArrangement = Arrangement.spacedBy(80.dp)) {
+            Text(sub, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+            Row(Modifier.padding(vertical = 20.dp), horizontalArrangement = Arrangement.spacedBy(56.dp)) {
                 Column(Modifier.clickable { Toast.makeText(ctx, L("Calls open in the official app"), Toast.LENGTH_SHORT).show() }, horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Outlined.Call, null, Modifier.size(32.dp)); Spacer(Modifier.height(16.dp)); Text(L("Call"), fontSize = 20.sp)
+                    Icon(Icons.Outlined.Call, null, Modifier.size(24.dp)); Spacer(Modifier.height(8.dp)); Text(L("Call"), fontSize = 13.sp)
                 }
                 Column(Modifier.clickable { dlg = "info" }, horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Outlined.AccountCircle, null, Modifier.size(32.dp)); Spacer(Modifier.height(16.dp)); Text(L("Info"), fontSize = 20.sp)
+                    Icon(Icons.Outlined.AccountCircle, null, Modifier.size(24.dp)); Spacer(Modifier.height(8.dp)); Text(L("Info"), fontSize = 13.sp)
                 }
             }
         }
@@ -636,7 +641,7 @@ fun ChatInfoScreen(key: String) {
             Nav.auth(L("Chat lock")) { Store.editMeta(key) { it.copy(locked = !it.locked) } } } }
         item { MenuRow(Icons.Outlined.Edit, L("Nickname"), sub = m.nick.ifBlank { null }) { dlg = "nick" } }
         item { MenuRow(Icons.Outlined.Download, L("Export chat"), sub = L("Back up this chat as a text file")) { exportChat.launch(((c?.title ?: "chat").replace(Regex("[^\\p{L}\\p{N} ._-]"), "") + ".txt")) } }
-        if (Engine.avatarOverride(key) != null) item { MenuRow(Icons.Outlined.Delete, L("Remove custom photo")) { Engine.setAvatarOverride(key, null) } }
+        if (mv >= 0 && Engine.avatarOverride(key) != null) item { MenuRow(Icons.Outlined.Delete, L("Remove custom photo")) { Engine.setAvatarOverride(key, null) } }
     }
     when (dlg) {
         "snooze" -> TimePickDialog(L("Snooze"), { dlg = "" }) { t -> Store.editMeta(key) { it.copy(snoozeUntil = t) } }
@@ -657,28 +662,61 @@ fun ChatInfoScreen(key: String) {
 @Composable
 private fun NickDialog(current: String, hint: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
     var t by remember { mutableStateOf(current) }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text(L("Nickname")) },
+    AlertDialog(onDismissRequest = onDismiss, containerColor = Color(0xFF0B0B0B), title = { Text(L("Nickname"), fontSize = 18.sp) },
         text = { OutlinedTextField(t, { t = it }, singleLine = true, placeholder = { Text(hint) }) },
         confirmButton = { TextButton({ onSave(t.trim()); onDismiss() }) { Text(L("Save")) } })
 }
 
-val swatches = listOf(0xFF1C1C1E, 0xFF2E5BFF, 0xFF4B6BFF, 0xFF0B84FF, 0xFF16C47F, 0xFF25D366, 0xFF9B4DFF, 0xFFE1306C,
-    0xFFFF2D55, 0xFFFF7A1A, 0xFFF2B705, 0xFF2EC4B6, 0xFF3A3A3C, 0xFF000000, 0xFFFFFFFF, 0xFF5E5CE6)
+val swatches = listOf(0xFF000000, 0xFF1C1C1E, 0xFF3A3A3C, 0xFFFFFFFF)
+
+/** Horizontal gradient bar with a draggable knob (0..1). */
+@Composable
+private fun GradientBar(value: Float, colors: List<Color>, onChange: (Float) -> Unit) {
+    Box(Modifier.fillMaxWidth().height(26.dp).clip(RoundedCornerShape(13.dp))
+        .background(androidx.compose.ui.graphics.Brush.horizontalGradient(colors))
+        .pointerInput(Unit) {
+            awaitEachGesture {
+                val d = awaitFirstDown(); onChange((d.position.x / size.width).coerceIn(0f, 1f))
+                do { val e = awaitPointerEvent(); e.changes.forEach { ch -> onChange((ch.position.x / size.width).coerceIn(0f, 1f)); ch.consume() } } while (e.changes.any { it.pressed })
+            }
+        }) {
+        androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+            val x = value * size.width
+            drawCircle(Color.Black, 11.dp.toPx(), Offset(x.coerceIn(11.dp.toPx(), size.width - 11.dp.toPx()), size.height / 2))
+            drawCircle(Color.White, 9.dp.toPx(), Offset(x.coerceIn(11.dp.toPx(), size.width - 11.dp.toPx()), size.height / 2))
+        }
+    }
+}
 
 @Composable
 fun ColorPickDialog(title: String, current: Long, onDismiss: () -> Unit, allowReset: Boolean = true, onPick: (Long) -> Unit) {
-    var hex by remember { mutableStateOf(if (current != 0L) "%06X".format(current and 0xFFFFFF) else "") }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text(title) },
-        confirmButton = { TextButton({ hex.toLongOrNull(16)?.let { onPick(if (hex.length <= 6) it or 0xFF000000 else it) }; onDismiss() }) { Text(L("Apply")) } },
-        dismissButton = { if (allowReset) TextButton({ onPick(0); onDismiss() }) { Text(L("Default")) } },
+    val hsv = remember { FloatArray(3).also { android.graphics.Color.colorToHSV(((if (current != 0L) current else 0xFF000000L) and 0xFFFFFFFFL).toInt(), it) } }
+    var h by remember { mutableFloatStateOf(hsv[0]) }
+    var sa by remember { mutableFloatStateOf(hsv[1]) }
+    var v by remember { mutableFloatStateOf(hsv[2]) }
+    val argb = android.graphics.Color.HSVToColor(floatArrayOf(h, sa, v)).toLong() and 0xFFFFFFFFL
+    var hex by remember { mutableStateOf("") }
+    LaunchedEffect(argb) { hex = "%06X".format(argb and 0xFFFFFF) }
+    fun setHex(t: String) {
+        hex = t.uppercase().filter { ch -> ch.isDigit() || ch in 'A'..'F' }.take(6)
+        if (hex.length == 6) { val o = FloatArray(3); android.graphics.Color.colorToHSV((hex.toLong(16) or 0xFF000000L).toInt(), o); h = o[0]; sa = o[1]; v = o[2] }
+    }
+    AlertDialog(onDismissRequest = onDismiss, containerColor = Color(0xFF0B0B0B), shape = RoundedCornerShape(24.dp),
+        title = { Text(title, fontSize = 18.sp) },
+        confirmButton = { TextButton({ onPick(argb); onDismiss() }) { Text(L("Apply"), color = Color.White) } },
+        dismissButton = { if (allowReset) TextButton({ onPick(0); onDismiss() }) { Text(L("Default"), color = Color.White) } },
         text = {
-            Column {
-                swatches.chunked(8).forEach { row ->
-                    Row(Modifier.padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        row.forEach { c -> Box(Modifier.size(30.dp).clip(CircleShape).background(c.color()).clickable { onPick(c); onDismiss() }) }
-                    }
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(argb.color()).border(1.dp, Color.White.copy(alpha = 0.3f), RoundedCornerShape(12.dp)))
+                    swatches.forEach { c -> Box(Modifier.size(28.dp).clip(CircleShape).background(c.color()).border(1.dp, Color.White.copy(alpha = 0.3f), CircleShape)
+                        .clickable { val o = FloatArray(3); android.graphics.Color.colorToHSV(c.toInt(), o); h = o[0]; sa = o[1]; v = o[2] }) }
                 }
-                TextField(hex, { hex = it.uppercase().filter { ch -> ch.isDigit() || ch in 'A'..'F' }.take(8) }, label = { Text("HEX (RRGGBB)") }, singleLine = true)
+                GradientBar(h / 360f, (0..6).map { Color.hsv(it * 60f % 360f, 1f, 1f) }) { h = it * 359.9f }
+                GradientBar(sa, listOf(Color.hsv(h, 0f, v), Color.hsv(h, 1f, v))) { sa = it }
+                GradientBar(v, listOf(Color.Black, Color.hsv(h, sa, 1f))) { v = it }
+                OutlinedTextField(hex, { setHex(it) }, singleLine = true, prefix = { Text("#") }, textStyle = androidx.compose.ui.text.TextStyle(fontSize = 15.sp),
+                    modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp))
             }
         })
 }
