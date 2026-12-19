@@ -56,7 +56,15 @@ object Notifier {
     fun native(acc: Account, key: String, m: Message) {
         val c = Store.chat(key) ?: Chat(acc.id, key.substringAfter('|'), m.sender.ifBlank { acc.network.title })
         val body = m.text.ifBlank { if (m.media.isNotEmpty()) when (m.media[0].type) { "audio" -> "🎤"; "video" -> "🎬"; else -> "📷" } else "" }
-        message(acc, c.copy(preview = if (m.sender.isNotBlank()) "${m.sender}: $body" else body))
+        val md = m.media.firstOrNull { it.type == "image" || it.type == "video" || it.type == "sticker" }
+        val preview = c.copy(preview = if (m.sender.isNotBlank()) "${m.sender}: $body" else body)
+        if (md == null || !Prefs.v.notifPreview) { message(acc, preview); return }
+        // wait briefly for the media download so the notification can show the picture
+        Thread {
+            var f: java.io.File? = null
+            repeat(16) { if (f == null) { f = Engine.mediaFile(md.src)?.takeIf { it.length() > 0 }; if (f == null) Thread.sleep(250) } }
+            message(acc, preview, f)
+        }.start()
     }
 
     private val recentWeb = HashMap<String, Long>()
@@ -70,7 +78,7 @@ object Notifier {
         message(acc, Chat(acc.id, "web:" + title, title, body))
     }
 
-    private fun message(acc: Account, c: Chat) {
+    private fun message(acc: Account, c: Chat, image: java.io.File? = null) {
         val m = Store.meta(c.key)
         if (Engine.visibleChat == c.key) return
         if (m.muted || c.mutedRemote || m.hidden) return
@@ -100,8 +108,14 @@ object Notifier {
         val person = androidx.core.app.Person.Builder().setName(senderName).setKey(c.key + senderName)
             .apply { avatar?.let { setIcon(androidx.core.graphics.drawable.IconCompat.createWithBitmap(it)) } }.build()
         val me = androidx.core.app.Person.Builder().setName(acc.name).build()
+        val msg = NotificationCompat.MessagingStyle.Message(text.ifBlank { "📷" }, System.currentTimeMillis(), person)
+        if (image != null && !hidden && !(s.obscureAll || m.obscure)) runCatching {
+            val uri = androidx.core.content.FileProvider.getUriForFile(app, "app.booper.files", image)
+            app.grantUriPermission("com.android.systemui", uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            msg.setData(if (image.name.endsWith(".webp")) "image/webp" else "image/jpeg", uri)
+        }
         val style = NotificationCompat.MessagingStyle(me).setConversationTitle(if (c.group) chatTitle else null).setGroupConversation(c.group)
-            .addMessage(text, System.currentTimeMillis(), person)
+            .addMessage(msg)
         shortcut(c.key, chatTitle, avatar)
         val n = NotificationCompat.Builder(app, if (hit || (s.bypassDnd && s.showBypassDnd)) CH_KEY else CH_MSG)
             .setSmallIcon(R.drawable.ic_notify)
