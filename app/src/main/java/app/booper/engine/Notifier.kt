@@ -14,6 +14,7 @@ import androidx.core.app.RemoteInput
 import app.booper.R
 import app.booper.ui.L
 import app.booper.data.Account
+import app.booper.data.glyph
 import app.booper.data.Chat
 import app.booper.data.Message
 import app.booper.data.Prefs
@@ -118,7 +119,7 @@ object Notifier {
             .addMessage(msg)
         shortcut(c.key, chatTitle, avatar)
         val n = NotificationCompat.Builder(app, if (hit || (s.bypassDnd && s.showBypassDnd)) CH_KEY else CH_MSG)
-            .setSmallIcon(R.drawable.ic_notify)
+            .setSmallIcon(acc.network.glyph.takeIf { it != 0 } ?: R.drawable.ic_notify)
             .setContentTitle(chatTitle)
             .setContentText(body)
             .setSubText(acc.name)
@@ -126,7 +127,7 @@ object Notifier {
             .setShortcutId(c.key)
             .setLocusId(androidx.core.content.LocusIdCompat(c.key))
             .apply { avatar?.let { setLargeIcon(it) } }
-            .setColor(acc.network.color.toInt())
+            .setColor(0xFF000000.toInt())
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)

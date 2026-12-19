@@ -69,14 +69,15 @@ data class Settings(
     val keepMediaDays: Int = 0,        // 0 = forever
     val autoPhotos: Boolean = true,
     val autoVideos: Boolean = true,
-    val autoAudio: Boolean = true
+    val autoAudio: Boolean = true,
+    val persistentSyncNotif: Boolean = false
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("themeMode", themeMode); put("amoled", amoled); put("dyn", dynamicColor); put("accent", accent)
         put("bo", bubbleOut); put("bi", bubbleIn); put("bot", bubbleOutText); put("bit", bubbleInText); put("br", bubbleRadius)
         put("wp", chatWallpaper); put("fs", fontScale.toDouble()); put("compact", compact); put("fav", showFavorites); put("uo", unreadOnly)
         put("n", notifications); put("np", notifPreview); put("kw", keywords); put("noisy", noisyMode); put("dnd", bypassDnd)
-        put("bg", backgroundSync); put("si", syncIntervalSec)
+        put("bg", backgroundSync); put("psn", persistentSyncNotif); put("si", syncIntervalSec)
         put("al", appLock); put("alt", appLockTimeoutSec); put("cl", chatLock); put("inc", incognito); put("oa", obscureAll); put("ss", secureScreen)
         put("hap", haptics); put("ets", enterToSend); put("aic", archiveInComposer); put("fr", flippyReactions); put("jtd", jumpToDate)
         put("sbd", showBypassDnd); put("alm", autoLoadMedia); put("icon", icon)
@@ -101,7 +102,7 @@ data class Settings(
                 o.optInt("lang", 0), o.optString("swr", "archive"), o.optString("swl", "mute"), o.optInt("avs", 60), o.optBoolean("div", true), o.optBoolean("nb", true),
                 o.optBoolean("bt"), o.optInt("mfs", 18), o.optBoolean("cam", true), o.optBoolean("lp", true), o.optBoolean("qr", true),
                 o.optInt("sst", 0), o.optBoolean("sd", true), o.optBoolean("ts", true), o.optBoolean("swrp", true), o.optInt("cll", 5), o.optBoolean("laf", true), o.optString("igua"),
-                o.optBoolean("stg"), o.optInt("kmd"), o.optBoolean("adp", true), o.optBoolean("adv", true), o.optBoolean("ada", true)
+                o.optBoolean("stg"), o.optInt("kmd"), o.optBoolean("adp", true), o.optBoolean("adv", true), o.optBoolean("ada", true), o.optBoolean("psn")
             )
         }
     }
