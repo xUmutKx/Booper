@@ -39,6 +39,7 @@ type tgAccount struct {
 	channels map[int64]*tg.Channel
 	lastIn   map[string]int
 	selfID   int64
+	lastErr  error
 }
 
 func tgEnsure(acc string) *tgAccount {
@@ -57,7 +58,19 @@ func (a *tgAccount) sessionPath() string { return filepath.Join(dataDir, "tg_"+s
 
 // TGConfigure stores the api_id/api_hash (from my.telegram.org) for an account.
 func ConfigureTelegram(acc string, appID int, appHash string) error {
-	return os.WriteFile(tgEnsure(acc).cfgPath(), []byte(strconv.Itoa(appID)+"\n"+strings.TrimSpace(appHash)), 0o600)
+	if appID <= 0 || strings.TrimSpace(appHash) == "" {
+		return fmt.Errorf("Telegram API ID/hash missing")
+	}
+	a := tgEnsure(acc)
+	a.mu.Lock()
+	changed := a.appID != appID || a.appHash != strings.TrimSpace(appHash)
+	if changed && a.client != nil {
+		// restart the MTProto client with the new credentials
+		a.cancel()
+		a.client, a.api, a.ready = nil, nil, nil
+	}
+	a.mu.Unlock()
+	return os.WriteFile(a.cfgPath(), []byte(strconv.Itoa(appID)+"\n"+strings.TrimSpace(appHash)), 0o600)
 }
 
 func (a *tgAccount) loadCfg() error {
@@ -110,12 +123,13 @@ func (a *tgAccount) start() error {
 	a.ctx, a.cancel = context.WithCancel(context.Background())
 	a.ready = make(chan struct{})
 	ready := a.ready
+	client, runCtx := a.client, a.ctx
 	a.mu.Unlock()
 	go func() {
 		for {
-			err := a.client.Run(a.ctx, func(ctx context.Context) error {
+			err := client.Run(runCtx, func(ctx context.Context) error {
 				close(ready)
-				st, err := a.client.Auth().Status(ctx)
+				st, err := client.Auth().Status(ctx)
 				if err != nil {
 					return err
 				}
@@ -127,9 +141,10 @@ func (a *tgAccount) start() error {
 				<-ctx.Done()
 				return ctx.Err()
 			})
-			if a.ctx.Err() != nil {
+			if runCtx.Err() != nil {
 				return
 			}
+			a.lastErr = err
 			fail(a.id, "telegram", err)
 			time.Sleep(5 * time.Second)
 			a.mu.Lock()
@@ -154,8 +169,11 @@ func (a *tgAccount) waitReady() error {
 	select {
 	case <-r:
 		return nil
-	case <-time.After(30 * time.Second):
-		return fmt.Errorf("Telegram connection timeout")
+	case <-time.After(45 * time.Second):
+		if a.lastErr != nil {
+			return fmt.Errorf("Telegram: %v", a.lastErr)
+		}
+		return fmt.Errorf("Telegram connection timeout (check internet / API ID)")
 	}
 }
 
@@ -660,4 +678,52 @@ func (a *tgAccount) logout() {
 	delete(tgs, a.id)
 	mu.Unlock()
 	state(a.id, false, "Logged out", "")
+}
+
+func (a *tgAccount) join(link string) (string, error) {
+	if err := a.waitReady(); err != nil {
+		return "", err
+	}
+	l := strings.TrimSpace(link)
+	for _, p := range []string{"https://", "http://", "www.", "t.me/", "telegram.me/", "tg://join?invite="} {
+		l = strings.TrimPrefix(l, p)
+	}
+	l = strings.SplitN(l, "?", 2)[0]
+	var upd tg.UpdatesClass
+	var err error
+	switch {
+	case strings.HasPrefix(l, "+"):
+		upd, err = a.api.MessagesImportChatInvite(a.ctx, strings.TrimPrefix(l, "+"))
+	case strings.HasPrefix(l, "joinchat/"):
+		upd, err = a.api.MessagesImportChatInvite(a.ctx, strings.TrimPrefix(l, "joinchat/"))
+	default:
+		name := strings.SplitN(l, "/", 2)[0]
+		res, rerr := a.api.ContactsResolveUsername(a.ctx, &tg.ContactsResolveUsernameRequest{Username: name})
+		if rerr != nil {
+			return "", rerr
+		}
+		a.absorbLists(res.Users, res.Chats)
+		for _, c := range res.Chats {
+			if ch, ok := c.(*tg.Channel); ok {
+				upd, err = a.api.ChannelsJoinChannel(a.ctx, &tg.InputChannel{ChannelID: ch.ID, AccessHash: ch.AccessHash})
+				if err == nil {
+					a.loadDialogs(a.ctx)
+					return "h" + strconv.FormatInt(ch.ID, 10), nil
+				}
+				return "", err
+			}
+		}
+		for _, u := range res.Users {
+			if x, ok := u.(*tg.User); ok {
+				return "u" + strconv.FormatInt(x.ID, 10), nil
+			}
+		}
+		return "", fmt.Errorf("nothing found for %s", name)
+	}
+	if err != nil {
+		return "", err
+	}
+	_ = upd
+	a.loadDialogs(a.ctx)
+	return "", nil
 }

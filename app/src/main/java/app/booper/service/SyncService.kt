@@ -29,7 +29,7 @@ class SyncService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val n = NotificationCompat.Builder(this, Notifier.CH_SYNC)
-            .setSmallIcon(R.drawable.fg_mono).setContentTitle(L("Booper is connected"))
+            .setSmallIcon(R.drawable.ic_notify).setContentTitle(L("Booper is connected"))
             .setContentText("${Store.accounts.value.count { it.enabled }} " + L("accounts syncing on this device"))
             .setOngoing(true).setContentIntent(open).setPriority(NotificationCompat.PRIORITY_MIN).build()
         ServiceCompat.startForeground(this, 42, n, if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0)

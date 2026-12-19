@@ -1,7 +1,7 @@
 <resources>
     <color name="icbg_default">#000000</color>
     <color name="icbg_amoled">#000000</color>
-    <color name="icbg_light">#FFFFFF</color>
+    <color name="icbg_light">#F2F2F2</color>
     <color name="icbg_mono">#FFFFFF</color>
     <color name="icbg_red">#FF2D55</color>
     <color name="icbg_purple">#9B4DFF</color>

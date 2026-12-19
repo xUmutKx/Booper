@@ -119,6 +119,7 @@ object Ui {
     var sheetFor by mutableStateOf<String?>(null)
     var labelDialog by mutableStateOf(false)
     var newChat by mutableStateOf(false)
+    var joinLink by mutableStateOf<String?>(null)
 }
 
 fun spaceTitle(space: String): String = when {
@@ -253,6 +254,36 @@ fun InboxScreen() {
     Ui.sheetFor?.let { ChatActions(it) }
     if (Ui.labelDialog) CreateLabelDialog { Ui.labelDialog = false }
     if (Ui.newChat) NewChatDialog { Ui.newChat = false }
+    Ui.joinLink?.let { JoinDialog(it) { Ui.joinLink = null } }
+}
+
+/** Join a WhatsApp/Telegram group or channel from an invite link. */
+@Composable
+fun JoinDialog(initial: String, onDismiss: () -> Unit) {
+    val accounts by Store.accounts.collectAsState()
+    var link by remember { mutableStateOf(initial) }
+    var busy by remember { mutableStateOf(false) }
+    var err by remember { mutableStateOf<String?>(null) }
+    val net = when { "whatsapp.com" in link -> Network.WHATSAPP; "t.me" in link || "telegram.me" in link || link.startsWith("tg:") -> Network.TELEGRAM; else -> null }
+    val acc = accounts.firstOrNull { it.network == net && it.loggedIn }
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(L("Join with link")) }, text = {
+        Column {
+            OutlinedTextField(link, { link = it }, label = { Text("chat.whatsapp.com/… · t.me/…") }, singleLine = true)
+            Spacer(Modifier.height(8.dp))
+            Text(when { net == null -> L("Paste a WhatsApp or Telegram invite link"); acc == null -> L("No connected account for this network"); else -> acc.name },
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            err?.let { Text("⚠️ $it", color = Color(0xFFFF6B6B)) }
+        }
+    }, confirmButton = {
+        TextButton({
+            if (acc == null || busy) return@TextButton
+            busy = true
+            app.booper.engine.Native.join(acc.id, link.trim()) { e ->
+                busy = false
+                if (e != null) err = e else onDismiss()
+            }
+        }, enabled = acc != null && !busy) { Text(if (busy) L("Working…") else L("Join")) }
+    }, dismissButton = { TextButton(onDismiss) { Text(L("Cancel")) } })
 }
 
 @Composable
@@ -272,6 +303,11 @@ fun NewChatDialog(onDismiss: () -> Unit) {
                 }
             }) { Text(L("Start chat")) }
         } else LazyColumn {
+            item {
+                Row(Modifier.fillMaxWidth().clickable { onDismiss(); Ui.joinLink = "" }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.Add, null, Modifier.size(30.dp)); Spacer(Modifier.width(14.dp)); Text(L("Join with link"), fontSize = 17.sp)
+                }
+            }
             items(accounts.filter { it.enabled }) { a ->
                 Row(Modifier.fillMaxWidth().clickable {
                     when {

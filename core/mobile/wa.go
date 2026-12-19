@@ -579,3 +579,22 @@ func (a *waAccount) logout() {
 	mu.Unlock()
 	state(a.id, false, "Logged out", "")
 }
+
+func (a *waAccount) join(link string) (string, error) {
+	if err := a.init(); err != nil {
+		return "", err
+	}
+	code := link
+	if i := strings.LastIndex(link, "/"); i >= 0 {
+		code = link[i+1:]
+	}
+	code = strings.TrimSpace(strings.SplitN(code, "?", 2)[0])
+	jid, err := a.client.JoinGroupWithLink(context.Background(), code)
+	if err != nil {
+		return "", err
+	}
+	title := a.chatName(jid, "", true)
+	emit("chat", a.id, map[string]any{"chat": jChat{ID: jid.String(), Title: title, Group: true, Time: clock(time.Now()), TS: time.Now().UnixMilli()}})
+	a.avatarLater(jid)
+	return jid.String(), nil
+}

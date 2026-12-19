@@ -107,7 +107,10 @@ class MainActivity : FragmentActivity() {
     }
 
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); handle(intent) }
-    private fun handle(i: Intent?) { i?.getStringExtra("chat")?.let { Nav.home(); Nav.openChat(it) } }
+    private fun handle(i: Intent?) {
+        i?.getStringExtra("chat")?.let { Nav.home(); Nav.openChat(it) }
+        i?.data?.toString()?.takeIf { "whatsapp.com" in it || "t.me" in it || "telegram.me" in it || it.startsWith("tg:") }?.let { Nav.home(); Ui.joinLink = it }
+    }
 
     override fun onStop() { super.onStop(); stoppedAt = SystemClock.elapsedRealtime() }
     override fun onStart() {

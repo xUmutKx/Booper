@@ -5,6 +5,12 @@ import java.util.Locale
 
 /** Tiny i18n: English source strings, Turkish table. Settings › Language (System / English / Türkçe). */
 private val TR: Map<String, String> = hashMapOf(
+    "Join with link" to "Link ile katıl",
+    "Join" to "Katıl",
+    "Paste a WhatsApp or Telegram invite link" to "WhatsApp ya da Telegram davet linki yapıştır",
+    "No connected account for this network" to "Bu ağ için bağlı hesap yok",
+    "Forgot password?" to "Şifremi unuttum",
+    "If Instagram says the app is out of date, paste a newer Instagram Android User-Agent here." to "Instagram uygulamanın eski olduğunu söylerse buraya daha yeni bir Instagram Android User-Agent yapıştır.",
     "Messages go from your phone straight to the provider with your own key. The key is stored only on this device." to "Mesajlar telefonundan kendi anahtarınla doğrudan sağlayıcıya gider. Anahtar yalnızca bu cihazda saklanır.",
     "Log in with your Instagram username and password. 2FA is supported." to "Instagram kullanıcı adı ve şifrenle giriş yap. 2FA desteklenir.",
     "Reset icon" to "İkonu sıfırla",

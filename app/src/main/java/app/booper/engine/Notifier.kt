@@ -93,7 +93,7 @@ object Notifier {
         val readPi = PendingIntent.getBroadcast(app, id + 1, Intent(app, ActionReceiver::class.java).setAction(ActionReceiver.READ).putExtra("chat", c.key),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val n = NotificationCompat.Builder(app, if (hit || (s.bypassDnd && s.showBypassDnd)) CH_KEY else CH_MSG)
-            .setSmallIcon(R.drawable.fg_mono)
+            .setSmallIcon(R.drawable.ic_notify)
             .setContentTitle(if (m.locked) acc.network.title else c.title)
             .setContentText(body)
             .setSubText(acc.name)
@@ -127,7 +127,7 @@ object Notifier {
         if (!canPost()) return
         val open = PendingIntent.getActivity(app, key.hashCode() + 7, Intent(app, MainActivity::class.java).putExtra("chat", key)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val n = NotificationCompat.Builder(app, CH_REM).setSmallIcon(R.drawable.fg_mono).setContentTitle(L("Reminder") + ": $title")
+        val n = NotificationCompat.Builder(app, CH_REM).setSmallIcon(R.drawable.ic_notify).setContentTitle(L("Reminder") + ": $title")
             .setContentText(L("Get back to this chat")).setAutoCancel(true).setContentIntent(open).build()
         runCatching { NotificationManagerCompat.from(app).notify(key.hashCode() + 7, n) }
     }

@@ -78,6 +78,7 @@ import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.material.icons.outlined.Vibration
 import androidx.compose.material.icons.outlined.ViewAgenda
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.Wallpaper
 import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material.icons.outlined.Badge
@@ -263,9 +264,13 @@ fun LoginScreen(accId: String, fresh: Boolean = false) {
 }
 
 @Composable
-private fun Field(v: String, label: String, kb: KeyboardType = KeyboardType.Text, secret: Boolean = false, onChange: (String) -> Unit) =
+private fun Field(v: String, label: String, kb: KeyboardType = KeyboardType.Text, secret: Boolean = false, onChange: (String) -> Unit) {
+    var show by remember { mutableStateOf(false) }
     OutlinedTextField(v, onChange, Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp), label = { Text(label) }, singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = kb), visualTransformation = if (secret) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None)
+        keyboardOptions = KeyboardOptions(keyboardType = kb),
+        visualTransformation = if (secret && !show) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
+        trailingIcon = if (secret) ({ IconButton({ show = !show }) { Icon(if (show) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, null) } }) else null)
+}
 
 @Composable
 private fun Hint(t: String) = Text(t, Modifier.padding(horizontal = 28.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 15.sp, lineHeight = 21.sp)
@@ -318,6 +323,7 @@ private fun NativeLogin(accId: String) {
                     }
                     "need_password" -> {
                         item { Hint(L("Two-step verification is on. Enter your Telegram cloud password.")) }
+                        item { TextButton({ ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://telegram.org/faq#q-i-forgot-my-password-what-do-i-do"))) }, Modifier.padding(horizontal = 16.dp)) { Text(L("Forgot password?")) } }
                         item { Field(pw, L("Password"), KeyboardType.Password, true) { pw = it } }
                         item { Button({ Native.telegramPassword(accId, pw) }, Modifier.padding(horizontal = 24.dp, vertical = 10.dp).fillMaxWidth()) { Text(L("Sign in")) } }
                     }
@@ -352,6 +358,16 @@ private fun NativeLogin(accId: String) {
                         item { Field(user, L("Username, e-mail or phone")) { user = it } }
                         item { Field(pw, L("Password"), KeyboardType.Password, true) { pw = it } }
                         item { Button({ Native.instagram(accId, user.trim(), pw) }, Modifier.padding(horizontal = 24.dp, vertical = 10.dp).fillMaxWidth()) { Text(L("Log in")) } }
+                        item {
+                            Row(Modifier.padding(horizontal = 16.dp)) {
+                                TextButton({ ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.instagram.com/accounts/password/reset/"))) }) { Text(L("Forgot password?")) }
+                                TextButton({ advanced = !advanced }) { Text(L("Advanced")) }
+                            }
+                        }
+                        if (advanced) {
+                            item { Hint(L("If Instagram says the app is out of date, paste a newer Instagram Android User-Agent here.")) }
+                            item { var ua by remember { mutableStateOf(Prefs.v.igUserAgent) }; Field(ua, "User-Agent") { ua = it; Prefs.update { s -> s.copy(igUserAgent = it) } } }
+                        }
                     }
                 }
             }
@@ -682,7 +698,8 @@ fun AppIconScreen() {
                                 Toast.makeText(ctx, L("Icon changed (the launcher updates in a few seconds)"), Toast.LENGTH_SHORT).show()
                             }, contentAlignment = Alignment.Center) {
                             val outline = name == "Default"
-                            if (outline) { androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(app.booper.R.drawable.fg_default), null, Modifier.size(80.dp)); return@Box }
+                            androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(app.booper.R.drawable.fg_default), null, Modifier.size(80.dp),
+                                colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(c.second.color())); return@Box
                             Box(Modifier.size(36.dp, 32.dp).clip(RoundedCornerShape(16.dp)).let { if (outline) it.border(3.dp, c.second.color(), RoundedCornerShape(16.dp)) else it.background(c.second.color()) },
                                 contentAlignment = Alignment.Center) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) { repeat(2) { Box(Modifier.size(6.dp).clip(CircleShape).background(if (outline) c.second.color() else c.first.color())) } }

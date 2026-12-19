@@ -75,6 +75,7 @@ object Native : Listener {
     }
     fun instagram(acc: String, user: String, pw: String) = io.launch {
         setLogin(acc, LoginEvent("busy"))
+        runCatching { Mobile.instagramUserAgent(Prefs.v.igUserAgent) }
         runCatching { Mobile.instagramLogin(acc, user, pw) }.onSuccess { igResult(acc, it) }.onFailure { setLogin(acc, LoginEvent("error", it.message ?: "error")) }
     }
     fun instagramCode(acc: String, code: String, challenge: Boolean) = io.launch {
@@ -106,6 +107,12 @@ object Native : Listener {
         runCatching { Mobile.sendMedia(key.substringBefore('|'), net(key), chatId(key), mime, name, data, caption) }
             .onFailure { Store.setStatus(key.substringBefore('|'), L("Send failed") + ": " + it.message) }
     }
+    fun join(acc: String, link: String, done: (String?) -> Unit) = io.launch {
+        val a = Store.account(acc) ?: return@launch
+        val r = runCatching { Mobile.joinLink(acc, a.network.id, link) }
+        kotlinx.coroutines.withContext(Dispatchers.Main) { done(r.exceptionOrNull()?.message) }
+    }
+    fun instagramUA(ua: String) = runCatching { Mobile.instagramUserAgent(ua) }
     fun logout(acc: String) = io.launch { Store.account(acc)?.let { runCatching { Mobile.logout(acc, it.network.id) } } }
     fun interval(acc: String, sec: Int) = runCatching { Mobile.instagramInterval(acc, sec.toLong()) }
 

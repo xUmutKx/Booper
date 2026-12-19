@@ -230,3 +230,15 @@ func Logout(acc, network string) {
 
 // Version of the core, for the About screen.
 func Version() string { return "booper-core 0.2 (whatsmeow + gotd + instagram private api)" }
+
+// JoinLink joins a group/channel from an invite link (chat.whatsapp.com/…, t.me/+…, t.me/joinchat/…, t.me/name).
+// Returns the chat id that was joined.
+func JoinLink(acc, network, link string) (string, error) {
+	switch network {
+	case "whatsapp":
+		return waEnsure(acc).join(link)
+	case "telegram":
+		return tgEnsure(acc).join(link)
+	}
+	return "", fmt.Errorf("unsupported network %s", network)
+}

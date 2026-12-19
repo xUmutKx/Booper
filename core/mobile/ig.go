@@ -28,10 +28,12 @@ import (
 	"time"
 )
 
+var igUA = igUADefault
+
 const (
-	igAPI   = "https://i.instagram.com/api/v1/"
-	igAppID = "567067343352427"
-	igUA    = "Instagram 361.0.0.46.88 Android (34/14; 420dpi; 1080x2340; Google; Pixel 7; panther; panther; en_US; 674675155)"
+	igAPI       = "https://i.instagram.com/api/v1/"
+	igAppID     = "567067343352427"
+	igUADefault = "Instagram 410.0.0.53.71 Android (35/15; 450dpi; 1080x2340; samsung; SM-S928B; e3q; qcom; en_US; 851208772)"
 )
 
 type igSession struct {
@@ -350,6 +352,15 @@ func InstagramChallenge(acc, code string) (string, error) {
 	return a.afterLogin(res, c)
 }
 
+// InstagramUserAgent overrides the app User-Agent (fixes "Your version of Instagram is out of date"). Empty = default.
+func InstagramUserAgent(ua string) {
+	if strings.TrimSpace(ua) == "" {
+		igUA = igUADefault
+	} else {
+		igUA = strings.TrimSpace(ua)
+	}
+}
+
 // IGSetInterval changes the polling interval (seconds) – lower in foreground, higher in background.
 func InstagramInterval(acc string, seconds int) {
 	if seconds < 2 {
@@ -529,8 +540,15 @@ func (a *igAccount) item(it map[string]any, names map[string]string, group bool)
 		m.Text = "❤️"
 	case "media", "raven_media", "visual_media":
 		md := obj(it["media"])
+		once := str(it["item_type"]) != "media"
 		if md == nil {
 			md = obj(obj(it["visual_media"])["media"])
+		}
+		if once {
+			m.Text = "👁"
+			if vm := str(obj(it["visual_media"])["view_mode"]); vm == "replayable" {
+				m.Text = "👁 ↻"
+			}
 		}
 		if md == nil {
 			m.Text = "📷 Photo (view once)"
