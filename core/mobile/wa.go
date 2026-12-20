@@ -558,6 +558,11 @@ func (a *waAccount) fetch(name string, dl whatsmeow.DownloadableMessage, thumb [
 	if len(thumb) > 0 {
 		_ = os.WriteFile(p, thumb, 0o600)
 	}
+	if pm, ok := dl.(proto.Message); ok {
+		if b, err := proto.Marshal(pm); err == nil {
+			_ = os.WriteFile(p+".pb", b, 0o600)
+		}
+	}
 	if !autoFor(name) {
 		return
 	}
@@ -815,4 +820,83 @@ func (a *waAccount) leave(chat string) {
 		return
 	}
 	fail(a.id, "leave", a.client.LeaveGroup(context.Background(), jid))
+}
+
+// downloadStored re-downloads media of a message from the stored message proto (manual "download" button).
+func (a *waAccount) downloadStored(name string) {
+	if a.init() != nil {
+		return
+	}
+	p := mediaPath(name)
+	b, err := os.ReadFile(p + ".pb")
+	if err != nil {
+		fail(a.id, "download", fmt.Errorf("no stored media info"))
+		return
+	}
+	var dl whatsmeow.DownloadableMessage
+	switch {
+	case strings.HasSuffix(name, ".mp4"):
+		m := &waE2E.VideoMessage{}
+		if proto.Unmarshal(b, m) == nil {
+			dl = m
+		}
+	case strings.HasSuffix(name, ".ogg"):
+		m := &waE2E.AudioMessage{}
+		if proto.Unmarshal(b, m) == nil {
+			dl = m
+		}
+	case strings.HasSuffix(name, ".webp"):
+		m := &waE2E.StickerMessage{}
+		if proto.Unmarshal(b, m) == nil {
+			dl = m
+		}
+	case strings.HasSuffix(name, ".jpg"):
+		m := &waE2E.ImageMessage{}
+		if proto.Unmarshal(b, m) == nil {
+			dl = m
+		}
+	default:
+		m := &waE2E.DocumentMessage{}
+		if proto.Unmarshal(b, m) == nil {
+			dl = m
+		}
+	}
+	if dl == nil {
+		return
+	}
+	data, err := a.client.Download(context.Background(), dl)
+	if err != nil {
+		fail(a.id, "download", err)
+		emit("status", a.id, map[string]any{"text": "Download failed (media expired?)"})
+		return
+	}
+	tmp := p + ".part"
+	if os.WriteFile(tmp, data, 0o600) == nil {
+		_ = os.Rename(tmp, p)
+		emit("media", a.id, map[string]any{"key": name})
+	}
+}
+
+func (a *waAccount) createGroup(name, members string) (string, error) {
+	if err := a.init(); err != nil {
+		return "", err
+	}
+	var js []types.JID
+	for _, m := range strings.Split(members, ",") {
+		d := strings.Map(func(r rune) rune {
+			if r >= '0' && r <= '9' {
+				return r
+			}
+			return -1
+		}, m)
+		if d != "" {
+			js = append(js, types.NewJID(d, types.DefaultUserServer))
+		}
+	}
+	info, err := a.client.CreateGroup(context.Background(), whatsmeow.ReqCreateGroup{Name: name, Participants: js})
+	if err != nil {
+		return "", err
+	}
+	emit("chat", a.id, map[string]any{"chat": jChat{ID: info.JID.String(), Title: name, Group: true, Time: clock(time.Now()), TS: time.Now().UnixMilli()}})
+	return info.JID.String(), nil
 }

@@ -113,6 +113,7 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -204,7 +205,9 @@ fun ChatView(key: String, quick: Boolean, onClose: () -> Unit = { Nav.pop() }) {
     val mv by Engine.mediaVersion.collectAsState()
     val m = metaAll[key] ?: ChatMeta()
     val msgs = msgsAll[key].orEmpty()
-    var text by remember { mutableStateOf("") }
+    var text by remember { mutableStateOf(Ui.drafts[key] ?: "") }
+    SideEffect { Ui.chatKey = key }
+    DisposableEffect(key) { onDispose { if (text.isNotBlank()) Ui.drafts[key] = text else Ui.drafts.remove(key) } }
     var attach by remember { mutableStateOf(false) }
     var emojis by remember { mutableStateOf(false) }
     var schedule by remember { mutableStateOf(false) }
@@ -299,7 +302,7 @@ fun ChatView(key: String, quick: Boolean, onClose: () -> Unit = { Nav.pop() }) {
             text = ""; reply = null; return
         }
         Engine.send(key, t, reply?.id ?: "")
-        text = ""; reply = null
+        text = ""; reply = null; Ui.drafts.remove(key)
     }
 
     val wall = if (s.chatWallpaper != 0L) s.chatWallpaper.color() else MaterialTheme.colorScheme.background
@@ -523,7 +526,11 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, gro
                     }, onLongClick = onLong)) {
                     if (model != null && mv >= 0) AsyncImage(model, null, Modifier.widthIn(max = 300.dp).heightIn(max = if (md.type == "sticker") 170.dp else 440.dp)
                         .let { if (obscure && !reveal && Build.VERSION.SDK_INT >= 31) it.blur(24.dp) else it }, contentScale = ContentScale.Fit)
-                    else Box(Modifier.size(240.dp, 180.dp).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) { Text(if (md.type == "video") "🎬" else "🖼️", fontSize = 34.sp) }
+                    else Box(Modifier.size(240.dp, 180.dp).background(MaterialTheme.colorScheme.surfaceVariant).clickable {
+                        Native.downloadMedia(Ui.chatKey, md.src); Toast.makeText(ctx, L("Downloading…"), Toast.LENGTH_SHORT).show()
+                    }, contentAlignment = Alignment.Center) {
+                        Icon(Icons.Outlined.Download, null, Modifier.size(44.dp))
+                    }
                     if (md.type == "video") Box(Modifier.align(Alignment.Center).size(56.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
                         Icon(Icons.Outlined.PlayArrow, null, tint = Color.White, modifier = Modifier.size(36.dp))
                     }
@@ -561,7 +568,7 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, gro
 private fun openVideo(ctx: Context, src: String) {
     val f = Engine.mediaFile(src)
     if (f == null) {
-        if (src.startsWith("http")) ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(src))) else Toast.makeText(ctx, L("Downloading…"), Toast.LENGTH_SHORT).show()
+        if (src.startsWith("http")) ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(src))) else { Native.downloadMedia(Ui.chatKey, src); Toast.makeText(ctx, L("Downloading…"), Toast.LENGTH_SHORT).show() }
         return
     }
     val uri = FileProvider.getUriForFile(ctx, "app.booper.files", f)
@@ -579,7 +586,7 @@ private fun VoiceBubble(id: String, src: String, dur: String, bg: Color, fg: Col
             when {
                 f != null -> Voice.toggle(id, f)
                 src.startsWith("http") -> ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(src)))
-                else -> Toast.makeText(ctx, L("Downloading…"), Toast.LENGTH_SHORT).show()
+                else -> { Native.downloadMedia(Ui.chatKey, src); Toast.makeText(ctx, L("Downloading…"), Toast.LENGTH_SHORT).show() }
             }
         }, onLongClick = onLong).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, null, tint = fg, modifier = Modifier.size(32.dp))
@@ -893,7 +900,7 @@ private fun FileCard(md: app.booper.data.Media, bg: Color, fg: Color, shape: Sha
     val f = Engine.mediaFile(md.src)
     Row(Modifier.padding(vertical = 2.dp).widthIn(max = 300.dp).clip(shape).background(bg)
         .combinedClickable(onClick = {
-            if (f == null) { Toast.makeText(ctx, L("Downloading…"), Toast.LENGTH_SHORT).show(); return@combinedClickable }
+            if (f == null) { Native.downloadMedia(Ui.chatKey, md.src); Toast.makeText(ctx, L("Downloading…"), Toast.LENGTH_SHORT).show(); return@combinedClickable }
             val uri = FileProvider.getUriForFile(ctx, "app.booper.files", f)
             val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "*/*"
             runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)) }

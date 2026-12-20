@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material3.RadioButton
 import androidx.compose.material.icons.automirrored.outlined.Label
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.AccessTime
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Bedtime
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material.icons.outlined.Inbox
@@ -121,6 +123,9 @@ import java.util.Calendar
 object Ui {
     var space by mutableStateOf("inbox")
     var filter by mutableStateOf("all")
+    var chatKey = ""
+    var createGroup by mutableStateOf(false)
+    val drafts = androidx.compose.runtime.mutableStateMapOf<String, String>()
     val listState = androidx.compose.foundation.lazy.LazyListState()
     var query by mutableStateOf("")
     var searching by mutableStateOf(false)
@@ -212,7 +217,7 @@ fun InboxScreen() {
     val enabledIds = accounts.filter { it.enabled }.map { it.id }.toSet()
     val all = chatsMap.filterKeys { it in enabledIds }.values.flatten()
     val list = filterChats(Ui.space, all, meta, now, Ui.filter == "unread" || Ui.filter == "unanswered", Ui.query).let { l ->
-        when (Ui.filter) { "groups" -> l.filter { it.group }; "dms" -> l.filter { !it.group }; else -> l }
+        when (Ui.filter) { "drafts" -> l.filter { Ui.drafts[it.key]?.isNotBlank() == true }; "groups" -> l.filter { it.group }; "dms" -> l.filter { !it.group }; else -> l }
     }
     val pinned = if (s.showFavorites && Ui.space == "inbox" && !Ui.searching) list.filter { meta[it.key]?.pinned == true } else emptyList()
     val rest = list - pinned.toSet()
@@ -283,6 +288,7 @@ fun InboxScreen() {
     if (Ui.labelDialog) CreateLabelDialog { Ui.labelDialog = false }
     if (Ui.newChat) NewChatDialog { Ui.newChat = false }
     Ui.joinLink?.let { JoinDialog(it) { Ui.joinLink = null } }
+    if (Ui.createGroup) CreateGroupDialog { Ui.createGroup = false }
 }
 
 /** Join a WhatsApp/Telegram group or channel from an invite link. */
@@ -466,7 +472,7 @@ private fun BottomBar(unreadOnly: Boolean, compact: Boolean) {
         Box {
             BarBtn(Icons.Outlined.FilterList, unreadOnly) { fm = true }
             DropdownMenu(fm, { fm = false }, containerColor = Color.Black, shape = RoundedCornerShape(22.dp)) {
-                listOf("groups" to L("Groups"), "dms" to L("DMs"), "unanswered" to L("Unanswered"), "unread" to L("Unread"), "all" to L("All")).forEach { (k, n) ->
+                listOf("groups" to L("Groups"), "dms" to L("DMs"), "drafts" to L("Drafts"), "unanswered" to L("Unanswered"), "unread" to L("Unread"), "all" to L("All")).forEach { (k, n) ->
                     DropdownMenuItem(text = { Text(n, fontSize = 17.sp, fontWeight = if (Ui.filter == k) FontWeight.Bold else FontWeight.Normal) },
                         onClick = { Ui.filter = k; fm = false })
                 }
@@ -686,6 +692,7 @@ fun NewChatScreen() {
                 colors = TextFieldDefaults.colors(focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent, focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent))
         }
         LazyColumn(Modifier.weight(1f)) {
+            item { NewRow(Icons.Outlined.Group, L("Create group")) { Nav.pop(); Ui.createGroup = true } }
             item { NewRow(Icons.Outlined.Add, L("Join with link")) { Nav.pop(); Ui.joinLink = q.takeIf { "/" in it } ?: "" } }
             if (wa != null && digits.length >= 8) item {
                 NewRow(Icons.Outlined.Mail, L("Message") + " +$digits · WhatsApp") {
@@ -722,4 +729,34 @@ private fun PickRow(c: Chat) {
         Text(c.name(), Modifier.weight(1f), fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Icon(Icons.Outlined.Add, null, Modifier.size(26.dp).border(2.dp, Color.White, CircleShape).padding(2.dp))
     }
+}
+
+
+@Composable
+fun CreateGroupDialog(onDismiss: () -> Unit) {
+    val accounts by Store.accounts.collectAsState()
+    val nets = accounts.filter { it.loggedIn && (it.network == Network.WHATSAPP || it.network == Network.TELEGRAM) }
+    var sel by remember { mutableStateOf(nets.firstOrNull()?.id) }
+    var name by remember { mutableStateOf("") }
+    var members by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var err by remember { mutableStateOf<String?>(null) }
+    val acc = nets.firstOrNull { it.id == sel }
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(L("Create group")) }, text = {
+        Column {
+            if (nets.isEmpty()) Text(L("No connected account for this network"))
+            nets.forEach { a -> Row(Modifier.fillMaxWidth().clickable { sel = a.id }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                RadioButton(sel == a.id, { sel = a.id }); Text(a.network.title + " · " + a.name) } }
+            OutlinedTextField(name, { name = it }, label = { Text(L("Group name")) }, singleLine = true)
+            OutlinedTextField(members, { members = it }, label = { Text(if (acc?.network == Network.TELEGRAM) "@user1, @user2" else "+90555…, +90532…") })
+            err?.let { Text("⚠️ $it", color = Color(0xFFFF6B6B)) }
+        }
+    }, confirmButton = {
+        TextButton({
+            val a = acc ?: return@TextButton
+            if (busy || name.isBlank()) return@TextButton
+            busy = true
+            app.booper.engine.Native.createGroup(a.id, name.trim(), members) { e -> busy = false; if (e != null) err = e else onDismiss() }
+        }) { Text(L("Create")) }
+    }, dismissButton = { TextButton(onDismiss) { Text(L("Cancel")) } })
 }
