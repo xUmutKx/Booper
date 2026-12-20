@@ -21,6 +21,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -375,19 +376,24 @@ fun ChatView(key: String, quick: Boolean, onClose: () -> Unit = { Nav.pop() }) {
 
     selected?.let { msg ->
         val clip = LocalClipboardManager.current
-        ModalBottomSheet({ selected = null }, containerColor = Color.Black) {
-            Column(Modifier.padding(bottom = 24.dp)) {
-                Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    listOf("❤️", "😂", "👍", "😮", "😢", "🙏", "🔥").forEach { e ->
-                        Text(e, fontSize = 32.sp, modifier = Modifier.clip(CircleShape).clickable { Engine.react(key, msg.id, e); selected = null }.padding(4.dp))
+        androidx.compose.ui.window.Dialog({ selected = null }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)).clickable(indication = null, interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }) { selected = null }, contentAlignment = Alignment.Center) {
+                Column(Modifier.padding(horizontal = 28.dp).widthIn(max = 340.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Row(Modifier.clip(RoundedCornerShape(30.dp)).background(Color.Black).border(1.dp, Color(0xFF2A2A2A), RoundedCornerShape(30.dp)).padding(horizontal = 10.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        listOf("❤️", "😂", "👍", "😮", "😢", "🙏").forEach { e ->
+                            Text(e, fontSize = 28.sp, modifier = Modifier.clip(CircleShape).clickable { Engine.react(key, msg.id, e); selected = null }.padding(5.dp))
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(Color.Black).border(1.dp, Color(0xFF2A2A2A), RoundedCornerShape(26.dp)).padding(vertical = 8.dp)) {
+                        MenuRow(Icons.AutoMirrored.Outlined.Reply, L("Reply")) { reply = msg; selected = null }
+                        MenuRow(Icons.Outlined.ContentCopy, L("Copy")) { clip.setText(AnnotatedString(msg.text)); selected = null }
+                        MenuRow(if (msg.id in m.bookmarks) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder, if (msg.id in m.bookmarks) L("Remove bookmark") else L("Bookmark")) {
+                            Store.editMeta(key) { if (msg.id in it.bookmarks) it.copy(bookmarks = it.bookmarks - msg.id) else it.copy(bookmarks = it.bookmarks + msg.id) }; selected = null
+                        }
+                        MenuRow(Icons.Outlined.Share, L("Share")) { ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, msg.text), null)); selected = null }
                     }
                 }
-                MenuRow(Icons.AutoMirrored.Outlined.Reply, L("Reply")) { reply = msg; selected = null }
-                MenuRow(Icons.Outlined.ContentCopy, L("Copy")) { clip.setText(AnnotatedString(msg.text)); selected = null }
-                MenuRow(if (msg.id in m.bookmarks) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder, if (msg.id in m.bookmarks) L("Remove bookmark") else L("Bookmark")) {
-                    Store.editMeta(key) { if (msg.id in it.bookmarks) it.copy(bookmarks = it.bookmarks - msg.id) else it.copy(bookmarks = it.bookmarks + msg.id) }; selected = null
-                }
-                MenuRow(Icons.Outlined.Share, L("Share")) { ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, msg.text), null)); selected = null }
             }
         }
     }
@@ -461,6 +467,7 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, gro
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp).widthIn(max = 300.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(10.dp))
         msg.media.forEach { md ->
             if (md.type == "audio") VoiceBubble(msg.id, md.src, md.dur, bg, fg, shape, onLong)
+            else if (md.type == "file") FileCard(md, bg, fg, shape, onLong)
             else {
                 val model = mediaModel(md.src)
                 Box(Modifier.padding(vertical = 2.dp).widthIn(max = 300.dp).clip(RoundedCornerShape(s.bubbleRadius.dp))
@@ -823,6 +830,33 @@ private fun RecentMedia(onPick: (Uri, String) -> Unit) {
                 AsyncImage(u, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 if (mime.startsWith("video")) Icon(Icons.Outlined.PlayArrow, null, Modifier.align(Alignment.Center).size(30.dp), tint = Color.White)
             }
+        }
+    }
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun FileCard(md: Media, bg: Color, fg: Color, shape: Shape, onLong: () -> Unit) {
+    val ctx = LocalContext.current
+    val name = md.dur.substringBefore('|').ifBlank { "file" }
+    val size = md.dur.substringAfter('|', "")
+    val ext = name.substringAfterLast('.', "").lowercase()
+    val f = Engine.mediaFile(md.src)
+    Row(Modifier.padding(vertical = 2.dp).widthIn(max = 300.dp).clip(shape).background(bg)
+        .combinedClickable(onClick = {
+            if (f == null) { Toast.makeText(ctx, L("Downloading…"), Toast.LENGTH_SHORT).show(); return@combinedClickable }
+            val uri = FileProvider.getUriForFile(ctx, "app.booper.files", f)
+            val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "*/*"
+            runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                .onFailure { Toast.makeText(ctx, L("No app can open this file"), Toast.LENGTH_SHORT).show() }
+        }, onLongClick = onLong).padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
+            Icon(Icons.Outlined.Description, null, tint = fg, modifier = Modifier.size(24.dp))
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f, fill = false)) {
+            Text(name, color = fg, fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+            Text(listOf(ext.uppercase().ifBlank { null }, size.ifBlank { null }).filterNotNull().joinToString(" · "), color = fg.copy(alpha = 0.65f), fontSize = 13.sp)
         }
     }
 }

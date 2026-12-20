@@ -456,7 +456,7 @@ fun WebScreen(accId: String) {
         if (loggedIn) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFF16C47F)).clickable { Nav.home() }.padding(14.dp)) {
             Text(L("Connected — tap to go to your inbox"), color = Color.Black, fontWeight = FontWeight.SemiBold)
         }
-        AndroidView({ c -> FrameLayout(c).also { Engine.attach(accId, it, ctx) } }, Modifier.fillMaxSize())
+        AndroidView({ c -> FrameLayout(c).also { it.setBackgroundColor(android.graphics.Color.BLACK); Engine.attach(accId, it, ctx) } }, Modifier.fillMaxSize().background(Color.Black))
     }
 }
 

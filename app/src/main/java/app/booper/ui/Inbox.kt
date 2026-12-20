@@ -118,6 +118,8 @@ import java.util.Calendar
 
 object Ui {
     var space by mutableStateOf("inbox")
+    var filter by mutableStateOf("all")
+    val listState = androidx.compose.foundation.lazy.LazyListState()
     var query by mutableStateOf("")
     var searching by mutableStateOf(false)
     var sheetFor by mutableStateOf<String?>(null)
@@ -205,7 +207,9 @@ fun InboxScreen() {
     LaunchedEffect(Unit) { while (true) { delay(30_000); now = System.currentTimeMillis() } }
     val enabledIds = accounts.filter { it.enabled }.map { it.id }.toSet()
     val all = chatsMap.filterKeys { it in enabledIds }.values.flatten()
-    val list = filterChats(Ui.space, all, meta, now, s.unreadOnly, Ui.query)
+    val list = filterChats(Ui.space, all, meta, now, Ui.filter == "unread" || Ui.filter == "unanswered", Ui.query).let { l ->
+        when (Ui.filter) { "groups" -> l.filter { it.group }; "dms" -> l.filter { !it.group }; else -> l }
+    }
     val pinned = if (s.showFavorites && Ui.space == "inbox" && !Ui.searching) list.filter { meta[it.key]?.pinned == true } else emptyList()
     val rest = list - pinned.toSet()
 
@@ -252,7 +256,7 @@ fun InboxScreen() {
                 androidx.compose.material3.Button({ Nav.push(Screen.Accounts) }, colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
                     contentPadding = PaddingValues(horizontal = 32.dp, vertical = 16.dp)) { Text(L("Add account"), fontSize = 18.sp) }
             }
-        } else LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 12.dp)) {
+        } else LazyColumn(Modifier.weight(1f), state = Ui.listState, contentPadding = PaddingValues(bottom = 12.dp)) {
             if (pinned.isNotEmpty()) item {
                 LazyRow(contentPadding = PaddingValues(horizontal = 22.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                     items(pinned, key = { it.key }) { c -> Favorite(c, meta[c.key] ?: ChatMeta(), s) }
@@ -265,7 +269,7 @@ fun InboxScreen() {
                     Modifier.fillMaxWidth().padding(40.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        BottomBar(s.unreadOnly, s.compact)
+        BottomBar(Ui.filter != "all", s.compact)
     }
     Ui.sheetFor?.let { ChatActions(it) }
     }
@@ -430,8 +434,9 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
                             fontSize = 14.sp, lineHeight = 19.sp, maxLines = if (s.compact) 1 else 2, overflow = TextOverflow.Ellipsis,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (unread) 1f else 0.82f))
                     }
-                    if (unread) Box(Modifier.padding(start = 8.dp, top = 2.dp).clip(CircleShape).background(MaterialTheme.colorScheme.onSurface).padding(horizontal = 6.dp)) {
-                        Text(if (c.unread > 0) c.unread.toString() else " ", color = MaterialTheme.colorScheme.surface, fontSize = 11.sp, lineHeight = 15.sp, fontWeight = FontWeight.SemiBold)
+                    if (unread) Box(Modifier.padding(start = 8.dp, top = 2.dp).defaultMinSize(minWidth = 20.dp, minHeight = 20.dp).clip(CircleShape).background(MaterialTheme.colorScheme.onSurface).padding(horizontal = 5.dp), contentAlignment = Alignment.Center) {
+                        Text(if (c.unread > 0) c.unread.toString() else "", color = MaterialTheme.colorScheme.surface, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            style = androidx.compose.ui.text.TextStyle(platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false)))
                     }
                 }
                 m.labels.mapNotNull { id -> Store.labels.value.firstOrNull { it.id == id } }.takeIf { it.isNotEmpty() }?.let { ls ->
@@ -448,7 +453,16 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
 @Composable
 private fun BottomBar(unreadOnly: Boolean, compact: Boolean) {
     Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 8.dp, vertical = 10.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        BarBtn(Icons.Outlined.FilterList, unreadOnly) { Prefs.update { it.copy(unreadOnly = !it.unreadOnly) } }
+        var fm by remember { mutableStateOf(false) }
+        Box {
+            BarBtn(Icons.Outlined.FilterList, unreadOnly) { fm = true }
+            DropdownMenu(fm, { fm = false }, containerColor = Color.Black, shape = RoundedCornerShape(22.dp)) {
+                listOf("groups" to L("Groups"), "dms" to L("DMs"), "unanswered" to L("Unanswered"), "unread" to L("Unread"), "all" to L("All")).forEach { (k, n) ->
+                    DropdownMenuItem(text = { Text(n, fontSize = 17.sp, fontWeight = if (Ui.filter == k) FontWeight.Bold else FontWeight.Normal) },
+                        onClick = { Ui.filter = k; fm = false })
+                }
+            }
+        }
         BarBtn(Icons.Outlined.Inbox, Ui.space == "inbox") { Ui.space = "inbox" }
         BarBtn(Icons.Outlined.Archive, Ui.space == "archive") { Ui.space = "archive" }
         BarBtn(Icons.Outlined.AddBox, false, dashed = true) { Ui.labelDialog = true }
