@@ -50,6 +50,9 @@ import androidx.compose.material.icons.outlined.ColorLens
 import androidx.compose.material.icons.outlined.Contrast
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.material.icons.outlined.DoNotDisturbOn
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FavoriteBorder
@@ -675,6 +678,7 @@ fun StorageScreen() {
     var cats by remember { mutableStateOf<List<Cat>>(emptyList()) }
     var other by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
     var confirm by remember { mutableStateOf<Cat?>(null) }
+    var browse by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(tick) {
         withContext(Dispatchers.IO) {
             val media = Engine.mediaDir().listFiles()?.toList().orEmpty()
@@ -698,6 +702,7 @@ fun StorageScreen() {
             )
         }
     }
+    browse?.let { nm -> cats.firstOrNull { it.name == nm }?.let { c -> MediaBrowser(c.name, c.files, { browse = null; tick++ }) ; return } }
     val mediaTotal = cats.sumOf { it.bytes }
     val total = mediaTotal + (other["core"] ?: 0) + (other["web"] ?: 0) + (other["db"] ?: 0)
     SubPage(L("Storage"), actions = { IconButton({ tick++ }) { Icon(Icons.Outlined.Refresh, null) } }) {
@@ -720,7 +725,7 @@ fun StorageScreen() {
             }
         }
         items(cats, key = { it.name }) { c ->
-            Row(Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().clickable(enabled = c.files.isNotEmpty()) { browse = c.name }.padding(horizontal = 28.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(12.dp).clip(CircleShape).background(c.color)); Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) { Text(c.name, fontSize = 16.sp); Text("${c.files.size} · ${bytes(c.bytes)}", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 if (c.bytes > 0) TextButton({ confirm = c }) { Text(L("Clear")) }
@@ -893,5 +898,45 @@ fun IgWebLogin(accId: String, onClose: () -> Unit) {
             w.webViewClient = android.webkit.WebViewClient()
             w.loadUrl("https://www.instagram.com/accounts/login/"); wv = w
         } }, Modifier.fillMaxSize())
+    }
+}
+
+
+/** Grid of one storage category: tap/long-press to select, delete selected. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun MediaBrowser(title: String, filesIn: List<java.io.File>, onClose: () -> Unit) {
+    var files by remember { mutableStateOf(filesIn.sortedByDescending { it.lastModified() }) }
+    var sel by remember { mutableStateOf(setOf<String>()) }
+    val ctx = LocalContext.current
+    val selBytes = files.filter { it.name in sel }.sumOf { it.length() }
+    Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding()) {
+        Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClose) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null) }
+            Column(Modifier.weight(1f)) {
+                Text(title, fontSize = 18.sp)
+                Text(if (sel.isEmpty()) "${files.size} · ${bytes(files.sumOf { it.length() })}" else "${sel.size} ${L("selected")} · ${bytes(selBytes)}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            TextButton({ sel = if (sel.size == files.size) emptySet() else files.map { it.name }.toSet() }) { Text(L("Select all")) }
+            if (sel.isNotEmpty()) IconButton({
+                files.filter { it.name in sel }.forEach { it.delete() }
+                Engine.mediaVersion.value++
+                files = files.filterNot { it.name in sel }; sel = emptySet()
+            }) { Icon(Icons.Outlined.Delete, null) }
+        }
+        androidx.compose.foundation.lazy.grid.LazyVerticalGrid(androidx.compose.foundation.lazy.grid.GridCells.Fixed(3), Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            items(files.size, key = { files[it].name }) { i ->
+                val f = files[i]; val on = f.name in sel
+                Box(Modifier.aspectRatio(1f).background(Color(0xFF111111)).combinedClickable(onClick = {
+                    if (sel.isNotEmpty()) sel = if (on) sel - f.name else sel + f.name
+                }, onLongClick = { sel = if (on) sel - f.name else sel + f.name }), contentAlignment = Alignment.Center) {
+                    val img = f.name.endsWith(".jpg") || f.name.endsWith(".webp") || f.name.endsWith(".png") || f.name.contains(".thumb")
+                    if (img) coil.compose.AsyncImage(f, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                    else Text(f.name.substringAfterLast('.').uppercase(), fontSize = 14.sp)
+                    Text(bytes(f.length()), Modifier.align(Alignment.BottomStart).padding(4.dp).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 4.dp), fontSize = 10.sp)
+                    if (on) Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.3f)), contentAlignment = Alignment.TopEnd) { Icon(Icons.Outlined.CheckCircle, null, Modifier.padding(6.dp).size(22.dp)) }
+                }
+            }
+        }
     }
 }

@@ -452,7 +452,15 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, gro
     var reveal by remember { mutableStateOf(false) }
     var drag by remember { mutableFloatStateOf(0f) }
     val ctx = LocalContext.current
-    Column(Modifier.fillMaxWidth().padding(top = if (grouped) 4.dp else 12.dp)
+    val gIn = group && !msg.out
+    Box(Modifier.fillMaxWidth()) {
+    if (gIn && !grouped) {
+        val nm = msg.sender.takeIf { it.isNotBlank() && !app.booper.engine.Contacts.isLid(it) } ?: "?"
+        Box(Modifier.padding(start = 6.dp, top = 14.dp).size(28.dp).clip(CircleShape).background(Color.Black).border(1.dp, nameColor(nm).copy(alpha = 0.8f), CircleShape), contentAlignment = Alignment.Center) {
+            Text(nm.trimStart('~', '+', ' ').take(1).uppercase().ifBlank { "?" }, fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.Bold)
+        }
+    }
+    Column(Modifier.fillMaxWidth().padding(start = if (gIn) 40.dp else 0.dp).padding(top = if (grouped) 4.dp else 12.dp)
         .offset { IntOffset(drag.roundToInt(), 0) }
         .let { mod ->
             if (s.swipeReply) mod.pointerInput(msg.id) {
@@ -509,6 +517,7 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, gro
             if (msg.reactions.isNotBlank()) Text(msg.reactions, fontSize = 15.sp, modifier = Modifier.padding(end = 6.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 6.dp))
             if (!grouped && msg.time.isNotBlank()) Text(msg.time + if (msg.out && msg.seen) " ✓✓" else "", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+    }
     }
 }
 
