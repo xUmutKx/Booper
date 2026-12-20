@@ -140,7 +140,7 @@ object Notifier {
         }
         style.addMessage(msg)
         shortcut(c.key, chatTitle, avatar)
-        val n = NotificationCompat.Builder(app, if (hit || (s.bypassDnd && s.showBypassDnd)) CH_KEY else CH_MSG)
+        val nb = NotificationCompat.Builder(app, if (hit || (s.bypassDnd && s.showBypassDnd)) CH_KEY else CH_MSG)
             .setSmallIcon(acc.network.glyph.takeIf { it != 0 } ?: R.drawable.ic_notify)
             .setContentTitle(chatTitle)
             .setContentText(body)
@@ -170,7 +170,8 @@ object Notifier {
                 else NotificationCompat.Action.Builder(0, L("Reply"), quickPi).setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
                     .setShowsUserInterface(true).build())
             .addAction(0, L("Mark read"), readPi)
-            .build()
+        synchronized(threads) { threads[c.key] = nb to style }
+        val n = nb.build()
         runCatching { NotificationManagerCompat.from(app).notify(id, n) }
         if (s.noisyMode && !m.locked) main.post { speak("${c.title}: ${if (s.obscureAll || m.obscure) L("new message") else c.preview}") }
     }
@@ -227,11 +228,9 @@ object Notifier {
     }
 
     /** After an inline reply: keep the notification and show the sent message in the thread. */
+    private val threads = HashMap<String, Pair<NotificationCompat.Builder, NotificationCompat.MessagingStyle>>()
     fun replied(key: String, text: String) = runCatching {
-        val nm = app.getSystemService(NotificationManager::class.java)
-        val sbn = nm.activeNotifications.firstOrNull { it.id == key.hashCode() } ?: return@runCatching
-        val b = NotificationCompat.Builder.recoverBuilder(app, sbn.notification)
-        val st = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(sbn.notification) ?: return@runCatching
+        val (b, st) = synchronized(threads) { threads[key] } ?: return@runCatching
         st.addMessage(text, System.currentTimeMillis(), null as androidx.core.app.Person?)
         b.setStyle(st).setOnlyAlertOnce(true)
         NotificationManagerCompat.from(app).notify(key.hashCode(), b.build())
