@@ -325,3 +325,10 @@ func CreateGroup(acc, network, name, members string) (string, error) {
 	}
 	return "", fmt.Errorf("not supported")
 }
+
+// Typing tells the other side that the user is (not) typing.
+func Typing(acc, network, chat string, on bool) {
+	if network == "whatsapp" {
+		go waEnsure(acc).typing(chat, on)
+	}
+}

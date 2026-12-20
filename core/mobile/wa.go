@@ -210,6 +210,8 @@ func (a *waAccount) handle(evt any) {
 		}
 		emit("chat", a.id, map[string]any{"chat": c})
 		a.avatarLater(e.Info.Chat)
+	case *events.ChatPresence:
+		emit("typing", a.id, map[string]any{"chat": e.Chat.String(), "on": e.State == types.ChatPresenceComposing})
 	case *events.Receipt:
 		if e.Type == types.ReceiptTypeRead || e.Type == types.ReceiptTypeReadSelf {
 			emit("receipt", a.id, map[string]any{"chat": e.Chat.String(), "ids": e.MessageIDs, "self": e.Type == types.ReceiptTypeReadSelf})
@@ -909,4 +911,19 @@ func (a *waAccount) createGroup(name, members string) (string, error) {
 	}
 	emit("chat", a.id, map[string]any{"chat": jChat{ID: info.JID.String(), Title: name, Group: true, Time: clock(time.Now()), TS: time.Now().UnixMilli()}})
 	return info.JID.String(), nil
+}
+
+func (a *waAccount) typing(chat string, on bool) {
+	if a.init() != nil {
+		return
+	}
+	jid, err := parseJID(chat)
+	if err != nil {
+		return
+	}
+	st := types.ChatPresencePaused
+	if on {
+		st = types.ChatPresenceComposing
+	}
+	_ = a.client.SendChatPresence(context.Background(), jid, st, types.ChatPresenceMediaText)
 }

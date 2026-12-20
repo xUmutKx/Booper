@@ -445,7 +445,7 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
                     val mm = if (s.senderDots && !m.locked) senderRe.find(app.booper.engine.Contacts.preview(c.preview))?.takeUnless { app.booper.engine.Contacts.isLid(it.groupValues[1]) } else null
                     val shownPreview = app.booper.engine.Contacts.preview(c.preview).let { p -> senderRe.find(p)?.takeIf { app.booper.engine.Contacts.isLid(it.groupValues[1]) }?.groupValues?.get(2) ?: p }
                     Row(Modifier.weight(1f).let { if (hidden && !m.locked && Build.VERSION.SDK_INT >= 31) it.blur(6.dp) else it }, verticalAlignment = Alignment.Top) {
-                        Text(if (m.locked) "🔒 " + L("Locked chat") else if (mm != null) "${mm.groupValues[1].trim()}: ${mm.groupValues[2]}" else shownPreview,
+                        Text(if (m.locked) "🔒 " + L("Locked chat") else if (app.booper.engine.Native.typingNow.containsKey(c.key)) L("typing…") else if (mm != null) "${mm.groupValues[1].trim()}: ${mm.groupValues[2]}" else shownPreview,
                             fontSize = 14.sp, lineHeight = 19.sp, maxLines = if (s.compact) 1 else 2, overflow = TextOverflow.Ellipsis,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (unread) 1f else 0.82f))
                     }
