@@ -136,7 +136,7 @@ object Notifier {
             .addMessage(msg)
         shortcut(c.key, chatTitle, avatar)
         val n = NotificationCompat.Builder(app, if (hit || (s.bypassDnd && s.showBypassDnd)) CH_KEY else CH_MSG)
-            .setSmallIcon(R.drawable.ic_notify)
+            .setSmallIcon(acc.network.glyph.takeIf { it != 0 } ?: R.drawable.ic_notify)
             .setContentTitle(chatTitle)
             .setContentText(body)
             .setSubText(acc.name)
