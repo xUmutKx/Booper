@@ -36,8 +36,8 @@ object Notifier {
     fun init(c: Context) {
         app = c.applicationContext
         val nm = app.getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(CH_MSG, L("Messages"), NotificationManager.IMPORTANCE_HIGH))
-        nm.createNotificationChannel(NotificationChannel(CH_KEY, L("Keywords / Important"), NotificationManager.IMPORTANCE_HIGH).apply { setBypassDnd(true) })
+        nm.createNotificationChannel(NotificationChannel(CH_MSG, L("Messages"), NotificationManager.IMPORTANCE_HIGH).apply { if (Build.VERSION.SDK_INT >= 29) setAllowBubbles(true) })
+        nm.createNotificationChannel(NotificationChannel(CH_KEY, L("Keywords / Important"), NotificationManager.IMPORTANCE_HIGH).apply { setBypassDnd(true); if (Build.VERSION.SDK_INT >= 29) setAllowBubbles(true) })
         nm.createNotificationChannel(NotificationChannel(CH_REM, L("Reminders"), NotificationManager.IMPORTANCE_HIGH))
         nm.createNotificationChannel(NotificationChannel(CH_SYNC, L("Background connection"), NotificationManager.IMPORTANCE_MIN))
     }
@@ -123,7 +123,7 @@ object Notifier {
         val avatar = photo ?: initialsBitmap(if (hidden) acc.network.title else chatTitle)
         // In groups the message author gets their own letter avatar; the group photo stays on the conversation.
         val senderIcon = if (c.group && senderName != chatTitle) initialsBitmap(senderName) else avatar
-        val person = androidx.core.app.Person.Builder().setName(senderName).setKey(c.key + senderName)
+        val person = androidx.core.app.Person.Builder().setName(senderName).setKey(c.key + senderName).setImportant(true)
             .setIcon(androidx.core.graphics.drawable.IconCompat.createWithBitmap(senderIcon)).build()
         val me = androidx.core.app.Person.Builder().setName(acc.name).build()
         val msg = NotificationCompat.MessagingStyle.Message(text.ifBlank { "📷" }, System.currentTimeMillis(), person)
@@ -148,7 +148,7 @@ object Notifier {
                         .setData(android.net.Uri.parse("booper://bubble/" + android.net.Uri.encode(c.key))), PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
                     val icon = avatar?.let { androidx.core.graphics.drawable.IconCompat.createWithAdaptiveBitmap(it) }
                         ?: androidx.core.graphics.drawable.IconCompat.createWithResource(app, R.drawable.ic_notify)
-                    setBubbleMetadata(NotificationCompat.BubbleMetadata.Builder(bi, icon).setDesiredHeight(640).setSuppressNotification(false).build())
+                    setBubbleMetadata(NotificationCompat.BubbleMetadata.Builder(bi, icon).setDesiredHeight(640).setAutoExpandBubble(false).setSuppressNotification(false).build())
                 }
             }
             .setLocusId(androidx.core.content.LocusIdCompat(c.key))
@@ -217,7 +217,7 @@ object Notifier {
         val sc = androidx.core.content.pm.ShortcutInfoCompat.Builder(app, key).setShortLabel(title.take(25)).setLongLived(true).setIntent(intent)
             .setLocusId(androidx.core.content.LocusIdCompat(key))
             .setIcon(avatar?.let { androidx.core.graphics.drawable.IconCompat.createWithBitmap(it) } ?: androidx.core.graphics.drawable.IconCompat.createWithResource(app, R.drawable.ic_notify))
-            .setPerson(androidx.core.app.Person.Builder().setName(title).setKey(key).apply { avatar?.let { setIcon(androidx.core.graphics.drawable.IconCompat.createWithBitmap(it)) } }.build()).build()
+            .setPerson(androidx.core.app.Person.Builder().setName(title).setKey(key).setImportant(true).apply { avatar?.let { setIcon(androidx.core.graphics.drawable.IconCompat.createWithBitmap(it)) } }.build()).build()
         androidx.core.content.pm.ShortcutManagerCompat.pushDynamicShortcut(app, sc)
     }
 
