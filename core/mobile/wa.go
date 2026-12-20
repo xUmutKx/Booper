@@ -647,6 +647,9 @@ func (a *waAccount) sendMedia(chat, mime, name string, data []byte, caption stri
 }
 
 func (a *waAccount) markRead(chat string) {
+	if !SendReadReceipts {
+		return
+	}
 	if a.init() != nil {
 		return
 	}

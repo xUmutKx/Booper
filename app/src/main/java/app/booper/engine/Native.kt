@@ -100,6 +100,10 @@ object Native : Listener {
         runCatching { Mobile.instagramUserAgent(Prefs.v.igUserAgent) }
         runCatching { Mobile.instagramLogin(acc, user, pw) }.onSuccess { igResult(acc, it) }.onFailure { setLogin(acc, LoginEvent("error", it.message ?: "error")) }
     }
+    fun instagramSession(acc: String, sid: String) = io.launch {
+        setLogin(acc, LoginEvent("busy"))
+        runCatching { Mobile.instagramSession(acc, sid) }.onSuccess { igResult(acc, it) }.onFailure { setLogin(acc, LoginEvent("error", it.message ?: "error")) }
+    }
     fun instagramCode(acc: String, code: String, challenge: Boolean) = io.launch {
         setLogin(acc, LoginEvent("busy"))
         runCatching { if (challenge) Mobile.instagramChallenge(acc, code) else Mobile.instagramTwoFactor(acc, code) }
