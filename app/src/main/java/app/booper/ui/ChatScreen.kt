@@ -836,7 +836,7 @@ private fun RecentMedia(onPick: (Uri, String) -> Unit) {
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun FileCard(md: Media, bg: Color, fg: Color, shape: Shape, onLong: () -> Unit) {
+private fun FileCard(md: app.booper.data.Media, bg: Color, fg: Color, shape: Shape, onLong: () -> Unit) {
     val ctx = LocalContext.current
     val name = md.dur.substringBefore('|').ifBlank { "file" }
     val size = md.dur.substringAfter('|', "")
