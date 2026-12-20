@@ -213,8 +213,17 @@ func (a *waAccount) handle(evt any) {
 	case *events.ChatPresence:
 		emit("typing", a.id, map[string]any{"chat": e.Chat.String(), "on": e.State == types.ChatPresenceComposing})
 	case *events.Receipt:
-		if e.Type == types.ReceiptTypeRead || e.Type == types.ReceiptTypeReadSelf {
-			emit("receipt", a.id, map[string]any{"chat": e.Chat.String(), "ids": e.MessageIDs, "self": e.Type == types.ReceiptTypeReadSelf})
+		switch e.Type {
+		case types.ReceiptTypeRead, types.ReceiptTypeReadSelf:
+			emit("receipt", a.id, map[string]any{"chat": e.Chat.String(), "ids": e.MessageIDs, "self": e.Type == types.ReceiptTypeReadSelf, "level": "read"})
+		case types.ReceiptTypeDelivered:
+			emit("receipt", a.id, map[string]any{"chat": e.Chat.String(), "ids": e.MessageIDs, "self": false, "level": "delivered"})
+		}
+	case *events.UndecryptableMessage:
+		if e.IsUnavailable && e.UnavailableType == events.UnavailableTypeViewOnce && !e.Info.IsFromMe {
+			chat := e.Info.Chat.String()
+			m := jMsg{ID: e.Info.ID, Text: "👁 View-once message: WhatsApp only lets the phone open it", Time: hm(e.Info.Timestamp), Date: dmy(e.Info.Timestamp), TS: e.Info.Timestamp.UnixMilli()}
+			emit("message", a.id, map[string]any{"chat": chat, "msg": m})
 		}
 	case *events.PushName:
 		// contact names update lazily on next message
@@ -622,6 +631,10 @@ func (a *waAccount) sendText(chat, text, replyTo string) (string, error) {
 }
 
 func (a *waAccount) sendMedia(chat, mime, name string, data []byte, caption string) (string, error) {
+	return a.sendMediaVO(chat, mime, name, data, caption, false)
+}
+
+func (a *waAccount) sendMediaVO(chat, mime, name string, data []byte, caption string, viewOnce bool) (string, error) {
 	if err := a.init(); err != nil {
 		return "", err
 	}
@@ -649,10 +662,10 @@ func (a *waAccount) sendMedia(chat, mime, name string, data []byte, caption stri
 	switch kind {
 	case "image":
 		msg = &waE2E.Message{ImageMessage: &waE2E.ImageMessage{Caption: proto.String(caption), Mimetype: proto.String(mime), URL: &up.URL, DirectPath: &up.DirectPath,
-			MediaKey: up.MediaKey, FileEncSHA256: up.FileEncSHA256, FileSHA256: up.FileSHA256, FileLength: ln}}
+			MediaKey: up.MediaKey, FileEncSHA256: up.FileEncSHA256, FileSHA256: up.FileSHA256, FileLength: ln, ViewOnce: proto.Bool(viewOnce)}}
 	case "video":
 		msg = &waE2E.Message{VideoMessage: &waE2E.VideoMessage{Caption: proto.String(caption), Mimetype: proto.String(mime), URL: &up.URL, DirectPath: &up.DirectPath,
-			MediaKey: up.MediaKey, FileEncSHA256: up.FileEncSHA256, FileSHA256: up.FileSHA256, FileLength: ln}}
+			MediaKey: up.MediaKey, FileEncSHA256: up.FileEncSHA256, FileSHA256: up.FileSHA256, FileLength: ln, ViewOnce: proto.Bool(viewOnce)}}
 	case "audio":
 		msg = &waE2E.Message{AudioMessage: &waE2E.AudioMessage{Mimetype: proto.String(mime), PTT: proto.Bool(strings.Contains(mime, "ogg")), URL: &up.URL, DirectPath: &up.DirectPath,
 			MediaKey: up.MediaKey, FileEncSHA256: up.FileEncSHA256, FileSHA256: up.FileSHA256, FileLength: ln}}
@@ -665,6 +678,9 @@ func (a *waAccount) sendMedia(chat, mime, name string, data []byte, caption stri
 		return "", err
 	}
 	key := "wa_" + safe(resp.ID)
+	if viewOnce {
+		caption = strings.TrimSpace("👁 " + caption)
+	}
 	m := jMsg{ID: resp.ID, Out: true, Text: caption, Time: hm(resp.Timestamp), Date: dmy(resp.Timestamp), TS: resp.Timestamp.UnixMilli()}
 	ext := map[string]string{"image": ".jpg", "video": ".mp4", "audio": ".ogg"}[kind]
 	if ext != "" {

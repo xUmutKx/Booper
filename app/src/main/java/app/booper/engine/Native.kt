@@ -173,7 +173,10 @@ object Native : Listener {
             .onFailure { Store.setStatus(key.substringBefore('|'), L("Send failed") + ": " + it.message) }
     }
     fun sendMedia(key: String, mime: String, name: String, data: ByteArray, caption: String) = io.launch {
-        runCatching { Mobile.sendMedia(key.substringBefore('|'), net(key), chatId(key), mime, name, data, caption) }
+        val vo = app.booper.ui.Ui.viewOnce && net(key) == "whatsapp" && (mime.startsWith("image/") || mime.startsWith("video/"))
+        app.booper.ui.Ui.viewOnce = false
+        runCatching { if (vo) Mobile.sendViewOnce(key.substringBefore('|'), net(key), chatId(key), mime, name, data, caption)
+            else Mobile.sendMedia(key.substringBefore('|'), net(key), chatId(key), mime, name, data, caption) }
             .onFailure { Store.setStatus(key.substringBefore('|'), L("Send failed") + ": " + it.message) }
     }
     fun join(acc: String, link: String, done: (String?) -> Unit) = io.launch {
@@ -257,7 +260,8 @@ object Native : Listener {
             }
             "receipt" -> if (!o.optBoolean("self")) {
                 val ids = o.optJSONArray("ids"); val ck = "$acc|${o.getString("chat")}"
-                if (ids != null) for (i in 0 until ids.length()) Store.editMessage(ck, ids.getString(i)) { it.copy(seen = true) }
+                val rd = o.optString("level") != "delivered"
+                if (ids != null) for (i in 0 until ids.length()) Store.editMessage(ck, ids.getString(i)) { if (rd) it.copy(seen = true, delivered = true) else it.copy(delivered = true) }
             }
             "reaction" -> Store.editMessage("$acc|${o.getString("chat")}", o.getString("id")) { it.copy(reactions = o.optString("emoji")) }
             "qr" -> if (login.value[acc]?.type != "code") setLogin(acc, LoginEvent("qr", o.optString("code")))
