@@ -115,6 +115,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -305,8 +313,13 @@ fun ChatView(key: String, quick: Boolean, onClose: () -> Unit = { Nav.pop() }) {
         text = ""; reply = null; Ui.drafts.remove(key)
     }
 
+    val focus = remember { FocusRequester() }
+    val kb = LocalSoftwareKeyboardController.current
+    var entered by remember { mutableStateOf(!quick) }
+    LaunchedEffect(Unit) { entered = true; if (quick) { kotlinx.coroutines.delay(250); runCatching { focus.requestFocus(); kb?.show() } } }
+    val enter by animateFloatAsState(if (entered) 1f else 0f, tween(380, easing = FastOutSlowInEasing), label = "enter")
     val wall = if (s.chatWallpaper != 0L) s.chatWallpaper.color() else MaterialTheme.colorScheme.background
-    Column(Modifier.fillMaxSize().background(if (quick) Color.Black.copy(alpha = 0.92f) else wall).statusBarsPadding().imePadding()) {
+    Column(Modifier.fillMaxSize().graphicsLayer { alpha = enter; translationY = (1f - enter) * 90f }.background(if (quick) Color.Black.copy(alpha = 0.92f) else wall).statusBarsPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             if (!quick) IconButton(onClose) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null, Modifier.size(28.dp)) } else Spacer(Modifier.width(48.dp))
             if (search != null) {
@@ -333,7 +346,7 @@ fun ChatView(key: String, quick: Boolean, onClose: () -> Unit = { Nav.pop() }) {
             itemsIndexed(rev, key = { i, x -> x.id + "#" + i }) { i, msg ->
                 val older = rev.getOrNull(i + 1)
                 val grouped = older != null && older.out == msg.out && older.sender == msg.sender && (msg.ts - older.ts) < 5 * 60_000
-                Box(Modifier.animateItem()) { Bubble(msg, m, s, grouped, chat?.group == true, msg.id in m.bookmarks, quick, mv, onLong = { selected = msg }, onReply = { reply = msg }) }
+                Box(Modifier.animateItem(fadeInSpec = tween(320), fadeOutSpec = tween(180), placementSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow))) { Bubble(msg, m, s, grouped, chat?.group == true, msg.id in m.bookmarks, quick, mv, onLong = { selected = msg }, onReply = { reply = msg }) }
                 if (i == firstUnread - 1 && firstUnread > 0) NewDivider()
                 if (s.timeSeparators && msg.date.isNotBlank() && (older == null || older.date != msg.date)) DateHeader(dateLabel(msg.date))
             }
@@ -365,7 +378,7 @@ fun ChatView(key: String, quick: Boolean, onClose: () -> Unit = { Nav.pop() }) {
             }
             if (recording != null) {
                 Text("● " + L("Recording… tap stop to send"), Modifier.weight(1f).padding(start = 12.dp), color = Color(0xFFFF5A5A), fontSize = 17.sp)
-            } else TextField(text, { text = it }, Modifier.weight(1f).heightIn(max = 170.dp),
+            } else TextField(text, { text = it }, Modifier.weight(1f).heightIn(max = 170.dp).focusRequester(focus),
                 placeholder = { Text(L("Send a %s message").format(acc?.network?.title ?: ""), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 15.sp) },
                 colors = TextFieldDefaults.colors(focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
                     focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),

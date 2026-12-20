@@ -3,6 +3,7 @@ package mobile
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -379,6 +380,7 @@ func (a *waAccount) contactsToChats() {
 				names[g.JID.String()] = n
 			}
 			a.learnParticipants(g)
+			go a.avatarLater(g.JID)
 		}
 	}
 	emit("names", a.id, map[string]any{"names": names})
@@ -810,6 +812,10 @@ func (a *waAccount) fetchAvatarsSeq(ids []string) {
 		info, err := a.client.GetProfilePictureInfo(context.Background(), jid, &whatsmeow.GetProfilePictureParams{Preview: true})
 		if err == nil && info != nil && info.URL != "" {
 			emit("avatar", a.id, map[string]any{"chat": id, "url": info.URL})
+		} else if err != nil && !errors.Is(err, whatsmeow.ErrProfilePictureNotSet) && !errors.Is(err, whatsmeow.ErrProfilePictureUnauthorized) {
+			a.mu.Lock()
+			delete(a.avatars, id) // transient failure: let a later pass retry
+			a.mu.Unlock()
 		}
 		time.Sleep(350 * time.Millisecond)
 	}

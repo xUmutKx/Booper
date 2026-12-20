@@ -186,9 +186,11 @@ object Native : Listener {
                 Store.setStatus(acc, L(o.optString("text")))
                 if (li) setLogin(acc, LoginEvent("done"))
                 if (li && account.network.id == "whatsapp") io.launch {
-                    kotlinx.coroutines.delay(6000)
-                    val ids = Store.chats.value[acc].orEmpty().filter { it.avatar == null && it.id.isNotBlank() }.map { it.id }
-                    if (ids.isNotEmpty()) runCatching { Mobile.fetchAvatars(acc, "whatsapp", ids.joinToString(",")) }
+                    for (d in longArrayOf(6000, 25000, 60000, 120000)) {
+                        kotlinx.coroutines.delay(d)
+                        val ids = Store.chats.value[acc].orEmpty().filter { it.avatar == null && it.id.isNotBlank() }.map { it.id }
+                        if (ids.isNotEmpty()) runCatching { Mobile.fetchAvatars(acc, "whatsapp", ids.joinToString(",")) }
+                    }
                 }
             }
             "status" -> Store.setStatus(acc, L(o.optString("text")))
