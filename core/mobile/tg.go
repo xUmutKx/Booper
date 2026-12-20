@@ -734,7 +734,6 @@ func (a *tgAccount) join(link string) (string, error) {
 	return "", nil
 }
 
-
 func fileSize(n int64) string {
 	f := float64(n)
 	switch {

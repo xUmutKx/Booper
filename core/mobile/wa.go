@@ -428,7 +428,7 @@ func (a *waAccount) historySync(e *events.HistorySync) {
 	}
 	if len(chats) > 0 {
 		emit("chats", a.id, map[string]any{"chats": chats})
-	go a.fetchAvatarsSeq(chatIDs(chats))
+		go a.fetchAvatarsSeq(chatIDs(chats))
 	}
 }
 
