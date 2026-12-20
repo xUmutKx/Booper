@@ -63,7 +63,7 @@ class ActionReceiver : BroadcastReceiver() {
                 val pr = goAsync()
                 android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
                     runCatching { Engine.send(key, text); Engine.markRead(key) }
-                    Notifier.cancel(key); pr.finish()
+                    Notifier.replied(key, text); pr.finish()
                 }, 600)
             }
             READ -> { val key = i.getStringExtra("chat") ?: return; Engine.markRead(key); Notifier.cancel(key) }
