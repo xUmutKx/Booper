@@ -21,6 +21,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.automirrored.outlined.Forward
+import app.booper.engine.Native
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -206,6 +209,8 @@ fun ChatView(key: String, quick: Boolean, onClose: () -> Unit = { Nav.pop() }) {
     var schedule by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<Message?>(null) }
     var reply by remember { mutableStateOf<Message?>(null) }
+    var editing by remember { mutableStateOf<Message?>(null) }
+    var pending by remember { mutableStateOf(listOf<Pair<Uri, String?>>()) }
     var search by remember { mutableStateOf<String?>(null) }
     var recording by remember { mutableStateOf<MediaRecorder?>(null) }
     val ctx = LocalContext.current
@@ -231,13 +236,14 @@ fun ChatView(key: String, quick: Boolean, onClose: () -> Unit = { Nav.pop() }) {
     LaunchedEffect(msgs.size) { if (list.firstVisibleItemIndex < 3) list.animateScrollToItem(0) }
     LaunchedEffect(list.canScrollForward, msgs.size) { if (!list.canScrollForward && msgs.size >= 20) Engine.loadMore(key) }
 
-    fun sendBytes(uri: Uri, forcedMime: String? = null) = scope.launch {
+    fun queue(uri: Uri, mime: String? = null) { pending = pending + (uri to mime) }
+    fun sendBytes(uri: Uri, forcedMime: String? = null, caption: String = text.trim()) = scope.launch {
         val cr = ctx.contentResolver
         val mime = forcedMime ?: cr.getType(uri) ?: "application/octet-stream"
         val bytes = withContext(Dispatchers.IO) { cr.openInputStream(uri)?.use { it.readBytes() } } ?: return@launch
         if (bytes.size > 90 * 1024 * 1024) { Toast.makeText(ctx, L("File too large"), Toast.LENGTH_SHORT).show(); return@launch }
         val name = uri.lastPathSegment?.substringAfterLast('/') ?: "file"
-        Engine.sendFile(key, name, mime, bytes, text.trim()); text = ""
+        Engine.sendFile(key, name, mime, bytes, caption)
     }
     LaunchedEffect(key) {
         // content shared into Booper from another app
@@ -247,10 +253,10 @@ fun ChatView(key: String, quick: Boolean, onClose: () -> Unit = { Nav.pop() }) {
             sh.uris.forEach { u -> sendBytes(u, null) }
         }
     }
-    val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { u -> if (u != null) sendBytes(u) }
-    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> if (u != null) sendBytes(u) }
+    val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { u -> if (u != null) queue(u) }
+    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> if (u != null) queue(u) }
     val camUri = remember { FileProvider.getUriForFile(ctx, "app.booper.files", camFile) }
-    val takePic = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok -> if (ok) sendBytes(camUri, "image/jpeg") }
+    val takePic = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok -> if (ok) queue(camUri, "image/jpeg") }
     val camPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) takePic.launch(camUri) }
     fun camera() {
         attach = false
@@ -276,7 +282,13 @@ fun ChatView(key: String, quick: Boolean, onClose: () -> Unit = { Nav.pop() }) {
     }
 
     fun send() {
-        val t = text.trim(); if (t.isEmpty()) return
+        val t = text.trim()
+        editing?.let { em -> if (t.isNotEmpty()) Native.editMsg(key, em.id, t); editing = null; text = ""; return }
+        if (pending.isNotEmpty()) {
+            pending.forEachIndexed { i, (u, m) -> sendBytes(u, m, if (i == 0) t else "") }
+            pending = emptyList(); text = ""; reply = null; return
+        }
+        if (t.isEmpty()) return
         val limit = acc?.network?.textLimit ?: 20000
         if (t.length > limit && acc?.network?.kind != Kind.AI) {
             if (s.longAsFile && acc?.network != Network.INSTAGRAM) {
@@ -326,6 +338,16 @@ fun ChatView(key: String, quick: Boolean, onClose: () -> Unit = { Nav.pop() }) {
                     Modifier.fillMaxWidth().padding(40.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+        if (pending.isNotEmpty()) LazyRow(Modifier.fillMaxWidth().padding(top = 6.dp), contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(pending.size) { i ->
+                Box(Modifier.size(74.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFF1C1C1E))) {
+                    AsyncImage(pending[i].first, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    Box(Modifier.align(Alignment.TopEnd).padding(3.dp).size(22.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.7f)).clickable { pending = pending.filterIndexed { j, _ -> j != i } }, contentAlignment = Alignment.Center) {
+                        Icon(Icons.Outlined.Close, null, Modifier.size(14.dp), tint = Color.White)
+                    }
+                }
+            }
+        }
         reply?.let { r ->
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.AutoMirrored.Outlined.Reply, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp))
@@ -347,7 +369,7 @@ fun ChatView(key: String, quick: Boolean, onClose: () -> Unit = { Nav.pop() }) {
                 maxLines = 6,
                 keyboardOptions = KeyboardOptions(imeAction = if (s.enterToSend) ImeAction.Send else ImeAction.Default),
                 keyboardActions = KeyboardActions(onSend = { send() }))
-            if (text.isBlank()) {
+            if (text.isBlank() && pending.isEmpty()) {
                 if (s.cameraButton && recording == null) IconButton({ camera() }) { Icon(Icons.Outlined.PhotoCamera, null, Modifier.size(22.dp)) }
                 IconButton({ toggleRecord() }) { Icon(if (recording != null) Icons.Outlined.Stop else Icons.Outlined.Mic, null, Modifier.size(22.dp)) }
                 if (s.archiveInComposer && !quick) IconButton({ Store.editMeta(key) { it.copy(archived = true) }; onClose() }) { Icon(Icons.Outlined.Archive, null) }
@@ -368,7 +390,7 @@ fun ChatView(key: String, quick: Boolean, onClose: () -> Unit = { Nav.pop() }) {
                 else Toast.makeText(ctx, L("Location unavailable (allow location permission)"), Toast.LENGTH_SHORT).show()
             } }
         }
-        if (attach) RecentMedia { uri, mime -> attach = false; sendBytes(uri, mime) }
+        if (attach) RecentMedia { uri, mime -> attach = false; queue(uri, mime) }
         if (emojis) LazyRow(Modifier.navigationBarsPadding().padding(bottom = 10.dp), contentPadding = PaddingValues(horizontal = 12.dp)) {
             items(emojiSet) { e -> Text(e, fontSize = 30.sp, modifier = Modifier.clip(CircleShape).clickable { text += e }.padding(8.dp)) }
         }
@@ -385,12 +407,23 @@ fun ChatView(key: String, quick: Boolean, onClose: () -> Unit = { Nav.pop() }) {
                         }
                     }
                     Spacer(Modifier.height(10.dp))
+                    Box(Modifier.align(if (msg.out) Alignment.End else Alignment.Start).widthIn(max = 300.dp).clip(RoundedCornerShape(22.dp))
+                        .background(if (msg.out) (if (m.bubbleColor != 0L) m.bubbleColor else s.bubbleOut).color() else s.bubbleIn.color()).padding(horizontal = 16.dp, vertical = 10.dp)) {
+                        Text(msg.text.ifBlank { if (msg.media.isNotEmpty()) "📷" else "" }, maxLines = 6, overflow = TextOverflow.Ellipsis, fontSize = 15.sp,
+                            color = if (msg.out) s.bubbleOutText.color() else s.bubbleInText.color())
+                    }
+                    Spacer(Modifier.height(10.dp))
                     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(Color.Black).border(1.dp, Color(0xFF2A2A2A), RoundedCornerShape(26.dp)).padding(vertical = 8.dp)) {
                         MenuRow(Icons.AutoMirrored.Outlined.Reply, L("Reply")) { reply = msg; selected = null }
                         MenuRow(Icons.Outlined.ContentCopy, L("Copy")) { clip.setText(AnnotatedString(msg.text)); selected = null }
                         MenuRow(if (msg.id in m.bookmarks) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder, if (msg.id in m.bookmarks) L("Remove bookmark") else L("Bookmark")) {
                             Store.editMeta(key) { if (msg.id in it.bookmarks) it.copy(bookmarks = it.bookmarks - msg.id) else it.copy(bookmarks = it.bookmarks + msg.id) }; selected = null
                         }
+                        val native = acc?.network?.kind == Kind.NATIVE
+                        if (msg.out && native && acc?.network != Network.INSTAGRAM && msg.text.isNotBlank()) MenuRow(Icons.Outlined.Edit, L("Edit")) { editing = msg; text = msg.text; selected = null }
+                        MenuRow(Icons.AutoMirrored.Outlined.Forward, L("Forward")) { Ui.share = ShareData(msg.text, emptyList()); selected = null; onClose() }
+                        if (native && (msg.out && acc?.network != Network.INSTAGRAM)) MenuRow(Icons.Outlined.Delete, L("Delete for everyone")) { Native.deleteMsg(key, msg.id, true); selected = null }
+                        MenuRow(Icons.Outlined.DeleteOutline, L("Delete for me")) { Native.deleteMsg(key, msg.id, false); selected = null }
                         MenuRow(Icons.Outlined.Share, L("Share")) { ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, msg.text), null)); selected = null }
                     }
                 }

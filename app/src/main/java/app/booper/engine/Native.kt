@@ -125,6 +125,14 @@ object Native : Listener {
         runCatching { Mobile.react(key.substringBefore('|'), net(key), chatId(key), msg, emoji) }
         Store.editMessage(key, msg) { it.copy(reactions = emoji) }
     }
+    fun deleteMsg(key: String, id: String, remote: Boolean) = io.launch {
+        if (remote) runCatching { Mobile.deleteMessage(key.substringBefore('|'), net(key), chatId(key), id) }
+        Store.removeMessage(key, id)
+    }
+    fun editMsg(key: String, id: String, text: String) = io.launch {
+        runCatching { Mobile.editMessage(key.substringBefore('|'), net(key), chatId(key), id, text) }
+        Store.editMessage(key, id) { it.copy(text = text) }
+    }
     fun send(key: String, text: String, replyTo: String = "") = io.launch {
         runCatching { Mobile.sendText(key.substringBefore('|'), net(key), chatId(key), text, replyTo) }
             .onFailure { Store.setStatus(key.substringBefore('|'), L("Send failed") + ": " + it.message) }
