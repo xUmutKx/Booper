@@ -119,6 +119,14 @@ object Native : Listener {
         runCatching { Mobile.loadHistory(key.substringBefore('|'), net(key), chatId(key), 50L) }
         if (!Prefs.v.incognito) markRead(key)
     }
+    val typingNow = androidx.compose.runtime.mutableStateMapOf<String, Long>()
+    private var lastTyping = 0L
+    fun typing(key: String, on: Boolean) {
+        val t = System.currentTimeMillis()
+        if (on && t - lastTyping < 4000) return
+        lastTyping = if (on) t else 0
+        io.launch { runCatching { Mobile.typing(key.substringBefore('|'), net(key), chatId(key), on) } }
+    }
     fun markRead(key: String) = io.launch { runCatching { Mobile.markRead(key.substringBefore('|'), net(key), chatId(key)) } }
     fun loadMore(key: String) = io.launch { runCatching { Mobile.loadHistory(key.substringBefore('|'), net(key), chatId(key), 100L) } }
     fun react(key: String, msg: String, emoji: String) = io.launch {
@@ -223,6 +231,12 @@ object Native : Listener {
                 Store.chats.value[acc]?.let { l ->
                     Store.setChats(acc, l.map { c -> if (n.has(c.id) && (c.title.startsWith("+") || c.title == c.id || c.title.all { ch -> ch.isDigit() })) c.copy(title = n.getString(c.id)) else c })
                 }
+            }
+            "typing" -> {
+                val ck = "$acc|${o.getString("chat")}"
+                if (o.optBoolean("on")) { typingNow[ck] = System.currentTimeMillis() + 7000
+                    io.launch { kotlinx.coroutines.delay(7100); if ((typingNow[ck] ?: 0) <= System.currentTimeMillis()) typingNow.remove(ck) } }
+                else typingNow.remove(ck)
             }
             "receipt" -> if (!o.optBoolean("self")) {
                 val ids = o.optJSONArray("ids"); val ck = "$acc|${o.getString("chat")}"
