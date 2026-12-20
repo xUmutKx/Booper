@@ -147,6 +147,7 @@ fun filterChats(space: String, all: List<Chat>, meta: Map<String, ChatMeta>, now
     fun m(c: Chat) = meta[c.key] ?: ChatMeta()
     return all.asSequence().filter { c ->
         val x = m(c); val snoozed = x.snoozeUntil > now
+        if (c.preview.isBlank() && (c.time.isBlank() || c.time.startsWith("01.01.1970")) && c.title.all { it.isDigit() } && space == "inbox") return@filter false
         val base = when {
             space == "inbox" -> !x.archived && !x.lowPriority && !snoozed && !x.hidden
             space == "archive" -> x.archived
