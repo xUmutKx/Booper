@@ -101,6 +101,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.booper.data.Chat
@@ -221,7 +222,10 @@ fun InboxScreen() {
         .let { if (Ui.sheetFor != null && Build.VERSION.SDK_INT >= 31) it.blur(18.dp) else it }.statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(start = 22.dp, end = 10.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             if (Ui.searching) {
-                TextField(Ui.query, { Ui.query = it }, Modifier.weight(1f), placeholder = { Text(L("Search chats")) }, singleLine = true,
+                val fr = remember { androidx.compose.ui.focus.FocusRequester() }
+                val kb = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+                LaunchedEffect(Unit) { fr.requestFocus(); kb?.show() }
+                TextField(Ui.query, { Ui.query = it }, Modifier.weight(1f).focusRequester(fr), placeholder = { Text(L("Search chats")) }, singleLine = true,
                     colors = TextFieldDefaults.colors(focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent))
                 IconButton({ Ui.searching = false; Ui.query = "" }) { Icon(Icons.Outlined.Close, null) }
             } else {
@@ -414,12 +418,13 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
         Column(Modifier.weight(1f)) {
             Column(Modifier.padding(end = 16.dp, top = if (s.compact) 8.dp else 11.dp, bottom = if (s.compact) 8.dp else 11.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                     if (m.pinned) Icon(Icons.Outlined.PushPin, null, Modifier.size(15.dp).padding(end = 3.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(app.booper.engine.Contacts.name(c.name()), Modifier.weight(1f, false), color = MaterialTheme.colorScheme.onSurface, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         fontWeight = if (unread) FontWeight.Medium else FontWeight.Normal)
                     if (m.muted || c.mutedRemote) Icon(Icons.Outlined.NotificationsOff, null, Modifier.padding(start = 8.dp).size(17.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (m.locked) Icon(Icons.Outlined.Lock, null, Modifier.padding(start = 6.dp).size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.weight(1f))
+                    }
                     Text(c.time, fontSize = 12.sp, letterSpacing = 0.3.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (unread) 1f else 0.85f))
                 }
                 Spacer(Modifier.height(3.dp))
@@ -428,12 +433,6 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
                     val mm = if (s.senderDots && !m.locked) senderRe.find(app.booper.engine.Contacts.preview(c.preview))?.takeUnless { app.booper.engine.Contacts.isLid(it.groupValues[1]) } else null
                     val shownPreview = app.booper.engine.Contacts.preview(c.preview).let { p -> senderRe.find(p)?.takeIf { app.booper.engine.Contacts.isLid(it.groupValues[1]) }?.groupValues?.get(2) ?: p }
                     Row(Modifier.weight(1f).let { if (hidden && !m.locked && Build.VERSION.SDK_INT >= 31) it.blur(6.dp) else it }, verticalAlignment = Alignment.Top) {
-                        if (mm != null) {
-                            val who = mm.groupValues[1].trim()
-                            Box(Modifier.padding(top = 2.dp, end = 5.dp).size(16.dp).clip(CircleShape).background(Color(0xFF2A2A2A)), contentAlignment = Alignment.Center) {
-                                Text(who.take(1).uppercase(), fontSize = 9.sp, color = Color.White, fontWeight = FontWeight.Bold)
-                            }
-                        }
                         Text(if (m.locked) "🔒 " + L("Locked chat") else if (mm != null) "${mm.groupValues[1].trim()}: ${mm.groupValues[2]}" else shownPreview,
                             fontSize = 14.sp, lineHeight = 19.sp, maxLines = if (s.compact) 1 else 2, overflow = TextOverflow.Ellipsis,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (unread) 1f else 0.82f))
