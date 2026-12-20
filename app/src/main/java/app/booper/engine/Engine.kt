@@ -121,7 +121,14 @@ object Engine {
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             WebViewCompat.addDocumentStartJavaScript(wv, boot, setOf("*"))
         }
+        runCatching { if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) androidx.webkit.WebSettingsCompat.setRequestedWithHeaderOriginAllowList(wv.settings, emptySet()) }
         wv.webViewClient = object : WebViewClient() {
+            override fun onReceivedError(view: WebView, req: WebResourceRequest, err: android.webkit.WebResourceError) {
+                if (req.isForMainFrame) Store.setStatus(a.id, "Page error ${err.errorCode}: ${err.description}")
+            }
+            override fun onReceivedHttpError(view: WebView, req: WebResourceRequest, r: android.webkit.WebResourceResponse) {
+                if (req.isForMainFrame && r.statusCode >= 400) Store.setStatus(a.id, "HTTP ${r.statusCode} (site blocked the embedded browser)")
+            }
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                 if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) view.evaluateJavascript(boot, null)
             }
