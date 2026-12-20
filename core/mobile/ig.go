@@ -33,7 +33,7 @@ var igUA = igUADefault
 const (
 	igAPI       = "https://i.instagram.com/api/v1/"
 	igAppID     = "567067343352427"
-	igUADefault = "Instagram 410.0.0.53.71 Android (35/15; 450dpi; 1080x2340; samsung; SM-S928B; e3q; qcom; en_US; 851208772)"
+	igUADefault = "Instagram 458.0.0.0.137 Android (35/15; 450dpi; 1080x2340; samsung; SM-S928B; e3q; qcom; en_US; 386404561)"
 )
 
 type igSession struct {

@@ -459,8 +459,16 @@ func (a *tgAccount) toMsg(m *tg.Message, download bool) jMsg {
 					a.fetch(key+".mp4", loc)
 				}
 			default:
-				if jm.Text == "" {
-					jm.Text = "📄 " + name
+				ext := ".bin"
+				if i := strings.LastIndex(name, "."); i >= 0 && len(name)-i <= 8 {
+					ext = strings.ToLower(name[i:])
+				}
+				if name == "" {
+					name = "file" + ext
+				}
+				jm.Media = []jMedia{{Type: "file", Src: "bm:" + key + ext, Dur: name + "|" + fileSize(doc.Size)}}
+				if download && doc.Size < 25<<20 {
+					a.fetch(key+ext, loc)
 				}
 			}
 		}
@@ -724,4 +732,18 @@ func (a *tgAccount) join(link string) (string, error) {
 	}
 	a.loadDialogs(a.ctx)
 	return "", nil
+}
+
+
+func fileSize(n int64) string {
+	f := float64(n)
+	switch {
+	case n >= 1<<30:
+		return fmt.Sprintf("%.2f GB", f/(1<<30))
+	case n >= 1<<20:
+		return fmt.Sprintf("%.2f MB", f/(1<<20))
+	case n >= 1<<10:
+		return fmt.Sprintf("%.0f kB", f/(1<<10))
+	}
+	return fmt.Sprintf("%d B", n)
 }
