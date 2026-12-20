@@ -196,7 +196,7 @@ object Native : Listener {
             "names" -> {
                 val n = o.getJSONObject("names")
                 Store.chats.value[acc]?.let { l ->
-                    Store.setChats(acc, l.map { c -> if (n.has(c.id) && (c.title.startsWith("+") || c.title == c.id)) c.copy(title = n.getString(c.id)) else c })
+                    Store.setChats(acc, l.map { c -> if (n.has(c.id) && (c.title.startsWith("+") || c.title == c.id || c.title.all { ch -> ch.isDigit() })) c.copy(title = n.getString(c.id)) else c })
                 }
             }
             "receipt" -> if (!o.optBoolean("self")) {
