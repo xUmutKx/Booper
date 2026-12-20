@@ -287,3 +287,20 @@ func EditMessage(acc, network, chat, msgID, text string) {
 		go tgEnsure(acc).editMsg(chat, msgID, text)
 	}
 }
+
+// FetchAvatars fetches missing profile pictures for the given chat ids (comma separated).
+func FetchAvatars(acc, network, ids string) {
+	if network == "whatsapp" {
+		go waEnsure(acc).fetchAvatarsSeq(strings.Split(ids, ","))
+	}
+}
+
+// LeaveChat leaves a group or channel.
+func LeaveChat(acc, network, chat string) {
+	if network == "telegram" {
+		go tgEnsure(acc).leave(chat)
+	}
+	if network == "whatsapp" {
+		go waEnsure(acc).leave(chat)
+	}
+}

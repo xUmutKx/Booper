@@ -21,6 +21,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.material.icons.automirrored.outlined.ExitToApp
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.automirrored.outlined.Forward
 import app.booper.engine.Native
@@ -682,6 +683,9 @@ fun ChatInfoScreen(key: String) {
             if (m.snoozeUntil > System.currentTimeMillis()) Store.editMeta(key) { it.copy(snoozeUntil = 0) } else { dlg = "snooze" } } }
         item { MenuRow(Icons.Outlined.FormatPaint, L("Appearance")) { dlg = "color" } }
         item { Spacer(Modifier.height(18.dp)) }
+        if (c?.group == true && acc?.network?.kind == Kind.NATIVE && acc.network != Network.INSTAGRAM) item {
+            MenuRow(Icons.AutoMirrored.Outlined.ExitToApp, L("Leave group / channel")) { Native.leave(key); Store.editMeta(key) { it.copy(archived = true) }; Nav.pop() }
+        }
         item { MenuRow(Icons.Outlined.KeyboardDoubleArrowDown, if (m.lowPriority) L("Remove from Low Priority") else L("Move to Low Priority")) { Store.editMeta(key) { it.copy(lowPriority = !it.lowPriority) } } }
         item { MenuRow(Icons.Outlined.Notifications, L("System notification settings")) {
             ctx.startActivity(Intent(SysSettings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(SysSettings.EXTRA_APP_PACKAGE, ctx.packageName).putExtra(SysSettings.EXTRA_CHANNEL_ID, Notifier.CH_MSG))

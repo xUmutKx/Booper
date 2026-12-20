@@ -125,6 +125,7 @@ object Native : Listener {
         runCatching { Mobile.react(key.substringBefore('|'), net(key), chatId(key), msg, emoji) }
         Store.editMessage(key, msg) { it.copy(reactions = emoji) }
     }
+    fun leave(key: String) = io.launch { runCatching { Mobile.leaveChat(key.substringBefore('|'), net(key), chatId(key)) } }
     fun deleteMsg(key: String, id: String, remote: Boolean) = io.launch {
         if (remote) runCatching { Mobile.deleteMessage(key.substringBefore('|'), net(key), chatId(key), id) }
         Store.removeMessage(key, id)
@@ -175,6 +176,11 @@ object Native : Listener {
                 Store.updateAccount(account.copy(loggedIn = li, name = if (li && self.isNotBlank() && account.name.startsWith(account.network.title)) self else account.name))
                 Store.setStatus(acc, L(o.optString("text")))
                 if (li) setLogin(acc, LoginEvent("done"))
+                if (li && account.network.id == "whatsapp") io.launch {
+                    kotlinx.coroutines.delay(6000)
+                    val ids = Store.chats.value[acc].orEmpty().filter { it.avatar == null && it.id.isNotBlank() }.map { it.id }
+                    if (ids.isNotEmpty()) runCatching { Mobile.fetchAvatars(acc, "whatsapp", ids.joinToString(",")) }
+                }
             }
             "status" -> Store.setStatus(acc, L(o.optString("text")))
             "chats" -> {

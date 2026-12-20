@@ -158,7 +158,7 @@ window.__booper = (function () {
       const sj = JSON.stringify(st);
       if (sj !== B.lastState || force) { B.lastState = sj; post('state', st); }
       if (!st.loggedIn) return;
-      const chats = A.chats().filter(c => c && c.id && c.title).slice(0, 200).map(c => { c.avatar = c.avatar ? B.local(c.avatar) : ''; return c; });
+      const chats = A.chats().filter(c => c && c.id && c.title && !/^\d{1,3}$/.test(String(c.title).trim())).slice(0, 200).map(c => { c.avatar = c.avatar ? B.local(c.avatar) : ''; return c; });
       const cj = JSON.stringify(chats);
       if (cj !== B.lastChats || force) { B.lastChats = cj; if (chats.length) post('chats', chats); else if (force) { post('unknownChats', {}); try { const e2e = [...new Set([...document.querySelectorAll('[data-e2e]')].map(x => x.getAttribute('data-e2e')))].slice(0, 30).join(','); const cls = [...new Set([...document.querySelectorAll('[class]')].map(x => String(x.className).split(' ').find(c => /chat|conversation|inbox/i.test(c))).filter(Boolean))].slice(0, 15).join(','); post('diag', { url: location.pathname, e2e, cls }); } catch (e) {} } }
       if (B.active) {

@@ -428,6 +428,7 @@ func (a *waAccount) historySync(e *events.HistorySync) {
 	}
 	if len(chats) > 0 {
 		emit("chats", a.id, map[string]any{"chats": chats})
+	go a.fetchAvatarsSeq(chatIDs(chats))
 	}
 }
 
@@ -770,4 +771,48 @@ func (a *waAccount) join(link string) (string, error) {
 	emit("chat", a.id, map[string]any{"chat": jChat{ID: jid.String(), Title: title, Group: true, Time: clock(time.Now()), TS: time.Now().UnixMilli()}})
 	a.avatarLater(jid)
 	return jid.String(), nil
+}
+
+func chatIDs(cs []jChat) []string {
+	out := make([]string, 0, len(cs))
+	for _, c := range cs {
+		out = append(out, c.ID)
+	}
+	return out
+}
+
+// fetchAvatarsSeq fetches profile pictures one by one (gently) for chats that have none yet.
+func (a *waAccount) fetchAvatarsSeq(ids []string) {
+	for _, id := range ids {
+		if a.client == nil {
+			return
+		}
+		jid, err := types.ParseJID(id)
+		if err != nil || jid.Server == types.BroadcastServer {
+			continue
+		}
+		a.mu.Lock()
+		done := a.avatars[id]
+		a.avatars[id] = true
+		a.mu.Unlock()
+		if done {
+			continue
+		}
+		info, err := a.client.GetProfilePictureInfo(context.Background(), jid, &whatsmeow.GetProfilePictureParams{Preview: true})
+		if err == nil && info != nil && info.URL != "" {
+			emit("avatar", a.id, map[string]any{"chat": id, "url": info.URL})
+		}
+		time.Sleep(350 * time.Millisecond)
+	}
+}
+
+func (a *waAccount) leave(chat string) {
+	if a.init() != nil {
+		return
+	}
+	jid, err := parseJID(chat)
+	if err != nil {
+		return
+	}
+	fail(a.id, "leave", a.client.LeaveGroup(context.Background(), jid))
 }

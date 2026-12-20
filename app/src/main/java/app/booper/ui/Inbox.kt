@@ -413,7 +413,13 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
             .padding(start = 16.dp),
         verticalAlignment = Alignment.Top
     ) {
-        Box(Modifier.padding(top = if (s.compact) 8.dp else 11.dp)) { Avatar(if (mv >= 0) c.avatarSrc() else null, c.name(), av, acc?.network, m.locked, s.netBadges, c.accountId) }
+        Box(Modifier.padding(top = if (s.compact) 8.dp else 11.dp)) {
+            val gsrc = if (mv >= 0) c.avatarSrc() else null
+            if (c.group && gsrc == null) {
+                val senders = Store.messages.value[c.key].orEmpty().asReversed().map { it.sender }.filter { it.isNotBlank() && !app.booper.engine.Contacts.isLid(it) }
+                GroupCollage(senders.ifEmpty { listOf(c.name()) }, av)
+            } else Avatar(gsrc, c.name(), av, acc?.network, m.locked, s.netBadges, c.accountId)
+        }
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Column(Modifier.padding(end = 16.dp, top = if (s.compact) 8.dp else 11.dp, bottom = if (s.compact) 8.dp else 11.dp)) {
