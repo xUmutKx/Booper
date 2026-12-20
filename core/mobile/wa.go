@@ -372,7 +372,11 @@ func (a *waAccount) contactsToChats() {
 	if gs, err := a.client.GetJoinedGroups(ctx); err == nil {
 		for _, g := range gs {
 			if g.Name != "" {
-				names[g.JID.String()] = g.Name
+				n := g.Name
+				if g.IsParent {
+					n += " · Community"
+				}
+				names[g.JID.String()] = n
 			}
 			a.learnParticipants(g)
 		}
