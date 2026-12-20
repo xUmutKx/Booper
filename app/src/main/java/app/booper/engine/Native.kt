@@ -27,9 +27,7 @@ object Native : Listener {
     val login = MutableStateFlow<Map<String, LoginEvent>>(emptyMap())
     @Volatile private var ready = false
 
-    private lateinit var appCtx: Context
     fun init(c: Context) {
-        appCtx = c.applicationContext
         if (ready) return
         appCtx = c.applicationContext
         runCatching {
