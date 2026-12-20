@@ -304,3 +304,21 @@ func LeaveChat(acc, network, chat string) {
 		go waEnsure(acc).leave(chat)
 	}
 }
+
+// DownloadMedia re-downloads a media file of an old message on request.
+func DownloadMedia(acc, network, name string) {
+	if network == "whatsapp" {
+		go waEnsure(acc).downloadStored(name)
+	}
+}
+
+// CreateGroup creates a group; members are comma separated phone numbers (WhatsApp) or @usernames (Telegram).
+func CreateGroup(acc, network, name, members string) (string, error) {
+	switch network {
+	case "whatsapp":
+		return waEnsure(acc).createGroup(name, members)
+	case "telegram":
+		return tgEnsure(acc).createGroup(name, members)
+	}
+	return "", fmt.Errorf("not supported")
+}

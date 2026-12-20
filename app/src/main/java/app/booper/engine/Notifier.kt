@@ -136,7 +136,7 @@ object Notifier {
             .addMessage(msg)
         shortcut(c.key, chatTitle, avatar)
         val n = NotificationCompat.Builder(app, if (hit || (s.bypassDnd && s.showBypassDnd)) CH_KEY else CH_MSG)
-            .setSmallIcon(acc.network.glyph.takeIf { it != 0 } ?: R.drawable.ic_notify)
+            .setSmallIcon(R.drawable.ic_notify)
             .setContentTitle(chatTitle)
             .setContentText(body)
             .setSubText(acc.name)
@@ -217,7 +217,7 @@ object Notifier {
         val sc = androidx.core.content.pm.ShortcutInfoCompat.Builder(app, key).setShortLabel(title.take(25)).setLongLived(true).setIntent(intent)
             .setLocusId(androidx.core.content.LocusIdCompat(key))
             .setIcon(avatar?.let { androidx.core.graphics.drawable.IconCompat.createWithBitmap(it) } ?: androidx.core.graphics.drawable.IconCompat.createWithResource(app, R.drawable.ic_notify))
-            .setPerson(androidx.core.app.Person.Builder().setName(title).build()).build()
+            .setPerson(androidx.core.app.Person.Builder().setName(title).setKey(key).apply { avatar?.let { setIcon(androidx.core.graphics.drawable.IconCompat.createWithBitmap(it)) } }.build()).build()
         androidx.core.content.pm.ShortcutManagerCompat.pushDynamicShortcut(app, sc)
     }
 

@@ -793,3 +793,30 @@ func (a *tgAccount) leave(chat string) {
 	}
 	fail(a.id, "leave", err)
 }
+
+func (a *tgAccount) createGroup(title, members string) (string, error) {
+	if err := a.waitReady(); err != nil {
+		return "", err
+	}
+	var users []tg.InputUserClass
+	for _, u := range strings.Split(members, ",") {
+		u = strings.TrimPrefix(strings.TrimSpace(u), "@")
+		if u == "" {
+			continue
+		}
+		res, err := a.api.ContactsResolveUsername(a.ctx, &tg.ContactsResolveUsernameRequest{Username: u})
+		if err != nil {
+			return "", err
+		}
+		for _, x := range res.Users {
+			if us, ok := x.(*tg.User); ok {
+				users = append(users, &tg.InputUser{UserID: us.ID, AccessHash: us.AccessHash})
+			}
+		}
+	}
+	if len(users) == 0 {
+		return "", fmt.Errorf("no valid members")
+	}
+	_, err := a.api.MessagesCreateChat(a.ctx, &tg.MessagesCreateChatRequest{Users: users, Title: title})
+	return "ok", err
+}
