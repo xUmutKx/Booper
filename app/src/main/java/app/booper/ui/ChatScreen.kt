@@ -582,8 +582,7 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
             if (msg.reactions.isNotBlank()) Text(msg.reactions, fontSize = 15.sp, modifier = Modifier.padding(end = 6.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 6.dp))
             if (msg.time.isNotBlank() && lastOfRun) {
                 Text(msg.time, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (msg.out) Text(if (msg.seen || msg.delivered) " ✓✓" else " ✓", fontSize = 11.sp, letterSpacing = (-5).sp, fontWeight = FontWeight.Bold,
-                    color = if (msg.seen) Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
+                if (msg.out) Ticks(msg.seen || msg.delivered, if (msg.seen) Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
@@ -939,5 +938,22 @@ private fun FileCard(md: app.booper.data.Media, bg: Color, fg: Color, shape: Sha
             Text(name, color = fg, fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
             Text(listOf(ext.uppercase().ifBlank { null }, size.ifBlank { null }).filterNotNull().joinToString(" · "), color = fg.copy(alpha = 0.65f), fontSize = 13.sp)
         }
+    }
+}
+
+/** WhatsApp-style drawn check marks: one for sent, two overlapping for delivered/read. */
+@Composable
+fun Ticks(double: Boolean, color: Color) {
+    val w = if (double) 17.dp else 12.dp
+    androidx.compose.foundation.Canvas(Modifier.padding(start = 4.dp).size(w, 11.dp)) {
+        val sw = 1.7.dp.toPx()
+        fun check(dx: Float) {
+            val p = androidx.compose.ui.graphics.Path().apply {
+                moveTo(dx + 0.8.dp.toPx(), 5.8.dp.toPx()); lineTo(dx + 3.8.dp.toPx(), 8.8.dp.toPx()); lineTo(dx + 10.4.dp.toPx(), 1.4.dp.toPx())
+            }
+            drawPath(p, color, style = androidx.compose.ui.graphics.drawscope.Stroke(sw, cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round))
+        }
+        check(0f)
+        if (double) check(4.6.dp.toPx())
     }
 }
