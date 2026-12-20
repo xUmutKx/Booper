@@ -504,9 +504,18 @@ func (a *waAccount) toMsg(e *events.Message) (jMsg, bool) {
 		a.fetch(key+".ogg", au, nil)
 	case msg.GetDocumentMessage() != nil:
 		d := msg.GetDocumentMessage()
-		m.Text = "📄 " + d.GetFileName()
-		if d.GetCaption() != "" {
-			m.Text += "\n" + d.GetCaption()
+		nm := d.GetFileName()
+		ext := ".bin"
+		if i := strings.LastIndex(nm, "."); i >= 0 && len(nm)-i <= 8 {
+			ext = strings.ToLower(nm[i:])
+		}
+		if nm == "" {
+			nm = "file" + ext
+		}
+		m.Text = d.GetCaption()
+		m.Media = []jMedia{{Type: "file", Src: "bm:" + key + ext, Dur: nm + "|" + fileSize(int64(d.GetFileLength()))}}
+		if d.GetFileLength() < 25<<20 {
+			a.fetch(key+ext, d, nil)
 		}
 	case msg.GetLocationMessage() != nil:
 		l := msg.GetLocationMessage()
