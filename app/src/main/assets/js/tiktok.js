@@ -1,5 +1,5 @@
 Object.assign(B.A, {
-  rowSel: '[data-e2e="chat-list-item"]',
+  rowSel: '[data-e2e="chat-list-item"], [data-e2e*="conversation" i], [class*="DivChatListItem"], [class*="DivConversationItem"], [class*="ChatListItem"], [class*="ConversationItem"]',
   loggedInSel: '[data-e2e="profile-icon"], [data-e2e="nav-profile"]',
   loginHint: 'Login required',
   rowTitle(el) { const n = el.querySelector('[class*="InfoNickname"], [class*="nickname" i], p'); return n ? B.txt(n) : B.parseRow(el).title; },

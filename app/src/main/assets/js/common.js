@@ -160,7 +160,7 @@ window.__booper = (function () {
       if (!st.loggedIn) return;
       const chats = A.chats().filter(c => c && c.id && c.title).slice(0, 200).map(c => { c.avatar = c.avatar ? B.local(c.avatar) : ''; return c; });
       const cj = JSON.stringify(chats);
-      if (cj !== B.lastChats || force) { B.lastChats = cj; if (chats.length) post('chats', chats); else if (force) post('unknownChats', {}); }
+      if (cj !== B.lastChats || force) { B.lastChats = cj; if (chats.length) post('chats', chats); else if (force) { post('unknownChats', {}); try { const e2e = [...new Set([...document.querySelectorAll('[data-e2e]')].map(x => x.getAttribute('data-e2e')))].slice(0, 30).join(','); const cls = [...new Set([...document.querySelectorAll('[class]')].map(x => String(x.className).split(' ').find(c => /chat|conversation|inbox/i.test(c))).filter(Boolean))].slice(0, 15).join(','); post('diag', { url: location.pathname, e2e, cls }); } catch (e) {} } }
       if (B.active) {
         const msgs = A.messages().slice(-250).map(m => { m.media = (m.media || []).map(x => ({ type: x.type || 'image', src: B.local(x.src), w: x.w || 0, h: x.h || 0, dur: x.dur || '' })); return m; });
         const mj = JSON.stringify(msgs);
