@@ -85,7 +85,8 @@ data class Message(
     val reactions: String = "",
     val quoted: String = "",
     val date: String = "",
-    val ts: Long = 0
+    val ts: Long = 0,
+    val seen: Boolean = false
 )
 
 /** Local-only per-chat state (pin, archive, labels, snooze…). */
