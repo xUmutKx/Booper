@@ -37,6 +37,7 @@ type tgAccount struct {
 	users    map[int64]*tg.User
 	chats    map[int64]*tg.Chat
 	channels map[int64]*tg.Channel
+	locs     map[string]tg.InputFileLocationClass
 	lastIn   map[string]int
 	selfID   int64
 	lastErr  error
@@ -492,9 +493,32 @@ func bestSize(p *tg.Photo) string {
 
 func (a *tgAccount) fetch(name string, loc tg.InputFileLocationClass) {
 	p := mediaPath(name)
+	a.mu.Lock()
+	if a.locs == nil {
+		a.locs = map[string]tg.InputFileLocationClass{}
+	}
+	a.locs[name] = loc
+	a.mu.Unlock()
 	if _, err := os.Stat(p); err == nil || !autoFor(name) {
 		return
 	}
+	a.get(name, loc)
+}
+
+// downloadStored downloads media on demand (manual tap).
+func (a *tgAccount) downloadStored(name string) {
+	a.mu.Lock()
+	loc := a.locs[name]
+	a.mu.Unlock()
+	if loc == nil {
+		emit("status", a.id, map[string]any{"text": "Open the chat again, then retry download"})
+		return
+	}
+	a.get(name, loc)
+}
+
+func (a *tgAccount) get(name string, loc tg.InputFileLocationClass) {
+	p := mediaPath(name)
 	go func() {
 		tmp := p + ".part"
 		if _, err := downloader.NewDownloader().Download(a.api, loc).ToPath(a.ctx, tmp); err == nil {

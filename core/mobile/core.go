@@ -307,8 +307,11 @@ func LeaveChat(acc, network, chat string) {
 
 // DownloadMedia re-downloads a media file of an old message on request.
 func DownloadMedia(acc, network, name string) {
-	if network == "whatsapp" {
+	switch network {
+	case "whatsapp":
 		go waEnsure(acc).downloadStored(name)
+	case "telegram":
+		tgEnsure(acc).downloadStored(name)
 	}
 }
 
