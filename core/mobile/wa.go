@@ -31,6 +31,7 @@ type waAccount struct {
 	lidPN   map[string]types.JID // LID user -> phone JID (from group participant lists)
 	lidName map[string]string
 	learned map[string]bool
+	oldest  map[string]types.MessageInfo // chat -> oldest message seen (anchor for on-demand history)
 }
 
 func waEnsure(acc string) *waAccount {
@@ -39,7 +40,7 @@ func waEnsure(acc string) *waAccount {
 	if a, ok := wa[acc]; ok {
 		return a
 	}
-	a := &waAccount{id: acc, senders: map[string]types.JID{}, last: map[string][2]string{}, avatars: map[string]bool{}, lidPN: map[string]types.JID{}, lidName: map[string]string{}, learned: map[string]bool{}}
+	a := &waAccount{id: acc, senders: map[string]types.JID{}, last: map[string][2]string{}, avatars: map[string]bool{}, lidPN: map[string]types.JID{}, lidName: map[string]string{}, learned: map[string]bool{}, oldest: map[string]types.MessageInfo{}}
 	wa[acc] = a
 	return a
 }
@@ -469,6 +470,11 @@ func (a *waAccount) toMsg(e *events.Message) (jMsg, bool) {
 	if msg == nil || msg.GetProtocolMessage() != nil {
 		return jMsg{}, false
 	}
+	a.mu.Lock()
+	if o, ok := a.oldest[e.Info.Chat.String()]; !ok || e.Info.Timestamp.Before(o.Timestamp) {
+		a.oldest[e.Info.Chat.String()] = e.Info
+	}
+	a.mu.Unlock()
 	if r := msg.GetReactionMessage(); r != nil {
 		emit("reaction", a.id, map[string]any{"chat": e.Info.Chat.String(), "id": r.GetKey().GetID(), "emoji": r.GetText()})
 		return jMsg{}, false
@@ -691,8 +697,45 @@ func (a *waAccount) react(chat, msgID, emoji string) {
 }
 
 func (a *waAccount) history(chat string, limit int) {
-	// WhatsApp delivers history through on-demand history sync from the phone; the result arrives as HistorySync.
-	// (Requires knowing the oldest message; best effort, ignored if unknown.)
+	if a.init() != nil {
+		return
+	}
+	a.mu.Lock()
+	o, ok := a.oldest[chat]
+	a.mu.Unlock()
+	if !ok {
+		return
+	}
+	if limit <= 0 || limit > 50 {
+		limit = 50
+	}
+	info := o
+	_, err := a.client.SendPeerMessage(context.Background(), a.client.BuildHistorySyncRequest(&info, limit))
+	fail(a.id, "history", err)
+}
+
+func (a *waAccount) deleteMsg(chat, msgID string) {
+	if a.init() != nil {
+		return
+	}
+	jid, err := parseJID(chat)
+	if err != nil {
+		return
+	}
+	_, err = a.client.SendMessage(context.Background(), jid, a.client.BuildRevoke(jid, types.EmptyJID, msgID))
+	fail(a.id, "delete", err)
+}
+
+func (a *waAccount) editMsg(chat, msgID, text string) {
+	if a.init() != nil {
+		return
+	}
+	jid, err := parseJID(chat)
+	if err != nil {
+		return
+	}
+	_, err = a.client.SendMessage(context.Background(), jid, a.client.BuildEdit(jid, msgID, &waE2E.Message{Conversation: proto.String(text)}))
+	fail(a.id, "edit", err)
 }
 
 func (a *waAccount) logout() {

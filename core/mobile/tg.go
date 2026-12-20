@@ -747,3 +747,33 @@ func fileSize(n int64) string {
 	}
 	return fmt.Sprintf("%d B", n)
 }
+
+func (a *tgAccount) deleteMsg(chat, msgID string) {
+	if a.waitReady() != nil {
+		return
+	}
+	peer, err := a.inputPeer(chat)
+	id, err2 := strconv.Atoi(msgID)
+	if err != nil || err2 != nil {
+		return
+	}
+	if ch, ok := peer.(*tg.InputPeerChannel); ok {
+		_, err = a.api.ChannelsDeleteMessages(a.ctx, &tg.ChannelsDeleteMessagesRequest{Channel: &tg.InputChannel{ChannelID: ch.ChannelID, AccessHash: ch.AccessHash}, ID: []int{id}})
+	} else {
+		_, err = a.api.MessagesDeleteMessages(a.ctx, &tg.MessagesDeleteMessagesRequest{Revoke: true, ID: []int{id}})
+	}
+	fail(a.id, "delete", err)
+}
+
+func (a *tgAccount) editMsg(chat, msgID, text string) {
+	if a.waitReady() != nil {
+		return
+	}
+	peer, err := a.inputPeer(chat)
+	id, err2 := strconv.Atoi(msgID)
+	if err != nil || err2 != nil {
+		return
+	}
+	_, err = a.api.MessagesEditMessage(a.ctx, &tg.MessagesEditMessageRequest{Peer: peer, ID: id, Message: text})
+	fail(a.id, "edit", err)
+}

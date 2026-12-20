@@ -267,3 +267,23 @@ func autoFor(name string) bool {
 
 // SendReadReceipts controls whether opening a WhatsApp chat tells the sender "read". Default off.
 var SendReadReceipts = false
+
+// DeleteMessage deletes one of the user's own messages for everyone.
+func DeleteMessage(acc, network, chat, msgID string) {
+	switch network {
+	case "whatsapp":
+		go waEnsure(acc).deleteMsg(chat, msgID)
+	case "telegram":
+		go tgEnsure(acc).deleteMsg(chat, msgID)
+	}
+}
+
+// EditMessage edits one of the user's own messages.
+func EditMessage(acc, network, chat, msgID, text string) {
+	switch network {
+	case "whatsapp":
+		go waEnsure(acc).editMsg(chat, msgID, text)
+	case "telegram":
+		go tgEnsure(acc).editMsg(chat, msgID, text)
+	}
+}

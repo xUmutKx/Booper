@@ -95,6 +95,10 @@ object Store {
         val merged = (old.filterNot { it.id in ids } + list).sortedBy { it.ts }.takeLast(3000)
         messages.value = messages.value + (key to merged); save()
     }
+    fun removeMessage(key: String, id: String) {
+        val l = messages.value[key] ?: return
+        messages.value = messages.value + (key to l.filterNot { it.id == id }); save()
+    }
     fun editMessage(key: String, id: String, f: (Message) -> Message) {
         val l = messages.value[key] ?: return
         messages.value = messages.value + (key to l.map { if (it.id == id) f(it) else it }); save()
