@@ -304,6 +304,9 @@ func (a *igAccount) afterLogin(res map[string]any, code int) (string, error) {
 		return "challenge", nil
 	}
 	msg := str(res["message"])
+	if str(res["error_type"]) == "bad_password" || str(res["error_type"]) == "invalid_user" {
+		msg = "Wrong username or password"
+	}
 	if msg == "" {
 		msg = fmt.Sprintf("login failed (%d)", code)
 	}
