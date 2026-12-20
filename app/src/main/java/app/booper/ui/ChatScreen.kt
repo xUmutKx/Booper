@@ -461,7 +461,7 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, gro
             } else mod
         },
         horizontalAlignment = if (msg.out) Alignment.End else Alignment.Start) {
-        if (group && !msg.out && !grouped && msg.sender.isNotBlank())
+        if (group && !msg.out && !grouped && msg.sender.isNotBlank() && !app.booper.engine.Contacts.isLid(msg.sender))
             Text(msg.sender, fontSize = 14.sp, color = nameColor(msg.sender), modifier = Modifier.padding(start = 16.dp, bottom = 3.dp), fontWeight = FontWeight.SemiBold)
         if (msg.quoted.isNotBlank()) Text(msg.quoted, fontSize = 14.sp, maxLines = 2, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp).widthIn(max = 300.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(10.dp))

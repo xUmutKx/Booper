@@ -33,6 +33,9 @@ object Contacts {
         return map[key(s)] ?: s
     }
 
+    /** WhatsApp LIDs are 13+ digit ids with no phone number behind them. */
+    fun isLid(s: String) = s.trim().let { t -> t.length >= 13 && t.all { it.isDigit() } }
+
     /** Rewrites a "+905551234567: text" preview prefix. */
     fun preview(p: String): String {
         if (map.isEmpty()) return p

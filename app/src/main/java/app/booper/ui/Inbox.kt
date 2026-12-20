@@ -161,7 +161,8 @@ fun filterChats(space: String, all: List<Chat>, meta: Map<String, ChatMeta>, now
         }
         base && (!unreadOnly || c.unread > 0 || x.markedUnread) &&
             (q.isBlank() || c.title.contains(q, true) || x.nick.contains(q, true) || (!x.locked && c.preview.contains(q, true)))
-    }.sortedWith(compareByDescending<Chat> { m(it).pinned }.thenByDescending { if (it.order > 1_000_000_000_000L) it.order else timeRank(it.time, it.order) }).toList()
+    }.toList().map { it to (if (it.order > 1_000_000_000_000L) it.order else timeRank(it.time, it.order)) }
+        .sortedWith(compareByDescending<Pair<Chat, Long>> { m(it.first).pinned }.thenByDescending { it.second }).map { it.first }
 }
 
 /** Swipe / quick actions. */
@@ -423,7 +424,8 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
                 Spacer(Modifier.height(3.dp))
                 Row(verticalAlignment = Alignment.Top) {
                     val hidden = m.obscure || s.obscureAll
-                    val mm = if (s.senderDots && !m.locked) senderRe.find(app.booper.engine.Contacts.preview(c.preview)) else null
+                    val mm = if (s.senderDots && !m.locked) senderRe.find(app.booper.engine.Contacts.preview(c.preview))?.takeUnless { app.booper.engine.Contacts.isLid(it.groupValues[1]) } else null
+                    val shownPreview = app.booper.engine.Contacts.preview(c.preview).let { p -> senderRe.find(p)?.takeIf { app.booper.engine.Contacts.isLid(it.groupValues[1]) }?.groupValues?.get(2) ?: p }
                     Row(Modifier.weight(1f).let { if (hidden && !m.locked && Build.VERSION.SDK_INT >= 31) it.blur(6.dp) else it }, verticalAlignment = Alignment.Top) {
                         if (mm != null) {
                             val who = mm.groupValues[1].trim()
@@ -431,7 +433,7 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
                                 Text(who.take(1).uppercase(), fontSize = 9.sp, color = Color.White, fontWeight = FontWeight.Bold)
                             }
                         }
-                        Text(if (m.locked) "🔒 " + L("Locked chat") else if (mm != null) "${mm.groupValues[1].trim()}: ${mm.groupValues[2]}" else c.preview,
+                        Text(if (m.locked) "🔒 " + L("Locked chat") else if (mm != null) "${mm.groupValues[1].trim()}: ${mm.groupValues[2]}" else shownPreview,
                             fontSize = 14.sp, lineHeight = 19.sp, maxLines = if (s.compact) 1 else 2, overflow = TextOverflow.Ellipsis,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (unread) 1f else 0.82f))
                     }
