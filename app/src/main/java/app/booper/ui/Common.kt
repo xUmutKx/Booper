@@ -232,3 +232,19 @@ fun BSlider(value: Float, onChange: (Float) -> Unit, range: ClosedFloatingPointR
         activeTickColor = Color.Black, inactiveTickColor = Color(0xFF8A8A8E)
     )
 )
+
+
+/** Beeper-style group icon: little circles of recent members (initials) when the group has no picture. */
+@Composable
+fun GroupCollage(names: List<String>, size: Dp) {
+    val n = names.distinct().filter { it.isNotBlank() }.take(4).ifEmpty { listOf("?") }
+    Box(Modifier.size(size).clip(CircleShape).background(Color.Black).border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)) {
+        val d = size * (if (n.size == 1) 0.62f else 0.46f)
+        val pos = listOf(Alignment.TopStart, Alignment.TopEnd, Alignment.BottomStart, Alignment.BottomEnd)
+        n.forEachIndexed { i, nm ->
+            Box(Modifier.align(if (n.size == 1) Alignment.Center else pos[i]).padding(size * 0.08f).size(d).clip(CircleShape).background(nameColor(nm).copy(alpha = 0.9f)), contentAlignment = Alignment.Center) {
+                Text(nm.trimStart('~', '+', ' ').take(1).uppercase().ifBlank { "?" }, color = Color.White, fontWeight = FontWeight.Bold, fontSize = (d.value * 0.45f).sp)
+            }
+        }
+    }
+}

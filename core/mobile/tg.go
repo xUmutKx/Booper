@@ -777,3 +777,20 @@ func (a *tgAccount) editMsg(chat, msgID, text string) {
 	_, err = a.api.MessagesEditMessage(a.ctx, &tg.MessagesEditMessageRequest{Peer: peer, ID: id, Message: text})
 	fail(a.id, "edit", err)
 }
+
+func (a *tgAccount) leave(chat string) {
+	if a.waitReady() != nil {
+		return
+	}
+	peer, err := a.inputPeer(chat)
+	if err != nil {
+		return
+	}
+	switch p := peer.(type) {
+	case *tg.InputPeerChannel:
+		_, err = a.api.ChannelsLeaveChannel(a.ctx, &tg.InputChannel{ChannelID: p.ChannelID, AccessHash: p.AccessHash})
+	case *tg.InputPeerChat:
+		_, err = a.api.MessagesDeleteChatUser(a.ctx, &tg.MessagesDeleteChatUserRequest{ChatID: p.ChatID, UserID: &tg.InputUserSelf{}})
+	}
+	fail(a.id, "leave", err)
+}
