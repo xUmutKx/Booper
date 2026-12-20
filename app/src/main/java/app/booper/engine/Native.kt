@@ -195,6 +195,10 @@ object Native : Listener {
                     Store.setChats(acc, l.map { c -> if (n.has(c.id) && (c.title.startsWith("+") || c.title == c.id)) c.copy(title = n.getString(c.id)) else c })
                 }
             }
+            "receipt" -> if (!o.optBoolean("self")) {
+                val ids = o.optJSONArray("ids"); val ck = "$acc|${o.getString("chat")}"
+                if (ids != null) for (i in 0 until ids.length()) Store.editMessage(ck, ids.getString(i)) { it.copy(seen = true) }
+            }
             "reaction" -> Store.editMessage("$acc|${o.getString("chat")}", o.getString("id")) { it.copy(reactions = o.optString("emoji")) }
             "qr" -> if (login.value[acc]?.type != "code") setLogin(acc, LoginEvent("qr", o.optString("code")))
             "paired" -> setLogin(acc, LoginEvent("done"))

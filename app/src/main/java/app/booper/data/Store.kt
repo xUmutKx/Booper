@@ -168,7 +168,7 @@ object Store {
         o.optInt("u"), o.optString("av").ifBlank { null }, o.optBoolean("m"), o.optBoolean("g"), o.optLong("o"))
 
     fun msgJson(m: Message) = JSONObject().put("id", m.id).put("out", m.out).put("text", m.text).put("time", m.time)
-        .put("sender", m.sender).put("react", m.reactions).put("quote", m.quoted).put("date", m.date).put("ts", m.ts)
+        .put("sender", m.sender).put("react", m.reactions).put("quote", m.quoted).put("date", m.date).put("ts", m.ts).put("seen", m.seen)
         .put("media", JSONArray(m.media.map { JSONObject().put("type", it.type).put("src", it.src).put("local", it.local ?: "").put("w", it.w).put("h", it.h).put("dur", it.dur) }))
     fun msgsFrom(a: JSONArray): List<Message> = (0 until a.length()).map { i ->
         val o = a.getJSONObject(i)
@@ -178,7 +178,7 @@ object Store {
             if (med == null) emptyList() else (0 until med.length()).map { j ->
                 val m = med.getJSONObject(j); Media(m.optString("type", "image"), m.optString("src"), m.optString("local").ifBlank { null }, m.optInt("w"), m.optInt("h"), m.optString("dur"))
             },
-            o.optString("react"), o.optString("quote"), o.optString("date"), o.optLong("ts")
+            o.optString("react"), o.optString("quote"), o.optString("date"), o.optLong("ts"), o.optBoolean("seen")
         )
     }
 }

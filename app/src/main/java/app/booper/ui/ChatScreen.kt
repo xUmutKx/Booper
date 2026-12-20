@@ -507,7 +507,7 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, gro
         if (msg.reactions.isNotBlank() || bookmarked || (!grouped && msg.time.isNotBlank())) Row(Modifier.padding(horizontal = 12.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             if (bookmarked) Icon(Icons.Outlined.Bookmark, null, Modifier.size(13.dp), tint = MaterialTheme.colorScheme.primary)
             if (msg.reactions.isNotBlank()) Text(msg.reactions, fontSize = 15.sp, modifier = Modifier.padding(end = 6.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 6.dp))
-            if (!grouped && msg.time.isNotBlank()) Text(msg.time, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (!grouped && msg.time.isNotBlank()) Text(msg.time + if (msg.out && msg.seen) " ✓✓" else "", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
