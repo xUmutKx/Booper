@@ -368,6 +368,14 @@ func (a *waAccount) contactsToChats() {
 			names[jid.String()] = n
 		}
 	}
+	if gs, err := a.client.GetJoinedGroups(ctx); err == nil {
+		for _, g := range gs {
+			if g.Name != "" {
+				names[g.JID.String()] = g.Name
+			}
+			a.learnParticipants(g)
+		}
+	}
 	emit("names", a.id, map[string]any{"names": names})
 }
 
