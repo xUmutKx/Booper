@@ -161,8 +161,8 @@ fun filterChats(space: String, all: List<Chat>, meta: Map<String, ChatMeta>, now
         }
         base && (!unreadOnly || c.unread > 0 || x.markedUnread) &&
             (q.isBlank() || c.title.contains(q, true) || x.nick.contains(q, true) || (!x.locked && c.preview.contains(q, true)))
-    }.toList().map { it to (if (it.order > 1_000_000_000_000L) it.order else timeRank(it.time, it.order)) }
-        .sortedWith(compareByDescending<Pair<Chat, Long>> { m(it.first).pinned }.thenByDescending { it.second }).map { it.first }
+    }.toList().map { it to (if (it.time.isBlank() && it.order <= 0L) 0L else if (it.order > 1_000_000_000_000L) it.order else timeRank(it.time, it.order)) }
+        .sortedWith(compareByDescending<Pair<Chat, Long>> { m(it.first).pinned }.thenByDescending { it.second }.thenBy { it.first.title }).map { it.first }
 }
 
 /** Swipe / quick actions. */
@@ -238,7 +238,7 @@ fun InboxScreen() {
                 Text(L("Cancel"), color = Color.Black, modifier = Modifier.clickable { Ui.share = null })
             }
         }
-        accounts.filter { it.enabled && !it.loggedIn && it.network.kind != Kind.AI }.forEach { a ->
+        accounts.filter { it.enabled && !it.loggedIn && it.network.kind != Kind.AI && (it.network.kind != Kind.WEB || app.booper.engine.Engine.gaveUp(it.id)) }.forEach { a ->
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(18.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant).clickable { Nav.push(Screen.Login(a.id)) }.padding(14.dp),
                 verticalAlignment = Alignment.CenterVertically) {

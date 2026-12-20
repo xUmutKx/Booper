@@ -281,6 +281,7 @@ object Engine {
     }
 
     private val offCount = HashMap<String, Int>()
+    fun gaveUp(id: String) = (offCount[id] ?: 0) >= 8
     private fun handle(accId: String, type: String, json: String) {
         val acc = Store.account(accId) ?: return
         when (type) {
@@ -288,7 +289,7 @@ object Engine {
                 val o = JSONObject(json)
                 val li = o.optBoolean("loggedIn")
                 if (li) { offCount[accId] = 0; runCatching { sessions[accId]?.let { cookies(it).flush() } } }
-                else offCount[accId] = (offCount[accId] ?: 0) + 1
+                else { offCount[accId] = (offCount[accId] ?: 0) + 1; if ((offCount[accId] ?: 0) in 1..7 && (offCount[accId] ?: 0) % 2 == 0) reload(accId) }
                 // a single "logged out" report is often a slow page; only drop the session after 4 in a row
                 val eff = if (li) true else if (acc.loggedIn && (offCount[accId] ?: 0) < 4) true else false
                 if (eff != acc.loggedIn) Store.updateAccount(acc.copy(loggedIn = eff))
