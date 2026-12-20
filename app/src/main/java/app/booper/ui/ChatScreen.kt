@@ -454,6 +454,9 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, gro
     val ctx = LocalContext.current
     val gIn = group && !msg.out
     Box(Modifier.fillMaxWidth()) {
+    val p = (kotlin.math.abs(drag) / 140f).coerceIn(0f, 1f)
+    if (p > 0.05f) Icon(Icons.AutoMirrored.Outlined.Reply, null, Modifier.align(if (msg.out) Alignment.CenterEnd else Alignment.CenterStart).padding(horizontal = 14.dp)
+        .size((14 + 12 * p).dp).graphicsLayer { alpha = p; scaleX = 0.6f + 0.4f * p; scaleY = 0.6f + 0.4f * p }, tint = if (p >= 1f) Color.White else Color.Gray)
     if (gIn && !grouped) {
         val nm = msg.sender.takeIf { it.isNotBlank() && !app.booper.engine.Contacts.isLid(it) } ?: "?"
         Box(Modifier.padding(start = 6.dp, top = 14.dp).size(28.dp).clip(CircleShape).background(Color.Black).border(1.dp, nameColor(nm).copy(alpha = 0.8f), CircleShape), contentAlignment = Alignment.Center) {
@@ -464,8 +467,8 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, gro
         .offset { IntOffset(drag.roundToInt(), 0) }
         .let { mod ->
             if (s.swipeReply) mod.pointerInput(msg.id) {
-                detectHorizontalDragGestures(onDragEnd = { if (drag > 140f) { if (s.haptics) hap.performHapticFeedback(HapticFeedbackType.LongPress); onReply() }; drag = 0f },
-                    onDragCancel = { drag = 0f }) { _, d -> drag = (drag + d).coerceIn(0f, 220f) }
+                detectHorizontalDragGestures(onDragEnd = { if (kotlin.math.abs(drag) > 140f) { if (s.haptics) hap.performHapticFeedback(HapticFeedbackType.LongPress); onReply() }; drag = 0f },
+                    onDragCancel = { drag = 0f }) { _, d -> drag = (drag + d).coerceIn(if (msg.out) -220f else 0f, if (msg.out) 0f else 220f) }
             } else mod
         },
         horizontalAlignment = if (msg.out) Alignment.End else Alignment.Start) {
