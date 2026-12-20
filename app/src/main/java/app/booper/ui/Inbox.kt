@@ -127,6 +127,7 @@ object Ui {
     var space by mutableStateOf("inbox")
     var filter by mutableStateOf("all")
     var chatKey = ""
+    var viewOnce = false
     var createGroup by mutableStateOf(false)
     val drafts = androidx.compose.runtime.mutableStateMapOf<String, String>()
     val listState = androidx.compose.foundation.lazy.LazyListState()

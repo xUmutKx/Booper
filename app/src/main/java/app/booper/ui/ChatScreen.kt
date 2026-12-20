@@ -99,6 +99,7 @@ import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.Update
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -358,7 +359,7 @@ fun ChatView(key: String, quick: Boolean, onClose: () -> Unit = { Nav.pop() }) {
             itemsIndexed(rev, key = { i, x -> x.id + "#" + i }) { i, msg ->
                 val older = rev.getOrNull(i + 1)
                 val grouped = older != null && older.out == msg.out && older.sender == msg.sender && (msg.ts - older.ts) < 5 * 60_000
-                Box(Modifier.animateItem(fadeInSpec = tween(320), fadeOutSpec = tween(180), placementSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow))) { Bubble(msg, m, s, grouped, chat?.group == true, msg.id in m.bookmarks, quick, mv, onLong = { selected = msg }, onReply = { reply = msg }) }
+                Box(Modifier.animateItem(fadeInSpec = tween(320), fadeOutSpec = tween(180), placementSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow))) { Bubble(msg, m, s, grouped, rev.getOrNull(i - 1).let { nw -> nw == null || nw.out != msg.out || nw.sender != msg.sender || (nw.ts - msg.ts) >= 5 * 60_000 }, chat?.group == true, msg.id in m.bookmarks, quick, mv, onLong = { selected = msg }, onReply = { reply = msg }) }
                 if (i == firstUnread - 1 && firstUnread > 0) NewDivider()
                 if (s.timeSeparators && msg.date.isNotBlank() && (older == null || older.date != msg.date)) DateHeader(dateLabel(msg.date))
             }
@@ -408,6 +409,7 @@ fun ChatView(key: String, quick: Boolean, onClose: () -> Unit = { Nav.pop() }) {
         }
         if (attach) LazyRow(Modifier.navigationBarsPadding().padding(bottom = 14.dp), contentPadding = PaddingValues(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             item { AttachBtn(Icons.Outlined.CameraAlt, L("Camera")) { camera() } }
+            item { AttachBtn(Icons.Outlined.Visibility, L("View once")) { attach = false; Ui.viewOnce = true; pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) } }
             item { AttachBtn(Icons.Outlined.PhotoLibrary, L("Gallery")) { attach = false; pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) } }
             item { AttachBtn(Icons.Outlined.Folder, L("Files")) { attach = false; pickFile.launch(arrayOf("*/*")) } }
             item { AttachBtn(Icons.Outlined.EmojiEmotions, L("Emojis")) { attach = false; emojis = true } }
@@ -498,7 +500,7 @@ private fun bubbleShape(out: Boolean, r: Int, tails: Boolean, grouped: Boolean):
 private val urlRe = Regex("""https?://[^\s]+""")
 
 @Composable
-private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, group: Boolean, bookmarked: Boolean, quick: Boolean, mv: Int,
+private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, lastOfRun: Boolean, group: Boolean, bookmarked: Boolean, quick: Boolean, mv: Int,
                    onLong: () -> Unit, onReply: () -> Unit) {
     val hap = LocalHapticFeedback.current
     val bg = if (msg.out) (if (m.bubbleColor != 0L) m.bubbleColor else s.bubbleOut).color() else s.bubbleIn.color()
@@ -575,10 +577,14 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, gro
                 if (quick && !msg.out) IconButton(onReply) { Icon(Icons.AutoMirrored.Outlined.Reply, null) }
             }
         }
-        if (msg.reactions.isNotBlank() || bookmarked || msg.time.isNotBlank()) Row(Modifier.padding(horizontal = 12.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (msg.reactions.isNotBlank() || bookmarked || (msg.time.isNotBlank() && lastOfRun)) Row(Modifier.padding(horizontal = 12.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             if (bookmarked) Icon(Icons.Outlined.Bookmark, null, Modifier.size(13.dp), tint = MaterialTheme.colorScheme.primary)
             if (msg.reactions.isNotBlank()) Text(msg.reactions, fontSize = 15.sp, modifier = Modifier.padding(end = 6.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 6.dp))
-            if (msg.time.isNotBlank()) Text(msg.time + if (msg.out && msg.seen) " ✓✓" else "", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (msg.time.isNotBlank() && lastOfRun) {
+                Text(msg.time, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (msg.out) Text(if (msg.seen || msg.delivered) " ✓✓" else " ✓", fontSize = 11.sp, letterSpacing = (-5).sp, fontWeight = FontWeight.Bold,
+                    color = if (msg.seen) Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
     }

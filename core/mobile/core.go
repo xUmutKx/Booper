@@ -340,3 +340,11 @@ func SendLocation(acc, network, chat string, lat, lng float64, live bool, seq in
 	}
 	return fmt.Errorf("not supported")
 }
+
+// SendViewOnce sends a photo/video as a WhatsApp view-once message.
+func SendViewOnce(acc, network, chat, mime, name string, data []byte, caption string) (string, error) {
+	if network == "whatsapp" {
+		return waEnsure(acc).sendMediaVO(chat, mime, name, data, caption, true)
+	}
+	return SendMedia(acc, network, chat, mime, name, data, caption)
+}
