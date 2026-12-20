@@ -105,19 +105,20 @@ data class ChatMeta(
     val markedUnread: Boolean = false,
     val bookmarks: Set<String> = emptySet(),
     val lastSeenMsg: String = "",
-    val nick: String = ""
+    val nick: String = "",
+    val pinOrder: Long = 0
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("p", pinned).put("a", archived).put("lp", lowPriority).put("m", muted).put("s", snoozeUntil)
         .put("l", locked).put("o", obscure).put("h", hidden).put("lb", JSONArray(labels.toList()))
         .put("bc", bubbleColor).put("r", reminderAt).put("mu", markedUnread).put("bm", JSONArray(bookmarks.toList()))
-        .put("ls", lastSeenMsg).put("nk", nick)
+        .put("ls", lastSeenMsg).put("nk", nick).put("po", pinOrder)
 
     companion object {
         fun from(o: JSONObject) = ChatMeta(
             o.optBoolean("p"), o.optBoolean("a"), o.optBoolean("lp"), o.optBoolean("m"), o.optLong("s"),
             o.optBoolean("l"), o.optBoolean("o"), o.optBoolean("h"), o.optJSONArray("lb").strings().toSet(),
-            o.optLong("bc"), o.optLong("r"), o.optBoolean("mu"), o.optJSONArray("bm").strings().toSet(), o.optString("ls"), o.optString("nk")
+            o.optLong("bc"), o.optLong("r"), o.optBoolean("mu"), o.optJSONArray("bm").strings().toSet(), o.optString("ls"), o.optString("nk"), o.optLong("po")
         )
     }
 }

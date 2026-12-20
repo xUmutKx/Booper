@@ -29,6 +29,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.ui.zIndex
 import androidx.compose.material3.RadioButton
 import androidx.compose.material.icons.automirrored.outlined.Label
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -153,7 +156,7 @@ fun filterChats(space: String, all: List<Chat>, meta: Map<String, ChatMeta>, now
     fun m(c: Chat) = meta[c.key] ?: ChatMeta()
     return all.asSequence().filter { c ->
         val x = m(c); val snoozed = x.snoozeUntil > now
-        if (c.preview.isBlank() && (c.time.isBlank() || c.time.startsWith("01.01.1970")) && c.title.all { it.isDigit() } && space == "inbox") return@filter false
+        if (c.preview.isBlank() && (c.time.isBlank() || c.time.startsWith("01.01.1970")) && c.title.removePrefix("+").let { t -> t.length >= 5 && t.all { it.isDigit() } } && !x.pinned && space == "inbox") return@filter false
         val base = when {
             space == "inbox" -> !x.archived && !x.lowPriority && !snoozed && !x.hidden
             space == "archive" -> x.archived
@@ -219,7 +222,7 @@ fun InboxScreen() {
     val list = filterChats(Ui.space, all, meta, now, Ui.filter == "unread" || Ui.filter == "unanswered", Ui.query).let { l ->
         when (Ui.filter) { "drafts" -> l.filter { Ui.drafts[it.key]?.isNotBlank() == true }; "groups" -> l.filter { it.group }; "dms" -> l.filter { !it.group }; else -> l }
     }
-    val pinned = if (s.showFavorites && Ui.space == "inbox" && !Ui.searching) list.filter { meta[it.key]?.pinned == true } else emptyList()
+    val pinned = if (s.showFavorites && Ui.space == "inbox" && !Ui.searching) list.filter { meta[it.key]?.pinned == true }.sortedBy { meta[it.key]?.pinOrder ?: 0L } else emptyList()
     val rest = list - pinned.toSet()
 
     Box(Modifier.fillMaxSize()) {
@@ -271,7 +274,10 @@ fun InboxScreen() {
         } else LazyColumn(Modifier.weight(1f), state = Ui.listState, contentPadding = PaddingValues(bottom = 12.dp)) {
             if (pinned.isNotEmpty()) item {
                 LazyRow(contentPadding = PaddingValues(horizontal = 22.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    items(pinned, key = { it.key }) { c -> Favorite(c, meta[c.key] ?: ChatMeta(), s) }
+                    items(pinned, key = { it.key }) { c -> Favorite(c, meta[c.key] ?: ChatMeta(), s, pinned.indexOf(c)) { from, to ->
+                        val l = pinned.toMutableList(); val it2 = l.removeAt(from); l.add(to.coerceIn(0, l.size), it2)
+                        l.forEachIndexed { i, x -> Store.editMeta(x.key) { m -> m.copy(pinOrder = i + 1L) } }
+                    } }
                 }
                 Spacer(Modifier.height(14.dp))
             }
@@ -359,9 +365,26 @@ fun NewChatDialog(onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun Favorite(c: Chat, m: ChatMeta, s: Settings) {
+private fun Favorite(c: Chat, m: ChatMeta, s: Settings, index: Int, onMove: (Int, Int) -> Unit) {
     val acc = Store.account(c.accountId)
-    Column(Modifier.width(84.dp).combinedClickable(onClick = { Nav.openChat(c.key) }, onLongClick = { Ui.sheetFor = c.key }),
+    var off by remember { mutableStateOf(0f) }
+    var dragging by remember { mutableStateOf(false) }
+    val stepPx = with(androidx.compose.ui.platform.LocalDensity.current) { 98.dp.toPx() }
+    Column(Modifier.width(84.dp).zIndex(if (dragging) 1f else 0f)
+        .graphicsLayer { translationX = off; scaleX = if (dragging) 1.1f else 1f; scaleY = if (dragging) 1.1f else 1f; alpha = if (dragging) 0.9f else 1f }
+        .clickable { Nav.openChat(c.key) }
+        .pointerInput(c.key, index) {
+            detectDragGesturesAfterLongPress(
+                onDragStart = { dragging = true },
+                onDrag = { ch, d -> ch.consume(); off += d.x },
+                onDragEnd = {
+                    val moved = Math.round(off / stepPx)
+                    dragging = false
+                    if (moved == 0 && Math.abs(off) < 20f) Ui.sheetFor = c.key else onMove(index, index + moved)
+                    off = 0f
+                },
+                onDragCancel = { dragging = false; off = 0f })
+        },
         horizontalAlignment = Alignment.CenterHorizontally) {
         Box {
             Avatar(c.avatarSrc(), c.name(), 80.dp, null, m.locked)
