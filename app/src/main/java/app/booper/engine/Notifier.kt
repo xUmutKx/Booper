@@ -133,7 +133,12 @@ object Notifier {
             msg.setData(if (image.name.endsWith(".webp")) "image/webp" else "image/jpeg", uri)
         }
         val style = NotificationCompat.MessagingStyle(me).setConversationTitle(if (c.group) chatTitle else null).setGroupConversation(c.group)
-            .addMessage(msg)
+        if (!hidden) runCatching {
+            val old = app.getSystemService(NotificationManager::class.java).activeNotifications.firstOrNull { it.id == id }?.notification
+                ?.let { NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(it) }
+            old?.messages?.takeLast(6)?.forEach { style.addMessage(it) }
+        }
+        style.addMessage(msg)
         shortcut(c.key, chatTitle, avatar)
         val n = NotificationCompat.Builder(app, if (hit || (s.bypassDnd && s.showBypassDnd)) CH_KEY else CH_MSG)
             .setSmallIcon(acc.network.glyph.takeIf { it != 0 } ?: R.drawable.ic_notify)
@@ -219,6 +224,17 @@ object Notifier {
             .setIcon(avatar?.let { androidx.core.graphics.drawable.IconCompat.createWithBitmap(it) } ?: androidx.core.graphics.drawable.IconCompat.createWithResource(app, R.drawable.ic_notify))
             .setPerson(androidx.core.app.Person.Builder().setName(title).setKey(key).setImportant(true).apply { avatar?.let { setIcon(androidx.core.graphics.drawable.IconCompat.createWithBitmap(it)) } }.build()).build()
         androidx.core.content.pm.ShortcutManagerCompat.pushDynamicShortcut(app, sc)
+    }
+
+    /** After an inline reply: keep the notification and show the sent message in the thread. */
+    fun replied(key: String, text: String) = runCatching {
+        val nm = app.getSystemService(NotificationManager::class.java)
+        val sbn = nm.activeNotifications.firstOrNull { it.id == key.hashCode() } ?: return@runCatching
+        val b = NotificationCompat.Builder.recoverBuilder(app, sbn.notification)
+        val st = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(sbn.notification) ?: return@runCatching
+        st.addMessage(text, System.currentTimeMillis(), null as androidx.core.app.Person?)
+        b.setStyle(st).setOnlyAlertOnce(true)
+        NotificationManagerCompat.from(app).notify(key.hashCode(), b.build())
     }
 
     fun cancel(key: String) = NotificationManagerCompat.from(app).cancel(key.hashCode())
