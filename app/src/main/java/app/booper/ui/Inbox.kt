@@ -270,7 +270,7 @@ fun InboxScreen() {
             }
         } else LazyColumn(Modifier.weight(1f), state = Ui.listState, contentPadding = PaddingValues(bottom = 12.dp)) {
             if (pinned.isNotEmpty()) item {
-                LazyRow(contentPadding = PaddingValues(horizontal = 22.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                LazyRow(contentPadding = PaddingValues(horizontal = 22.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     items(pinned, key = { it.key }) { c -> Favorite(c, meta[c.key] ?: ChatMeta(), s) }
                 }
                 Spacer(Modifier.height(14.dp))
@@ -361,15 +361,15 @@ fun NewChatDialog(onDismiss: () -> Unit) {
 @Composable
 private fun Favorite(c: Chat, m: ChatMeta, s: Settings) {
     val acc = Store.account(c.accountId)
-    Column(Modifier.width(110.dp).combinedClickable(onClick = { Nav.openChat(c.key) }, onLongClick = { Ui.sheetFor = c.key }),
+    Column(Modifier.width(84.dp).combinedClickable(onClick = { Nav.openChat(c.key) }, onLongClick = { Ui.sheetFor = c.key }),
         horizontalAlignment = Alignment.CenterHorizontally) {
         Box {
-            Avatar(c.avatarSrc(), c.name(), 104.dp, null, m.locked)
+            Avatar(c.avatarSrc(), c.name(), 80.dp, null, m.locked)
             if (c.unread > 0 || m.markedUnread) Box(Modifier.align(Alignment.TopEnd).size(22.dp).clip(CircleShape).background(MaterialTheme.colorScheme.background).padding(3.dp).clip(CircleShape).background(MaterialTheme.colorScheme.onSurface))
-            if (acc != null && s.netBadges) NetBadge(acc.network, Modifier.align(Alignment.BottomEnd), 30.dp, acc.id)
+            if (acc != null && s.netBadges) NetBadge(acc.network, Modifier.align(Alignment.BottomEnd), 24.dp, acc.id)
         }
-        Spacer(Modifier.height(10.dp))
-        Text(c.name(), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 15.sp)
+        Spacer(Modifier.height(6.dp))
+        Text(c.name(), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp)
     }
 }
 
