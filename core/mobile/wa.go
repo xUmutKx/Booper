@@ -220,6 +220,13 @@ func (a *waAccount) handle(evt any) {
 			emit("receipt", a.id, map[string]any{"chat": e.Chat.String(), "ids": e.MessageIDs, "self": false, "level": "delivered"})
 		}
 	case *events.UndecryptableMessage:
+		if e.IsUnavailable && !e.Info.IsFromMe {
+			// ask the phone to hand over the content (this is how view-once reaches linked devices)
+			go func(info types.MessageInfo) {
+				_, err := a.client.SendPeerMessage(context.Background(), a.client.BuildUnavailableMessageRequest(info.Chat, info.Sender, info.ID))
+				fail(a.id, "unavailable", err)
+			}(e.Info)
+		}
 		if e.IsUnavailable && e.UnavailableType == events.UnavailableTypeViewOnce && !e.Info.IsFromMe {
 			chat := e.Info.Chat.String()
 			m := jMsg{ID: e.Info.ID, Text: "👁 View-once message: WhatsApp only lets the phone open it", Time: hm(e.Info.Timestamp), Date: dmy(e.Info.Timestamp), TS: e.Info.Timestamp.UnixMilli()}
@@ -562,6 +569,16 @@ func (a *waAccount) toMsg(e *events.Message) (jMsg, bool) {
 	}
 	if e.IsViewOnce && len(m.Media) > 0 {
 		m.Text = strings.TrimSpace("👁 " + m.Text)
+		for _, md := range m.Media {
+			n := strings.TrimPrefix(md.Src, "bm:")
+			n = strings.TrimSuffix(n, ".thumb.jpg")
+			if md.Type == "video" {
+				n += ".mp4"
+			} else if md.Type == "image" {
+				n = strings.TrimSuffix(n, ".jpg") + ".jpg"
+			}
+			go a.downloadStored(n) // view-once media is always fetched right away
+		}
 	}
 	if m.Text == "" && len(m.Media) == 0 {
 		return m, false
