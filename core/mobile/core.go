@@ -264,3 +264,6 @@ func autoFor(name string) bool {
 		return autoPhotos
 	}
 }
+
+// SendReadReceipts controls whether opening a WhatsApp chat tells the sender "read". Default off.
+var SendReadReceipts = false

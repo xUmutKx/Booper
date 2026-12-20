@@ -95,6 +95,7 @@ import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -322,6 +323,8 @@ private fun NativeLogin(accId: String) {
     var apiId by remember { mutableStateOf("") }
     var apiHash by remember { mutableStateOf("") }
     var advanced by remember { mutableStateOf(false) }
+    var igWeb by remember { mutableStateOf(false) }
+    if (igWeb) { IgWebLogin(accId) { igWeb = false }; return }
     val ctx = LocalContext.current
     LaunchedEffect(ev.type) { if (ev.type == "done") { Toast.makeText(ctx, L("Connected") + " ✓", Toast.LENGTH_SHORT).show(); Nav.home() } }
     SubPage(acc.network.title) {
@@ -389,6 +392,7 @@ private fun NativeLogin(accId: String) {
                     }
                     else -> {
                         item { Hint(L("Log in with your Instagram username and password. 2FA is supported.")) }
+                        item { OutlinedButton({ igWeb = true }, Modifier.padding(horizontal = 24.dp, vertical = 4.dp).fillMaxWidth()) { Text(L("Log in with instagram.com (if the app says out of date)")) } }
                         item { Field(user, L("Username, e-mail or phone")) { user = it } }
                         item { Field(pw, L("Password"), KeyboardType.Password, true) { pw = it } }
                         item { Button({ Native.instagram(accId, user.trim(), pw) }, Modifier.padding(horizontal = 24.dp, vertical = 10.dp).fillMaxWidth()) { Text(L("Log in")) } }
@@ -863,5 +867,31 @@ fun CrashLogScreen() {
             }
         }
         item { Text(text, Modifier.padding(16.dp), fontSize = 11.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, lineHeight = 14.sp) }
+    }
+}
+
+
+/** Logs in on instagram.com in a normal WebView, then hands the sessionid cookie to the native core. */
+@Composable
+fun IgWebLogin(accId: String, onClose: () -> Unit) {
+    var wv by remember { mutableStateOf<android.webkit.WebView?>(null) }
+    Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding()) {
+        Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClose) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null) }
+            Text(L("Log in on instagram.com, then tap Done"), Modifier.weight(1f), fontSize = 14.sp)
+            Button({
+                val c = android.webkit.CookieManager.getInstance().getCookie("https://www.instagram.com") ?: ""
+                val sid = c.split(";").map { it.trim() }.firstOrNull { it.startsWith("sessionid=") }?.removePrefix("sessionid=")
+                if (sid.isNullOrBlank()) android.widget.Toast.makeText(wv?.context, L("Not logged in yet"), android.widget.Toast.LENGTH_SHORT).show()
+                else { Native.instagramSession(accId, sid); onClose() }
+            }) { Text(L("Done")) }
+        }
+        AndroidView({ c -> android.webkit.WebView(c).also { w ->
+            w.setBackgroundColor(android.graphics.Color.BLACK)
+            w.settings.javaScriptEnabled = true; w.settings.domStorageEnabled = true
+            w.settings.userAgentString = Engine.MOBILE_UA
+            w.webViewClient = android.webkit.WebViewClient()
+            w.loadUrl("https://www.instagram.com/accounts/login/"); wv = w
+        } }, Modifier.fillMaxSize())
     }
 }

@@ -725,3 +725,33 @@ func (a *igAccount) logout() {
 	mu.Unlock()
 	state(a.id, false, "Logged out", "")
 }
+
+// InstagramSession logs in with the sessionid cookie of a web login (works when the app login says "out of date").
+func InstagramSession(acc, sessionID string) (string, error) {
+	a := igEnsure(acc)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	sid, _ := url.QueryUnescape(sessionID)
+	uid := strings.SplitN(sid, ":", 2)[0]
+	if uid == "" || sid == "" {
+		return "", fmt.Errorf("no sessionid cookie found")
+	}
+	tok, _ := json.Marshal(map[string]string{"ds_user_id": uid, "sessionid": sid})
+	a.s.Auth = "Bearer IGT:2:" + base64.StdEncoding.EncodeToString(tok)
+	a.s.UserID = uid
+	res, code, err := a.do("GET", "accounts/current_user/?edit=true", nil)
+	if err != nil {
+		a.s.Auth = ""
+		return "", err
+	}
+	u := obj(res["user"])
+	if u == nil {
+		a.s.Auth = ""
+		return "", fmt.Errorf("session rejected (%d)", code)
+	}
+	a.s.Username = str(u["username"])
+	a.save()
+	state(a.id, true, "Connected", a.s.Username)
+	go a.startPolling()
+	return "ok", nil
+}
