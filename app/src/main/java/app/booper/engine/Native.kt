@@ -143,7 +143,7 @@ object Native : Listener {
         runCatching { handle(JSONObject(json)) }.onFailure { android.util.Log.w("Booper", "event", it) }
     }
 
-    private fun chatOf(acc: String, o: JSONObject) = Chat(acc, o.getString("id"), Contacts.name(o.optString("title")), Contacts.preview(o.optString("preview")), o.optString("time"),
+    private fun chatOf(acc: String, o: JSONObject) = Chat(acc, o.getString("id"), Contacts.name(o.optString("title")), Contacts.preview(o.optString("preview")), o.optString("time").let { if (it.startsWith("01.01.1970") || it.startsWith("1970")) "" else it },
         o.optInt("unread"), o.optString("avatar").ifBlank { null }, o.optBoolean("muted"), o.optBoolean("group"), o.optLong("ts"))
 
     private fun msgOf(o: JSONObject): Message {

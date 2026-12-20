@@ -273,14 +273,19 @@ object Engine {
         }
     }
 
+    private val offCount = HashMap<String, Int>()
     private fun handle(accId: String, type: String, json: String) {
         val acc = Store.account(accId) ?: return
         when (type) {
             "state" -> {
                 val o = JSONObject(json)
                 val li = o.optBoolean("loggedIn")
-                if (li != acc.loggedIn) Store.updateAccount(acc.copy(loggedIn = li))
-                Store.setStatus(accId, if (li) L("Connected") else L(o.optString("text", "Login required")))
+                if (li) { offCount[accId] = 0; runCatching { sessions[accId]?.let { cookies(it).flush() } } }
+                else offCount[accId] = (offCount[accId] ?: 0) + 1
+                // a single "logged out" report is often a slow page; only drop the session after 4 in a row
+                val eff = if (li) true else if (acc.loggedIn && (offCount[accId] ?: 0) < 4) true else false
+                if (eff != acc.loggedIn) Store.updateAccount(acc.copy(loggedIn = eff))
+                if (eff || !li) Store.setStatus(accId, if (eff) L("Connected") else L(o.optString("text", "Login required")))
                 o.optString("self").takeIf { it.isNotBlank() && it != acc.name && li }?.let { Store.updateAccount(Store.account(accId)!!.copy(name = it)) }
             }
             "chats" -> {
