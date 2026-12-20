@@ -27,7 +27,9 @@ object Native : Listener {
     val login = MutableStateFlow<Map<String, LoginEvent>>(emptyMap())
     @Volatile private var ready = false
 
+    private lateinit var appCtx: Context
     fun init(c: Context) {
+        appCtx = c.applicationContext
         if (ready) return
         appCtx = c.applicationContext
         runCatching {
@@ -126,6 +128,23 @@ object Native : Listener {
         if (on && t - lastTyping < 4000) return
         lastTyping = if (on) t else 0
         io.launch { runCatching { Mobile.typing(key.substringBefore('|'), net(key), chatId(key), on) } }
+    }
+    @android.annotation.SuppressLint("MissingPermission")
+    fun shareLocation(key: String, live: Boolean) {
+        val lm = appCtx.getSystemService(android.location.LocationManager::class.java)
+        fun last() = runCatching { lm.getLastKnownLocation(android.location.LocationManager.GPS_PROVIDER) ?: lm.getLastKnownLocation(android.location.LocationManager.NETWORK_PROVIDER) }.getOrNull()
+        io.launch {
+            val acc = key.substringBefore('|'); val n = net(key); val cid = chatId(key)
+            if (n != "whatsapp") { val l = last() ?: return@launch; Engine.send(key, "📍 https://maps.google.com/?q=${l.latitude},${l.longitude}"); return@launch }
+            if (!live) { val l = last() ?: return@launch; runCatching { Mobile.sendLocation(acc, n, cid, l.latitude, l.longitude, false, 0L) }; return@launch }
+            var seq = 1L
+            val end = System.currentTimeMillis() + 15 * 60_000
+            while (System.currentTimeMillis() < end) {
+                val l = last()
+                if (l != null) { runCatching { Mobile.sendLocation(acc, n, cid, l.latitude, l.longitude, true, seq) }; seq++ }
+                kotlinx.coroutines.delay(30_000)
+            }
+        }
     }
     fun markRead(key: String) = io.launch { runCatching { Mobile.markRead(key.substringBefore('|'), net(key), chatId(key)) } }
     fun loadMore(key: String) = io.launch { runCatching { Mobile.loadHistory(key.substringBefore('|'), net(key), chatId(key), 100L) } }

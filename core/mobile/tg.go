@@ -393,6 +393,64 @@ func (a *tgAccount) loadDialogs(ctx context.Context) {
 		chats = append(chats, c)
 	}
 	emit("chats", a.id, map[string]any{"chats": chats})
+	keys := make([]string, 0, len(chats))
+	for _, c := range chats {
+		keys = append(keys, c.ID)
+	}
+	go a.avatars(keys)
+}
+
+// avatars downloads small profile / group photos and hands them to the UI as local media.
+func (a *tgAccount) avatars(keys []string) {
+	for _, k := range keys {
+		if len(k) < 2 {
+			continue
+		}
+		id, err := strconv.ParseInt(k[1:], 10, 64)
+		if err != nil {
+			continue
+		}
+		var pid int64
+		a.mu.Lock()
+		switch k[0] {
+		case 'u':
+			if u, ok := a.users[id]; ok {
+				if p, ok := u.Photo.(*tg.UserProfilePhoto); ok {
+					pid = p.PhotoID
+				}
+			}
+		case 'c':
+			if c, ok := a.chats[id]; ok {
+				if p, ok := c.Photo.(*tg.ChatPhoto); ok {
+					pid = p.PhotoID
+				}
+			}
+		case 'h':
+			if c, ok := a.channels[id]; ok {
+				if p, ok := c.Photo.(*tg.ChatPhoto); ok {
+					pid = p.PhotoID
+				}
+			}
+		}
+		a.mu.Unlock()
+		if pid == 0 {
+			continue
+		}
+		peer, err := a.inputPeer(k)
+		if err != nil {
+			continue
+		}
+		fname := "tg_av_" + safe(a.id) + "_" + k + "_" + strconv.FormatInt(pid, 10) + ".jpg"
+		p := mediaPath(fname)
+		if _, err := os.Stat(p); err != nil {
+			if _, err := downloader.NewDownloader().Download(a.api, &tg.InputPeerPhotoFileLocation{Peer: peer, PhotoID: pid}).ToPath(a.ctx, p+".part"); err != nil {
+				continue
+			}
+			_ = os.Rename(p+".part", p)
+		}
+		emit("avatar", a.id, map[string]any{"chat": k, "url": "bm:" + fname})
+		time.Sleep(150 * time.Millisecond)
+	}
 }
 
 func (a *tgAccount) fromName(m *tg.Message) string {

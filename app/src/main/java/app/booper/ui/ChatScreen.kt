@@ -265,6 +265,15 @@ fun ChatView(key: String, quick: Boolean, onClose: () -> Unit = { Nav.pop() }) {
             sh.uris.forEach { u -> sendBytes(u, null) }
         }
     }
+    var locSheet by remember { mutableStateOf(false) }
+    var pendingLive by remember { mutableStateOf<Boolean?>(null) }
+    val locPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r ->
+        val live = pendingLive; pendingLive = null
+        if (live != null && r.values.any { it }) Native.shareLocation(key, live) else if (live != null) Toast.makeText(ctx, L("Location unavailable (allow location permission)"), Toast.LENGTH_SHORT).show()
+    }
+    if (locSheet) AlertDialog(onDismissRequest = { locSheet = false }, title = { Text(L("Location")) }, text = { Text(L("Share your location")) },
+        confirmButton = { TextButton({ locSheet = false; pendingLive = true; locPerm.launch(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION)) }) { Text(L("Live (15 min)")) } },
+        dismissButton = { TextButton({ locSheet = false; pendingLive = false; locPerm.launch(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION)) }) { Text(L("Current location")) } })
     val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { u -> if (u != null) queue(u) }
     val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> if (u != null) queue(u) }
     val camUri = remember { FileProvider.getUriForFile(ctx, "app.booper.files", camFile) }
@@ -402,13 +411,7 @@ fun ChatView(key: String, quick: Boolean, onClose: () -> Unit = { Nav.pop() }) {
             item { AttachBtn(Icons.Outlined.PhotoLibrary, L("Gallery")) { attach = false; pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) } }
             item { AttachBtn(Icons.Outlined.Folder, L("Files")) { attach = false; pickFile.launch(arrayOf("*/*")) } }
             item { AttachBtn(Icons.Outlined.EmojiEmotions, L("Emojis")) { attach = false; emojis = true } }
-            item { AttachBtn(Icons.Outlined.LocationOn, L("Location")) {
-                attach = false
-                val lm = ctx.getSystemService(android.location.LocationManager::class.java)
-                val loc = runCatching { lm.getLastKnownLocation(android.location.LocationManager.NETWORK_PROVIDER) ?: lm.getLastKnownLocation(android.location.LocationManager.GPS_PROVIDER) }.getOrNull()
-                if (loc != null) Engine.send(key, "📍 https://maps.google.com/?q=${loc.latitude},${loc.longitude}")
-                else Toast.makeText(ctx, L("Location unavailable (allow location permission)"), Toast.LENGTH_SHORT).show()
-            } }
+            item { AttachBtn(Icons.Outlined.LocationOn, L("Location")) { attach = false; locSheet = true } }
         }
         if (attach) RecentMedia { uri, mime -> attach = false; queue(uri, mime) }
         if (emojis) LazyRow(Modifier.navigationBarsPadding().padding(bottom = 10.dp), contentPadding = PaddingValues(horizontal = 12.dp)) {

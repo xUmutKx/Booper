@@ -543,6 +543,9 @@ func (a *waAccount) toMsg(e *events.Message) (jMsg, bool) {
 	case msg.GetLocationMessage() != nil:
 		l := msg.GetLocationMessage()
 		m.Text = fmt.Sprintf("📍 https://maps.google.com/?q=%f,%f", l.GetDegreesLatitude(), l.GetDegreesLongitude())
+	case msg.GetLiveLocationMessage() != nil:
+		l := msg.GetLiveLocationMessage()
+		m.Text = fmt.Sprintf("📍 Live location https://maps.google.com/?q=%f,%f", l.GetDegreesLatitude(), l.GetDegreesLongitude())
 	case msg.GetContactMessage() != nil:
 		m.Text = "👤 " + msg.GetContactMessage().GetDisplayName()
 	case msg.GetPollCreationMessage() != nil:
@@ -926,4 +929,38 @@ func (a *waAccount) typing(chat string, on bool) {
 		st = types.ChatPresenceComposing
 	}
 	_ = a.client.SendChatPresence(context.Background(), jid, st, types.ChatPresenceMediaText)
+}
+
+var liveIDs = map[string]string{}
+
+// sendLocation sends a static location, or starts/updates a live location (same message id, rising sequence).
+func (a *waAccount) sendLocation(chat string, lat, lng float64, live bool, seq int64) error {
+	if err := a.init(); err != nil {
+		return err
+	}
+	jid, err := parseJID(chat)
+	if err != nil {
+		return err
+	}
+	if !live {
+		_, err = a.client.SendMessage(context.Background(), jid, &waE2E.Message{LocationMessage: &waE2E.LocationMessage{
+			DegreesLatitude: proto.Float64(lat), DegreesLongitude: proto.Float64(lng)}})
+		return err
+	}
+	lm := &waE2E.Message{LiveLocationMessage: &waE2E.LiveLocationMessage{
+		DegreesLatitude: proto.Float64(lat), DegreesLongitude: proto.Float64(lng), SequenceNumber: proto.Int64(seq)}}
+	extra := whatsmeow.SendRequestExtra{}
+	a.mu.Lock()
+	id := liveIDs[chat]
+	a.mu.Unlock()
+	if seq > 1 && id != "" {
+		extra.ID = types.MessageID(id)
+	}
+	resp, err := a.client.SendMessage(context.Background(), jid, lm, extra)
+	if err == nil && seq <= 1 {
+		a.mu.Lock()
+		liveIDs[chat] = string(resp.ID)
+		a.mu.Unlock()
+	}
+	return err
 }
