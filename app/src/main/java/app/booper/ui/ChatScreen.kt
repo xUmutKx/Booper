@@ -402,7 +402,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                     Avatar(if (mv >= 0) chat?.avatarSrc() else null, chat?.name() ?: "", 38.dp, badge = false)
                     Spacer(Modifier.width(12.dp))
                     Column {
-                        Text(chat?.name() ?: L("Chat"), fontSize = 18.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(chat?.name()?.let { app.booper.engine.Contacts.name(it) } ?: L("Chat"), fontSize = 18.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (Native.typingNow.containsKey(key)) Text(L("typing…"), fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
                     }
                 }
