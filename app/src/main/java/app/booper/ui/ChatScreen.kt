@@ -205,7 +205,7 @@ object Voice {
 fun ChatScreen(key: String) = ChatView(key, quick = false)
 
 @Composable
-fun ChatView(key: String, quick: Boolean, onClose: () -> Unit = { Nav.pop() }) {
+fun ChatView(key: String, quick: Boolean, bubble: Boolean = false, onClose: () -> Unit = { Nav.pop() }) {
     val chat = Store.chat(key)
     val acc = Store.account(key.substringBefore('|'))
     val msgsAll by Store.messages.collectAsState()
@@ -236,7 +236,7 @@ fun ChatView(key: String, quick: Boolean, onClose: () -> Unit = { Nav.pop() }) {
     DisposableEffect(key) {
         Engine.visibleChat = key
         Engine.openChat(key)
-        Notifier.cancel(key)
+        if (!bubble) Notifier.cancel(key)
         Store.editMeta(key) { it.copy(markedUnread = false) }
         Store.setChatField(key) { it.copy(unread = 0) }
         onDispose {
@@ -717,7 +717,7 @@ fun ChatInfoScreen(key: String) {
         if (c?.group == true && acc?.network?.kind == Kind.NATIVE && acc.network != Network.INSTAGRAM) item {
             MenuRow(Icons.AutoMirrored.Outlined.ExitToApp, L("Leave group / channel")) { Native.leave(key); Store.editMeta(key) { it.copy(archived = true) }; Nav.pop() }
         }
-        item { MenuRow(Icons.Outlined.KeyboardDoubleArrowDown, if (m.lowPriority) L("Remove from Low Priority") else L("Move to Low Priority")) { Store.editMeta(key) { it.copy(lowPriority = !it.lowPriority) } } }
+        item { MenuRow(Icons.Outlined.KeyboardDoubleArrowDown, if (m.lowPriority) L("Remove from Low Priority") else L("Move to Low Priority")) { Store.editMeta(key) { it.copy(lowPriority = !it.lowPriority, archived = false) } } }
         item { MenuRow(Icons.Outlined.Notifications, L("System notification settings")) {
             ctx.startActivity(Intent(SysSettings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(SysSettings.EXTRA_APP_PACKAGE, ctx.packageName).putExtra(SysSettings.EXTRA_CHANNEL_ID, Notifier.CH_MSG))
         } }

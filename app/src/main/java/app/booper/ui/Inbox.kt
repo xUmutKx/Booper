@@ -160,8 +160,8 @@ fun filterChats(space: String, all: List<Chat>, meta: Map<String, ChatMeta>, now
         if (c.preview.isBlank() && (c.time.isBlank() || c.time.startsWith("01.01.1970")) && c.title.removePrefix("+").let { t -> t.length >= 5 && t.all { it.isDigit() } } && !x.pinned && space == "inbox") return@filter false
         val base = when {
             space == "inbox" -> !x.archived && !x.lowPriority && !snoozed && !x.hidden
-            space == "archive" -> x.archived
-            space == "lowp" -> x.lowPriority && !x.archived
+            space == "archive" -> x.archived && !x.lowPriority
+            space == "lowp" -> x.lowPriority
             space == "snoozed" -> snoozed
             space == "reminders" -> x.reminderAt > 0
             space == "requests" -> (phoneRe.matches(c.title) || c.title.endsWith(" · Request")) && !x.archived
@@ -204,7 +204,7 @@ fun runAction(a: String, c: Chat) {
                 if (c.unread > 0 && !Prefs.v.incognito) Engine.markRead(k); Notifier.cancel(k)
             } else Store.editMeta(k) { it.copy(markedUnread = true) }
         }
-        "lowp" -> Store.editMeta(k) { it.copy(lowPriority = !it.lowPriority) }
+        "lowp" -> Store.editMeta(k) { it.copy(lowPriority = !it.lowPriority, archived = false) }
         "snooze" -> Store.editMeta(k) { it.copy(snoozeUntil = System.currentTimeMillis() + 3 * 3_600_000L) }
     }
 }
