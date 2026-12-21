@@ -25,6 +25,7 @@ import androidx.compose.material.icons.automirrored.outlined.ExitToApp
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.automirrored.outlined.Forward
 import app.booper.engine.Native
+import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -255,7 +256,7 @@ fun ChatView(key: String, quick: Boolean, bubble: Boolean = false, onClose: () -
         val mime = forcedMime ?: cr.getType(uri) ?: "application/octet-stream"
         val bytes = withContext(Dispatchers.IO) { cr.openInputStream(uri)?.use { it.readBytes() } } ?: return@launch
         if (bytes.size > 90 * 1024 * 1024) { Toast.makeText(ctx, L("File too large"), Toast.LENGTH_SHORT).show(); return@launch }
-        val name = uri.lastPathSegment?.substringAfterLast('/') ?: "file"
+        val name = displayName(ctx, uri)
         Engine.sendFile(key, name, mime, bytes, caption)
     }
     LaunchedEffect(key) {
@@ -371,7 +372,12 @@ fun ChatView(key: String, quick: Boolean, bubble: Boolean = false, onClose: () -
         if (pending.isNotEmpty()) LazyRow(Modifier.fillMaxWidth().padding(top = 6.dp), contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(pending.size) { i ->
                 Box(Modifier.size(74.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFF1C1C1E))) {
-                    AsyncImage(pending[i].first, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    val pm = pending[i].second ?: ctx.contentResolver.getType(pending[i].first) ?: ""
+                    if (pm.startsWith("image/") || pm.startsWith("video/")) AsyncImage(pending[i].first, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    else Column(Modifier.fillMaxSize().padding(6.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Outlined.Description, null, Modifier.size(24.dp), tint = Color.White)
+                        Text(displayName(ctx, pending[i].first), fontSize = 10.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, color = Color.White, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                    }
                     Box(Modifier.align(Alignment.TopEnd).padding(3.dp).size(22.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.7f)).clickable { pending = pending.filterIndexed { j, _ -> j != i } }, contentAlignment = Alignment.Center) {
                         Icon(Icons.Outlined.Close, null, Modifier.size(14.dp), tint = Color.White)
                     }
@@ -411,6 +417,14 @@ fun ChatView(key: String, quick: Boolean, bubble: Boolean = false, onClose: () -
             item { AttachBtn(Icons.Outlined.CameraAlt, L("Camera")) { camera() } }
             item { AttachBtn(Icons.Outlined.Visibility, L("View once")) { attach = false; Ui.viewOnce = true; pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) } }
             item { AttachBtn(Icons.Outlined.PhotoLibrary, L("Gallery")) { attach = false; pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) } }
+            item { AttachBtn(Icons.Outlined.ContentPaste, L("Paste")) {
+                attach = false
+                val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                val it0 = cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
+                val u = it0?.uri
+                if (u != null) queue(u, ctx.contentResolver.getType(u)) else if (!it0?.text.isNullOrBlank()) text += it0!!.text
+                else Toast.makeText(ctx, L("Clipboard is empty"), Toast.LENGTH_SHORT).show()
+            } }
             item { AttachBtn(Icons.Outlined.Folder, L("Files")) { attach = false; pickFile.launch(arrayOf("*/*")) } }
             item { AttachBtn(Icons.Outlined.EmojiEmotions, L("Emojis")) { attach = false; emojis = true } }
             item { AttachBtn(Icons.Outlined.LocationOn, L("Location")) { attach = false; locSheet = true } }
@@ -956,4 +970,16 @@ fun Ticks(double: Boolean, color: Color) {
         check(0f)
         if (double) check(4.6.dp.toPx())
     }
+}
+
+/** Real file name for a content Uri (lastPathSegment is often just an id without extension). */
+internal fun displayName(ctx: android.content.Context, uri: Uri): String {
+    val n = runCatching {
+        ctx.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+    }.getOrNull()
+    if (!n.isNullOrBlank()) return n
+    val seg = uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':') ?: "file"
+    if (seg.contains('.')) return seg
+    val ext = android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(ctx.contentResolver.getType(uri))
+    return if (ext != null) "$seg.$ext" else seg
 }
