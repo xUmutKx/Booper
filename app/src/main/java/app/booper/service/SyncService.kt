@@ -32,7 +32,10 @@ class SyncService : Service() {
             .setSmallIcon(R.drawable.ic_notify).setContentTitle(L("Booper is connected"))
             .setContentText(Store.accounts.value.count { it.enabled }.let { n -> "$n " + if (n == 1) L("account syncing on this device") else L("accounts syncing on this device") })
             .setOngoing(true).setSilent(true).setColor(0xFF000000.toInt()).setContentIntent(open).setPriority(NotificationCompat.PRIORITY_MIN).build()
-        ServiceCompat.startForeground(this, 42, n, if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0)
+        // specialUse has no 6-hour cap (dataSync does on Android 15 and then refuses to start); never crash if the system still refuses
+        val type = when { Build.VERSION.SDK_INT >= 34 -> ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE; Build.VERSION.SDK_INT >= 29 -> ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC; else -> 0 }
+        val ok = runCatching { ServiceCompat.startForeground(this, 42, n, type) }.isSuccess
+        if (!ok) { Engine.startAll(); stopSelf(); return START_NOT_STICKY }
         if (wake == null) wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "booper:sync")
         Engine.startAll()
         if (!Prefs.v.persistentSyncNotif) android.os.Handler(mainLooper).postDelayed({
