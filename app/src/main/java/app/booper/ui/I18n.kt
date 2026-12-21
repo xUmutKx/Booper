@@ -11,6 +11,8 @@ private val TR: Map<String, String> = hashMapOf(
     "Send to" to "Gönder:",
     "Blast" to "Toplu gönder",
     "Disconnected, reconnecting…" to "Bağlantı koptu, yeniden bağlanıyor…",
+    "Pick date and time" to "Tarih ve saat seç",
+    "Pick a time in the future" to "Gelecekte bir zaman seç",
     "Hearts" to "Kalpler", "Stars" to "Yıldızlar", "Bubbles" to "Baloncuklar",
     "Social" to "Sosyal",
     "likes" to "beğeni",

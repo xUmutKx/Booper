@@ -554,7 +554,19 @@ fun snoozeOptions(): List<Pair<String, Long>> {
 @Composable
 fun TimePickDialog(title: String, onDismiss: () -> Unit, onPick: (Long) -> Unit) {
     AlertDialog(onDismissRequest = onDismiss, confirmButton = { TextButton(onDismiss) { Text(L("Cancel")) } }, title = { Text(title) }, text = {
-        Column { snoozeOptions().forEach { (n, t) -> Text(n, Modifier.fillMaxWidth().clickable { onPick(t); onDismiss() }.padding(vertical = 14.dp), fontSize = 18.sp) } }
+        val ctx = androidx.compose.ui.platform.LocalContext.current
+        Column {
+            snoozeOptions().forEach { (n, t) -> Text(n, Modifier.fillMaxWidth().clickable { onPick(t); onDismiss() }.padding(vertical = 14.dp), fontSize = 18.sp) }
+            Text(L("Pick date and time"), Modifier.fillMaxWidth().clickable {
+                val now = Calendar.getInstance()
+                android.app.DatePickerDialog(ctx, { _, y, mo, d ->
+                    android.app.TimePickerDialog(ctx, { _, h, mi ->
+                        val t = Calendar.getInstance().apply { set(y, mo, d, h, mi, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
+                        if (t > System.currentTimeMillis()) { onPick(t); onDismiss() } else android.widget.Toast.makeText(ctx, L("Pick a time in the future"), android.widget.Toast.LENGTH_SHORT).show()
+                    }, now.get(Calendar.HOUR_OF_DAY), now.get(Calendar.MINUTE), true).show()
+                }, now.get(Calendar.YEAR), now.get(Calendar.MONTH), now.get(Calendar.DAY_OF_MONTH)).apply { datePicker.minDate = System.currentTimeMillis() - 1000 }.show()
+            }.padding(vertical = 14.dp), fontSize = 18.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+        }
     })
 }
 
