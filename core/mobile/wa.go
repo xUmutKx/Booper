@@ -1091,7 +1091,7 @@ func (a *waAccount) sendSticker(chat string, data []byte) (string, error) {
 	}
 	msg := &waE2E.Message{StickerMessage: &waE2E.StickerMessage{Mimetype: proto.String("image/webp"), URL: &up.URL, DirectPath: &up.DirectPath,
 		MediaKey: up.MediaKey, FileEncSHA256: up.FileEncSHA256, FileSHA256: up.FileSHA256, FileLength: proto.Uint64(uint64(len(data))),
-		Width: proto.Uint32(512), Height: proto.Uint32(512)}}
+		Width: proto.Uint32(512), Height: proto.Uint32(512), IsAnimated: proto.Bool(bytes.Contains(data[:min(len(data), 64)], []byte("ANIM")))}}
 	resp, err := a.client.SendMessage(ctx, jid, msg)
 	if err != nil {
 		return "", err
