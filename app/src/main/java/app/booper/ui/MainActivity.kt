@@ -198,6 +198,7 @@ fun Root() {
             Screen.NewChat -> NewChatScreen()
             Screen.Settings -> SettingsScreen()
             Screen.Stories -> StoriesScreen()
+            Screen.Blast -> BlastScreen()
             Screen.Accounts -> AccountsScreen()
             Screen.Appearance -> AppearanceScreen()
             Screen.Notifications -> NotificationsScreen()
