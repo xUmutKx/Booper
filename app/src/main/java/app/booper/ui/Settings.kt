@@ -63,6 +63,8 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.Logout
 import androidx.compose.material.icons.outlined.Login
@@ -233,8 +235,18 @@ fun AccountsScreen() {
         val id = iconFor
         if (u != null && id != null) ctx.contentResolver.openInputStream(u)?.use { Engine.setAvatarOverride("acc|$id", it.readBytes()) }
     }
+    var showMore by remember { mutableStateOf(false) }
+    val isMain = { a: app.booper.data.Account -> a.network.kind == Kind.NATIVE || a.network == Network.TIKTOK }
+    val shown = accounts.filter { isMain(it) || showMore }
+    val extra = accounts.count { !isMain(it) }
     SubPage(L("Accounts"), actions = { IconButton({ add = true }) { Icon(Icons.Outlined.PersonAdd, null) } }) {
-        items(accounts, key = { it.id }) { a ->
+        if (extra > 0) item(key = "more") {
+            Row(Modifier.fillMaxWidth().clickable { showMore = !showMore }.padding(horizontal = 24.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(L("Web & AI accounts") + " ($extra)", Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(if (showMore) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null)
+            }
+        }
+        items(shown, key = { it.id }) { a ->
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(RoundedCornerShape(22.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     NetTile(a.network, 40.dp, a.id); Spacer(Modifier.width(14.dp))
@@ -265,20 +277,30 @@ fun AccountsScreen() {
         }
     }
     if (add) AlertDialog(onDismissRequest = { add = false }, confirmButton = { TextButton({ add = false }) { Text(L("Close")) } }, title = { Text(L("Choose network")) }, text = {
+        var more by remember { mutableStateOf(false) }
+        val main = Network.entries.filter { it.kind == Kind.NATIVE || it == Network.TIKTOK }
+        @Composable fun NetRow(n: Network) {
+            val blocked = n.kind == Kind.WEB && !Engine.multiProfile && accounts.any { it.network == n }
+            Row(Modifier.fillMaxWidth().clickable(enabled = !blocked) {
+                add = false; val a = Store.addAccount(n)
+                if (n.kind == Kind.WEB) Engine.ensure(a)
+                SyncService.start(ctx); Nav.push(Screen.Login(a.id, fresh = true))
+            }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                NetTile(n, 32.dp); Spacer(Modifier.width(14.dp))
+                Text(n.title, fontSize = 17.sp, color = if (blocked) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
+            }
+        }
         LazyColumn {
-            listOf(Kind.NATIVE, Kind.WEB, Kind.AI).forEach { k ->
-                item { Text(kindLabel(k), color = MaterialTheme.colorScheme.primary, fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp)) }
-                items(Network.entries.filter { it.kind == k }) { n ->
-                    val blocked = n.kind == Kind.WEB && !Engine.multiProfile && accounts.any { it.network == n }
-                    Row(Modifier.fillMaxWidth().clickable(enabled = !blocked) {
-                        add = false; val a = Store.addAccount(n)
-                        if (n.kind == Kind.WEB) Engine.ensure(a)
-                        SyncService.start(ctx); Nav.push(Screen.Login(a.id, fresh = true))
-                    }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        NetTile(n, 32.dp); Spacer(Modifier.width(14.dp))
-                        Text(n.title, fontSize = 17.sp, color = if (blocked) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
-                    }
+            items(main) { n -> NetRow(n) }
+            item {
+                Row(Modifier.fillMaxWidth().clickable { more = !more }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(L("More networks & AI"), Modifier.weight(1f), color = MaterialTheme.colorScheme.primary, fontSize = 14.sp)
+                    Icon(if (more) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null)
                 }
+            }
+            if (more) listOf(Kind.WEB, Kind.AI).forEach { k ->
+                item { Text(kindLabel(k), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)) }
+                items(Network.entries.filter { it.kind == k && it !in main }) { n -> NetRow(n) }
             }
         }
     })
