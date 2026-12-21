@@ -222,6 +222,8 @@ fun ChatView(key: String, quick: Boolean, bubble: Boolean = false, onClose: () -
     SideEffect { Ui.chatKey = key }
     DisposableEffect(key) { onDispose { if (text.isNotBlank()) Ui.drafts[key] = text else Ui.drafts.remove(key) } }
     var attach by remember { mutableStateOf(false) }
+    var burst by remember { mutableStateOf<String?>(null) }
+    burst?.let { EmojiBurst(it) { burst = null } }
     var emojis by remember { mutableStateOf(false) }
     var schedule by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<Message?>(null) }
@@ -445,7 +447,7 @@ fun ChatView(key: String, quick: Boolean, bubble: Boolean = false, onClose: () -
                 Column(Modifier.padding(horizontal = 28.dp).widthIn(max = 340.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Row(Modifier.clip(RoundedCornerShape(30.dp)).background(Color.Black).border(1.dp, Color(0xFF2A2A2A), RoundedCornerShape(30.dp)).padding(horizontal = 10.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                         listOf("❤️", "😂", "👍", "😮", "😢", "🙏").forEach { e ->
-                            Text(e, fontSize = 28.sp, modifier = Modifier.clip(CircleShape).clickable { Engine.react(key, msg.id, e); selected = null }.padding(5.dp))
+                            Text(e, fontSize = 28.sp, modifier = Modifier.clip(CircleShape).clickable { Engine.react(key, msg.id, e); burst = e; selected = null }.padding(5.dp))
                         }
                     }
                     Spacer(Modifier.height(10.dp))
