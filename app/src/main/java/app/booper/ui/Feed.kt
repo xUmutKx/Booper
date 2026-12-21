@@ -2,6 +2,10 @@ package app.booper.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.material3.FilterChip
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -50,7 +54,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 private data class FeedMedia(val url: String, val video: Boolean)
-private data class FeedPost(val id: String, val user: String, val pic: String, val caption: String, val likes: Long, val ts: Long, val media: List<FeedMedia>, val net: Network = Network.INSTAGRAM, val extra: String = "", val link: String = "")
+private data class FeedPost(val id: String, val user: String, val pic: String, val caption: String, val likes: Long, val ts: Long, val media: List<FeedMedia>, val net: Network = Network.INSTAGRAM, val extra: String = "", val link: String = "", val nsfw: Boolean = false)
 
 /** Social tab: posts of the people you follow (Instagram), loaded on demand, nothing is marked as seen. */
 private fun redditCookie() = runCatching { android.webkit.CookieManager.getInstance().getCookie("https://www.reddit.com") }.getOrNull().orEmpty()
@@ -86,13 +90,13 @@ private fun redditPage(after: String): Pair<List<FeedPost>, String> {
         }
         val body = d.optString("selftext")
         out.add(FeedPost(d.optString("name"), "r/" + d.optString("subreddit"), "", d.optString("title") + if (body.isNotBlank()) "\n\n" + body else "", d.optLong("score"), d.optLong("created_utc") * 1000,
-            media, Network.REDDIT, "u/" + d.optString("author") + " · " + d.optInt("num_comments") + " 💬", "https://www.reddit.com" + d.optString("permalink")))
+            media, Network.REDDIT, "u/" + d.optString("author") + " · " + d.optInt("num_comments") + " 💬", "https://www.reddit.com" + d.optString("permalink"), d.optBoolean("over_18")))
     }
     return out to root.optString("after")
 }
 
 /** Social tab: Instagram posts of people you follow + your Reddit home feed, newest first. Stories stay on the inbox screen. */
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun FeedScreen() {
     val ig = Store.accounts.value.firstOrNull { it.enabled && it.network == Network.INSTAGRAM }
@@ -102,6 +106,9 @@ fun FeedScreen() {
     var rdNext by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf("") }
+    var src by remember { mutableStateOf("all") }
+    val sp = remember { app.booper.engine.Engine.appContext().getSharedPreferences("booper", 0) }
+    var nsfw by remember { mutableStateOf(sp.getBoolean("feedNsfw", false)) }
     var igMore by remember { mutableStateOf(ig != null) }
     var rdMore by remember { mutableStateOf(rd != null) }
     suspend fun load(reset: Boolean) {
@@ -139,8 +146,15 @@ fun FeedScreen() {
         }
         if (ig == null && rd == null) Text(L("Add an Instagram or Reddit account to see posts here."), Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (err.isNotBlank()) Text(err, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val subs = posts.filter { it.net == Network.REDDIT && (nsfw || !it.nsfw) }.groupingBy { it.user }.eachCount().entries.sortedByDescending { it.value }.take(8).map { it.key }
+            val chips = buildList { add("all" to L("All")); if (ig != null) add("ig" to "Instagram"); if (rd != null) add("rd" to "Reddit"); subs.forEach { add("sub:$it" to it) } }
+            chips.forEach { (k, name) -> FilterChip(src == k, { src = k }, { Text(name) }) }
+            FilterChip(nsfw, { nsfw = !nsfw; sp.edit().putBoolean("feedNsfw", nsfw).apply() }, { Text("NSFW") })
+        }
+        val shown = posts.filter { p -> (nsfw || !p.nsfw) && when { src == "all" -> true; src == "ig" -> p.net == Network.INSTAGRAM; src == "rd" -> p.net == Network.REDDIT; else -> p.user == src.removePrefix("sub:") } }
         LazyColumn(Modifier.weight(1f), state = state) {
-            itemsIndexed(posts, key = { _, p -> p.id }) { _, p -> PostCard(p) }
+            itemsIndexed(shown, key = { _, p -> p.id }) { _, p -> PostCard(p) }
             if (loading) item { Text("…", Modifier.fillMaxWidth().padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
     }
