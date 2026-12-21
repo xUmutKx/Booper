@@ -17,6 +17,8 @@ private val TR: Map<String, String> = hashMapOf(
     "Video sticker" to "Video sticker",
     "GIF sticker" to "GIF sticker",
     "Making animated sticker…" to "Hareketli sticker hazırlanıyor…",
+    "Group icons" to "Grup simgeleri", "Outlined" to "Çizgili", "Filled" to "Dolu", "Stacked" to "Üst üste", "Tiles" to "Karolar", "Minimal" to "Minimal",
+    "Vivid" to "Canlı", "Pastel" to "Pastel", "Neon" to "Neon", "Mono" to "Tek renk",
     "Hearts" to "Kalpler", "Stars" to "Yıldızlar", "Bubbles" to "Baloncuklar",
     "Social" to "Sosyal",
     "likes" to "beğeni",

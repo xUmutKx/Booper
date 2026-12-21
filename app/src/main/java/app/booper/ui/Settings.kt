@@ -540,6 +540,24 @@ fun AppearanceScreen() {
         item { SwitchRow(Icons.Outlined.ChatBubbleOutline, L("Bubble border"), L("Thin outline around messages"), s.bubbleBorder) { v -> set { it.copy(bubbleBorder = v) } } }
         item {
             Column(Modifier.padding(horizontal = 32.dp, vertical = 8.dp)) {
+                Text(L("Group icons"))
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(L("Outlined"), L("Filled"), L("Stacked"), L("Tiles"), L("Minimal")).forEachIndexed { i, n ->
+                        androidx.compose.material3.FilterChip(s.groupStyle == i, { set { it.copy(groupStyle = i) } }, { Text(n) })
+                    }
+                }
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(L("Vivid"), L("Pastel"), L("Neon"), L("Mono")).forEachIndexed { i, n ->
+                        androidx.compose.material3.FilterChip(s.groupPalette == i, { set { it.copy(groupPalette = i) } }, { Text(n) })
+                    }
+                }
+                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    repeat(3) { k -> GroupCollage(listOf("Mirza", "Gamze", "Nora", "Ali").drop(k).take(4 - k).ifEmpty { listOf("Ali") }, 52.dp) }
+                }
+            }
+        }
+        item {
+            Column(Modifier.padding(horizontal = 32.dp, vertical = 8.dp)) {
                 Text(L("Background animation"))
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(L("Off"), L("Cherry blossoms"), L("Supernova"), L("Snow"), L("Hearts"), L("Stars"), L("Bubbles")).forEachIndexed { i, n ->

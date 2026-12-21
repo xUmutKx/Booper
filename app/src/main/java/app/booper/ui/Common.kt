@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.material.icons.outlined.Group
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -245,16 +247,70 @@ fun BSlider(value: Float, onChange: (Float) -> Unit, range: ClosedFloatingPointR
 )
 
 
-/** Beeper-style group icon: little circles of recent members (initials) when the group has no picture. */
+private fun groupColor(nm: String, pal: Int): Color {
+    val base = nameColor(nm)
+    return when (pal) {
+        1 -> { val hsv = FloatArray(3); android.graphics.Color.colorToHSV(base.toArgb(), hsv); Color(android.graphics.Color.HSVToColor(floatArrayOf(hsv[0], 0.32f, 1f))) }
+        2 -> { val hsv = FloatArray(3); android.graphics.Color.colorToHSV(base.toArgb(), hsv); Color(android.graphics.Color.HSVToColor(floatArrayOf(hsv[0], 1f, 1f))) }
+        3 -> Color(0xFFBDBDBD)
+        else -> base
+    }
+}
+
 @Composable
-fun GroupCollage(names: List<String>, size: Dp) {
+private fun GLetter(nm: String, d: Dp, color: Color = Color.White) {
+    val fs = d.value * 0.46f
+    Text(nm.trimStart('~', '+', ' ').take(1).uppercase().ifBlank { "?" }, color = color, fontWeight = FontWeight.Bold, fontSize = fs.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        style = androidx.compose.ui.text.TextStyle(lineHeight = fs.sp, platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+            lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center, androidx.compose.ui.text.style.LineHeightStyle.Trim.Both)))
+}
+
+/** Group icon when the group has no picture: little member circles with initials. Style and colours are chosen in Settings. */
+@Composable
+fun GroupCollage(names: List<String>, size: Dp, style: Int = -1, palette: Int = -1) {
+    val st by app.booper.data.Prefs.s.collectAsState()
+    val sty = if (style >= 0) style else st.groupStyle
+    val pal = if (palette >= 0) palette else st.groupPalette
     val n = names.distinct().filter { it.isNotBlank() }.take(4).ifEmpty { listOf("?") }
-    Box(Modifier.size(size).clip(CircleShape).background(Color.Black).border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)) {
-        val d = size * (if (n.size == 1) 0.62f else 0.46f)
-        val pos = listOf(Alignment.TopStart, Alignment.TopEnd, Alignment.BottomStart, Alignment.BottomEnd)
-        n.forEachIndexed { i, nm ->
-            Box(Modifier.align(if (n.size == 1) Alignment.Center else pos[i]).padding(size * 0.08f).size(d).clip(CircleShape).background(Color.Black).border(1.dp, nameColor(nm).copy(alpha = 0.85f), CircleShape), contentAlignment = Alignment.Center) {
-                Text(nm.trimStart('~', '+', ' ').take(1).uppercase().ifBlank { "?" }, color = Color.White, fontWeight = FontWeight.Bold, fontSize = (d.value * 0.45f).sp)
+    val pos = listOf(Alignment.TopStart, Alignment.TopEnd, Alignment.BottomStart, Alignment.BottomEnd)
+    when (sty) {
+        1 -> Box(Modifier.size(size).clip(CircleShape).background(Color(0xFF111111))) { // filled
+            val d = size * (if (n.size == 1) 0.7f else 0.5f)
+            n.forEachIndexed { i, nm ->
+                Box(Modifier.align(if (n.size == 1) Alignment.Center else pos[i]).padding(size * 0.04f).size(d).clip(CircleShape).background(groupColor(nm, pal)), contentAlignment = Alignment.Center) {
+                    GLetter(nm, d, if (pal == 1 || pal == 3) Color(0xFF1A1A1A) else Color.White)
+                }
+            }
+        }
+        2 -> Box(Modifier.size(size)) { // stacked, overlapping
+            val d = size * 0.58f
+            val offs = if (n.size == 1) listOf(0.21f to 0.21f) else listOf(0f to 0f, 0.42f to 0.08f, 0.1f to 0.42f, 0.42f to 0.42f)
+            n.forEachIndexed { i, nm ->
+                Box(Modifier.offset(size * offs[i].first, size * offs[i].second).size(d).clip(CircleShape).background(Color.Black).border(2.dp, Color.Black, CircleShape).padding(2.dp).clip(CircleShape).background(groupColor(nm, pal)), contentAlignment = Alignment.Center) {
+                    GLetter(nm, d, if (pal == 1 || pal == 3) Color(0xFF1A1A1A) else Color.White)
+                }
+            }
+        }
+        3 -> Box(Modifier.size(size).clip(CircleShape).background(Color(0xFF111111)).padding(size * 0.1f)) { // rounded tiles
+            val d = size * 0.38f
+            n.forEachIndexed { i, nm ->
+                Box(Modifier.align(if (n.size == 1) Alignment.Center else pos[i]).size(if (n.size == 1) size * 0.6f else d).clip(RoundedCornerShape(size * 0.1f)).background(groupColor(nm, pal).copy(alpha = 0.9f)), contentAlignment = Alignment.Center) {
+                    GLetter(nm, d, if (pal == 1 || pal == 3) Color(0xFF1A1A1A) else Color.White)
+                }
+            }
+        }
+        4 -> { // minimal: one soft gradient disc with a group glyph
+            val c1 = groupColor(n[0], pal); val c2 = groupColor(n.getOrElse(1) { n[0] }, pal)
+            Box(Modifier.size(size).clip(CircleShape).background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(c1.copy(alpha = 0.9f), c2.copy(alpha = 0.9f)))), contentAlignment = Alignment.Center) {
+                androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Outlined.Group, null, Modifier.size(size * 0.5f), tint = if (pal == 1 || pal == 3) Color(0xFF1A1A1A) else Color.White)
+            }
+        }
+        else -> Box(Modifier.size(size).clip(CircleShape).background(Color.Black).border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)) { // outlined
+            val d = size * (if (n.size == 1) 0.62f else 0.46f)
+            n.forEachIndexed { i, nm ->
+                Box(Modifier.align(if (n.size == 1) Alignment.Center else pos[i]).padding(size * 0.08f).size(d).clip(CircleShape).background(Color.Black).border(1.dp, groupColor(nm, pal).copy(alpha = 0.85f), CircleShape), contentAlignment = Alignment.Center) {
+                    GLetter(nm, d)
+                }
             }
         }
     }
