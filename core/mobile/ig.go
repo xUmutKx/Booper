@@ -21,6 +21,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -650,13 +651,22 @@ func (a *igAccount) item(it map[string]any, names map[string]string, group bool)
 		}
 		if md != nil {
 			ms := a.sharedMedias(md)
-			if len(ms) == 0 {
+			hasVid := false
+			for _, x := range ms {
+				if strings.Contains(x.Src, "#v=") {
+					hasVid = true
+				}
+			}
+			isVideo := num(md["media_type"]) == 2 || str(md["product_type"]) == "clips" || typ == "clip" || typ == "felix_share" || typ == "xma_clip"
+			if len(ms) == 0 || (isVideo && !hasVid) {
 				// the thread item often carries only the media id: look the post up
 				if id := str(md["id"]); id != "" {
 					if res, code, err := a.do("GET", "media/"+id+"/info/", nil); err == nil && code < 400 {
 						if its := arr(res["items"]); len(its) > 0 {
 							full := obj(its[0])
-							ms = a.sharedMedias(full)
+							if fm := a.sharedMedias(full); len(fm) > 0 {
+								ms = fm
+							}
 							if cap := obj(full["caption"]); cap != nil && str(cap["text"]) != "" && md["caption"] == nil {
 								md["caption"] = cap
 							}
@@ -670,6 +680,8 @@ func (a *igAccount) item(it map[string]any, names map[string]string, group bool)
 			m.Media = ms
 			if cap := obj(md["caption"]); cap != nil && str(cap["text"]) != "" {
 				m.Text = str(cap["text"])
+			} else if len(m.Media) > 0 || len(ms) > 0 {
+				m.Text = ""
 			} else if u := str(obj(md["user"])["username"]); u != "" {
 				m.Text = "@" + u
 			}
@@ -688,10 +700,36 @@ func (a *igAccount) item(it map[string]any, names map[string]string, group bool)
 					m.Media = []jMedia{{Type: "image", Src: th}}
 				}
 			}
-			if t := str(card["title_text"]); t != "" {
-				m.Text = t
-			} else if t := str(card["header_title_text"]); t != "" {
-				m.Text = t
+			// no playable url on the card: resolve the post/reel from the link's shortcode
+			if vid == "" {
+				link := str(card["target_url"])
+				if link == "" {
+					link = str(card["action_url"])
+				}
+				if mm := igShortRe.FindStringSubmatch(link); mm != nil {
+					if id := igShortToID(mm[2]); id != "" {
+						if res, code, err := a.do("GET", "media/"+id+"/info/", nil); err == nil && code < 400 {
+							if its := arr(res["items"]); len(its) > 0 {
+								full := obj(its[0])
+								if fm := a.sharedMedias(full); len(fm) > 0 {
+									m.Media = fm
+								}
+								if cap := obj(full["caption"]); cap != nil && str(cap["text"]) != "" {
+									m.Text = str(cap["text"])
+								}
+							}
+						}
+					}
+				}
+			}
+			if m.Text == "Shared a post" || m.Text == "" {
+				if t := str(card["title_text"]); t != "" && len(m.Media) == 0 {
+					m.Text = t
+				} else if t := str(card["header_title_text"]); t != "" && len(m.Media) == 0 {
+					m.Text = t
+				} else if len(m.Media) > 0 {
+					m.Text = ""
+				}
 			}
 		}
 	case "action_log", "placeholder":
@@ -951,7 +989,11 @@ func igStoryItems(list []any) []igStoryItem {
 		if num(it["media_type"]) == 2 {
 			typ = "video"
 		}
-		out = append(out, igStoryItem{str(obj(c[0])["url"]), typ, num(it["taken_at"]) * 1000})
+		u := str(obj(c[0])["url"])
+		if v := arr(it["video_versions"]); typ == "video" && len(v) > 0 {
+			u += "#v=" + str(obj(v[0])["url"])
+		}
+		out = append(out, igStoryItem{u, typ, num(it["taken_at"]) * 1000})
 	}
 	return out
 }
@@ -1111,4 +1153,20 @@ func (a *igAccount) fetchHD(jobs [][3]string, chats map[string]jChat) {
 			emit("chat", a.id, map[string]any{"chat": c})
 		}
 	}
+}
+
+var igShortRe = regexp.MustCompile(`instagram\.com/(p|reel|reels|tv)/([A-Za-z0-9_-]+)`)
+
+// igShortToID converts an Instagram shortcode to its numeric media id.
+func igShortToID(code string) string {
+	const alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+	var id uint64
+	for _, c := range code {
+		i := strings.IndexRune(alpha, c)
+		if i < 0 {
+			return ""
+		}
+		id = id*64 + uint64(i)
+	}
+	return strconv.FormatUint(id, 10)
 }

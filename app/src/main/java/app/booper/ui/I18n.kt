@@ -10,6 +10,7 @@ private val TR: Map<String, String> = hashMapOf(
     "Unmerge" to "Birleştirmeyi kaldır",
     "Send to" to "Gönder:",
     "Blast" to "Toplu gönder",
+    "Select" to "Seç",
     "Disconnected, reconnecting…" to "Bağlantı koptu, yeniden bağlanıyor…",
     "Pick date and time" to "Tarih ve saat seç",
     "Pick a time in the future" to "Gelecekte bir zaman seç",

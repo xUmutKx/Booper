@@ -41,6 +41,8 @@ import androidx.compose.material.icons.automirrored.outlined.Label
 import androidx.compose.material.icons.automirrored.outlined.CallMerge
 import androidx.compose.material.icons.automirrored.outlined.CallSplit
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.material.icons.outlined.AccessTime
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AddBox
@@ -145,6 +147,8 @@ object Ui {
     var query by mutableStateOf("")
     var searching by mutableStateOf(false)
     var sheetFor by mutableStateOf<String?>(null)
+    val selected = androidx.compose.runtime.mutableStateListOf<String>()
+    fun toggle(k: String) { if (k in selected) selected.remove(k) else selected.add(k) }
     var labelDialog by mutableStateOf(false)
     var newChat by mutableStateOf(false)
     var joinLink by mutableStateOf<String?>(null)
@@ -297,7 +301,26 @@ fun InboxScreen() {
                 androidx.compose.material3.Button({ Nav.push(Screen.Accounts) }, colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
                     contentPadding = PaddingValues(horizontal = 32.dp, vertical = 16.dp)) { Text(L("Add account"), fontSize = 18.sp) }
             }
-        } else LazyColumn(Modifier.weight(1f), state = Ui.listState, contentPadding = PaddingValues(bottom = 12.dp)) {
+        } else LazyColumn(Modifier.weight(1f).pointerInput(Ui.selected.isNotEmpty()) {
+            if (Ui.selected.isEmpty()) return@pointerInput
+            androidx.compose.foundation.gestures.awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                var moved = false
+                while (true) {
+                    val ev = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                    val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                    if (!ch.pressed) break
+                    if ((ch.position - down.position).getDistance() > 24f) moved = true
+                    if (moved) {
+                        val y = ch.position.y.toInt()
+                        Ui.listState.layoutInfo.visibleItemsInfo.firstOrNull { y >= it.offset && y < it.offset + it.size }?.key?.let { k ->
+                            if (k is String && k.contains('|') && k !in Ui.selected) Ui.selected.add(k)
+                        }
+                        ev.changes.forEach { it.consume() }
+                    }
+                }
+            }
+        }, state = Ui.listState, contentPadding = PaddingValues(bottom = 12.dp)) {
             if (Ui.space == "inbox" && !Ui.searching) item(key = "stories") { StoriesRow() }
             if (pinned.isNotEmpty()) item {
                 LazyRow(contentPadding = PaddingValues(horizontal = 22.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -314,7 +337,7 @@ fun InboxScreen() {
                     Modifier.fillMaxWidth().padding(40.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        BottomBar(Ui.filter != "all", s.compact)
+        if (Ui.selected.isNotEmpty()) SelectBar() else BottomBar(Ui.filter != "all", s.compact)
     }
     Ui.sheetFor?.let { ChatActions(it) }
     }
@@ -464,8 +487,8 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
     val mv by Engine.mediaVersion.collectAsState()
     Row(
         Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)
-            .combinedClickable(onClick = { Nav.openChat(c.key) },
-                onLongClick = { if (s.haptics) hap.performHapticFeedback(HapticFeedbackType.LongPress); Ui.sheetFor = c.key })
+            .combinedClickable(onClick = { if (Ui.selected.isNotEmpty()) Ui.toggle(c.key) else Nav.openChat(c.key) },
+                onLongClick = { if (s.haptics) hap.performHapticFeedback(HapticFeedbackType.LongPress); if (Ui.selected.isNotEmpty()) Ui.toggle(c.key) else Ui.sheetFor = c.key })
             .padding(start = 16.dp),
         verticalAlignment = Alignment.Top
     ) {
@@ -475,6 +498,7 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
                 val senders = Store.messages.value[c.key].orEmpty().asReversed().map { it.sender }.filter { it.isNotBlank() && !app.booper.engine.Contacts.isLid(it) }
                 GroupCollage(senders.ifEmpty { listOf(c.name()) }, av)
             } else Avatar(gsrc, c.name(), av, acc?.network, m.locked, s.netBadges, c.accountId)
+            if (c.key in Ui.selected) Icon(Icons.Outlined.CheckCircle, null, Modifier.align(Alignment.BottomStart).size(22.dp).clip(CircleShape).background(Color.Black), tint = Color(0xFF4CD964))
         }
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
@@ -516,6 +540,23 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
 }
 
 @Composable
+private fun SelectBar() {
+    var confirm by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 8.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconButton({ Ui.selected.clear() }) { Icon(Icons.Outlined.Close, null, Modifier.size(28.dp)) }
+        Text("${Ui.selected.size}", fontSize = 20.sp, modifier = Modifier.weight(1f).padding(start = 8.dp))
+        IconButton({
+            Ui.selected.toList().forEach { k -> Store.linked(k).forEach { x -> Store.editMeta(x) { it.copy(lowPriority = true, archived = false) } } }
+            Ui.selected.clear()
+        }) { Icon(Icons.Outlined.KeyboardDoubleArrowDown, L("Move to Low Priority"), Modifier.size(28.dp)) }
+        IconButton({ confirm = true }) { Icon(Icons.Outlined.Delete, L("Delete chat"), Modifier.size(28.dp)) }
+    }
+    if (confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { Text(L("Delete chat")) }, text = { Text("${Ui.selected.size}") },
+        confirmButton = { TextButton({ Ui.selected.toList().forEach { Store.removeChat(it) }; Ui.selected.clear(); confirm = false }) { Text(L("Delete chat")) } },
+        dismissButton = { TextButton({ confirm = false }) { Text(L("Cancel")) } })
+}
+
+@Composable
 private fun BottomBar(unreadOnly: Boolean, compact: Boolean) {
     Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 8.dp, vertical = 10.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         var fm by remember { mutableStateOf(false) }
@@ -530,7 +571,7 @@ private fun BottomBar(unreadOnly: Boolean, compact: Boolean) {
         }
         BarBtn(Icons.Outlined.Inbox, Ui.space == "inbox") { Ui.space = "inbox" }
         BarBtn(Icons.Outlined.Archive, Ui.space == "archive") { Ui.space = "archive" }
-        BarBtn(Icons.Outlined.AddBox, false, dashed = true) { Ui.labelDialog = true }
+        BarBtn(Icons.Outlined.Mail, false) { Nav.push(Screen.Mail) }
         BarBtn(Icons.Outlined.DynamicFeed, false) { Nav.push(Screen.Feed) }
         BarBtn(Icons.Outlined.Search, Ui.searching) { Ui.searching = !Ui.searching; if (!Ui.searching) Ui.query = "" }
         BarBtn(Icons.Outlined.Settings, false) { Nav.push(Screen.Settings) }
@@ -589,7 +630,7 @@ fun ChatActions(key: String) {
                 Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(30.dp)).background(Color.Black)) { ChatRow(c, m, s.copy(dividers = false)) }
                 Spacer(Modifier.height(12.dp))
                 Column(Modifier.fillMaxWidth(0.7f).clip(RoundedCornerShape(30.dp)).background(Color.Black).padding(vertical = 10.dp)) {
-                    MenuItem(if (m.archived) L("Unarchive") else L("Archive"), Icons.Outlined.Archive) { runAction("archive", c); close() }
+                    MenuItem(L("Select"), Icons.Outlined.CheckCircle) { Ui.selected.clear(); Ui.selected.add(key); close() }
                     MenuItem(if (m.pinned) L("Unpin") else L("Pin"), Icons.Outlined.PushPin) { runAction("pin", c); close() }
                     MenuItem(if (m.lowPriority) L("Remove from Low Priority") else L("Move to Low Priority"), Icons.Outlined.KeyboardDoubleArrowDown) { runAction("lowp", c); close() }
                     MenuItem(if (m.reminderAt > 0) L("Remove reminder") else L("Remind Me"), Icons.Outlined.AccessTime) {
@@ -599,12 +640,9 @@ fun ChatActions(key: String) {
                         if (m.snoozeUntil > now) { Store.editMeta(key) { it.copy(snoozeUntil = 0) }; close() } else { dlg = "snooze" }
                     }
                     MenuItem(if (unread) L("Mark as Read") else L("Mark as Unread"), if (unread) Icons.Outlined.MarkEmailRead else Icons.Outlined.MarkEmailUnread) { runAction("read", c); close() }
-                    MenuItem(if (m.muted) L("Unmute") else L("Mute"), if (m.muted) Icons.Outlined.Notifications else Icons.Outlined.NotificationsOff) { runAction("mute", c); close() }
                     MenuItem(if (m.locked) L("Unlock chat") else L("Lock chat"), if (m.locked) Icons.Outlined.LockOpen else Icons.Outlined.Lock) {
                         Nav.auth(L("Chat lock")) { Store.editMeta(key) { it.copy(locked = !it.locked) } }; close()
                     }
-                    MenuItem(if (m.hidden) L("Show in Inbox") else L("Hide from Inbox"), Icons.Outlined.VisibilityOff) { Store.editMeta(key) { it.copy(hidden = !it.hidden) }; close() }
-                    MenuItem(L("Merge with…"), Icons.AutoMirrored.Outlined.CallMerge) { dlg = "merge" }
                     if (m.link.isNotBlank()) MenuItem(L("Unmerge"), Icons.AutoMirrored.Outlined.CallSplit) { Store.linked(key).forEach { Store.unmerge(it) }; close() }
                     MenuItem(L("Delete chat"), Icons.Outlined.Delete) { Store.removeChat(key); close() }
                     HorizontalDivider(Modifier.padding(vertical = 6.dp), color = Color(0xFF3A3A3C))
