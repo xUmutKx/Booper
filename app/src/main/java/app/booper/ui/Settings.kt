@@ -893,7 +893,8 @@ fun CrashLogScreen() {
 @Composable
 fun IgWebLogin(accId: String, onClose: () -> Unit) {
     var wv by remember { mutableStateOf<android.webkit.WebView?>(null) }
-    Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding()) {
+    var done by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClose) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null) }
             Text(L("Log in on instagram.com, then tap Done"), Modifier.weight(1f), fontSize = 14.sp)
@@ -905,11 +906,28 @@ fun IgWebLogin(accId: String, onClose: () -> Unit) {
             }) { Text(L("Done")) }
         }
         AndroidView({ c -> android.webkit.WebView(c).also { w ->
-            w.setBackgroundColor(android.graphics.Color.BLACK)
-            w.settings.javaScriptEnabled = true; w.settings.domStorageEnabled = true
-            w.settings.userAgentString = Engine.MOBILE_UA
-            w.webViewClient = android.webkit.WebViewClient()
-            w.loadUrl("https://www.instagram.com/accounts/login/"); wv = w
+            w.layoutParams = android.view.ViewGroup.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
+            w.setBackgroundColor(android.graphics.Color.WHITE)
+            w.settings.apply {
+                javaScriptEnabled = true; domStorageEnabled = true; databaseEnabled = true
+                loadWithOverviewMode = true; useWideViewPort = true; mediaPlaybackRequiresUserGesture = false
+                javaScriptCanOpenWindowsAutomatically = true
+                userAgentString = Engine.MOBILE_UA
+            }
+            // Meta blocks logins from embedded browsers that announce themselves with X-Requested-With.
+            runCatching { if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) androidx.webkit.WebSettingsCompat.setRequestedWithHeaderOriginAllowList(w.settings, emptySet()) }
+            android.webkit.CookieManager.getInstance().apply { setAcceptCookie(true); setAcceptThirdPartyCookies(w, true) }
+            w.isFocusable = true; w.isFocusableInTouchMode = true
+            w.webChromeClient = android.webkit.WebChromeClient()
+            w.webViewClient = object : android.webkit.WebViewClient() {
+                override fun onPageFinished(view: android.webkit.WebView?, url: String?) {
+                    // Finish by itself as soon as Instagram sets the session cookie.
+                    val ck = android.webkit.CookieManager.getInstance().getCookie("https://www.instagram.com") ?: ""
+                    val sid = ck.split(";").map { it.trim() }.firstOrNull { it.startsWith("sessionid=") }?.removePrefix("sessionid=")
+                    if (!sid.isNullOrBlank() && !done) { done = true; Native.instagramSession(accId, sid); onClose() }
+                }
+            }
+            w.loadUrl("https://www.instagram.com/accounts/login/"); w.requestFocus(); wv = w
         } }, Modifier.fillMaxSize())
     }
 }
