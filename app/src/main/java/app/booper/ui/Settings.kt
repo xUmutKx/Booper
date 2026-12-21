@@ -125,6 +125,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -884,6 +890,7 @@ fun AppIconScreen() {
 fun AboutScreen() {
     val ctx = LocalContext.current
     SubPage(L("About")) {
+        item { SparkleLogo() }
         item {
             Column(Modifier.padding(26.dp)) {
                 Text("Booper", fontSize = 34.sp, fontWeight = FontWeight.Bold)
@@ -894,6 +901,50 @@ fun AboutScreen() {
                 Spacer(Modifier.height(16.dp))
                 TextButton({ ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/xUmutKx/Booper"))) }) { Text("github.com/xUmutKx/Booper") }
             }
+        }
+    }
+}
+
+/** About-screen logo: twinkling sparkles behind it; grab and fling it around, it springs back. */
+@Composable
+private fun SparkleLogo() {
+    val scope = rememberCoroutineScope()
+    val off = remember { androidx.compose.animation.core.Animatable(androidx.compose.ui.geometry.Offset.Zero, androidx.compose.ui.geometry.Offset.VectorConverter) }
+    var held by remember { mutableStateOf(false) }
+    val scale by androidx.compose.animation.core.animateFloatAsState(if (held) 1.15f else 1f, androidx.compose.animation.core.spring(dampingRatio = 0.45f), label = "logo")
+    val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "sparkle")
+    val phase by t.animateFloat(0f, 1f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(4200, easing = androidx.compose.animation.core.LinearEasing)), label = "p")
+    val spin by t.animateFloat(0f, 360f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(24000, easing = androidx.compose.animation.core.LinearEasing)), label = "s")
+    val stars = remember { val r = java.util.Random(7); List(34) { floatArrayOf(r.nextFloat(), r.nextFloat(), r.nextFloat(), 0.5f + r.nextFloat()) } }
+    Box(Modifier.fillMaxWidth().height(250.dp), contentAlignment = Alignment.Center) {
+        androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+            val c = center + off.value * 0.35f
+            // soft glow
+            drawCircle(androidx.compose.ui.graphics.Brush.radialGradient(listOf(Color.White.copy(alpha = 0.16f), Color.Transparent), c, size.minDimension * 0.42f), size.minDimension * 0.42f, c)
+            stars.forEach { st ->
+                val tw = ((kotlin.math.sin((phase + st[2]) * 2 * Math.PI) + 1) / 2).toFloat()
+                val ang = Math.toRadians((st[0] * 360 + spin * (if (st[2] > 0.5f) 1 else -1)).toDouble())
+                val rad = size.minDimension * (0.2f + st[1] * 0.32f)
+                val p = androidx.compose.ui.geometry.Offset(c.x + (kotlin.math.cos(ang) * rad).toFloat(), c.y + (kotlin.math.sin(ang) * rad).toFloat())
+                val sz = (2.5f + 5f * st[3]) * tw * density
+                val a = 0.25f + 0.75f * tw
+                // four-point sparkle
+                drawLine(Color.White.copy(alpha = a), p.copy(x = p.x - sz), p.copy(x = p.x + sz), 1.2f * density)
+                drawLine(Color.White.copy(alpha = a), p.copy(y = p.y - sz), p.copy(y = p.y + sz), 1.2f * density)
+                drawCircle(Color.White.copy(alpha = a), sz * 0.28f, p)
+            }
+        }
+        Box(Modifier
+            .graphicsLayer { translationX = off.value.x; translationY = off.value.y; scaleX = scale; scaleY = scale; rotationZ = off.value.x / 18f }
+            .size(132.dp).clip(RoundedCornerShape(34.dp)).background(Color.Black).border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(34.dp))
+            .pointerInput(Unit) {
+                detectDragGestures(
+                    onDragStart = { held = true },
+                    onDragEnd = { held = false; scope.launch { off.animateTo(androidx.compose.ui.geometry.Offset.Zero, androidx.compose.animation.core.spring(dampingRatio = 0.35f, stiffness = 260f)) } },
+                    onDragCancel = { held = false; scope.launch { off.animateTo(androidx.compose.ui.geometry.Offset.Zero, androidx.compose.animation.core.spring(dampingRatio = 0.35f)) } }
+                ) { ch, d -> ch.consume(); scope.launch { off.snapTo(off.value + d) } }
+            }, contentAlignment = Alignment.Center) {
+            Icon(androidx.compose.ui.res.painterResource(app.booper.R.drawable.fg_default), null, Modifier.size(128.dp), tint = Color.White)
         }
     }
 }
