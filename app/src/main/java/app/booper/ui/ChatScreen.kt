@@ -540,7 +540,7 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
             Text(nm.trimStart('~', '+', ' ').take(1).uppercase().ifBlank { "?" }, fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.Bold)
         }
     }
-    Column(Modifier.fillMaxWidth().padding(start = if (gIn) 40.dp else 0.dp).padding(top = if (grouped) 4.dp else 12.dp)
+    Column(Modifier.fillMaxWidth().padding(start = if (gIn) 40.dp else 0.dp).padding(top = if (grouped) 2.dp else 6.dp)
         .offset { IntOffset(drag.roundToInt(), 0) }
         .let { mod ->
             if (s.swipeReply) mod.pointerInput(msg.id) {
@@ -586,17 +586,17 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
                     var expanded by remember(msg.id) { mutableStateOf(false) }
                     var overflow by remember(msg.id) { mutableStateOf(false) }
                     val maxL = if (expanded || s.collapseLines <= 0) Int.MAX_VALUE else s.collapseLines
-                    Text(msg.text, color = fg, fontSize = s.msgFontSize.sp, lineHeight = (s.msgFontSize * 1.3f).sp, maxLines = maxL, overflow = TextOverflow.Ellipsis,
+                    Text(msg.text, color = fg, fontSize = s.msgFontSize.sp, lineHeight = (s.msgFontSize * 1.25f).sp, maxLines = maxL, overflow = TextOverflow.Ellipsis,
                         onTextLayout = { if (!expanded) overflow = it.hasVisualOverflow },
-                        modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = if (overflow || expanded) 2.dp else 12.dp)
+                        modifier = Modifier.padding(start = 13.dp, end = 13.dp, top = 7.dp, bottom = if (overflow || expanded) 2.dp else 7.dp)
                             .let { if (obscure && !reveal && Build.VERSION.SDK_INT >= 31) it.blur(8.dp) else it })
                     if (overflow || expanded) Text(if (expanded) L("Show less") else L("Show more"), color = fg.copy(alpha = 0.7f), fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.clickable { expanded = !expanded }.padding(start = 18.dp, end = 18.dp, bottom = 12.dp, top = 2.dp))
+                        modifier = Modifier.clickable { expanded = !expanded }.padding(start = 13.dp, end = 13.dp, bottom = 7.dp, top = 2.dp))
                 }
                 if (quick && !msg.out) IconButton(onReply) { Icon(Icons.AutoMirrored.Outlined.Reply, null) }
             }
         }
-        if (msg.reactions.isNotBlank() || bookmarked || (msg.time.isNotBlank() && lastOfRun)) Row(Modifier.padding(horizontal = 12.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (msg.reactions.isNotBlank() || bookmarked || (msg.time.isNotBlank() && lastOfRun)) Row(Modifier.padding(horizontal = 10.dp, vertical = 1.dp), verticalAlignment = Alignment.CenterVertically) {
             if (bookmarked) Icon(Icons.Outlined.Bookmark, null, Modifier.size(13.dp), tint = MaterialTheme.colorScheme.primary)
             if (msg.reactions.isNotBlank()) Text(msg.reactions, fontSize = 15.sp, modifier = Modifier.padding(end = 6.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 6.dp))
             if (msg.time.isNotBlank() && lastOfRun) {
@@ -631,7 +631,7 @@ private fun VoiceBubble(id: String, src: String, dur: String, bg: Color, fg: Col
                 src.startsWith("http") -> ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(src)))
                 else -> { Native.downloadMedia(Ui.chatKey, src); Toast.makeText(ctx, L("Downloading…"), Toast.LENGTH_SHORT).show() }
             }
-        }, onLongClick = onLong).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        }, onLongClick = onLong).padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, null, tint = fg, modifier = Modifier.size(32.dp))
         Spacer(Modifier.width(10.dp))
         Row(Modifier.height(34.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
