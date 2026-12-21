@@ -231,6 +231,7 @@ fun ChatView(key: String, quick: Boolean, bubble: Boolean = false, onClose: () -
     if (callDlg) CallDialog(key) { callDlg = false }
     var stickers by remember { mutableStateOf(false) }
     var infoMsg by remember { mutableStateOf<Message?>(null) }
+    var previewAt by remember { mutableStateOf<Int?>(null) }
     infoMsg?.let { im ->
         val (d, r) = Native.receiptTimes[im.id] ?: (0L to 0L)
         val f = java.text.SimpleDateFormat("dd.MM.yyyy HH:mm", java.util.Locale.getDefault())
@@ -399,7 +400,7 @@ fun ChatView(key: String, quick: Boolean, bubble: Boolean = false, onClose: () -
         }
         if (pending.isNotEmpty()) LazyRow(Modifier.fillMaxWidth().padding(top = 6.dp), contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(pending.size) { i ->
-                Box(Modifier.size(74.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFF1C1C1E))) {
+                Box(Modifier.size(74.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFF1C1C1E)).clickable { previewAt = i }) {
                     val pm = pending[i].second ?: ctx.contentResolver.getType(pending[i].first) ?: ""
                     if (pm.startsWith("image/") || pm.startsWith("video/")) AsyncImage(pending[i].first, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                     else Column(Modifier.fillMaxSize().padding(6.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
@@ -408,6 +409,27 @@ fun ChatView(key: String, quick: Boolean, bubble: Boolean = false, onClose: () -
                     }
                     Box(Modifier.align(Alignment.TopEnd).padding(3.dp).size(22.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.7f)).clickable { pending = pending.filterIndexed { j, _ -> j != i } }, contentAlignment = Alignment.Center) {
                         Icon(Icons.Outlined.Close, null, Modifier.size(14.dp), tint = Color.White)
+                    }
+                }
+            }
+        }
+        previewAt?.let { start ->
+            if (pending.isEmpty()) previewAt = null
+            else androidx.compose.ui.window.Dialog({ previewAt = null }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+                val pager = androidx.compose.foundation.pager.rememberPagerState(start.coerceIn(0, pending.size - 1)) { pending.size }
+                Box(Modifier.fillMaxSize().background(Color.Black)) {
+                    androidx.compose.foundation.pager.HorizontalPager(pager, Modifier.fillMaxSize()) { p ->
+                        val (u, mm) = pending.getOrNull(p) ?: return@HorizontalPager
+                        val pm = mm ?: ctx.contentResolver.getType(u) ?: ""
+                        if (pm.startsWith("image/") || pm.startsWith("video/")) AsyncImage(u, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                        else Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(Icons.Outlined.Description, null, Modifier.size(64.dp), tint = Color.White); Text(displayName(ctx, u), color = Color.White)
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth().statusBarsPadding().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        IconButton({ previewAt = null }) { Icon(Icons.Outlined.Close, null, tint = Color.White) }
+                        Text("${pager.currentPage + 1} / ${pending.size}", color = Color.White, modifier = Modifier.weight(1f))
+                        IconButton({ val k = pager.currentPage; pending = pending.filterIndexed { j, _ -> j != k }; if (pending.isEmpty()) previewAt = null }) { Icon(Icons.Outlined.Delete, null, tint = Color.White) }
                     }
                 }
             }
@@ -519,8 +541,8 @@ private fun SendButton(style: Int, onLong: () -> Unit = {}, onClick: () -> Unit)
 
 @Composable
 private fun AttachBtn(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
-    Column(Modifier.clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Icon(icon, null, Modifier.size(40.dp)); Spacer(Modifier.height(8.dp)); Text(label, fontSize = 19.sp)
+    Column(Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(icon, null, Modifier.size(22.dp)); Spacer(Modifier.height(4.dp)); Text(label, fontSize = 11.sp)
     }
 }
 
