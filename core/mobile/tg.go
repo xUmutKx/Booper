@@ -695,6 +695,11 @@ func (a *tgAccount) sendText(chat, text, replyTo string) (string, error) {
 }
 
 func (a *tgAccount) sendMedia(chat, mime, name string, data []byte, caption string) (string, error) {
+	return a.sendMediaVO(chat, mime, name, data, caption, false)
+}
+
+// sendMediaVO sends media; viewOnce uses Telegram's self-destruct TTL "view once" value (private chats).
+func (a *tgAccount) sendMediaVO(chat, mime, name string, data []byte, caption string, viewOnce bool) (string, error) {
 	if err := a.waitReady(); err != nil {
 		return "", err
 	}
@@ -708,13 +713,21 @@ func (a *tgAccount) sendMedia(chat, mime, name string, data []byte, caption stri
 	}
 	var media tg.InputMediaClass
 	if strings.HasPrefix(mime, "image/") && !strings.Contains(mime, "gif") {
-		media = &tg.InputMediaUploadedPhoto{File: f}
+		up := &tg.InputMediaUploadedPhoto{File: f}
+		if viewOnce {
+			up.TTLSeconds = 0x7FFFFFFF
+		}
+		media = up
 	} else {
 		attrs := []tg.DocumentAttributeClass{&tg.DocumentAttributeFilename{FileName: name}}
 		if strings.HasPrefix(mime, "audio/") {
 			attrs = append(attrs, &tg.DocumentAttributeAudio{Voice: strings.Contains(mime, "ogg")})
 		}
-		media = &tg.InputMediaUploadedDocument{File: f, MimeType: mime, Attributes: attrs}
+		ud := &tg.InputMediaUploadedDocument{File: f, MimeType: mime, Attributes: attrs}
+		if viewOnce {
+			ud.TTLSeconds = 0x7FFFFFFF
+		}
+		media = ud
 	}
 	_, err = a.api.MessagesSendMedia(a.ctx, &tg.MessagesSendMediaRequest{Peer: peer, Media: media, Message: caption, RandomID: randID()})
 	if err != nil {

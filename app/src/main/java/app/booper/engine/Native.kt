@@ -175,7 +175,7 @@ object Native : Listener {
             .onFailure { Store.setStatus(key.substringBefore('|'), L("Send failed") + ": " + it.message) }
     }
     fun sendMedia(key: String, mime: String, name: String, data: ByteArray, caption: String) = io.launch {
-        val vo = app.booper.ui.Ui.viewOnce && net(key) == "whatsapp" && (mime.startsWith("image/") || mime.startsWith("video/"))
+        val vo = app.booper.ui.Ui.viewOnce && (net(key) == "whatsapp" || net(key) == "telegram") && (mime.startsWith("image/") || mime.startsWith("video/"))
         app.booper.ui.Ui.viewOnce = false
         runCatching { if (vo) Mobile.sendViewOnce(key.substringBefore('|'), net(key), chatId(key), mime, name, data, caption)
             else Mobile.sendMedia(key.substringBefore('|'), net(key), chatId(key), mime, name, data, caption) }
