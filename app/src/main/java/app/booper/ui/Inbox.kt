@@ -303,7 +303,7 @@ fun InboxScreen() {
             }
         } else LazyColumn(Modifier.weight(1f).pointerInput(Ui.selected.isNotEmpty()) {
             if (Ui.selected.isEmpty()) return@pointerInput
-            androidx.compose.foundation.gestures.awaitEachGesture {
+            awaitPointerEventScope { while (true) {
                 val down = awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
                 var moved = false
                 while (true) {
@@ -319,7 +319,7 @@ fun InboxScreen() {
                         ev.changes.forEach { it.consume() }
                     }
                 }
-            }
+            } }
         }, state = Ui.listState, contentPadding = PaddingValues(bottom = 12.dp)) {
             if (pinned.isNotEmpty()) item {
                 LazyRow(contentPadding = PaddingValues(horizontal = 22.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
