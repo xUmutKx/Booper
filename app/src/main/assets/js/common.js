@@ -123,8 +123,8 @@ window.__booper = (function () {
   };
 
   // ---------- public API used by Engine.kt
-  B.open = (id) => { B.active = id; B.lastMsgs = ''; try { A.open(id); } catch (e) { console.log('[booper] open ' + e); } setTimeout(() => B.tick(true), 1200); setTimeout(() => B.tick(true), 3000); };
-  B.close = () => { B.active = null; try { A.close(); } catch (e) {} };
+  B.open = (id) => { B.active = id; B.lastMsgs = ''; try { sessionStorage.setItem('booperActive', id); } catch (e) {} try { A.open(id); } catch (e) { console.log('[booper] open ' + e); } setTimeout(() => B.tick(true), 1200); setTimeout(() => B.tick(true), 3000); };
+  B.close = () => { B.active = null; try { sessionStorage.setItem('booperActive', ''); } catch (e) {} try { A.close(); } catch (e) {} };
   B.send = (t) => { try { A.send(t); } catch (e) { console.log('[booper] send ' + e); } setTimeout(() => B.tick(true), 1500); };
   B.sendFile = (name, mime, b64, caption) => {
     try {
@@ -171,6 +171,8 @@ window.__booper = (function () {
   };
   B.start = (iv) => {
     if (B.timer) return;
+    // opening a chat may load a whole new page: remember which chat is being read
+    try { if (!B.active) B.active = sessionStorage.getItem('booperActive') || null; } catch (e) {}
     B.timer = setInterval(() => B.tick(false), Math.max(1500, iv || 3000));
     try {
       const mo = new MutationObserver(() => { clearTimeout(B.deb); B.deb = setTimeout(() => B.tick(false), 700); });

@@ -88,6 +88,10 @@ sealed class Screen {
     data class MailView(val folder: String, val uid: Long, val from: String, val subject: String, val date: Long) : Screen()
     data class MailCompose(val to: String, val cc: String, val subject: String, val body: String, val replyId: String = "") : Screen()
     data class Video(val src: String) : Screen()
+    data class Gallery(val items: List<GalleryItem>, val start: Int) : Screen()
+    data class TextFile(val path: String, val name: String) : Screen()
+    data class ChatMedia(val key: String) : Screen()
+    data class Person(val accId: String, val name: String, val id: String, val phone: String, val group: String, val admin: Boolean, val iAmAdmin: Boolean, val chatKey: String) : Screen()
 }
 
 fun Long.color() = Color(this.toInt())

@@ -1,0 +1,91 @@
+package app.booper.ui
+
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Android
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.FolderZip
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Photo
+import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.Place
+import androidx.compose.material.icons.outlined.StickyNote2
+import androidx.compose.material.icons.outlined.Videocam
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
+
+/** An attachment as it reads in a chat preview: drawn icon (or "PDF" tag) plus a label, never an emoji. */
+data class Attachment(val icon: ImageVector?, val label: String)
+
+private fun fileAttachment(name: String): Attachment = when (name.substringAfterLast('.', "").lowercase()) {
+    "apk", "apks", "xapk" -> Attachment(Icons.Outlined.Android, name)
+    "pdf" -> Attachment(null, name)
+    "zip", "rar", "7z" -> Attachment(Icons.Outlined.FolderZip, name)
+    "jpg", "jpeg", "png", "webp", "heic", "gif" -> Attachment(Icons.Outlined.Photo, name)
+    "mp4", "mkv", "mov", "webm" -> Attachment(Icons.Outlined.Movie, name)
+    "mp3", "m4a", "ogg", "wav", "flac", "opus" -> Attachment(Icons.Outlined.MusicNote, name)
+    else -> Attachment(Icons.Outlined.Description, name)
+}
+
+/** Recognises attachment previews from every network, including the older emoji forms. */
+fun attachmentOf(text: String): Attachment? {
+    val t = text.trim()
+    fun after(vararg p: String) = p.firstOrNull { t.startsWith(it) }?.let { t.removePrefix(it).trim() }
+    after("File: ", "📄", "📎")?.let { return fileAttachment(it.ifBlank { "file" }) }
+    after("📷", "🖼️", "🖼")?.let { return Attachment(Icons.Outlined.Photo, it.ifBlank { L("Photo") }) }
+    after("🎥", "🎬", "📹")?.let { return Attachment(Icons.Outlined.Videocam, it.ifBlank { L("Video") }) }
+    after("🎤", "🎙️", "🎙")?.let { return Attachment(Icons.Outlined.Mic, it.ifBlank { L("Voice message") }) }
+    after("📍")?.let { return Attachment(Icons.Outlined.Place, it.ifBlank { L("Location") }) }
+    after("👤")?.let { return Attachment(Icons.Outlined.Person, it) }
+    return when (t) {
+        "Photo" -> Attachment(Icons.Outlined.Photo, L("Photo"))
+        "Video" -> Attachment(Icons.Outlined.Videocam, L("Video"))
+        "Voice message" -> Attachment(Icons.Outlined.Mic, L("Voice message"))
+        "Sticker" -> Attachment(Icons.Outlined.StickyNote2, L("Sticker"))
+        else -> null
+    }
+}
+
+/** A chat-list preview line; [locked] replaces the content. */
+@Composable
+fun PreviewText(text: String, locked: Boolean, maxLines: Int, color: Color, modifier: Modifier = Modifier) {
+    val sender = Regex("^([^:\n]{1,32}): ").find(text)?.takeIf { attachmentOf(text) == null }
+    val body = if (sender != null) text.substring(sender.range.last + 1) else text
+    val a = if (locked) Attachment(Icons.Outlined.Lock, L("Locked chat")) else attachmentOf(body)
+    if (a == null) { Text(text, modifier, fontSize = 14.sp, lineHeight = 19.sp, maxLines = maxLines, overflow = TextOverflow.Ellipsis, color = color); return }
+    val line = buildAnnotatedString {
+        if (sender != null && !locked) append(sender.value)
+        appendInlineContent("i", " ")
+        append(" " + a.label)
+    }
+    val width = if (a.icon == null) 2.3.em else 1.15.em
+    val inline = mapOf("i" to InlineTextContent(Placeholder(width, 1.15.em, PlaceholderVerticalAlign.TextCenter)) {
+        if (a.icon != null) Icon(a.icon, null, Modifier.size(16.dp), tint = color)
+        else Box(Modifier.border(1.dp, color, RoundedCornerShape(3.dp)), contentAlignment = Alignment.Center) {
+            Text("PDF", fontSize = 9.sp, lineHeight = 13.sp, fontWeight = FontWeight.Bold, color = color, maxLines = 1)
+        }
+    })
+    Text(line, modifier, inlineContent = inline, fontSize = 14.sp, lineHeight = 19.sp, maxLines = maxLines, overflow = TextOverflow.Ellipsis, color = color)
+}

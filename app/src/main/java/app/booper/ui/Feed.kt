@@ -3,6 +3,7 @@ package app.booper.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.material3.FilterChip
@@ -69,25 +70,34 @@ private fun unesc(u: String) = u.replace("&amp;", "&")
 private fun rsp() = app.booper.engine.Engine.appContext().getSharedPreferences("booper", 0)
 private var rToken = "" ; private var rTokenUntil = 0L
 
-/** Own Reddit "script" app (id, secret, your username and password): the official API instead of the web session. */
-private fun redditToken(): String? {
-    val p = rsp(); val id = p.getString("redditId", "").orEmpty(); val sec = p.getString("redditSecret", "").orEmpty()
-    val u = p.getString("redditUser", "").orEmpty(); val pw = p.getString("redditPass", "").orEmpty()
-    if (id.isBlank() || u.isBlank() || pw.isBlank()) return null
-    if (rToken.isNotBlank() && System.currentTimeMillis() < rTokenUntil) return rToken
+private fun rp(k: String) = rsp().getString(k, "").orEmpty()
+private fun redditAgent() = rp("redditAgent").ifBlank { "android:app.booper:1.0" + rp("redditUser").let { if (it.isBlank()) "" else " (by /u/$it)" } }
+private fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
+
+/** POST to Reddit's token endpoint with the app's client id (the secret is empty for "installed app" keys). */
+private fun redditGrant(form: String): JSONObject {
     val cn = (java.net.URL("https://www.reddit.com/api/v1/access_token").openConnection() as java.net.HttpURLConnection).apply {
         requestMethod = "POST"; doOutput = true; connectTimeout = 12000; readTimeout = 15000
-        setRequestProperty("Authorization", "Basic " + android.util.Base64.encodeToString("$id:$sec".toByteArray(), android.util.Base64.NO_WRAP))
-        setRequestProperty("User-Agent", "android:app.booper:1.0 (by /u/$u)")
+        setRequestProperty("Authorization", "Basic " + android.util.Base64.encodeToString("${rp("redditId")}:${rp("redditSecret")}".toByteArray(), android.util.Base64.NO_WRAP))
+        setRequestProperty("User-Agent", redditAgent())
         setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
     }
-    cn.outputStream.use { it.write("grant_type=password&username=${java.net.URLEncoder.encode(u, "UTF-8")}&password=${java.net.URLEncoder.encode(pw, "UTF-8")}".toByteArray()) }
-    val txt = (if (cn.responseCode == 200) cn.inputStream else cn.errorStream).bufferedReader().readText()
-    val o = JSONObject(txt)
-    val t = o.optString("access_token")
-    if (t.isBlank()) error("Reddit: " + o.optString("error", "login failed"))
-    rToken = t; rTokenUntil = System.currentTimeMillis() + (o.optLong("expires_in", 3600) - 120) * 1000
-    return t
+    cn.outputStream.use { it.write(form.toByteArray()) }
+    val txt = (if (cn.responseCode == 200) cn.inputStream else cn.errorStream)?.bufferedReader()?.readText().orEmpty()
+    val o = runCatching { JSONObject(txt) }.getOrElse { error("Reddit " + cn.responseCode) }
+    if (o.optString("access_token").isBlank()) error("Reddit: " + o.optString("error", "login failed"))
+    rToken = o.getString("access_token"); rTokenUntil = System.currentTimeMillis() + (o.optLong("expires_in", 3600) - 120) * 1000
+    return o
+}
+
+/** Official API token: from a browser sign-in (refresh token) or a "script" app with username and password. */
+private fun redditToken(): String? {
+    if (rp("redditId").isBlank()) return null
+    val refresh = rp("redditRefresh"); val u = rp("redditUser"); val pw = rp("redditPass")
+    if (refresh.isBlank() && (u.isBlank() || pw.isBlank() || rp("redditSecret").isBlank())) return null
+    if (rToken.isNotBlank() && System.currentTimeMillis() < rTokenUntil) return rToken
+    redditGrant(if (refresh.isNotBlank()) "grant_type=refresh_token&refresh_token=${enc(refresh)}" else "grant_type=password&username=${enc(u)}&password=${enc(pw)}")
+    return rToken
 }
 
 /** Home feed (newest first): official API when an app key is set, otherwise the signed-in web session's cookies. */
@@ -98,7 +108,7 @@ private fun redditPage(after: String): Pair<List<FeedPost>, String> {
     val u = java.net.URL(if (tok != null) "https://oauth.reddit.com/" + q.replace("new.json", "new") else "https://old.reddit.com/$q")
     val cn = (u.openConnection() as java.net.HttpURLConnection).apply {
         connectTimeout = 12000; readTimeout = 15000
-        if (tok != null) { setRequestProperty("Authorization", "bearer $tok"); setRequestProperty("User-Agent", "android:app.booper:1.0") }
+        if (tok != null) { setRequestProperty("Authorization", "bearer $tok"); setRequestProperty("User-Agent", redditAgent()) }
         else { setRequestProperty("Cookie", c); setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14; SM-S911B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36") }
         setRequestProperty("Accept", "application/json")
     }
@@ -155,7 +165,7 @@ fun FeedScreen() {
             if (a != null) for (i in 0 until a.length()) {
                 val p = a.getJSONObject(i); val m = p.getJSONArray("media")
                 fresh.add(FeedPost(p.optString("id"), p.optString("user"), p.optString("pic"), p.optString("caption"), p.optLong("likes"), p.optLong("ts"),
-                    (0 until m.length()).map { FeedMedia(m.getJSONObject(it).optString("url"), m.getJSONObject(it).optString("type") == "video") }))
+                    (0 until m.length()).map { FeedMedia(m.getJSONObject(it).optString("url"), m.getJSONObject(it).optString("type") == "video") }, link = p.optString("link")))
             }
             igNext = o.optString("next"); igMore = igNext.isNotBlank()
         }.onFailure { errs.add("Instagram: " + (it.message ?: "")) }
@@ -188,15 +198,20 @@ fun FeedScreen() {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val subs = posts.filter { it.net == Network.REDDIT && (nsfw || !it.nsfw) }.groupingBy { it.user }.eachCount().entries.sortedByDescending { it.value }.take(8).map { it.key }
             val chips = buildList { add("all" to L("All")); if (ig != null) add("ig" to "Instagram"); if (rd != null) add("rd" to "Reddit"); subs.forEach { add("sub:$it" to it) } }
-            chips.forEach { (k, name) -> FilterChip(src == k, { src = k }, { if (k == "rd") NetBadge(Network.REDDIT, Modifier, 22.dp) else Text(name) }) }
+            chips.forEach { (k, name) -> FilterChip(src == k, { src = k }, { if (k == "rd") NetBadge(Network.REDDIT, Modifier, 22.dp) else if (k == "ig") NetBadge(Network.INSTAGRAM, Modifier, 22.dp) else Text(name) }) }
             FilterChip(nsfw, { nsfw = !nsfw; sp.edit().putBoolean("feedNsfw", nsfw).apply() }, { Icon(Icons.Outlined.NoAdultContent, "NSFW", Modifier.size(20.dp)) })
         }
         val shown = posts.filter { p -> (nsfw || !p.nsfw) && p.id !in hiddenSeen && when { src == "all" -> true; src == "ig" -> p.net == Network.INSTAGRAM; src == "rd" -> p.net == Network.REDDIT; else -> p.user == src.removePrefix("sub:") } }
         LazyColumn(Modifier.weight(1f).vScrollbar(state), state = state) {
-            item(key = "stories") { StoriesRow() }
+            // stories belong to Instagram and WhatsApp, so they step aside on the Reddit filters
+            if (src == "all" || src == "ig") item(key = "stories") { StoriesRow() }
             itemsIndexed(shown, key = { _, p -> p.id }) { _, p ->
                 androidx.compose.runtime.DisposableEffect(p.id) { onDispose { markSeen(p.id) } }
-                PostCard(p)
+                PostCard(p) { url ->
+                    // swiping in the viewer goes on through every photo and video of the posts below
+                    val all = shown.flatMap { x -> x.media.map { GalleryItem(it.url, it.video, link = x.link) } }
+                    Nav.push(Screen.Gallery(all, all.indexOfFirst { it.src == url }.coerceAtLeast(0)))
+                }
             }
             if (loading) item { Text("…", Modifier.fillMaxWidth().padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
@@ -205,7 +220,9 @@ fun FeedScreen() {
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun PostCard(p: FeedPost) {
+private fun PostCard(p: FeedPost, onOpen: (String) -> Unit) {
+    var sharing by remember { mutableStateOf<GalleryItem?>(null) }
+    sharing?.let { ShareMediaDialog(it) { sharing = null } }
     Column(Modifier.fillMaxWidth().padding(bottom = 14.dp)) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (p.pic.isNotBlank()) AsyncImage(p.pic, null, Modifier.size(34.dp).clip(CircleShape), contentScale = ContentScale.Crop)
@@ -217,10 +234,9 @@ private fun PostCard(p: FeedPost) {
             if (p.ts > 0) Text(java.text.SimpleDateFormat("d MMM", java.util.Locale.getDefault()).format(java.util.Date(p.ts)), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         val pager = rememberPagerState { p.media.size }
-        val ctxf = androidx.compose.ui.platform.LocalContext.current
         if (p.media.isNotEmpty()) HorizontalPager(pager, Modifier.fillMaxWidth().aspectRatio(1f).background(Color.Black)) { i ->
             val m = p.media[i]
-            Box(Modifier.fillMaxSize().clickable { if (m.video) openVideo(ctxf, m.url) else Nav.push(Screen.MediaView(m.url)) }, contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxSize().clickable { onOpen(m.url) }, contentAlignment = Alignment.Center) {
                 AsyncImage(m.url.substringBefore("#v="), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
                 if (m.video) Box(Modifier.size(54.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
                     Icon(Icons.Outlined.PlayArrow, null, tint = Color.White, modifier = Modifier.size(34.dp))
@@ -228,10 +244,10 @@ private fun PostCard(p: FeedPost) {
             }
         }
         if (p.media.size > 1) Text("${pager.currentPage + 1}/${p.media.size}", Modifier.padding(start = 12.dp, top = 6.dp), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        val ctx = androidx.compose.ui.platform.LocalContext.current
         Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             if (p.likes != 0L) Text(p.likes.toString() + (if (p.net == Network.REDDIT) " points" else " likes"), Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold) else Box(Modifier.weight(1f))
-            if (p.link.isNotBlank()) Text(L("Share"), Modifier.clickable { ctx.startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, p.link), null)) }.padding(8.dp), fontSize = 14.sp, color = MaterialTheme.colorScheme.primary)
+            val m = p.media.getOrNull(pager.currentPage)
+            if (m != null || p.link.isNotBlank()) Text(L("Share"), Modifier.clickable { sharing = GalleryItem(m?.url.orEmpty(), m?.video == true, link = p.link) }.padding(8.dp), fontSize = 14.sp, color = MaterialTheme.colorScheme.primary)
         }
         if (p.caption.isNotBlank()) Text(p.caption, Modifier.padding(horizontal = 12.dp), fontSize = 14.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
     }
@@ -240,20 +256,78 @@ private fun PostCard(p: FeedPost) {
 @Composable
 private fun RedditKeyDialog(done: (Boolean) -> Unit) {
     val p = rsp()
-    var id by remember { mutableStateOf(p.getString("redditId", "").orEmpty()) }
-    var sec by remember { mutableStateOf(p.getString("redditSecret", "").orEmpty()) }
-    var user by remember { mutableStateOf(p.getString("redditUser", "").orEmpty()) }
-    var pw by remember { mutableStateOf(p.getString("redditPass", "").orEmpty()) }
+    var id by remember { mutableStateOf(rp("redditId")) }
+    var sec by remember { mutableStateOf(rp("redditSecret")) }
+    var uri by remember { mutableStateOf(rp("redditRedirect").ifBlank { "http://localhost" }) }
+    var agent by remember { mutableStateOf(rp("redditAgent")) }
+    var user by remember { mutableStateOf(rp("redditUser")) }
+    var pw by remember { mutableStateOf(rp("redditPass")) }
+    var web by remember { mutableStateOf(false) }
+    fun save() {
+        val changed = id.trim() != rp("redditId") || uri.trim() != rp("redditRedirect")
+        p.edit().putString("redditId", id.trim()).putString("redditSecret", sec.trim()).putString("redditRedirect", uri.trim())
+            .putString("redditAgent", agent.trim()).putString("redditUser", user.trim()).putString("redditPass", pw)
+            .apply { if (changed) remove("redditRefresh") }.apply()
+    }
+    if (web) RedditLogin { ok -> web = false; if (ok) done(true) }
     androidx.compose.material3.AlertDialog(onDismissRequest = { done(false) }, title = { Text("Reddit API") },
         text = {
-            Column {
-                Text(L("reddit.com/prefs/apps › create app › type \"script\" (redirect uri: http://localhost). The client id is under the app name."), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                androidx.compose.material3.OutlinedTextField(id, { id = it }, label = { Text("Client ID") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
-                androidx.compose.material3.OutlinedTextField(sec, { sec = it }, label = { Text("Secret") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
-                androidx.compose.material3.OutlinedTextField(user, { user = it }, label = { Text(L("Reddit username")) }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
-                androidx.compose.material3.OutlinedTextField(pw, { pw = it }, label = { Text(L("Reddit password")) }, singleLine = true, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(L("Enter your app's client id, redirect URI and user agent, then sign in. With a \"script\" app the secret, username and password are enough."), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                @Composable fun field(v: String, label: String, hidden: Boolean = false, set: (String) -> Unit) =
+                    androidx.compose.material3.OutlinedTextField(v, set, label = { Text(label) }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                        visualTransformation = if (hidden) androidx.compose.ui.text.input.PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None)
+                field(id, "OAuth Client ID") { id = it }
+                field(uri, "Redirect URI") { uri = it }
+                field(agent, "User Agent") { agent = it }
+                field(sec, L("Secret (optional)")) { sec = it }
+                field(user, L("Reddit username")) { user = it }
+                field(pw, L("Reddit password"), true) { pw = it }
+                androidx.compose.material3.OutlinedButton({ save(); web = true }, Modifier.fillMaxWidth().padding(top = 10.dp), enabled = id.isNotBlank() && uri.isNotBlank()) {
+                    Text(if (rp("redditRefresh").isBlank()) L("Sign in with Reddit") else L("Signed in · sign in again"))
+                }
             }
         },
-        confirmButton = { androidx.compose.material3.TextButton({ p.edit().putString("redditId", id.trim()).putString("redditSecret", sec.trim()).putString("redditUser", user.trim()).putString("redditPass", pw).apply(); done(true) }) { Text(L("Save")) } },
+        confirmButton = { androidx.compose.material3.TextButton({ save(); done(true) }) { Text(L("Save")) } },
         dismissButton = { androidx.compose.material3.TextButton({ done(false) }) { Text(L("Cancel")) } })
+}
+
+/** Reddit's own sign-in page; the redirect back carries the code that is traded for a long-lived token. */
+@Composable
+private fun RedditLogin(done: (Boolean) -> Unit) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val redirect = rp("redditRedirect")
+    val state = remember { java.util.UUID.randomUUID().toString() }
+    val url = "https://www.reddit.com/api/v1/authorize.compact?client_id=${enc(rp("redditId"))}&response_type=code&state=$state" +
+        "&redirect_uri=${enc(redirect)}&duration=permanent&scope=${enc("identity read history mysubreddits")}"
+    androidx.compose.ui.window.Dialog({ done(false) }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        androidx.compose.ui.viewinterop.AndroidView(factory = { c ->
+            android.webkit.WebView(c).also { w ->
+                w.settings.javaScriptEnabled = true; w.settings.domStorageEnabled = true
+                var used = false
+                fun take(u: android.net.Uri): Boolean {
+                    if (!u.toString().startsWith(redirect)) return false
+                    if (used) return true
+                    used = true
+                    val code = u.getQueryParameter("code")
+                    if (code == null || u.getQueryParameter("state") != state) { done(false); return true }
+                    scope.launch {
+                        val r = withContext(Dispatchers.IO) { runCatching {
+                            val o = redditGrant("grant_type=authorization_code&code=${enc(code)}&redirect_uri=${enc(redirect)}")
+                            rsp().edit().putString("redditRefresh", o.getString("refresh_token")).apply()
+                        } }
+                        r.onFailure { android.widget.Toast.makeText(ctx, it.message, android.widget.Toast.LENGTH_LONG).show() }
+                        done(r.isSuccess)
+                    }
+                    return true
+                }
+                w.webViewClient = object : android.webkit.WebViewClient() {
+                    override fun shouldOverrideUrlLoading(v: android.webkit.WebView, r: android.webkit.WebResourceRequest) = take(r.url)
+                    override fun onPageStarted(v: android.webkit.WebView, u: String, f: android.graphics.Bitmap?) { if (take(android.net.Uri.parse(u))) v.stopLoading() }
+                }
+                w.loadUrl(url)
+            }
+        }, onRelease = { it.destroy() }, modifier = Modifier.fillMaxSize().statusBarsPadding())
+    }
 }
