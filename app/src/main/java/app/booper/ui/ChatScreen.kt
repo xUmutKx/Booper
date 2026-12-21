@@ -549,6 +549,7 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
         val nm = msg.sender.takeIf { it.isNotBlank() && !app.booper.engine.Contacts.isLid(it) } ?: "?"
         Box(Modifier.padding(start = 6.dp, top = 14.dp).size(28.dp).clip(CircleShape).background(Color.Black).border(1.dp, nameColor(nm).copy(alpha = 0.8f), CircleShape), contentAlignment = Alignment.Center) {
             Text(nm.trimStart('~', '+', ' ').take(1).uppercase().ifBlank { "?" }, fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.Bold)
+            Native.senderAvatars[nm]?.let { AsyncImage(it, null, Modifier.fillMaxSize().clip(CircleShape), contentScale = ContentScale.Crop) }
         }
     }
     Column(Modifier.fillMaxWidth().padding(start = if (gIn) 40.dp else 0.dp).padding(top = if (grouped) 2.dp else 6.dp)
@@ -742,7 +743,8 @@ fun ChatInfoScreen(key: String) {
             Spacer(Modifier.height(14.dp))
             Text(c?.name() ?: "", fontSize = 22.sp, fontWeight = FontWeight.Medium, modifier = Modifier.clickable { dlg = "nick" })
             val digits = c?.id?.substringBefore("@").orEmpty()
-            val sub = if (acc?.network == Network.WHATSAPP && digits.isNotEmpty() && digits.all(Char::isDigit)) "+$digits" else acc?.name ?: ""
+            val sub = listOfNotNull(if (acc?.network == Network.WHATSAPP && digits.isNotEmpty() && digits.all(Char::isDigit) && c?.group != true) "+$digits" else null,
+                acc?.network?.title, acc?.name).joinToString(" · ")
             Text(sub, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
             Row(Modifier.padding(vertical = 20.dp), horizontalArrangement = Arrangement.spacedBy(56.dp)) {
                 Column(Modifier.clickable { callDlg2 = true }, horizontalAlignment = Alignment.CenterHorizontally) {
