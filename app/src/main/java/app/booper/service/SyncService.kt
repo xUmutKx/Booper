@@ -37,7 +37,7 @@ class SyncService : Service() {
         Engine.startAll()
         if (!Prefs.v.persistentSyncNotif) android.os.Handler(mainLooper).postDelayed({
             runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
-        }, 8000)
+        }, 1200)
         return START_STICKY
     }
 

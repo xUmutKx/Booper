@@ -28,7 +28,7 @@ import java.util.Locale
 object Notifier {
     private lateinit var app: Context
     private var tts: TextToSpeech? = null
-    const val CH_MSG = "messages"
+    const val CH_MSG = "messages2"
     const val CH_KEY = "keywords"
     const val CH_SYNC = "sync"
     const val CH_REM = "reminders"
@@ -36,7 +36,11 @@ object Notifier {
     fun init(c: Context) {
         app = c.applicationContext
         val nm = app.getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(CH_MSG, L("Messages"), NotificationManager.IMPORTANCE_HIGH).apply { if (Build.VERSION.SDK_INT >= 29) setAllowBubbles(true) })
+        nm.createNotificationChannel(NotificationChannel(CH_MSG, L("Messages"), NotificationManager.IMPORTANCE_HIGH).apply {
+            if (Build.VERSION.SDK_INT >= 29) setAllowBubbles(true)
+            setSound(android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION), android.media.AudioAttributes.Builder()
+                .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+        })
         nm.createNotificationChannel(NotificationChannel(CH_KEY, L("Keywords / Important"), NotificationManager.IMPORTANCE_HIGH).apply { setBypassDnd(true); if (Build.VERSION.SDK_INT >= 29) setAllowBubbles(true) })
         nm.createNotificationChannel(NotificationChannel(CH_REM, L("Reminders"), NotificationManager.IMPORTANCE_HIGH))
         nm.createNotificationChannel(NotificationChannel(CH_SYNC, L("Background connection"), NotificationManager.IMPORTANCE_MIN))
@@ -115,7 +119,7 @@ object Notifier {
         val readPi = PendingIntent.getBroadcast(app, id + 1, Intent(app, ActionReceiver::class.java).setAction(ActionReceiver.READ).putExtra("chat", c.key),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val hidden = m.locked
-        val chatTitle = if (hidden) acc.network.title else Store.meta(c.key).nick.ifBlank { c.title }
+        val chatTitle = if (hidden) acc.network.title else Store.meta(c.key).nick.ifBlank { Store.chat(c.key)?.title?.takeIf { it.isNotBlank() } ?: c.title }
         val senderName = c.preview.substringBefore(": ", "").takeIf { c.group && it.isNotBlank() && it.length < 40 } ?: chatTitle
         val text = if (senderName != chatTitle && body.startsWith("$senderName: ")) body.removePrefix("$senderName: ") else body
         // Chat photo when there is one, otherwise an AMOLED circle with the first letter.
