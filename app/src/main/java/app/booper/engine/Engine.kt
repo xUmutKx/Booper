@@ -63,6 +63,8 @@ object Engine {
         src.startsWith("av:") -> File(avatarDir(), src.drop(3)).takeIf { it.exists() }
         else -> null
     }
+    /** True while only the small preview of a media file is on the phone (the full file downloads on tap). */
+    fun isPreviewOnly(src: String): Boolean = src.startsWith("bm:") && File(mediaDir(), src.drop(3) + ".tonly").exists()
     fun avatarDir() = File(app.filesDir, "avatars").apply { mkdirs() }
     /** Saved sticker collection (kept out of the gallery). */
     fun stickerDir() = File(app.filesDir, "stickers").apply { mkdirs() }
@@ -171,7 +173,7 @@ object Engine {
     }
 
     private fun inject(s: Session) {
-        val js = "(function(){if(window.__booper&&window.__booper.ver===3)return;\n$common\n${adapter(s.account.network.id)}\n__booper.start(${Prefs.v.syncIntervalSec * 1000});})();"
+        val js = "window.__booperVisible=${s.visible};(function(){if(window.__booper&&window.__booper.ver===3)return;\n$common\n${adapter(s.account.network.id)}\n__booper.start(${Prefs.v.syncIntervalSec * 1000});})();"
         s.web.evaluateJavascript(js, null)
     }
 
@@ -185,6 +187,7 @@ object Engine {
         (s.web.parent as? ViewGroup)?.removeView(s.web)
         s.ctx.baseContext = activity
         s.visible = true
+        s.web.evaluateJavascript("window.__booperVisible=true", null)
         parent.addView(s.web, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         // Login on the touch-friendly mobile site when the network allows it; background sync always runs the desktop client.
         if (!s.account.loggedIn && !(Store.account(accId)?.loggedIn ?: false) && s.account.network.mobileLogin) setMobile(s, true, s.account.network.loginUrl)
@@ -209,6 +212,7 @@ object Engine {
         (s.web.parent as? ViewGroup)?.removeView(s.web)
         s.ctx.baseContext = app
         s.visible = false
+        s.web.evaluateJavascript("window.__booperVisible=false;try{__booper.hush()}catch(e){}", null)
         if (s.mobile) setMobile(s, false, s.account.network.url)
         offscreen(s)
     }
@@ -328,7 +332,7 @@ object Engine {
                     val med = m.optJSONArray("media")
                     Message(m.getString("id"), m.optBoolean("out"), m.optString("text"), m.optString("time"), m.optString("sender"),
                         if (med == null) emptyList() else (0 until med.length()).map { j ->
-                            val x = med.getJSONObject(j); Media(x.optString("type", "image"), x.optString("src"), null, x.optInt("w"), x.optInt("h"), x.optString("dur"))
+                            val x = med.getJSONObject(j); Media(x.optString("type", "image"), x.optString("src"), null, x.optInt("w"), x.optInt("h"), x.optString("dur"), x.optString("url"))
                         }, m.optString("react"), m.optString("quote"), m.optString("date"))
                 }
                 Store.setMessages(key, list)

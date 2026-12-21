@@ -141,7 +141,8 @@ fun StickerPanel(chatKey: String, onSent: () -> Unit) {
     val files = remember(ver) { Engine.stickerDir().listFiles()?.filter { it.name.endsWith(".webp") }?.sortedByDescending { it.lastModified() }.orEmpty() }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { u ->
         if (u != null) scope.launch {
-            val b = withContext(Dispatchers.IO) { StickerMaker.make(ctx, u, border, mode)?.also { StickerMaker.save(it) } }
+            val video = ctx.contentResolver.getType(u)?.startsWith("video/") == true
+            val b = withContext(Dispatchers.IO) { (if (video) AnimatedStickerMaker.make(ctx, u, border) else StickerMaker.make(ctx, u, border, mode))?.also { StickerMaker.save(it) } }
             if (b == null) android.widget.Toast.makeText(ctx, L("Could not make sticker"), android.widget.Toast.LENGTH_SHORT).show()
             ver++
         }
@@ -156,7 +157,7 @@ fun StickerPanel(chatKey: String, onSent: () -> Unit) {
         LazyVerticalGrid(GridCells.Fixed(4), Modifier.fillMaxWidth().heightIn(max = 300.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             item {
                 Box(Modifier.aspectRatio(1f).clip(RoundedCornerShape(14.dp)).background(Color(0xFF1C1C1E))
-                    .combinedClickable(onClick = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }), contentAlignment = Alignment.Center) {
+                    .combinedClickable(onClick = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }), contentAlignment = Alignment.Center) {
                     Icon(Icons.Outlined.Add, null, Modifier.size(30.dp), tint = Color.White)
                 }
             }
@@ -167,6 +168,68 @@ fun StickerPanel(chatKey: String, onSent: () -> Unit) {
                     onLongClick = { f.delete(); ver++ }), contentScale = ContentScale.Fit)
             }
         }
-        Text(L("Tap to send · long-press to remove · + makes a sticker from a photo"), fontSize = 11.sp, color = Color.Gray, modifier = Modifier.padding(4.dp))
+        Text(L("Tap to send · long-press to remove · + makes a sticker from a photo or a video"), fontSize = 11.sp, color = Color.Gray, modifier = Modifier.padding(4.dp))
     }
+}
+
+/**
+ * Animated sticker from a video (first 3 s, 10 fps, 512x512): an animated WebP built frame by frame,
+ * the format WhatsApp uses for animated stickers (Telegram and Booper play it too). Kept under 500 KB.
+ */
+object AnimatedStickerMaker {
+    private fun le(v: Int, n: Int) = ByteArray(n) { ((v shr (8 * it)) and 0xFF).toByte() }
+    private fun chunk(tag: String, data: ByteArray): ByteArray {
+        val o = ByteArrayOutputStream(); o.write(tag.toByteArray(Charsets.US_ASCII)); o.write(le(data.size, 4)); o.write(data); if (data.size % 2 == 1) o.write(0); return o.toByteArray()
+    }
+    /** Image chunks (ALPH / VP8 / VP8L) of a single still WebP. */
+    private fun frameChunks(webp: ByteArray): ByteArray {
+        val o = ByteArrayOutputStream(); var i = 12
+        while (i + 8 <= webp.size) {
+            val tag = String(webp, i, 4, Charsets.US_ASCII)
+            val sz = (webp[i + 4].toInt() and 0xFF) or ((webp[i + 5].toInt() and 0xFF) shl 8) or ((webp[i + 6].toInt() and 0xFF) shl 16) or ((webp[i + 7].toInt() and 0xFF) shl 24)
+            val end = minOf(webp.size, i + 8 + sz + (sz and 1))
+            if (tag == "ALPH" || tag == "VP8 " || tag == "VP8L") o.write(webp, i, end - i)
+            i = end
+        }
+        return o.toByteArray()
+    }
+    private fun frame(src: Bitmap, border: Boolean): Bitmap {
+        val out = Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888); val c = Canvas(out)
+        val pad = if (border) 18f else 4f; val box = 512f - pad * 2
+        val sc = minOf(box / src.width, box / src.height); val w = src.width * sc; val h = src.height * sc
+        val r = RectF((512 - w) / 2, (512 - h) / 2, (512 + w) / 2, (512 + h) / 2)
+        if (border) c.drawRoundRect(RectF(r.left - 10, r.top - 10, r.right + 10, r.bottom + 10), 46f, 46f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE })
+        c.save(); c.clipPath(Path().apply { addRoundRect(r, 36f, 36f, Path.Direction.CW) })
+        c.drawBitmap(src, null, r, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)); c.restore()
+        return out
+    }
+    fun make(ctx: android.content.Context, uri: Uri, border: Boolean): ByteArray? = runCatching {
+        val mr = android.media.MediaMetadataRetriever()
+        try {
+            mr.setDataSource(ctx, uri)
+            val dur = mr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            val len = dur.coerceIn(100L, 3000L); val fps = 10
+            val n = (len * fps / 1000).toInt().coerceAtLeast(1)
+            val frames = (0 until n).mapNotNull { i ->
+                val t = i * 1_000_000L / fps
+                (if (Build.VERSION.SDK_INT >= 27) mr.getScaledFrameAtTime(t, android.media.MediaMetadataRetriever.OPTION_CLOSEST, 512, 512) else mr.getFrameAtTime(t, android.media.MediaMetadataRetriever.OPTION_CLOSEST))?.let { frame(it, border) }
+            }
+            if (frames.isEmpty()) return null
+            for (q in intArrayOf(55, 40, 28, 18, 10)) {
+                val body = ByteArrayOutputStream()
+                body.write(chunk("VP8X", byteArrayOf(0x12, 0, 0, 0) + le(511, 3) + le(511, 3)))       // animation + alpha, 512x512
+                body.write(chunk("ANIM", le(0, 4) + le(0, 2)))                                          // transparent background, loop forever
+                for (f in frames) {
+                    val one = ByteArrayOutputStream()
+                    @Suppress("DEPRECATION")
+                    f.compress(if (Build.VERSION.SDK_INT >= 30) Bitmap.CompressFormat.WEBP_LOSSY else Bitmap.CompressFormat.WEBP, q, one)
+                    body.write(chunk("ANMF", le(0, 3) + le(0, 3) + le(511, 3) + le(511, 3) + le(1000 / fps, 3) + byteArrayOf(0x03) + frameChunks(one.toByteArray())))
+                }
+                val b = body.toByteArray()
+                val out = ByteArrayOutputStream(); out.write("RIFF".toByteArray()); out.write(le(b.size + 4, 4)); out.write("WEBP".toByteArray()); out.write(b)
+                if (out.size() <= 500_000 || q == 10) return out.toByteArray()
+            }
+            null
+        } finally { runCatching { mr.release() } }
+    }.getOrNull()
 }

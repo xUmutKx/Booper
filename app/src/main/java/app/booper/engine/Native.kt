@@ -35,7 +35,7 @@ object Native : Listener {
             Mobile.init(File(c.filesDir, "core").absolutePath, Engine.mediaDir().absolutePath, this)
             ready = true
             runCatching { Mobile.instagramLocale(java.util.Locale.getDefault().toString()) }
-            applyAutoDownload(); watchNetwork()
+            applyAutoDownload(); watchNetwork(); applyChatAuto()
         }.onFailure { android.util.Log.e("Booper", "core init", it) }
     }
 
@@ -45,6 +45,14 @@ object Native : Listener {
             !cm.isActiveNetworkMetered
         }.getOrDefault(true)
         Prefs.v.let { Mobile.setAutoDownload(ok && it.autoPhotos, ok && it.autoVideos, ok && it.autoAudio) }
+    }
+    /** Pushes every chat's own media auto-download choice to the core. */
+    fun applyChatAuto() = runCatching {
+        Store.meta.value.forEach { (k, m) -> if (m.autoDl != 0) Mobile.setChatAutoDownload(k.substringBefore('|'), k.substringAfter('|'), m.autoDl.toLong()) }
+    }
+    fun setChatAuto(key: String, mode: Int) {
+        Store.editMeta(key) { it.copy(autoDl = mode) }
+        runCatching { Mobile.setChatAutoDownload(key.substringBefore('|'), key.substringAfter('|'), mode.toLong()) }
     }
     private var netWatch = false
     /** Re-evaluates the Wi-Fi-only rule whenever the active network changes. */
@@ -172,7 +180,14 @@ object Native : Listener {
         }
     }
     fun markRead(key: String) = io.launch { runCatching { Mobile.markRead(key.substringBefore('|'), net(key), chatId(key)) } }
-    fun loadMore(key: String) = io.launch { runCatching { Mobile.loadHistory(key.substringBefore('|'), net(key), chatId(key), 100L) } }
+    /** Older messages: the oldest one we already have is the anchor, so this also works right after an app restart. */
+    fun loadMore(key: String) = io.launch {
+        val o = Store.messages.value[key].orEmpty().firstOrNull { !it.id.startsWith("pending_") && !it.id.startsWith("local_") && it.ts > 0 }
+        runCatching {
+            if (o != null) Mobile.historyFrom(key.substringBefore('|'), net(key), chatId(key), o.id, o.out, o.ts, 50L)
+            else Mobile.loadHistory(key.substringBefore('|'), net(key), chatId(key), 100L)
+        }
+    }
     fun react(key: String, msg: String, emoji: String) = io.launch {
         runCatching { Mobile.react(key.substringBefore('|'), net(key), chatId(key), msg, emoji) }
         Store.editMessage(key, msg) { it.copy(reactions = emoji) }
@@ -201,10 +216,22 @@ object Native : Listener {
         runCatching { Mobile.editMessage(key.substringBefore('|'), net(key), chatId(key), id, text) }
         Store.editMessage(key, id) { it.copy(text = text) }
     }
+    /** Shows the message right away ("sending"); the server's copy replaces it, a failure stays visible with a retry. */
     fun send(key: String, text: String, replyTo: String = "") = io.launch {
+        val pid = "local_" + System.currentTimeMillis()
+        val q = if (replyTo.isNotBlank()) Store.messages.value[key]?.firstOrNull { it.id == replyTo } else null
+        val now = System.currentTimeMillis()
+        Store.mergeMessages(key, listOf(Message(pid, true, text, java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(now)),
+            quoted = q?.text?.ifBlank { if (q.media.isNotEmpty()) "📷" else "" } ?: "", quoteFrom = if (q?.out == true) "me" else q?.sender ?: "", quoteId = replyTo, ts = now, failed = "sending")))
         runCatching { Mobile.sendText(key.substringBefore('|'), net(key), chatId(key), text, replyTo) }
-            .onFailure { Store.setStatus(key.substringBefore('|'), L("Send failed") + ": " + it.message) }
+            .onSuccess { Store.removeMessage(key, pid) }
+            .onFailure { e ->
+                Store.editMessage(key, pid) { it.copy(failed = e.message?.ifBlank { null } ?: L("Send failed")) }
+                Store.setStatus(key.substringBefore('|'), L("Send failed") + ": " + e.message)
+            }
     }
+    /** Sends a failed message again. */
+    fun retry(key: String, m: Message) { Store.removeMessage(key, m.id); send(key, m.text, m.quoteId) }
     fun sendMedia(key: String, mime: String, name: String, data: ByteArray, caption: String) = io.launch {
         val vo = app.booper.ui.Ui.viewOnce && (net(key) == "whatsapp" || net(key) == "telegram") && (mime.startsWith("image/") || mime.startsWith("video/"))
         app.booper.ui.Ui.viewOnce = false
@@ -216,14 +243,32 @@ object Native : Listener {
         val sz = if (data.size > 1 shl 20) "%.1f MB".format(data.size / 1048576f) else "${data.size / 1024} KB"
         Store.mergeMessages(key, listOf(app.booper.data.Message(pid, true, (if (caption.isNotBlank()) "$caption\n" else "") + "⏳ " + L("Uploading…"),
             media = listOf(app.booper.data.Media(type, "bm:$pid.$ext", dur = "$name|$sz")), ts = System.currentTimeMillis())))
+        val thumb = if (mime.startsWith("video/")) videoThumb(data) else null
         runCatching { if (vo) Mobile.sendViewOnce(key.substringBefore('|'), net(key), chatId(key), mime, name, data, caption)
-            else Mobile.sendMedia(key.substringBefore('|'), net(key), chatId(key), mime, name, data, caption) }
+            else Mobile.sendMediaThumb(key.substringBefore('|'), net(key), chatId(key), mime, name, data, caption, thumb ?: ByteArray(0)) }
             .onSuccess { Store.removeMessage(key, pid) }
             .onFailure {
                 Store.editMessage(key, pid) { m -> m.copy(text = "⚠ " + L("Send failed") + ": " + (it.message ?: "")) }
                 Store.setStatus(key.substringBefore('|'), L("Send failed") + ": " + it.message)
             }
     }
+    /** First frame of a video as a JPEG (receivers see it before the video loads). */
+    private fun videoThumb(data: ByteArray): ByteArray? = runCatching {
+        val f = File.createTempFile("vt", ".mp4", Engine.mediaDir()); f.writeBytes(data)
+        try {
+            val r = android.media.MediaMetadataRetriever(); r.setDataSource(f.absolutePath)
+            val b = r.getFrameAtTime(500_000) ?: r.frameAtTime; r.release()
+            val out = java.io.ByteArrayOutputStream(); b?.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, out); out.toByteArray().takeIf { it.isNotEmpty() }
+        } finally { f.delete() }
+    }.getOrNull()
+
+    /** Signs the Instagram core back in from the web login's cookie when Instagram dropped the app token. */
+    private fun igReauth(acc: String) = io.launch {
+        val sid = runCatching { android.webkit.CookieManager.getInstance().getCookie("https://www.instagram.com") }.getOrNull().orEmpty()
+            .split(';').map { it.trim() }.firstOrNull { it.startsWith("sessionid=") }?.substringAfter('=').orEmpty()
+        if (sid.isNotBlank()) runCatching { Mobile.instagramSession(acc, sid) }
+    }
+
     fun sendSticker(key: String, webp: ByteArray) = io.launch {
         runCatching { Mobile.sendSticker(key.substringBefore('|'), net(key), chatId(key), webp) }
             .onFailure { Store.setStatus(key.substringBefore('|'), L("Send failed") + ": " + it.message) }
@@ -253,7 +298,8 @@ object Native : Listener {
         val med = o.optJSONArray("media") ?: JSONArray()
         return Message(o.getString("id"), o.optBoolean("out"), o.optString("text"), o.optString("time"), Contacts.name(o.optString("sender")),
             (0 until med.length()).map { i -> med.getJSONObject(i).let { Media(it.optString("type"), it.optString("src"), null, it.optInt("w"), it.optInt("h"), it.optString("dur")) } },
-            o.optString("react"), o.optString("quote"), o.optString("date"), o.optLong("ts"))
+            o.optString("react"), o.optString("quote"), o.optString("date"), o.optLong("ts"),
+            quoteFrom = o.optString("quoteFrom").let { Contacts.name(it) }, quoteId = o.optString("quoteId"))
     }
 
     private fun handle(o: JSONObject) {
@@ -326,6 +372,8 @@ object Native : Listener {
             "paired" -> setLogin(acc, LoginEvent("done"))
             "login_error" -> setLogin(acc, LoginEvent("error", o.optString("error")))
             "error" -> android.util.Log.w("Booper", "$acc ${o.optString("where")}: ${o.optString("error")}")
+            "lidmap" -> { val lid = o.optString("lid"); val pn = o.optString("pn"); if (lid.isNotBlank() && pn.isNotBlank()) Store.foldChat("$acc|$lid", "$acc|$pn") }
+            "ig_expired" -> igReauth(acc)
         }
     }
 }

@@ -12,9 +12,36 @@ Object.assign(B.A, {
   msgSel: '[data-e2e="dm-new-chat-item"]',
   msgText(el) {
     const t = el.querySelector('[data-e2e="dm-new-message-text"]');
-    if (t) return B.txt(t);
-    if (el.querySelector('[data-e2e="dm-new-shared-video"]')) return '🎬 Shared video';
+    if (t) return B.rich(t);
+    if (el.querySelector('[data-e2e="dm-new-shared-video"]')) return '';
+    // emoji-only / sticker messages are images with an alt text
+    const im = el.querySelector('img[alt]:not([class*="Avatar" i])');
+    if (im && (im.getAttribute('alt') || '').length <= 16 && !/avatar/i.test(im.getAttribute('alt'))) return im.getAttribute('alt');
     return '';
+  },
+  // a shared TikTok: cover picture + link to the video, shown natively as a video card
+  sharedVideo(el) {
+    const sv = el.querySelector('[data-e2e="dm-new-shared-video"]'); if (!sv) return null;
+    const a = sv.querySelector('a[href*="/video/"]') || sv.closest('a[href*="/video/"]') || sv.querySelector('a[href]');
+    let url = a ? a.href : '';
+    if (!url) { const m = /(\d{17,20})/.exec(sv.outerHTML); if (m) url = 'https://www.tiktok.com/video/' + m[1]; }
+    const img = Array.from(sv.querySelectorAll('img')).sort((x, y) => (y.naturalWidth * y.naturalHeight) - (x.naturalWidth * x.naturalHeight))[0];
+    const desc = B.lines(sv).filter(l => !B.isTime(l)).slice(0, 2).join(' · ');
+    return { type: 'shared', src: img ? (img.currentSrc || img.src) : '', url, dur: desc.slice(0, 120) };
+  },
+  messages() {
+    const root = this.msgPane() || document;
+    return B.$$(this.msgSel, root).map((el, i) => {
+      const text = this.msgText(el);
+      const media = [];
+      const sv = this.sharedVideo(el);
+      if (sv) media.push(sv);
+      else B.$$('img', el).filter(im => (im.naturalWidth || im.width) > 90 && !/emoji|avatar|profile/i.test(im.className + im.alt) && !im.closest('a[href*="/@"]'))
+        .forEach(im => media.push({ type: 'image', src: im.currentSrc || im.src, w: im.naturalWidth, h: im.naturalHeight }));
+      const out = this.msgOut(el);
+      const id = el.getAttribute('data-id') || el.id || ('h' + B.hash(text + '|' + (sv ? sv.url : '') + '|' + i));
+      return { id, out, text, sender: '', time: '', media };
+    }).filter(m => m.text || m.media.length);
   },
   bubble(el) { return el.querySelector('[data-e2e="dm-new-message-text"], [data-e2e="dm-new-shared-video"]') || el; },
   handleOf(l) { const m = l && /\/@([^/?#]+)/.exec(l.getAttribute('href') || ''); return m ? m[1] : ''; },

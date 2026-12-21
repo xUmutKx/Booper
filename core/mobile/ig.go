@@ -77,6 +77,16 @@ type igAccount struct {
 	viewer  string
 	every   time.Duration
 	backoff time.Duration // extra wait after Instagram throttles us
+	misses  int           // login_required answers in a row
+}
+
+// sessionAlive checks the token against the account endpoint (a cheap call the app makes all the time).
+func (a *igAccount) sessionAlive() bool {
+	res, code, err := a.do("GET", "accounts/current_user/?edit=true", nil)
+	if err != nil {
+		return true // network trouble is not an expired session
+	}
+	return code < 400 && obj(res["user"]) != nil
 }
 
 var igs = map[string]*igAccount{}
@@ -178,6 +188,13 @@ func (a *igAccount) do(method, path string, form url.Values) (map[string]any, in
 		return nil, 0, err
 	}
 	defer resp.Body.Close()
+	before := a.s.Auth + "|" + a.s.Claim + "|" + a.s.MID + "|" + a.s.UserID
+	defer func() {
+		// Instagram rotates the token/claim in response headers; keep the newest on disk or the next start uses a dead one
+		if a.s.Auth != "" && a.s.Auth+"|"+a.s.Claim+"|"+a.s.MID+"|"+a.s.UserID != before {
+			a.save()
+		}
+	}()
 	if v := resp.Header.Get("ig-set-x-mid"); v != "" {
 		a.s.MID = v
 	}
@@ -438,6 +455,16 @@ func (a *igAccount) poll(first bool) error {
 		return nil
 	}
 	if code == 401 || str(res["message"]) == "login_required" || (code == 403 && strings.Contains(msg, "login")) {
+		// Instagram answers login_required now and then even for a good session: only give up after
+		// several misses in a row and when the account endpoint also refuses the token.
+		a.misses++
+		if a.misses < 4 || a.sessionAlive() {
+			if a.backoff < 2*time.Minute {
+				a.backoff = time.Minute
+			}
+			return nil
+		}
+		emit("ig_expired", a.id, nil)
 		state(a.id, false, "Session expired, log in again", "")
 		a.mu.Lock()
 		if a.stop != nil {
@@ -448,6 +475,7 @@ func (a *igAccount) poll(first bool) error {
 		return nil
 	}
 	a.backoff = 0
+	a.misses = 0
 	if v := str(res["viewer"]); v != "" {
 		a.viewer = v
 	}
@@ -887,12 +915,27 @@ func IGFeed(acc, maxID string) (string, error) {
 		f.Set("reason", "pagination")
 		f.Set("max_id", maxID)
 	}
+	f.Set("phone_id", a.s.PhoneID)
+	f.Set("battery_level", "100")
+	f.Set("is_charging", "1")
+	f.Set("timezone_offset", strconv.Itoa(func() int { _, o := time.Now().Zone(); return o }()))
+	f.Set("will_sound_on", "0")
+	f.Set("is_async_ads_in_headload_enabled", "0")
+	f.Set("is_async_ads_double_request", "0")
+	f.Set("is_async_ads_rti", "0")
 	res, code, err := a.do("POST", "feed/timeline/", f)
 	if err != nil {
 		return `{"posts":[]}`, err
 	}
-	if code >= 400 {
-		return `{"posts":[]}`, fmt.Errorf("instagram feed: %s", str(res["message"]))
+	if code >= 400 || str(res["message"]) == "login_required" {
+		// the timeline is pickier than the inbox: retry once with the GET form before reporting
+		if r2, c2, e2 := a.do("GET", "feed/timeline/?"+f.Encode(), nil); e2 == nil && c2 < 400 && r2["feed_items"] != nil {
+			res, code = r2, c2
+		} else if str(res["message"]) == "login_required" && a.sessionAlive() {
+			return `{"posts":[]}`, fmt.Errorf("instagram feed unavailable right now (session is fine)")
+		} else {
+			return `{"posts":[]}`, fmt.Errorf("instagram feed: %s", str(res["message"]))
+		}
 	}
 	type media struct {
 		URL  string `json:"url"`
@@ -906,6 +949,7 @@ func IGFeed(acc, maxID string) (string, error) {
 		Likes   int64   `json:"likes"`
 		TS      int64   `json:"ts"`
 		Media   []media `json:"media"`
+		Link    string  `json:"link"`
 	}
 	one := func(m map[string]any) *media {
 		if v := arr(m["video_versions"]); len(v) > 0 {
@@ -928,6 +972,9 @@ func IGFeed(acc, maxID string) (string, error) {
 			p.ID = str(m["id"])
 		}
 		p.Caption = str(obj(m["caption"])["text"])
+		if code := str(m["code"]); code != "" {
+			p.Link = "https://www.instagram.com/p/" + code + "/"
+		}
 		if cm := arr(m["carousel_media"]); len(cm) > 0 {
 			for _, c := range cm {
 				if x := one(obj(c)); x != nil {
