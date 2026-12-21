@@ -31,6 +31,7 @@ object Native : Listener {
         if (ready) return
         appCtx = c.applicationContext
         runCatching {
+            java.util.TimeZone.getDefault().let { Mobile.setTimezone(it.id, (it.getOffset(System.currentTimeMillis()) / 1000).toLong()) }
             Mobile.init(File(c.filesDir, "core").absolutePath, Engine.mediaDir().absolutePath, this)
             ready = true
             applyAutoDownload()
