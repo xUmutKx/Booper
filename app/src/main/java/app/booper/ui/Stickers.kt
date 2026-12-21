@@ -129,6 +129,81 @@ object StickerMaker {
         bo.toByteArray()
     }.getOrNull()
 
+    // ---- animated stickers from video / GIF: frames -> single-frame WebP -> hand-built animated WebP container
+    private fun fit512(src: Bitmap): Bitmap {
+        val out = Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888)
+        val sc = minOf(500f / src.width, 500f / src.height)
+        val w = src.width * sc; val h = src.height * sc
+        Canvas(out).drawBitmap(src, null, RectF((512 - w) / 2, (512 - h) / 2, (512 + w) / 2, (512 + h) / 2), Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+        return out
+    }
+    private fun le(o: ByteArrayOutputStream, v: Int, n: Int) { for (i in 0 until n) o.write((v shr (8 * i)) and 0xFF) }
+    private fun chunk(o: ByteArrayOutputStream, tag: String, d: ByteArray) {
+        o.write(tag.toByteArray()); le(o, d.size, 4); o.write(d); if (d.size % 2 == 1) o.write(0)
+    }
+    /** Payload chunks of a still WebP (everything but the RIFF header and VP8X). */
+    private fun frameChunks(webp: ByteArray): ByteArray {
+        val o = ByteArrayOutputStream(); var p = 12
+        while (p + 8 <= webp.size) {
+            val tag = String(webp, p, 4)
+            val len = (webp[p + 4].toInt() and 0xFF) or ((webp[p + 5].toInt() and 0xFF) shl 8) or ((webp[p + 6].toInt() and 0xFF) shl 16) or ((webp[p + 7].toInt() and 0xFF) shl 24)
+            val end = minOf(webp.size, p + 8 + len + (len and 1))
+            if (tag != "VP8X") o.write(webp, p, end - p)
+            p = end
+        }
+        return o.toByteArray()
+    }
+    private fun muxAnimated(frames: List<Bitmap>, frameMs: Int, quality: Int): ByteArray {
+        val body = ByteArrayOutputStream()
+        val vp8x = ByteArrayOutputStream(); vp8x.write(0x12); le(vp8x, 0, 3); le(vp8x, 511, 3); le(vp8x, 511, 3) // animation + alpha flags, 512x512
+        chunk(body, "VP8X", vp8x.toByteArray())
+        val anim = ByteArrayOutputStream(); le(anim, 0, 4); le(anim, 0, 2) // bg colour, loop forever
+        chunk(body, "ANIM", anim.toByteArray())
+        for (f in frames) {
+            val bo = ByteArrayOutputStream()
+            @Suppress("DEPRECATION")
+            f.compress(if (Build.VERSION.SDK_INT >= 30) Bitmap.CompressFormat.WEBP_LOSSY else Bitmap.CompressFormat.WEBP, quality, bo)
+            val fr = ByteArrayOutputStream(); le(fr, 0, 3); le(fr, 0, 3); le(fr, 511, 3); le(fr, 511, 3); le(fr, frameMs, 3); fr.write(0x01) // no blend, keep
+            fr.write(frameChunks(bo.toByteArray()))
+            chunk(body, "ANMF", fr.toByteArray())
+        }
+        val out = ByteArrayOutputStream(); out.write("RIFF".toByteArray()); le(out, body.size() + 4, 4); out.write("WEBP".toByteArray()); out.write(body.toByteArray())
+        return out.toByteArray()
+    }
+    /** Video or GIF -> animated 512x512 sticker (max ~3 s, below WhatsApp's 500 KB limit); null if it cannot be read. */
+    fun makeAnimated(ctx: android.content.Context, uri: Uri): ByteArray? = runCatching {
+        val mime = ctx.contentResolver.getType(uri) ?: ""
+        val fps = 10; val maxMs = 3000
+        val frames = ArrayList<Bitmap>()
+        if (mime == "image/gif") {
+            val mv = ctx.contentResolver.openInputStream(uri)?.use { android.graphics.Movie.decodeStream(it) } ?: return null
+            val dur = mv.duration().coerceAtLeast(1)
+            val total = minOf(dur, maxMs)
+            val base = Bitmap.createBitmap(mv.width(), mv.height(), Bitmap.Config.ARGB_8888)
+            var t = 0
+            while (t < total) {
+                base.eraseColor(0); mv.setTime(t % dur); mv.draw(Canvas(base), 0f, 0f)
+                frames.add(fit512(base)); t += 1000 / fps
+            }
+        } else {
+            val r = android.media.MediaMetadataRetriever()
+            r.setDataSource(ctx, uri)
+            val dur = (r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L).coerceAtLeast(1)
+            val total = minOf(dur, maxMs.toLong())
+            var t = 0L
+            while (t < total) {
+                r.getFrameAtTime(t * 1000, android.media.MediaMetadataRetriever.OPTION_CLOSEST)?.let { frames.add(fit512(it)) }
+                t += 1000L / fps
+            }
+            r.release()
+        }
+        if (frames.isEmpty()) return null
+        var q = 60; var res = muxAnimated(frames, 1000 / fps, q)
+        while (res.size > 490_000 && q > 15) { q -= 15; res = muxAnimated(frames, 1000 / fps, q) }
+        if (res.size > 490_000) return null
+        res
+    }.getOrNull()
+
     fun save(bytes: ByteArray): File = File(Engine.stickerDir(), "my_${System.currentTimeMillis()}.webp").also { it.writeBytes(bytes) }
 }
 
@@ -158,12 +233,22 @@ fun StickerPanel(chatKey: String, onSent: () -> Unit) {
             ver++
         }
     }
+    val pickAnim = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { u ->
+        if (u != null) scope.launch {
+            android.widget.Toast.makeText(ctx, L("Making animated sticker…"), android.widget.Toast.LENGTH_SHORT).show()
+            val b = withContext(Dispatchers.IO) { StickerMaker.makeAnimated(ctx, u)?.also { StickerMaker.save(it) } }
+            if (b == null) android.widget.Toast.makeText(ctx, L("Could not make sticker"), android.widget.Toast.LENGTH_SHORT).show()
+            ver++
+        }
+    }
     Column(Modifier.fillMaxWidth().background(Color.Black).padding(8.dp)) {
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             listOf(L("Auto"), L("Circle"), L("Rounded"), L("Original")).forEachIndexed { i, n ->
                 FilterChip(mode == i, { mode = i }, { Text(n, fontSize = 13.sp) })
             }
             FilterChip(border, { border = !border }, { Text(L("White outline"), fontSize = 13.sp) })
+            FilterChip(false, { pickAnim.launch("video/*") }, { Text(L("Video sticker"), fontSize = 13.sp) })
+            FilterChip(false, { pickAnim.launch("image/gif") }, { Text(L("GIF sticker"), fontSize = 13.sp) })
         }
         LazyVerticalGrid(GridCells.Fixed(4), Modifier.fillMaxWidth().heightIn(max = 300.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             item {
