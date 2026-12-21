@@ -1,18 +1,36 @@
 Object.assign(B.A, {
-  rowSel: '[data-e2e="chat-list-item"], [data-e2e*="conversation" i], [class*="DivChatListItem"], [class*="DivConversationItem"], [class*="ChatListItem"], [class*="ConversationItem"]',
-  loggedInSel: '[data-e2e="profile-icon"], [data-e2e="nav-profile"]',
+  // selectors taken from a real saved TikTok web /messages page (dm-new-* layout)
+  rowSel: '[data-e2e="dm-new-conversation-item"]',
+  loggedInSel: '[data-e2e="profile-icon"], [data-e2e="nav-profile"], [data-e2e="top-dm-icon"]',
   loginHint: 'Login required',
-  rowTitle(el) { const n = el.querySelector('[class*="InfoNickname"], [class*="nickname" i], p'); return n ? B.txt(n) : B.parseRow(el).title; },
-  rowPreview(el) { const n = el.querySelector('[class*="InfoExtractTime"] span, [class*="InfoExtract"], [class*="Extract"]'); return n ? B.txt(n).replace(/\n/g, ' ') : ''; },
-  rowId(el) { return this.rowTitle(el); },
-  rowUnread(el) { const u = el.querySelector('[class*="Badge"], [class*="Unread" i], sup'); return u ? (parseInt(B.txt(u)) || 1) : 0; },
-  paneSel: '[class*="DivChatMain"], [class*="ChatMain"], [data-e2e="chat-main"]',
-  msgSel: '[data-e2e="chat-item"]',
-  msgText(el) { const t = el.querySelector('[class*="TextContainer"], p'); return t ? B.txt(t) : B.txt(el); },
-  bubble(el) { return el.querySelector('[class*="TextContainer"], [class*="Video"], img:not([class*="Avatar"])') || el; },
-  msgOut(el) { const c = String(el.className); if (/Self|MyMessage/i.test(c)) return true; return B.isOut(this.bubble(el)); },
-  composerSel: '[data-e2e="message-input-area"] [contenteditable="true"], .public-DraftEditor-content[contenteditable="true"], [data-e2e="message-input-area"] textarea',
-  sendSel: '[data-e2e="message-send"]'
+  rowTitle(el) { const n = el.querySelector('[data-e2e="dm-new-conversation-nickname"] span, [data-e2e="dm-new-conversation-nickname"]'); return n ? B.txt(n) : B.parseRow(el).title; },
+  rowPreview(el) { const n = el.querySelector('[class*="SpanInfoExtract"]'); return n ? B.txt(n).replace(/\n/g, ' ') : ''; },
+  rowId(el) { return el.getAttribute('data-conv-id') || (el.parentElement && el.parentElement.getAttribute('data-conversation-id')) || this.rowTitle(el); },
+  rowUnread(el) { const u = el.querySelector('[class*="Badge" i], [class*="Unread" i], sup'); return u ? (parseInt(B.txt(u)) || 1) : 0; },
+  open(id) { const r = this.findRow(id); if (r) B.fire(r); },
+  paneSel: '[data-e2e="dm-new-chatbox"], [class*="DivChatBox"], [class*="DivChatMain"]',
+  msgSel: '[data-e2e="dm-new-chat-item"]',
+  msgText(el) {
+    const t = el.querySelector('[data-e2e="dm-new-message-text"]');
+    if (t) return B.txt(t);
+    if (el.querySelector('[data-e2e="dm-new-shared-video"]')) return '🎬 Shared video';
+    return '';
+  },
+  bubble(el) { return el.querySelector('[data-e2e="dm-new-message-text"], [data-e2e="dm-new-shared-video"]') || el; },
+  handleOf(l) { const m = l && /\/@([^/?#]+)/.exec(l.getAttribute('href') || ''); return m ? m[1] : ''; },
+  peerHandle() { const a = document.querySelector('[data-e2e="top-chat-avatar"]'); return this.handleOf(a && a.closest('a')); },
+  itemHandle(el) { return this.handleOf(el.querySelector('a[href*="/@"]')); },
+  msgOut(el) {
+    const peer = this.peerHandle(), h = this.itemHandle(el);
+    if (peer && h) return h !== peer;
+    // grouped messages carry no avatar: compare the row container class with a known peer message
+    const hc = x => { const d = x.querySelector('[data-area="Actions"]'); return d ? d.className : ''; };
+    const mine = hc(el);
+    if (peer && mine) { for (const o of B.$$('[data-e2e="dm-new-chat-item"]')) { if (this.itemHandle(o) === peer) return hc(o) !== mine; } }
+    return false;
+  },
+  composerSel: '[data-e2e="message-input-area"] [contenteditable="true"], .public-DraftEditor-content[contenteditable="true"]',
+  sendSel: null
 });
 // TikTok often lands on the For You feed after login: jump to the DM inbox so chats load.
 (function () {
