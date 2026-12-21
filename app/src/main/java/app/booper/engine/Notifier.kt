@@ -73,7 +73,12 @@ object Notifier {
         // wait briefly for the media download so the notification can show the picture
         Thread {
             var f: java.io.File? = null
-            repeat(24) { if (f == null) { f = Engine.mediaFile(md.src)?.takeIf { it.length() > 0 && !md.src.endsWith(".webm") }; if (f == null) Thread.sleep(250) } }
+            // the notification shows the real picture: fetch the full photo when only the small preview is on the phone
+            if (md.type == "image" && Engine.isPreviewOnly(md.src)) Native.downloadMedia(key, md.src)
+            repeat(48) { if (f == null || (md.type == "image" && Engine.isPreviewOnly(md.src))) {
+                f = Engine.mediaFile(md.src)?.takeIf { it.length() > 0 && !md.src.endsWith(".webm") }
+                if (f == null || (md.type == "image" && Engine.isPreviewOnly(md.src))) Thread.sleep(250)
+            } }
             message(acc, preview, f)
         }.start()
     }
@@ -195,7 +200,8 @@ object Notifier {
         val tile = android.graphics.BitmapFactory.decodeResource(app.resources, res) ?: return base
         val out = base.copy(android.graphics.Bitmap.Config.ARGB_8888, true)
         val cv = android.graphics.Canvas(out)
-        val d = out.width * 0.42f; val x = out.width - d; val y = out.height - d
+        // bottom-left: Android draws the app's own badge on the bottom-right corner and would cover it
+        val d = out.width * 0.42f; val x = 0f; val y = out.height - d
         val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
         p.color = android.graphics.Color.BLACK; cv.drawCircle(x + d / 2, y + d / 2, d / 2 + 3f, p)
         val clip = android.graphics.Path().apply { addCircle(x + d / 2, y + d / 2, d / 2, android.graphics.Path.Direction.CW) }
