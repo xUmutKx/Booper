@@ -6,6 +6,7 @@ import java.util.Locale
 /** Tiny i18n: English source strings, Turkish table. Settings › Language (System / English / Türkçe). */
 private val TR: Map<String, String> = hashMapOf(
     "Merge with…" to "Birleştir…",
+    "Group icon" to "Grup ikonu",
     "Download" to "İndir",
     "Saved" to "Kaydedildi",
     "Saved to Downloads" to "İndirilenlere kaydedildi",

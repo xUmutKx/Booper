@@ -108,7 +108,7 @@ fun Avatar(src: String?, title: String, size: Dp = 56.dp, network: Network? = nu
         val initials = title.split(' ', '-', '_', ',').filter { it.isNotBlank() && it[0].isLetterOrDigit() }.take(2)
             .joinToString("") { it.take(1).uppercase(Locale.getDefault()) }.ifBlank { title.take(1).ifBlank { "?" } }
         Box(
-            Modifier.size(size).clip(CircleShape).background(Color.Black).border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape).let { if (obscure && Build.VERSION.SDK_INT >= 31) it.blur(12.dp) else it },
+            Modifier.size(size).clip(CircleShape).background(Color.Black).let { if (model == null) it.border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape) else it }.let { if (obscure && Build.VERSION.SDK_INT >= 31) it.blur(12.dp) else it },
             contentAlignment = Alignment.Center
         ) {
             Text(initials, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = (size.value * 0.34f).sp)
