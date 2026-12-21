@@ -63,7 +63,12 @@ object Notifier {
 
     /** Native core: one notification per incoming message. */
     fun native(acc: Account, key: String, m: Message) {
-        val c = Store.chat(key) ?: Chat(acc.id, key.substringAfter('|'), m.sender.ifBlank { acc.network.title })
+        val c = Store.chat(key) ?: run {
+            val id = key.substringAfter('|'); val dg = id.substringBefore('@').filter { it.isDigit() }.takeLast(10)
+            // same person under another id form (phone number vs. LID): reuse the stored chat for its name and picture
+            Store.chats.value[acc.id]?.firstOrNull { x -> dg.length >= 10 && x.id.substringBefore('@').filter { it.isDigit() }.takeLast(10) == dg }?.copy(id = id)
+                ?: Chat(acc.id, id, m.sender.ifBlank { Contacts.name(id.substringBefore('@')).takeUnless { Contacts.isLid(it) || it == id.substringBefore('@') && it.all { ch -> ch.isDigit() } } ?: "" }.ifBlank { Contacts.fmt(id.substringBefore('@')) })
+        }
         val body = m.text.ifBlank { if (m.media.isNotEmpty()) when (m.media[0].type) { "audio" -> L("Voice message"); "video" -> L("Video"); else -> L("Photo") } else "" }
         val md = m.media.firstOrNull { it.type == "image" || it.type == "video" || it.type == "sticker" }
         val preview = c.copy(preview = if (m.sender.isNotBlank()) "${m.sender}: $body" else body)
@@ -191,15 +196,21 @@ object Notifier {
         val tile = android.graphics.BitmapFactory.decodeResource(app.resources, res) ?: return base
         val out = base.copy(android.graphics.Bitmap.Config.ARGB_8888, true)
         val cv = android.graphics.Canvas(out)
-        val d = out.width * 0.36f; val x = 0f; val y = out.height - d
+        val d = out.width * 0.42f; val x = 0f; val y = out.height - d
         val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
         p.color = android.graphics.Color.BLACK; cv.drawCircle(x + d / 2, y + d / 2, d / 2 + 2f, p)
         val clip = android.graphics.Path().apply { addCircle(x + d / 2, y + d / 2, d / 2, android.graphics.Path.Direction.CW) }
         cv.save(); cv.clipPath(clip)
-        cv.drawBitmap(tile, null, android.graphics.RectF(x, y, x + d, y + d), p)
+        cv.drawBitmap(tile, zoomSrc(tile), android.graphics.RectF(x, y, x + d, y + d), p)
         cv.restore()
         out
     }.getOrDefault(base)
+
+    /** Centre crop of a badge tile (the logo fills the circle, same look as in the app). */
+    private fun zoomSrc(t: android.graphics.Bitmap): android.graphics.Rect {
+        val i = (t.width * (1 - 1 / 1.45f) / 2).toInt(); val j = (t.height * (1 - 1 / 1.45f) / 2).toInt()
+        return android.graphics.Rect(i, j, t.width - i, t.height - j)
+    }
 
     /** Bubble icon: the picture with the network logo tucked inside its lower-left edge. */
     private fun bubbleBitmap(base: android.graphics.Bitmap, n: Network): android.graphics.Bitmap = runCatching {
@@ -207,14 +218,14 @@ object Notifier {
         val tile = android.graphics.BitmapFactory.decodeResource(app.resources, res) ?: return base
         val out = base.copy(android.graphics.Bitmap.Config.ARGB_8888, true)
         val cv = android.graphics.Canvas(out)
-        val r = out.width / 2f; val d = out.width * 0.3f
+        val r = out.width / 2f; val d = out.width * 0.34f
         val dist = r - d / 2 - 3f
         val cx = r - dist * 0.707f; val cy = r + dist * 0.707f
         val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
         p.color = android.graphics.Color.BLACK; cv.drawCircle(cx, cy, d / 2 + 2f, p)
         val clip = android.graphics.Path().apply { addCircle(cx, cy, d / 2, android.graphics.Path.Direction.CW) }
         cv.save(); cv.clipPath(clip)
-        cv.drawBitmap(tile, null, android.graphics.RectF(cx - d / 2, cy - d / 2, cx + d / 2, cy + d / 2), p)
+        cv.drawBitmap(tile, zoomSrc(tile), android.graphics.RectF(cx - d / 2, cy - d / 2, cx + d / 2, cy + d / 2), p)
         cv.restore()
         out
     }.getOrDefault(base)

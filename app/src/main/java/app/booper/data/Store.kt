@@ -152,6 +152,18 @@ object Store {
 
     /** Same person on several networks (identical saved name, direct chats): link them automatically. */
     private fun autoMerge() {
+        // two chats of one account with the same name (phone-number id vs. LID id) are the same person: always show them as one
+        run {
+            var m = meta.value
+            chats.value.forEach { (_, l) ->
+                l.filter { c -> !c.group && c.title.trim().length >= 3 && !c.id.endsWith("@status") && c.id != "status@broadcast" && !meta(c.key).noMerge && !c.title.all { it.isDigit() || it == '+' || it == ' ' } }
+                    .groupBy { (meta(it.key).nick.ifBlank { it.title }).trim().lowercase() }.values.filter { it.size > 1 }.forEach { g ->
+                        val id = g.firstNotNullOfOrNull { m[it.key]?.link?.ifBlank { null } } ?: UUID.randomUUID().toString().take(8)
+                        g.forEach { c -> val x = m[c.key] ?: ChatMeta(); if (x.link != id) m = m + (c.key to x.copy(link = id)) }
+                    }
+            }
+            if (m !== meta.value) meta.value = m
+        }
         if (!Prefs.v.autoMerge) return
         val byName = HashMap<String, MutableList<Chat>>()
         chats.value.values.forEach { l -> l.forEach { c ->
