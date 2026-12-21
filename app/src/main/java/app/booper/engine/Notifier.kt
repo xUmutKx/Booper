@@ -31,20 +31,23 @@ import java.util.Locale
 object Notifier {
     private lateinit var app: Context
     private var tts: TextToSpeech? = null
-    const val CH_MSG = "messages2"
-    const val CH_KEY = "keywords"
+    const val CH_MSG = "messages3"
+    const val CH_KEY = "keywords2"
     const val CH_SYNC = "sync"
     const val CH_REM = "reminders"
 
     fun init(c: Context) {
         app = c.applicationContext
         val nm = app.getSystemService(NotificationManager::class.java)
+        // a channel keeps the sound it was created with, so the old ones are replaced by new ids that carry Booper's own sound
+        listOf("messages2", "keywords").forEach { runCatching { nm.deleteNotificationChannel(it) } }
+        val pushSound = android.net.Uri.parse("android.resource://" + app.packageName + "/" + R.raw.booper_push)
+        val pushAttrs = android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
         nm.createNotificationChannel(NotificationChannel(CH_MSG, L("Messages"), NotificationManager.IMPORTANCE_HIGH).apply {
             if (Build.VERSION.SDK_INT >= 29) setAllowBubbles(true)
-            setSound(android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION), android.media.AudioAttributes.Builder()
-                .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+            setSound(pushSound, pushAttrs)
         })
-        nm.createNotificationChannel(NotificationChannel(CH_KEY, L("Keywords / Important"), NotificationManager.IMPORTANCE_HIGH).apply { setBypassDnd(true); if (Build.VERSION.SDK_INT >= 29) setAllowBubbles(true) })
+        nm.createNotificationChannel(NotificationChannel(CH_KEY, L("Keywords / Important"), NotificationManager.IMPORTANCE_HIGH).apply { setBypassDnd(true); setSound(pushSound, pushAttrs); if (Build.VERSION.SDK_INT >= 29) setAllowBubbles(true) })
         nm.createNotificationChannel(NotificationChannel(CH_REM, L("Reminders"), NotificationManager.IMPORTANCE_HIGH))
         nm.createNotificationChannel(NotificationChannel(CH_SYNC, L("Background connection"), NotificationManager.IMPORTANCE_MIN))
     }
