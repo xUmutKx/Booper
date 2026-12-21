@@ -76,6 +76,7 @@ type igAccount struct {
 	lastIDs map[string]string
 	viewer  string
 	every   time.Duration
+	backoff time.Duration // extra wait after Instagram throttles us
 }
 
 var igs = map[string]*igAccount{}
@@ -413,7 +414,7 @@ func (a *igAccount) startPolling() {
 		select {
 		case <-stop:
 			return
-		case <-time.After(a.every):
+		case <-time.After(a.every + a.backoff):
 		}
 	}
 }
@@ -423,7 +424,20 @@ func (a *igAccount) poll(first bool) error {
 	if err != nil {
 		return err
 	}
-	if code == 401 || code == 403 || str(res["message"]) == "login_required" {
+	msg := strings.ToLower(str(res["message"]) + " " + str(res["error_type"]))
+	throttled := code == 429 || strings.Contains(msg, "feedback_required") || strings.Contains(msg, "automated") ||
+		strings.Contains(msg, "spam") || strings.Contains(msg, "wait a few minutes") || strings.Contains(msg, "try again later") ||
+		strings.Contains(msg, "rate limit")
+	if throttled {
+		// not an expired session: Instagram just wants us to slow down. Back off instead of giving up.
+		if a.backoff == 0 {
+			a.backoff = 5 * time.Minute
+		} else if a.backoff < 60*time.Minute {
+			a.backoff *= 2
+		}
+		return nil
+	}
+	if code == 401 || str(res["message"]) == "login_required" || (code == 403 && strings.Contains(msg, "login")) {
 		state(a.id, false, "Session expired, log in again", "")
 		a.mu.Lock()
 		if a.stop != nil {
@@ -433,6 +447,7 @@ func (a *igAccount) poll(first bool) error {
 		a.mu.Unlock()
 		return nil
 	}
+	a.backoff = 0
 	if v := str(res["viewer"]); v != "" {
 		a.viewer = v
 	}
