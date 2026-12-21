@@ -34,6 +34,7 @@ type waAccount struct {
 	avatars map[string]bool
 	lidPN   map[string]types.JID // LID user -> phone JID (from group participant lists)
 	lidName map[string]string
+	aliased map[string]bool // LID chats already reported to the app as the same person as a phone chat
 	learned map[string]bool
 	oldest  map[string]types.MessageInfo // chat -> oldest message seen (anchor for on-demand history)
 }
@@ -44,7 +45,7 @@ func waEnsure(acc string) *waAccount {
 	if a, ok := wa[acc]; ok {
 		return a
 	}
-	a := &waAccount{id: acc, senders: map[string]types.JID{}, last: map[string][2]string{}, avatars: map[string]bool{}, lidPN: map[string]types.JID{}, lidName: map[string]string{}, learned: map[string]bool{}, oldest: map[string]types.MessageInfo{}}
+	a := &waAccount{id: acc, senders: map[string]types.JID{}, last: map[string][2]string{}, avatars: map[string]bool{}, lidPN: map[string]types.JID{}, lidName: map[string]string{}, aliased: map[string]bool{}, learned: map[string]bool{}, oldest: map[string]types.MessageInfo{}}
 	wa[acc] = a
 	return a
 }
@@ -183,6 +184,40 @@ func LoginWhatsAppQR(acc string) error {
 
 // ---- events ----
 
+// canon turns a one-to-one chat id that is a LID into the person's phone-number id, so what they wrote to me and
+// what I wrote to them land in one conversation. The pair is reported to the app so older LID chats get merged too.
+func (a *waAccount) canon(j, alt types.JID) types.JID {
+	if j.Server != types.HiddenUserServer {
+		return j
+	}
+	var pn types.JID
+	a.mu.Lock()
+	if p, ok := a.lidPN[j.User]; ok {
+		pn = p
+	}
+	a.mu.Unlock()
+	if pn.IsEmpty() && alt.Server == types.DefaultUserServer {
+		pn = alt
+	}
+	if pn.IsEmpty() && a.client.Store.LIDs != nil {
+		if p, err := a.client.Store.LIDs.GetPNForLID(context.Background(), j); err == nil && !p.IsEmpty() {
+			pn = p
+		}
+	}
+	if pn.IsEmpty() || pn.User == "" {
+		return j
+	}
+	out := types.NewJID(pn.User, types.DefaultUserServer)
+	a.mu.Lock()
+	seen := a.aliased[j.User]
+	a.aliased[j.User] = true
+	a.mu.Unlock()
+	if !seen {
+		emit("alias", a.id, map[string]any{"lid": j.String(), "pn": out.String()})
+	}
+	return out
+}
+
 func (a *waAccount) handle(evt any) {
 	switch e := evt.(type) {
 	case *events.Connected:
@@ -200,6 +235,13 @@ func (a *waAccount) handle(evt any) {
 	case *events.HistorySync:
 		a.historySync(e)
 	case *events.Message:
+		if !e.Info.IsGroup {
+			alt := types.EmptyJID
+			if !e.Info.IsFromMe {
+				alt = e.Info.SenderAlt
+			}
+			e.Info.Chat = a.canon(e.Info.Chat, alt)
+		}
 		m, ok := a.toMsg(e)
 		if !ok {
 			return
@@ -214,13 +256,13 @@ func (a *waAccount) handle(evt any) {
 		emit("chat", a.id, map[string]any{"chat": c})
 		a.avatarLater(e.Info.Chat)
 	case *events.ChatPresence:
-		emit("typing", a.id, map[string]any{"chat": e.Chat.String(), "on": e.State == types.ChatPresenceComposing})
+		emit("typing", a.id, map[string]any{"chat": a.canon(e.Chat, types.EmptyJID).String(), "on": e.State == types.ChatPresenceComposing})
 	case *events.Receipt:
 		switch e.Type {
 		case types.ReceiptTypeRead, types.ReceiptTypeReadSelf:
-			emit("receipt", a.id, map[string]any{"chat": e.Chat.String(), "ids": e.MessageIDs, "self": e.Type == types.ReceiptTypeReadSelf, "level": "read"})
+			emit("receipt", a.id, map[string]any{"chat": a.canon(e.Chat, types.EmptyJID).String(), "ids": e.MessageIDs, "self": e.Type == types.ReceiptTypeReadSelf, "level": "read"})
 		case types.ReceiptTypeDelivered:
-			emit("receipt", a.id, map[string]any{"chat": e.Chat.String(), "ids": e.MessageIDs, "self": false, "level": "delivered"})
+			emit("receipt", a.id, map[string]any{"chat": a.canon(e.Chat, types.EmptyJID).String(), "ids": e.MessageIDs, "self": false, "level": "delivered"})
 		}
 	case *events.UndecryptableMessage:
 		if e.IsUnavailable && !e.Info.IsFromMe {
@@ -414,6 +456,7 @@ func (a *waAccount) historySync(e *events.HistorySync) {
 		if err != nil || jid.Server == types.BroadcastServer {
 			continue
 		}
+		jid = a.canon(jid, types.EmptyJID)
 		var msgs []jMsg
 		for _, hm := range conv.GetMessages() {
 			evt, err := a.client.ParseWebMessage(jid, hm.GetMessage())

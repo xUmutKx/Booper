@@ -150,6 +150,13 @@ object Store {
             (if (rest.size == 1) rest.associateWith { meta(it).copy(link = "", noMerge = true) } else emptyMap()); save()
     }
 
+    /** WhatsApp told us a LID chat id and a phone-number chat id are the same person; remembered and applied on every save. */
+    private fun aliasPrefs() = app.booper.engine.Engine.appContext().getSharedPreferences("lidAlias", 0)
+    fun addAlias(lidKey: String, pnKey: String) {
+        aliasPrefs().edit().putString(lidKey, pnKey).apply()
+        save()
+    }
+
     /** Same person on several networks (identical saved name, direct chats): link them automatically. */
     private fun autoMerge() {
         // two chats of one account with the same name (phone-number id vs. LID id) are the same person: always show them as one
@@ -161,6 +168,15 @@ object Store {
                         val id = g.firstNotNullOfOrNull { m[it.key]?.link?.ifBlank { null } } ?: UUID.randomUUID().toString().take(8)
                         g.forEach { c -> val x = m[c.key] ?: ChatMeta(); if (x.link != id) m = m + (c.key to x.copy(link = id)) }
                     }
+            }
+            if (m !== meta.value) meta.value = m
+        }
+        runCatching {
+            var m = meta.value
+            aliasPrefs().all.forEach { (lk, pk) ->
+                if (pk !is String || chat(lk) == null || chat(pk) == null || meta(lk).noMerge || meta(pk).noMerge) return@forEach
+                val id = listOf(lk, pk).firstNotNullOfOrNull { m[it]?.link?.ifBlank { null } } ?: UUID.randomUUID().toString().take(8)
+                listOf(lk, pk).forEach { k -> val x = m[k] ?: ChatMeta(); if (x.link != id) m = m + (k to x.copy(link = id)) }
             }
             if (m !== meta.value) meta.value = m
         }
