@@ -21,6 +21,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.NoAdultContent
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.PlayArrow
@@ -139,6 +141,7 @@ fun FeedScreen() {
     var redditDlg by remember { mutableStateOf(false) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val sp = remember { app.booper.engine.Engine.appContext().getSharedPreferences("booper", 0) }
+    val hiddenSeen = remember { mutableStateListOf<String>() }
     var nsfw by remember { mutableStateOf(sp.getBoolean("feedNsfw", false)) }
     var igMore by remember { mutableStateOf(ig != null) }
     var rdMore by remember { mutableStateOf(rd != null) }
@@ -159,13 +162,15 @@ fun FeedScreen() {
         if (rd != null && (reset || rdMore)) withContext(Dispatchers.IO) { runCatching { redditPage(if (reset) "" else rdNext) } }.onSuccess { (l, n) ->
             fresh.addAll(l); rdNext = n; rdMore = n.isNotBlank()
         }.onFailure { errs.add(it.message ?: "Reddit") }
-        if (reset) posts.clear()
+        if (reset) { posts.clear(); hiddenSeen.clear(); hiddenSeen.addAll(sp.getStringSet("feedSeen", emptySet()).orEmpty()) }
         fresh.filter { f -> posts.none { it.id == f.id } }.let { posts.addAll(it) }
         val sorted = posts.sortedByDescending { it.ts }; posts.clear(); posts.addAll(sorted)
         err = errs.joinToString("\n")
         loading = false
     }
     LaunchedEffect(ig?.id, rd?.id) { load(true) }
+    val seen = remember { sp.getStringSet("feedSeen", emptySet()).orEmpty().toMutableSet() }
+    fun markSeen(id: String) { if (seen.add(id)) { if (seen.size > 3000) { val keep = seen.toList().takeLast(2000); seen.clear(); seen.addAll(keep) }; sp.edit().putStringSet("feedSeen", HashSet(seen)).apply() } }
     val state = rememberLazyListState()
     LaunchedEffect(state, posts.size) {
         snapshotFlow { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }.collect { if ((igMore || rdMore) && posts.isNotEmpty() && it >= posts.size - 2) load(false) }
@@ -174,6 +179,7 @@ fun FeedScreen() {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null) }
             Text(L("Social"), Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.Medium)
+            IconButton({ scope.launch { load(true) } }) { Icon(Icons.Outlined.Refresh, null) }
             IconButton({ redditDlg = true }) { Icon(Icons.Outlined.Settings, null) }
         }
         if (redditDlg) RedditKeyDialog { redditDlg = false; if (it) { rToken = ""; scope.launch { load(true) } } }
@@ -182,12 +188,16 @@ fun FeedScreen() {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val subs = posts.filter { it.net == Network.REDDIT && (nsfw || !it.nsfw) }.groupingBy { it.user }.eachCount().entries.sortedByDescending { it.value }.take(8).map { it.key }
             val chips = buildList { add("all" to L("All")); if (ig != null) add("ig" to "Instagram"); if (rd != null) add("rd" to "Reddit"); subs.forEach { add("sub:$it" to it) } }
-            chips.forEach { (k, name) -> FilterChip(src == k, { src = k }, { Text(name) }) }
-            FilterChip(nsfw, { nsfw = !nsfw; sp.edit().putBoolean("feedNsfw", nsfw).apply() }, { Text("NSFW") })
+            chips.forEach { (k, name) -> FilterChip(src == k, { src = k }, { if (k == "rd") NetBadge(Network.REDDIT, Modifier, 22.dp) else Text(name) }) }
+            FilterChip(nsfw, { nsfw = !nsfw; sp.edit().putBoolean("feedNsfw", nsfw).apply() }, { Icon(Icons.Outlined.NoAdultContent, "NSFW", Modifier.size(20.dp)) })
         }
-        val shown = posts.filter { p -> (nsfw || !p.nsfw) && when { src == "all" -> true; src == "ig" -> p.net == Network.INSTAGRAM; src == "rd" -> p.net == Network.REDDIT; else -> p.user == src.removePrefix("sub:") } }
-        LazyColumn(Modifier.weight(1f), state = state) {
-            itemsIndexed(shown, key = { _, p -> p.id }) { _, p -> PostCard(p) }
+        val shown = posts.filter { p -> (nsfw || !p.nsfw) && p.id !in hiddenSeen && when { src == "all" -> true; src == "ig" -> p.net == Network.INSTAGRAM; src == "rd" -> p.net == Network.REDDIT; else -> p.user == src.removePrefix("sub:") } }
+        LazyColumn(Modifier.weight(1f).vScrollbar(state), state = state) {
+            item(key = "stories") { StoriesRow() }
+            itemsIndexed(shown, key = { _, p -> p.id }) { _, p ->
+                androidx.compose.runtime.DisposableEffect(p.id) { onDispose { markSeen(p.id) } }
+                PostCard(p)
+            }
             if (loading) item { Text("…", Modifier.fillMaxWidth().padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
     }

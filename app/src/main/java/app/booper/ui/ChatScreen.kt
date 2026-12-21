@@ -110,6 +110,9 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.NotificationsOff
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.material.icons.outlined.Replay10
+import androidx.compose.material.icons.outlined.Forward10
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.PhotoLibrary
@@ -466,7 +469,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                 at
             }
         }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth().let { if (quick) it else it.bgAnimation(s.bgAnim) }, state = list, reverseLayout = true, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth().vScrollbar(list).let { if (quick) it else it.bgAnimation(s.bgAnim) }, state = list, reverseLayout = true, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
             if (Native.typingNow.containsKey(key)) item(key = "typing") {
                 Box(Modifier.padding(top = 8.dp).clip(RoundedCornerShape(18.dp)).background(s.bubbleIn.color()).padding(horizontal = 16.dp, vertical = 13.dp)) { TypingDots(s.bubbleInText.color().copy(alpha = 0.8f)) }
             }
@@ -899,7 +902,10 @@ fun VideoScreen(src: String) {
     var direct by remember(src) { mutableStateOf<TT?>(null) }
     var tried by remember(src) { mutableStateOf(ttId == null) }
     LaunchedEffect(src) { if (ttId != null) { direct = withContext(kotlinx.coroutines.Dispatchers.IO) { tiktokDirect(ttId) }; tried = true } }
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    var dragY by remember { mutableFloatStateOf(0f) }
+    Box(Modifier.fillMaxSize().background(Color.Black).pointerInput(Unit) {
+        androidx.compose.foundation.gestures.detectVerticalDragGestures(onDragEnd = { if (dragY > 260f) Nav.pop(); dragY = 0f }, onDragCancel = { dragY = 0f }) { _, d -> if (d > 0 || dragY > 0) dragY += d }
+    }) {
         if (!tried) androidx.compose.material3.CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
         else if (direct != null && direct!!.images.isNotEmpty()) {
             val imgs = direct!!.images
@@ -916,18 +922,37 @@ fun VideoScreen(src: String) {
                 w.loadUrl(src.substringAfter("#v=", src))
             }
         }, onRelease = { it.destroy() }, modifier = Modifier.fillMaxSize().statusBarsPadding().padding(top = 48.dp))
-        else androidx.compose.ui.viewinterop.AndroidView(factory = { c ->
-            android.widget.FrameLayout(c).also { fl ->
-                val vv = android.widget.VideoView(c)
-                fl.addView(vv, android.widget.FrameLayout.LayoutParams(-1, -1, android.view.Gravity.CENTER))
-                val mc = android.widget.MediaController(c); mc.setAnchorView(fl); vv.setMediaController(mc)
-                val d = direct
-                if (d != null) vv.setVideoURI(Uri.parse(d.url), mapOf("Cookie" to d.cookies, "Referer" to "https://www.tiktok.com/", "User-Agent" to TT_UA))
-                else vv.setVideoURI(if (src.startsWith("http")) Uri.parse(src) else Uri.fromFile(File(src)))
-                vv.setOnPreparedListener { it.isLooping = false; vv.start() }
-                vv.setOnErrorListener { _, _, _ -> Toast.makeText(c, L("Could not play video"), Toast.LENGTH_SHORT).show(); true }
+        else {
+            var vvRef by remember { mutableStateOf<android.widget.VideoView?>(null) }
+            var playing by remember { mutableStateOf(true) }
+            var pos by remember { mutableIntStateOf(0) }
+            var dur by remember { mutableIntStateOf(1) }
+            LaunchedEffect(vvRef) { while (true) { vvRef?.let { v -> runCatching { pos = v.currentPosition; dur = v.duration.coerceAtLeast(1); playing = v.isPlaying } }; kotlinx.coroutines.delay(250) } }
+            androidx.compose.ui.viewinterop.AndroidView(factory = { c ->
+                android.widget.VideoView(c).also { vv ->
+                    val d = direct
+                    if (d != null) vv.setVideoURI(Uri.parse(d.url), mapOf("Cookie" to d.cookies, "Referer" to "https://www.tiktok.com/", "User-Agent" to TT_UA))
+                    else vv.setVideoURI(if (src.startsWith("http")) Uri.parse(src) else Uri.fromFile(File(src)))
+                    vv.setOnPreparedListener { it.isLooping = false; vv.start() }
+                    vv.setOnErrorListener { _, _, _ -> Toast.makeText(c, L("Could not play video"), Toast.LENGTH_SHORT).show(); true }
+                    vvRef = vv
+                }
+            }, modifier = Modifier.fillMaxSize().padding(bottom = 130.dp))
+            fun tm(ms: Int) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
+            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(start = 18.dp, end = 18.dp, bottom = 40.dp)) {
+                androidx.compose.material3.Slider(pos.toFloat(), { v -> pos = v.toInt(); vvRef?.seekTo(v.toInt()) }, valueRange = 0f..dur.toFloat(),
+                    colors = androidx.compose.material3.SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color(0xFF3A3A3A)))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(tm(pos), color = Color.White, fontSize = 13.sp)
+                    Spacer(Modifier.weight(1f))
+                    IconButton({ vvRef?.seekTo(((vvRef?.currentPosition ?: 0) - 10000).coerceAtLeast(0)) }) { Icon(Icons.Outlined.Replay10, null, tint = Color.White, modifier = Modifier.size(30.dp)) }
+                    IconButton({ vvRef?.let { v -> if (v.isPlaying) v.pause() else v.start(); playing = v.isPlaying } }) { Icon(if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, null, tint = Color.White, modifier = Modifier.size(40.dp)) }
+                    IconButton({ vvRef?.seekTo((vvRef?.currentPosition ?: 0) + 10000) }) { Icon(Icons.Outlined.Forward10, null, tint = Color.White, modifier = Modifier.size(30.dp)) }
+                    Spacer(Modifier.weight(1f))
+                    Text(tm(dur), color = Color.White, fontSize = 13.sp)
+                }
             }
-        }, modifier = Modifier.fillMaxSize())
+        }
         IconButton({ Nav.pop() }, Modifier.statusBarsPadding().padding(8.dp)) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null, tint = Color.White) }
     }
 }

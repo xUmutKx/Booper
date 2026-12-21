@@ -31,7 +31,7 @@ data class Settings(
     val syncIntervalSec: Int = 3,
     // privacy
     val appLock: Boolean = false,
-    val appLockTimeoutSec: Int = 30,
+    val appLockTimeoutSec: Int = 120,
     val chatLock: Boolean = true,
     val incognito: Boolean = false,      // never auto-open chats in background (no read receipts)
     val obscureAll: Boolean = false,
@@ -71,7 +71,7 @@ data class Settings(
     val autoVideos: Boolean = true,
     val autoAudio: Boolean = true,
     val persistentSyncNotif: Boolean = false,
-    val lockMode: Int = 0,
+    val lockMode: Int = 1,
     val lockBubbles: Boolean = false,
     val bubbles: Boolean = true,
     val inlineReply: Boolean = true,  // system inline reply field (its colour follows the phone theme)
@@ -113,13 +113,13 @@ data class Settings(
                 o.optLong("wp", 0), o.optDouble("fs", 1.0).toFloat(), o.optBoolean("compact"), o.optBoolean("fav", true), o.optBoolean("uo"),
                 o.optBoolean("n", true), o.optBoolean("np", true), o.optString("kw"), o.optBoolean("noisy"), o.optBoolean("dnd"),
                 o.optBoolean("bg", true), o.optInt("si", 3),
-                o.optBoolean("al"), o.optInt("alt", 30), o.optBoolean("cl", true), o.optBoolean("inc"), o.optBoolean("oa"), o.optBoolean("ss"),
+                o.optBoolean("al"), o.optInt("alt", 120), o.optBoolean("cl", true), o.optBoolean("inc"), o.optBoolean("oa"), o.optBoolean("ss"),
                 o.optBoolean("hap", true), o.optBoolean("ets"), o.optBoolean("aic"), o.optBoolean("fr", true), o.optBoolean("jtd", true),
                 o.optBoolean("sbd"), o.optBoolean("alm", true), o.optString("icon", "Default"),
                 o.optInt("lang", 0), o.optString("swr", "archive"), o.optString("swl", "mute"), o.optInt("avs", 46).let { if (it == 60 || it == 52) 46 else it }, o.optBoolean("div", true), o.optBoolean("nb", true),
                 o.optBoolean("bt"), o.optInt("mfs", 15).let { if (it == 18 || it == 16) 15 else it }, o.optBoolean("cam", true), o.optBoolean("lp", true), o.optBoolean("qr2", false),
                 o.optInt("sst", 0), o.optBoolean("sd", true), o.optBoolean("ts", true), o.optBoolean("swrp", true), o.optInt("cll", 5), o.optBoolean("laf", true), o.optString("igua"),
-                o.optBoolean("stg"), o.optInt("kmd"), o.optBoolean("adp", true), o.optBoolean("adv", true), o.optBoolean("ada", true), o.optBoolean("psn"), o.optInt("lkm", 0), o.optBoolean("lkb"), o.optBoolean("bub", true), o.optBoolean("irp2", true), o.optInt("bga", 0),
+                o.optBoolean("stg"), o.optInt("kmd"), o.optBoolean("adp", true), o.optBoolean("adv", true), o.optBoolean("ada", true), o.optBoolean("psn"), o.optInt("lkm", 1), o.optBoolean("lkb"), o.optBoolean("bub", true), o.optBoolean("irp2", true), o.optInt("bga", 0),
                 o.optBoolean("wfo"), o.optInt("aar"), o.optInt("aam"), o.optString("nv"), o.optBoolean("bbd"), o.optBoolean("ncl"), o.optString("wpi"), o.optInt("gst"), o.optInt("gpl")
             )
         }
