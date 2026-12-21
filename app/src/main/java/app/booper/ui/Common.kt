@@ -103,7 +103,7 @@ fun Avatar(src: String?, title: String, size: Dp = 56.dp, network: Network? = nu
             Text(initials, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = (size.value * 0.34f).sp)
             if (model != null && v >= 0) AsyncImage(model, null, Modifier.size(size).clip(CircleShape), contentScale = ContentScale.Crop)
         }
-        if (network != null && badge) NetBadge(network, Modifier.align(Alignment.BottomEnd).offset(x = 2.dp, y = 2.dp), (size * 0.36f).coerceAtLeast(16.dp), accId)
+        if (network != null && badge) NetBadge(network, Modifier.align(Alignment.BottomEnd).offset(x = 2.dp, y = 2.dp), (size * 0.30f).coerceAtLeast(14.dp), accId)
     }
 }
 
@@ -112,13 +112,11 @@ fun Avatar(src: String?, title: String, size: Dp = 56.dp, network: Network? = nu
 fun NetBadge(n: Network, modifier: Modifier = Modifier, size: Dp = 20.dp, accId: String? = null) {
     val v by Engine.mediaVersion.collectAsState()
     val custom = accId?.let { Engine.avatarOverride("acc|$it") }?.let { Engine.mediaFile(it) }
-    Box(
-        modifier.size(size).clip(CircleShape).background(Color.Black).padding(2.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        if (custom != null && v >= 0) AsyncImage(custom, null, Modifier.fillMaxSize().clip(CircleShape), contentScale = ContentScale.Crop)
-        else if (n.glyph != 0) Icon(painterResource(n.glyph), null, Modifier.fillMaxSize(), tint = Color.White)
-        else androidx.compose.foundation.Image(painterResource(n.tile), null, Modifier.fillMaxSize().graphicsLayer { scaleX = 1.45f; scaleY = 1.45f }, contentScale = ContentScale.Fit)
+    // the same network tiles as in Social/Settings, in a thin black ring so it reads on any photo
+    val shape = RoundedCornerShape(size * 0.3f)
+    Box(modifier.size(size).clip(shape).background(Color.Black).padding(1.5.dp), contentAlignment = Alignment.Center) {
+        if (custom != null && v >= 0) AsyncImage(custom, null, Modifier.fillMaxSize().clip(shape), contentScale = ContentScale.Crop)
+        else androidx.compose.foundation.Image(painterResource(n.tile), null, Modifier.fillMaxSize().clip(shape), contentScale = ContentScale.Fit)
     }
 }
 

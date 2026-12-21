@@ -35,6 +35,7 @@ object Native : Listener {
             Mobile.init(File(c.filesDir, "core").absolutePath, Engine.mediaDir().absolutePath, this)
             ready = true
             runCatching { Mobile.instagramLocale(java.util.Locale.getDefault().toString()) }
+            pushIgWebCookie()
             applyAutoDownload(); watchNetwork(); applyChatAuto()
         }.onFailure { android.util.Log.e("Booper", "core init", it) }
     }
@@ -201,7 +202,12 @@ object Native : Listener {
         val r = runCatching { Mobile.createGroup(acc, a.network.id, name, members) }
         kotlinx.coroutines.withContext(Dispatchers.Main) { done(r.exceptionOrNull()?.message) }
     }
-    fun igFeed(acc: String, maxId: String): String = Mobile.igFeed(acc, maxId)
+    /** Instagram web login cookies -> core (feed/stories fall back to the web API with them). */
+    fun pushIgWebCookie() = runCatching {
+        val ck = android.webkit.CookieManager.getInstance().getCookie("https://www.instagram.com").orEmpty()
+        if (ck.contains("sessionid=")) Store.accounts.value.filter { it.network == app.booper.data.Network.INSTAGRAM }.forEach { Mobile.instagramWebCookie(it.id, ck) }
+    }
+    fun igFeed(acc: String, maxId: String): String { pushIgWebCookie(); return Mobile.igFeed(acc, maxId) }
     /** Phone number behind a chat ("+90…"), "" when unknown. Call off the main thread. */
     fun phoneFor(key: String): String = runCatching { Mobile.phoneFor(key.substringBefore('|'), net(key), chatId(key)) }.getOrDefault("")
     /** Folds chats WhatsApp showed under a hidden LID into the person's phone-number chat. */
@@ -305,7 +311,7 @@ object Native : Listener {
     private fun msgOf(o: JSONObject): Message {
         val med = o.optJSONArray("media") ?: JSONArray()
         return Message(o.getString("id"), o.optBoolean("out"), o.optString("text"), o.optString("time"), Contacts.name(o.optString("sender")),
-            (0 until med.length()).map { i -> med.getJSONObject(i).let { Media(it.optString("type"), it.optString("src"), null, it.optInt("w"), it.optInt("h"), it.optString("dur")) } },
+            (0 until med.length()).map { i -> med.getJSONObject(i).let { Media(it.optString("type"), it.optString("src"), null, it.optInt("w"), it.optInt("h"), it.optString("dur"), it.optString("url"), it.optString("video")) } },
             o.optString("react"), o.optString("quote"), o.optString("date"), o.optLong("ts"),
             quoteFrom = o.optString("quoteFrom").let { Contacts.name(it) }, quoteId = o.optString("quoteId"))
     }

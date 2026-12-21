@@ -75,7 +75,9 @@ data class Chat(
 
 data class Media(val type: String, val src: String, val local: String? = null, val w: Int = 0, val h: Int = 0, val dur: String = "",
                  /** Web link behind the media (e.g. a shared TikTok video). */
-                 val url: String = "")
+                 val url: String = "",
+                 /** Directly playable video of a shared post/reel, when the network gives one. */
+                 val video: String = "")
 
 data class Message(
     val id: String,

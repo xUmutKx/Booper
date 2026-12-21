@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.defaultMinSize
@@ -420,7 +421,7 @@ private fun Favorite(c: Chat, m: ChatMeta, s: Settings, index: Int, onMove: (Int
         Box {
             Avatar(c.avatarSrc(), c.name(), 80.dp, null, m.locked)
             if (c.unread > 0 || m.markedUnread) Box(Modifier.align(Alignment.TopEnd).size(22.dp).clip(CircleShape).background(MaterialTheme.colorScheme.background).padding(3.dp).clip(CircleShape).background(MaterialTheme.colorScheme.onSurface))
-            if (acc != null && s.netBadges) NetBadge(acc.network, Modifier.align(Alignment.BottomEnd), 24.dp, acc.id)
+            if (acc != null && s.netBadges) NetBadge(acc.network, Modifier.align(Alignment.BottomEnd).offset(x = 1.dp, y = 1.dp), 20.dp, acc.id)
         }
         Spacer(Modifier.height(6.dp))
         Text(c.name(), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp)
