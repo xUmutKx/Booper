@@ -874,17 +874,37 @@ internal fun openVideo(ctx: Context, src: String) {
     Nav.push(Screen.Video(f.absolutePath))
 }
 
+private const val TT_UA = "Mozilla/5.0 (Linux; Android 14; SM-S911B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+
+/** Direct mp4 of a TikTok video id, read from the public page's embedded JSON (what FOSS clients such as yt-dlp do); null if blocked. */
+private fun tiktokDirect(id: String): Pair<String, String>? = runCatching {
+    val cn = java.net.URL("https://www.tiktok.com/@_/video/$id").openConnection() as java.net.HttpURLConnection
+    cn.setRequestProperty("User-Agent", TT_UA); cn.connectTimeout = 12000; cn.readTimeout = 15000; cn.instanceFollowRedirects = true
+    val html = cn.inputStream.bufferedReader().readText()
+    val cookies = (cn.headerFields["Set-Cookie"] ?: emptyList()).joinToString("; ") { it.substringBefore(';') }
+    val json = Regex("""<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__"[^>]*>(.*?)</script>""", RegexOption.DOT_MATCHES_ALL).find(html)?.groupValues?.get(1) ?: return null
+    val item = org.json.JSONObject(json).optJSONObject("__DEFAULT_SCOPE__")?.optJSONObject("webapp.reflow.video.detail")?.optJSONObject("itemInfo")?.optJSONObject("itemStruct") ?: return null
+    val v = item.optJSONObject("video") ?: return null
+    val url = v.optString("playAddr").ifBlank { v.optJSONArray("bitrateInfo")?.optJSONObject(0)?.optJSONObject("PlayAddr")?.optJSONArray("UrlList")?.optString(0).orEmpty() }
+    if (url.isBlank()) null else url to cookies
+}.getOrNull()
+
 @Composable
 fun VideoScreen(src: String) {
     val ctx = LocalContext.current
+    val ttId = Regex("tiktok\\.com/embed/v2/(\\d+)").find(src)?.groupValues?.get(1)
+    var direct by remember(src) { mutableStateOf<Pair<String, String>?>(null) }
+    var tried by remember(src) { mutableStateOf(ttId == null) }
+    LaunchedEffect(src) { if (ttId != null) { direct = withContext(kotlinx.coroutines.Dispatchers.IO) { tiktokDirect(ttId) }; tried = true } }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        if (src.contains("tiktok.com/embed")) androidx.compose.ui.viewinterop.AndroidView(factory = { c ->
+        if (!tried) androidx.compose.material3.CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
+        else if (ttId != null && direct == null) androidx.compose.ui.viewinterop.AndroidView(factory = { c ->
             android.webkit.WebView(c).also { w ->
                 w.settings.javaScriptEnabled = true; w.settings.domStorageEnabled = true; w.settings.mediaPlaybackRequiresUserGesture = false
-                w.settings.userAgentString = "Mozilla/5.0 (Linux; Android 14; SM-S911B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+                w.settings.userAgentString = TT_UA
                 w.setBackgroundColor(android.graphics.Color.BLACK)
                 w.webViewClient = android.webkit.WebViewClient()
-                w.loadUrl(src)
+                w.loadUrl(src.substringAfter("#v=", src))
             }
         }, onRelease = { it.destroy() }, modifier = Modifier.fillMaxSize().statusBarsPadding().padding(top = 48.dp))
         else androidx.compose.ui.viewinterop.AndroidView(factory = { c ->
@@ -892,7 +912,9 @@ fun VideoScreen(src: String) {
                 val vv = android.widget.VideoView(c)
                 fl.addView(vv, android.widget.FrameLayout.LayoutParams(-1, -1, android.view.Gravity.CENTER))
                 val mc = android.widget.MediaController(c); mc.setAnchorView(fl); vv.setMediaController(mc)
-                vv.setVideoURI(if (src.startsWith("http")) Uri.parse(src) else Uri.fromFile(File(src)))
+                val d = direct
+                if (d != null) vv.setVideoURI(Uri.parse(d.first), mapOf("Cookie" to d.second, "Referer" to "https://www.tiktok.com/", "User-Agent" to TT_UA))
+                else vv.setVideoURI(if (src.startsWith("http")) Uri.parse(src) else Uri.fromFile(File(src)))
                 vv.setOnPreparedListener { it.isLooping = false; vv.start() }
                 vv.setOnErrorListener { _, _, _ -> Toast.makeText(c, L("Could not play video"), Toast.LENGTH_SHORT).show(); true }
             }
