@@ -235,14 +235,14 @@ object Store {
     fun msgJson(m: Message) = JSONObject().put("id", m.id).put("out", m.out).put("text", m.text).put("time", m.time)
         .put("sender", m.sender).put("react", m.reactions).put("quote", m.quoted).put("date", m.date).put("ts", m.ts).put("seen", m.seen).put("dl", m.delivered)
         .put("qf", m.quoteFrom).put("qi", m.quoteId).put("fl", m.failed)
-        .put("media", JSONArray(m.media.map { JSONObject().put("type", it.type).put("src", it.src).put("local", it.local ?: "").put("w", it.w).put("h", it.h).put("dur", it.dur).put("url", it.url) }))
+        .put("media", JSONArray(m.media.map { JSONObject().put("type", it.type).put("src", it.src).put("local", it.local ?: "").put("w", it.w).put("h", it.h).put("dur", it.dur).put("url", it.url).put("vid", it.video) }))
     fun msgsFrom(a: JSONArray): List<Message> = (0 until a.length()).map { i ->
         val o = a.getJSONObject(i)
         val med = o.optJSONArray("media")
         Message(
             o.optString("id"), o.optBoolean("out"), o.optString("text"), o.optString("time"), o.optString("sender"),
             if (med == null) emptyList() else (0 until med.length()).map { j ->
-                val m = med.getJSONObject(j); Media(m.optString("type", "image"), m.optString("src"), m.optString("local").ifBlank { null }, m.optInt("w"), m.optInt("h"), m.optString("dur"), m.optString("url"))
+                val m = med.getJSONObject(j); Media(m.optString("type", "image"), m.optString("src"), m.optString("local").ifBlank { null }, m.optInt("w"), m.optInt("h"), m.optString("dur"), m.optString("url"), m.optString("vid"))
             },
             o.optString("react"), o.optString("quote"), o.optString("date"), o.optLong("ts"), o.optBoolean("seen"), o.optBoolean("dl"),
             o.optString("qf"), o.optString("qi"), o.optString("fl").let { if (it == "sending") "" else it }

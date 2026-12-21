@@ -196,6 +196,15 @@ fun SettingsScreen() {
             } }.start()
     }
     var q by remember { mutableStateOf("") }
+    var dataMenu by remember { mutableStateOf(false) }
+    if (dataMenu) AlertDialog(onDismissRequest = { dataMenu = false }, confirmButton = { TextButton({ dataMenu = false }) { Text(L("Close")) } }, title = { Text(L("Data")) }, text = {
+        Column {
+            MenuRow(Icons.Outlined.Upload, L("Export settings")) { dataMenu = false; export.launch("booper-settings.json") }
+            MenuRow(Icons.Outlined.Download, L("Import settings")) { dataMenu = false; importer.launch(arrayOf("application/json", "*/*")) }
+            MenuRow(Icons.Outlined.Upload, L("Back up all data"), sub = L("Accounts, sessions, chats and settings (.zip)")) { dataMenu = false; backupOut.launch("booper-backup.zip") }
+            MenuRow(Icons.Outlined.Download, L("Restore backup")) { dataMenu = false; backupIn.launch(arrayOf("application/zip", "*/*")) }
+        }
+    })
     val index = remember(s.lang) { settingsIndex() }
     SubPage(L("Settings")) {
         item {
@@ -217,10 +226,8 @@ fun SettingsScreen() {
         item { MenuRow(Icons.Outlined.Lock, L("Privacy & lock"), sub = L("App lock, chat lock, incognito")) { Nav.push(Screen.Privacy) } }
         item { MenuRow(Icons.Outlined.Storage, L("Storage"), sub = L("Per-network data, cache cleanup")) { Nav.push(Screen.Storage) } }
         item { MenuRow(Icons.Outlined.Science, L("Labs")) { Nav.push(Screen.Labs) } }
-        item { MenuRow(Icons.Outlined.Upload, L("Export settings")) { export.launch("booper-settings.json") } }
-        item { MenuRow(Icons.Outlined.Download, L("Import settings")) { importer.launch(arrayOf("application/json", "*/*")) } }
-        item { MenuRow(Icons.Outlined.Upload, L("Back up all data"), sub = L("Accounts, sessions, chats and settings (.zip)")) { backupOut.launch("booper-backup.zip") } }
-        item { MenuRow(Icons.Outlined.Download, L("Restore backup")) { backupIn.launch(arrayOf("application/zip", "*/*")) } }
+        // export / import / backup / restore live together under one "Data" entry
+        item { MenuRow(Icons.Outlined.Storage, L("Data"), sub = L("Export, import, back up, restore")) { dataMenu = true } }
         item { MenuRow(Icons.Outlined.BugReport, L("Crash log"), sub = L("View, copy or share error logs")) { Nav.push(Screen.CrashLog) } }
         item { MenuRow(Icons.Outlined.Info, L("About"), sub = "Booper ${BuildConfig.VERSION_NAME} · GPL-3.0") { Nav.push(Screen.About) } }
     }
@@ -835,6 +842,12 @@ fun StorageScreen() {
         item { SwitchRow(Icons.Outlined.Movie, L("Videos"), null, st.autoVideos) { v -> set { it.copy(autoVideos = v) } } }
         item { SwitchRow(Icons.Outlined.Mic, L("Voice messages"), null, st.autoAudio) { v -> set { it.copy(autoAudio = v) } } }
         item { SwitchRow(Icons.Outlined.Wifi, L("Only on Wi-Fi"), L("Don't auto-download on mobile data"), st.wifiOnly) { v -> set { it.copy(wifiOnly = v) } } }
+        item {
+            var ap by remember { mutableStateOf(autoplayVideos()) }
+            SwitchRow(Icons.Outlined.Movie, L("Autoplay shared videos"), L("Reels, posts and videos play muted right in the chat"), ap) { v ->
+                ap = v; Engine.appContext().getSharedPreferences("booper", 0).edit().putBoolean("autoplayVideos", v).apply()
+            }
+        }
         item { Header(L("Media visibility")) }
         item { SwitchRow(Icons.Outlined.Image, L("Save to gallery"), L("Incoming photos and videos are copied to Pictures/Booper and Movies/Booper"), st.saveToGallery) { v -> set { it.copy(saveToGallery = v) } } }
         item { Header(L("Per account")) }

@@ -64,6 +64,9 @@ type jMedia struct {
 	W    int    `json:"w"`
 	H    int    `json:"h"`
 	Dur  string `json:"dur"`
+	// shared posts/videos: the post's web link and a directly playable video, when known
+	URL   string `json:"url,omitempty"`
+	Video string `json:"video,omitempty"`
 }
 
 type jMsg struct {

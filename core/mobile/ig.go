@@ -76,8 +76,72 @@ type igAccount struct {
 	lastIDs map[string]string
 	viewer  string
 	every   time.Duration
-	backoff time.Duration // extra wait after Instagram throttles us
-	misses  int           // login_required answers in a row
+	backoff time.Duration     // extra wait after Instagram throttles us
+	misses  int               // login_required answers in a row
+	cursors map[string]string // thread -> cursor of its oldest loaded message (for "load older")
+}
+
+var igWebCookies = map[string]string{}
+
+// InstagramWebCookie hands the core the cookies of the Instagram web login (www.instagram.com).
+// Feed and stories fall back to the web API with them when the app API refuses the token.
+func InstagramWebCookie(acc, cookie string) {
+	mu.Lock()
+	igWebCookies[acc] = cookie
+	mu.Unlock()
+}
+
+// web calls www.instagram.com/api/v1/ the way the Instagram website does (cookies + web app id + CSRF token).
+func (a *igAccount) web(method, path string, form url.Values) (map[string]any, int, error) {
+	mu.Lock()
+	ck := igWebCookies[a.id]
+	mu.Unlock()
+	if !strings.Contains(ck, "sessionid=") {
+		return nil, 0, fmt.Errorf("no web session")
+	}
+	csrf := ""
+	for _, kv := range strings.Split(ck, ";") {
+		kv = strings.TrimSpace(kv)
+		if strings.HasPrefix(kv, "csrftoken=") {
+			csrf = strings.TrimPrefix(kv, "csrftoken=")
+		}
+	}
+	var body io.Reader
+	if form != nil {
+		body = strings.NewReader(form.Encode())
+	}
+	req, err := http.NewRequest(method, "https://www.instagram.com/api/v1/"+path, body)
+	if err != nil {
+		return nil, 0, err
+	}
+	h := req.Header
+	h.Set("Cookie", ck)
+	h.Set("User-Agent", "Mozilla/5.0 (Linux; Android 14; SM-S911B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36")
+	h.Set("X-IG-App-ID", "1217981644879628")
+	h.Set("X-ASBD-ID", "129477")
+	h.Set("X-Requested-With", "XMLHttpRequest")
+	h.Set("Referer", "https://www.instagram.com/")
+	h.Set("Origin", "https://www.instagram.com")
+	h.Set("Accept", "*/*")
+	if csrf != "" {
+		h.Set("X-CSRFToken", csrf)
+	}
+	if form != nil {
+		h.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+	resp, err := a.http.Do(req)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	var out map[string]any
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&out); err != nil {
+		return nil, resp.StatusCode, fmt.Errorf("instagram web %d", resp.StatusCode)
+	}
+	return out, resp.StatusCode, nil
 }
 
 // sessionAlive checks the token against the account endpoint (a cheap call the app makes all the time).
@@ -568,6 +632,16 @@ func (a *igAccount) thread(th map[string]any) (jChat, []jMsg, bool) {
 			}
 		}
 	}
+	if oc := str(th["oldest_cursor"]); oc != "" {
+		a.mu.Lock()
+		if a.cursors == nil {
+			a.cursors = map[string]string{}
+		}
+		if _, ok := a.cursors[id]; !ok {
+			a.cursors[id] = oc
+		}
+		a.mu.Unlock()
+	}
 	lastID := ""
 	if len(items) > 0 {
 		lastID = str(obj(items[0])["item_id"])
@@ -627,15 +701,16 @@ func (a *igAccount) item(it map[string]any, names map[string]string, group bool)
 	case "animated_media":
 		im := obj(obj(obj(it["animated_media"])["images"])["fixed_height"])
 		m.Media = []jMedia{{Type: "sticker", Src: str(im["url"])}}
-	case "clip", "media_share", "xma_media_share", "story_share", "reel_share", "xma_clip":
-		m.Text = "🎬 Shared a post"
-		if cl := obj(obj(it["clip"])["clip"]); cl != nil {
-			if c := arr(obj(cl["image_versions2"])["candidates"]); len(c) > 0 {
-				m.Media = []jMedia{{Type: "image", Src: str(obj(c[0])["url"])}}
+	case "clip", "media_share", "xma_media_share", "story_share", "reel_share", "xma_clip", "xma_reel_share", "xma_story_share", "felix_share":
+		if sh := igShared(it); sh != nil {
+			m.Media = []jMedia{*sh}
+			if t := str(it["text"]); t != "" {
+				m.Text = t
+			} else if rs := obj(it["reel_share"]); rs != nil {
+				m.Text = str(rs["text"])
 			}
-			if cap := obj(cl["caption"]); cap != nil {
-				m.Text = "🎬 " + str(cap["text"])
-			}
+		} else {
+			m.Text = "🎬 Shared a post"
 		}
 	case "action_log", "placeholder":
 		return m, false
@@ -653,12 +728,36 @@ func (a *igAccount) item(it map[string]any, names map[string]string, group bool)
 }
 
 func (a *igAccount) history(chat string, limit int) {
-	res, _, err := a.do("GET", "direct_v2/threads/"+url.PathEscape(chat)+"/?visual_message_return_type=unseen&direction=older&limit="+strconv.Itoa(max(limit, 20)), nil)
+	a.mu.Lock()
+	if a.cursors == nil {
+		a.cursors = map[string]string{}
+	}
+	cur := a.cursors[chat]
+	a.mu.Unlock()
+	if cur == "-" { // reached the first message of the chat
+		return
+	}
+	q := "direct_v2/threads/" + url.PathEscape(chat) + "/?visual_message_return_type=unseen&direction=older&limit=" + strconv.Itoa(max(limit, 20))
+	if cur != "" {
+		q += "&cursor=" + url.QueryEscape(cur)
+	}
+	res, _, err := a.do("GET", q, nil)
 	if err != nil {
 		fail(a.id, "history", err)
 		return
 	}
 	th := obj(res["thread"])
+	// without the cursor every "load older" returned the newest page again
+	next := str(th["oldest_cursor"])
+	if next == "" {
+		next = str(th["prev_cursor"])
+	}
+	if th["has_older"] == false || next == "" || next == cur {
+		next = "-"
+	}
+	a.mu.Lock()
+	a.cursors[chat] = next
+	a.mu.Unlock()
 	_, msgs, _ := a.thread(th)
 	emit("messages", a.id, map[string]any{"chat": chat, "msgs": msgs})
 }
@@ -822,9 +921,15 @@ func IGStories(acc string) (string, error) {
 	if a.s.Auth == "" {
 		return "[]", nil
 	}
-	res, _, err := a.do("GET", "feed/reels_tray/?supported_capabilities_new=[]&reason=pull_to_refresh", nil)
-	if err != nil {
-		return "[]", err
+	res, code, err := a.do("GET", "feed/reels_tray/?supported_capabilities_new=[]&reason=pull_to_refresh", nil)
+	if err != nil || code >= 400 || res["tray"] == nil {
+		if r2, c2, e2 := a.web("GET", "feed/reels_tray/", nil); e2 == nil && c2 < 400 && r2["tray"] != nil {
+			res = r2
+		} else if err != nil {
+			return "[]", err
+		} else {
+			return "[]", fmt.Errorf("instagram stories: %s", str(res["message"]))
+		}
 	}
 	type reel struct {
 		User  string        `json:"user"`
@@ -857,7 +962,11 @@ func IGStories(acc string) (string, error) {
 		for _, id := range ids {
 			q.Add("reel_ids", id)
 		}
-		if rm, _, err := a.do("GET", "feed/reels_media/?"+q.Encode(), nil); err == nil {
+		rm, rc, err := a.do("GET", "feed/reels_media/?"+q.Encode(), nil)
+		if err != nil || rc >= 400 || rm["reels"] == nil {
+			rm, _, err = a.web("GET", "feed/reels_media/?"+q.Encode(), nil)
+		}
+		if err == nil {
 			for id, rv := range obj(rm["reels"]) {
 				if r := byID[id]; r != nil {
 					r.Items = igStoryItems(arr(obj(rv)["items"]))
@@ -931,6 +1040,8 @@ func IGFeed(acc, maxID string) (string, error) {
 		// the timeline is pickier than the inbox: retry once with the GET form before reporting
 		if r2, c2, e2 := a.do("GET", "feed/timeline/?"+f.Encode(), nil); e2 == nil && c2 < 400 && r2["feed_items"] != nil {
 			res, code = r2, c2
+		} else if r3, c3, e3 := a.web("POST", "feed/timeline/", f); e3 == nil && c3 < 400 && r3["feed_items"] != nil {
+			res, code = r3, c3
 		} else if str(res["message"]) == "login_required" && a.sessionAlive() {
 			return `{"posts":[]}`, fmt.Errorf("instagram feed unavailable right now (session is fine)")
 		} else {
@@ -999,4 +1110,77 @@ func IGFeed(acc, maxID string) (string, error) {
 	}
 	b, _ := json.Marshal(map[string]any{"next": str(res["next_max_id"]), "posts": posts})
 	return string(b), nil
+}
+
+// igMediaOf picks preview picture, playable video and link of a shared post / reel / story.
+func igMediaOf(md map[string]any) *jMedia {
+	if md == nil {
+		return nil
+	}
+	out := jMedia{Type: "shared"}
+	if c := arr(obj(md["image_versions2"])["candidates"]); len(c) > 0 {
+		out.Src = str(obj(c[0])["url"])
+		out.W, out.H = int(num(obj(c[0])["width"])), int(num(obj(c[0])["height"]))
+	} else if cm := arr(md["carousel_media"]); len(cm) > 0 {
+		if c := arr(obj(obj(cm[0])["image_versions2"])["candidates"]); len(c) > 0 {
+			out.Src = str(obj(c[0])["url"])
+		}
+	}
+	if v := arr(md["video_versions"]); len(v) > 0 {
+		out.Video = str(obj(v[0])["url"])
+	}
+	who := str(obj(md["user"])["username"])
+	cap := str(obj(md["caption"])["text"])
+	out.Dur = strings.TrimSpace(strings.Trim(who+" · "+cap, " ·"))
+	if code := str(md["code"]); code != "" {
+		kind := "p"
+		if num(md["media_type"]) == 2 || str(md["product_type"]) == "clips" {
+			kind = "reel"
+		}
+		out.URL = "https://www.instagram.com/" + kind + "/" + code + "/"
+	}
+	if out.Src == "" && out.Video == "" {
+		return nil
+	}
+	return &out
+}
+
+// igShared reads every flavour of "shared a post" (clip, media_share, story/reel share, the newer xma_* cards).
+func igShared(it map[string]any) *jMedia {
+	if cl := obj(obj(it["clip"])["clip"]); cl != nil {
+		return igMediaOf(cl)
+	}
+	if ms := obj(it["media_share"]); ms != nil {
+		return igMediaOf(ms)
+	}
+	for _, k := range []string{"story_share", "reel_share", "felix_share"} {
+		if x := obj(it[k]); x != nil {
+			if md := obj(x["media"]); md != nil {
+				return igMediaOf(md)
+			}
+			if vd := obj(x["video"]); vd != nil {
+				return igMediaOf(vd)
+			}
+		}
+	}
+	for _, k := range []string{"xma_media_share", "xma_clip", "xma_reel_share", "xma_story_share", "generic_xma"} {
+		for _, x := range arr(it[k]) {
+			xm := obj(x)
+			out := jMedia{Type: "shared"}
+			out.Src = str(xm["preview_url"])
+			if out.Src == "" {
+				out.Src = str(obj(xm["preview_url_info"])["url"])
+			}
+			if out.Src == "" {
+				out.Src = str(xm["header_icon_url"])
+			}
+			out.URL = str(xm["target_url"])
+			out.Video = str(xm["playable_url"])
+			out.Dur = strings.TrimSpace(strings.Trim(str(xm["header_title_text"])+" · "+str(xm["title_text"]), " ·"))
+			if out.Src != "" || out.URL != "" {
+				return &out
+			}
+		}
+	}
+	return nil
 }

@@ -845,37 +845,56 @@ private fun QuoteBlock(msg: Message, fg: Color) {
     }
 }
 
-/** A TikTok video someone shared in the DM: cover, play, reply. Plays in TikTok's own embedded player. */
+/** Autoplay of shared videos (Settings › Media): muted and looped right in the chat. */
+fun autoplayVideos(): Boolean = Engine.appContext().getSharedPreferences("booper", 0).getBoolean("autoplayVideos", false)
+
+/**
+ * A post / reel / TikTok someone shared: the preview fills the card, tap plays it full screen in Booper
+ * (Instagram gives a direct video; TikTok plays in TikTok's own embedded player).
+ */
 @Composable
-private fun SharedVideoCard(md: app.booper.data.Media, bg: Color, fg: Color, shape: Shape, onLong: () -> Unit, onReply: () -> Unit) {
+private fun SharedVideoCard(md: app.booper.data.Media, bg: Color, fg: Color, shape: Shape, onLong: () -> Unit, @Suppress("UNUSED_PARAMETER") onReply: () -> Unit) {
     var play by remember { mutableStateOf(false) }
     val ctx = LocalContext.current
     val vid = remember(md.url) { Regex("/video/(\\d{8,})").find(md.url)?.groupValues?.get(1) ?: Regex("(\\d{15,})").find(md.url)?.groupValues?.get(1).orEmpty() }
-    Column(Modifier.padding(vertical = 2.dp).width(230.dp).clip(shape).background(bg)) {
-        Box(Modifier.fillMaxWidth().height(320.dp).background(Color(0xFF111111)).combinedClickable(onClick = {
-            if (vid.isNotBlank()) play = true else if (md.url.isNotBlank()) runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(md.url))) }
-        }, onLongClick = onLong), contentAlignment = Alignment.Center) {
-            val model = mediaModel(md.src)
-            if (model != null) AsyncImage(model, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            Box(Modifier.size(58.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
-                Icon(Icons.Outlined.PlayArrow, null, tint = Color.White, modifier = Modifier.size(38.dp))
+    val isTikTok = md.url.contains("tiktok.com")
+    val open: () -> Unit = {
+        if (md.video.isNotBlank()) Player.open(md.video)
+        else if (isTikTok && vid.isNotBlank()) { play = true }
+        else if (md.url.isNotBlank()) { runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(md.url))) } }
+        Unit
+    }
+    val tall = md.h > 0 && md.w > 0 && md.h > md.w
+    Box(Modifier.padding(vertical = 2.dp).width(240.dp).height(if (tall || isTikTok || md.video.isNotBlank()) 380.dp else 260.dp).clip(shape).background(Color(0xFF111111))
+        .combinedClickable(onClick = open, onLongClick = onLong), contentAlignment = Alignment.Center) {
+        val model = mediaModel(md.src)
+        if (md.video.isNotBlank() && autoplayVideos()) androidx.compose.ui.viewinterop.AndroidView({ c ->
+            android.widget.VideoView(c).apply {
+                setOnPreparedListener { p -> p.isLooping = true; p.setVolume(0f, 0f); start() }
+                setOnErrorListener { _, _, _ -> true }
+                setVideoURI(Uri.parse(md.video))
             }
-            if (md.dur.isNotBlank()) Text(md.dur, Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Color.Black.copy(alpha = 0.45f)).padding(8.dp),
-                color = Color.White, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }, Modifier.fillMaxSize(), onRelease = { it.stopPlayback() })
+        else if (model != null) AsyncImage(model, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        if (md.video.isNotBlank() || isTikTok) Box(Modifier.size(54.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.5f)), contentAlignment = Alignment.Center) {
+            Icon(Icons.Outlined.PlayArrow, null, tint = Color.White, modifier = Modifier.size(36.dp))
         }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onReply) { Icon(Icons.AutoMirrored.Outlined.Reply, null, Modifier.size(18.dp), tint = fg); Spacer(Modifier.width(6.dp)); Text(L("Reply"), color = fg) }
-            Spacer(Modifier.weight(1f))
-            TextButton({ if (vid.isNotBlank()) play = true }) { Icon(Icons.Outlined.PlayArrow, null, Modifier.size(18.dp), tint = fg); Spacer(Modifier.width(6.dp)); Text(L("Watch"), color = fg) }
-        }
+        if (md.dur.isNotBlank()) Text(md.dur, Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Color.Black.copy(alpha = 0.5f)).padding(horizontal = 10.dp, vertical = 7.dp),
+            color = Color.White, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
     if (play) androidx.compose.ui.window.Dialog({ play = false }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             androidx.compose.ui.viewinterop.AndroidView({ c ->
                 android.webkit.WebView(c).apply {
                     settings.javaScriptEnabled = true; settings.domStorageEnabled = true; settings.mediaPlaybackRequiresUserGesture = false
+                    settings.userAgentString = Engine.MOBILE_UA
+                    runCatching { if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) androidx.webkit.WebSettingsCompat.setRequestedWithHeaderOriginAllowList(settings, emptySet()) }
+                    android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                    // HTML5 video in a WebView only plays with a chrome client attached
+                    webChromeClient = android.webkit.WebChromeClient()
+                    webViewClient = android.webkit.WebViewClient()
                     setBackgroundColor(android.graphics.Color.BLACK)
-                    // TikTok's official embed player: progress bar, play/pause, sound, captions
+                    // TikTok's official embed player: progress bar, play/pause, sound
                     loadUrl("https://www.tiktok.com/player/v1/$vid?autoplay=1&progress_bar=1&play_button=1&volume_control=1&fullscreen_button=0&timestamp=1&loop=1&music_info=1&description=1&rel=0&native_context_menu=0")
                 }
             }, Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(), onRelease = { it.destroy() })
@@ -908,14 +927,14 @@ fun VideoSticker(src: String, onLong: () -> Unit = {}, size: androidx.compose.ui
     }
 }
 
+/** Videos play in Booper's own full-screen player (hold for 2×, speed picker, download). */
 private fun openVideo(ctx: Context, src: String) {
     val f = Engine.mediaFile(src)
     if (f == null) {
-        if (src.startsWith("http")) ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(src))) else { Native.downloadMedia(Ui.chatKey, src); Toast.makeText(ctx, L("Downloading…"), Toast.LENGTH_SHORT).show() }
+        if (src.startsWith("http")) Player.open(src) else { Native.downloadMedia(Ui.chatKey, src); Toast.makeText(ctx, L("Downloading…"), Toast.LENGTH_SHORT).show() }
         return
     }
-    val uri = FileProvider.getUriForFile(ctx, "app.booper.files", f)
-    runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "video/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) }
+    Player.open(src)
 }
 
 @Composable

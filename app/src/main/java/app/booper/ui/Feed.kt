@@ -144,7 +144,7 @@ private fun compact(n: Long) = when { n >= 1_000_000 -> "%.1fM".format(n / 1e6);
  * One page of Reddit with the WebView session's cookies.
  * [path] is "" (home feed), "r/pics+aww" (subreddit or multireddit), "user/x/m/name" (custom feed) or "search:<query>".
  */
-private fun redditPage(c: String, path: String, after: String): Pair<List<FeedPost>, String> {
+private suspend fun redditPage(c: String, path: String, after: String, accId: String?): Pair<List<FeedPost>, String> {
     val rel = when {
         path.startsWith("search:") -> "search.json?sort=new&q=" + java.net.URLEncoder.encode(path.removePrefix("search:"), "UTF-8") + "&"
         path.isBlank() -> "new.json?"
@@ -156,11 +156,16 @@ private fun redditPage(c: String, path: String, after: String): Pair<List<FeedPo
         setRequestProperty("User-Agent", app.booper.engine.Engine.MOBILE_UA)
         setRequestProperty("Accept", "application/json")
     }
-    if (c.isBlank() && path.isBlank()) error("Reddit: " + L("Login required"))
-    var cn = get("old.reddit.com")
-    if (cn.responseCode != 200) cn = get("www.reddit.com")
-    if (cn.responseCode != 200) error("Reddit " + cn.responseCode)
-    val root = JSONObject(cn.inputStream.bufferedReader().readText()).getJSONObject("data")
+    if (c.isBlank() && path.isBlank() && accId == null) error("Reddit: " + L("Login required"))
+    val q = rel + "limit=30&raw_json=1" + if (after.isNotBlank()) "&after=$after" else ""
+    // plain HTTP first; Reddit often answers 403 to anything that isn't a browser, then read it through a hidden browser with the same login
+    val text = runCatching {
+        var cn = get("old.reddit.com")
+        if (cn.responseCode != 200) cn = get("www.reddit.com")
+        if (cn.responseCode == 200) cn.inputStream.bufferedReader().readText() else null
+    }.getOrNull() ?: kotlinx.coroutines.withContext(Dispatchers.Main) { app.booper.engine.Engine.webGet(accId, "https://www.reddit.com/$q") }
+        ?.takeIf { it.trimStart().startsWith("{") } ?: error("Reddit: " + L("could not load (blocked)"))
+    val root = JSONObject(text).getJSONObject("data")
     val ch = root.getJSONArray("children"); val out = ArrayList<FeedPost>()
     for (i in 0 until ch.length()) {
         val d = ch.getJSONObject(i).getJSONObject("data")
@@ -233,7 +238,7 @@ fun FeedScreen() {
             igNext = o.optString("next"); igMore = igNext.isNotBlank()
         }.onFailure { errs.add("Instagram: " + (it.message ?: "")) }
         val rc = if (rd != null) redditCookieOf(rd.id) else ""
-        if ((rd != null || rdPath.isNotBlank()) && needRd && (reset || rdMore)) withContext(Dispatchers.IO) { runCatching { redditPage(rc, rdPath, if (reset) "" else rdNext) } }.onSuccess { (l, n) ->
+        if ((rd != null || rdPath.isNotBlank()) && needRd && (reset || rdMore)) withContext(Dispatchers.IO) { runCatching { redditPage(rc, rdPath, if (reset) "" else rdNext, rd?.id) } }.onSuccess { (l, n) ->
             fresh.addAll(l); rdNext = n; rdMore = n.isNotBlank()
         }.onFailure { errs.add(it.message ?: "Reddit") }
         // keep what we had (cache) when nothing new could be loaded, e.g. offline
@@ -375,7 +380,7 @@ private fun InstaCard(p: FeedPost, onMenu: () -> Unit, saved: Boolean, onSave: (
             Text(p.user, Modifier.padding(start = 10.dp).weight(1f), color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text("⋯", Modifier.clickable { onMenu() }.padding(horizontal = 8.dp), color = Color.White, fontSize = 20.sp)
         }
-        if (p.media.isNotEmpty()) MediaPager(p, 0.8f) { m -> if (m.video) openLink(ctx, p.link) else Nav.push(Screen.MediaView(m.url)) }
+        if (p.media.isNotEmpty()) MediaPager(p, 0.8f) { m -> if (m.video) Player.open(m.url) else Nav.push(Screen.MediaView(m.url)) }
         Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ openLink(ctx, p.link) }) { Icon(Icons.Outlined.FavoriteBorder, null, tint = Color.White, modifier = Modifier.size(27.dp)) }
             if (p.likes > 0) Text(compact(p.likes), color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
@@ -422,7 +427,7 @@ private fun RedditCard(p: FeedPost, onSub: () -> Unit, onMenu: () -> Unit, saved
         if (p.extra.isNotBlank()) Text(p.extra, Modifier.padding(top = 4.dp).clip(RoundedCornerShape(6.dp)).background(DIM).padding(horizontal = 6.dp, vertical = 1.dp), color = GREY, fontSize = 11.sp)
         if (p.caption.isNotBlank()) Text(p.caption, Modifier.padding(top = 6.dp), color = Color(0xFFD0D0D4), fontSize = 14.sp, maxLines = if (open) 200 else 3, overflow = TextOverflow.Ellipsis)
         if (p.media.isNotEmpty()) Box(Modifier.padding(top = 8.dp).clip(RoundedCornerShape(10.dp))) {
-            MediaPager(p, if (p.media.size > 1) 1f else 1.25f) { m -> if (m.video) openLink(ctx, p.link) else Nav.push(Screen.MediaView(m.url)) }
+            MediaPager(p, if (p.media.size > 1) 1f else 1.25f) { m -> if (m.video) Player.open(m.url) else Nav.push(Screen.MediaView(m.url)) }
         }
         Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Outlined.ArrowUpward, null, tint = GREY, modifier = Modifier.size(18.dp))

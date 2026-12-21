@@ -431,7 +431,13 @@ private val TR: Map<String, String> = hashMapOf(
     "Off" to "Kapalı",
     "Daily" to "Her gün",
     "Keep streak" to "Seriyi koru",
-    "If you haven't written to this person by noon, Booper sends this once a day so the streak continues." to "Öğlene kadar bu kişiye yazmadıysan Booper seri bozulmasın diye bunu günde bir kez gönderir."
+    "If you haven't written to this person by noon, Booper sends this once a day so the streak continues." to "Öğlene kadar bu kişiye yazmadıysan Booper seri bozulmasın diye bunu günde bir kez gönderir.",
+    "Can't play this video" to "Bu video oynatılamıyor",
+    "Autoplay shared videos" to "Paylaşılan videoları otomatik oynat",
+    "Reels, posts and videos play muted right in the chat" to "Reels, post ve videolar sohbetin içinde sessiz oynar",
+    "Data" to "Veri",
+    "Export, import, back up, restore" to "Dışa aktar, içe aktar, yedekle, geri yükle",
+    "could not load (blocked)" to "yüklenemedi (engellendi)"
 )
 
 fun isTurkish(): Boolean = when (Prefs.v.lang) { 1 -> false; 2 -> true; else -> Locale.getDefault().language == "tr" }

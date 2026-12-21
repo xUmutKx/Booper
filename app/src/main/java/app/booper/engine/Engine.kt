@@ -177,6 +177,35 @@ object Engine {
         s.web.evaluateJavascript(js, null)
     }
 
+    /**
+     * Opens [url] in a throw-away hidden WebView that uses the account's own browser profile (its cookies)
+     * and returns the page text. Sites that refuse plain HTTP clients (Reddit's 403) answer a real browser.
+     */
+    suspend fun webGet(accId: String?, url: String, timeoutMs: Long = 20_000): String? = kotlinx.coroutines.withTimeoutOrNull(timeoutMs) {
+        kotlinx.coroutines.suspendCancellableCoroutine<String?> { cont ->
+            main.post {
+                runCatching {
+                    val wv = WebView(MutableContextWrapper(app))
+                    if (accId != null && multiProfile) runCatching { ProfileStore.getInstance().getOrCreateProfile("acc_$accId"); WebViewCompat.setProfile(wv, "acc_$accId") }
+                    wv.settings.javaScriptEnabled = true
+                    wv.settings.userAgentString = MOBILE_UA
+                    var done = false
+                    fun finish(v: String?) { if (done) return; done = true; main.post { runCatching { wv.destroy() } }; if (cont.isActive) cont.resumeWith(Result.success(v)) }
+                    wv.webViewClient = object : WebViewClient() {
+                        override fun onPageFinished(view: WebView, u: String?) {
+                            view.evaluateJavascript("(document.body ? document.body.innerText : '')") { r ->
+                                finish(runCatching { JSONArray("[$r]").getString(0) }.getOrNull())
+                            }
+                        }
+                    }
+                    cont.invokeOnCancellation { main.post { runCatching { wv.destroy() } } }
+                    wv.measure(View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(1200, View.MeasureSpec.EXACTLY)); wv.layout(0, 0, 800, 1200)
+                    wv.loadUrl(url)
+                }.onFailure { if (cont.isActive) cont.resumeWith(Result.success(null)) }
+            }
+        }
+    }
+
     fun cookies(s: Session): CookieManager =
         if (multiProfile) runCatching { ProfileStore.getInstance().getProfile("acc_${s.account.id}")!!.cookieManager }.getOrElse { CookieManager.getInstance() }
         else CookieManager.getInstance()

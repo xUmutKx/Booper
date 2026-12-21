@@ -143,7 +143,7 @@ fun StoryRing(name: String, size: Int, pic: String? = null, muted: Boolean = fal
             Text(name.trimStart('~', '+', ' ').take(1).uppercase().ifBlank { "?" }, color = Color.White, fontWeight = FontWeight.Bold, fontSize = (size / 2.6f).sp)
             if (pic != null) AsyncImage(pic, null, Modifier.fillMaxSize().clip(CircleShape), contentScale = ContentScale.Crop)
         }
-        if (net != null) NetBadge(net, Modifier.align(Alignment.BottomEnd), (size * 0.34f).dp.coerceAtLeast(16.dp))
+        if (net != null) NetBadge(net, Modifier.align(Alignment.BottomEnd), (size * 0.28f).dp.coerceAtLeast(14.dp))
     }
 }
 

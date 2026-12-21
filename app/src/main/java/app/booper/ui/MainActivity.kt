@@ -245,6 +245,7 @@ fun Root() {
         }
     }
     ProblemReportDialog()
+    VideoPlayerHost()
     // invite links open as a draggable sheet over whatever screen is showing
     Ui.joinLink?.takeIf { inviteNetwork(it) != null }?.let { InviteSheet(it) { Ui.joinLink = null } }
 }
