@@ -270,9 +270,9 @@ fun InboxScreen() {
             }
         }
         Ui.share?.let { sh ->
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(18.dp)).background(Color.White).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(L("Choose a chat to share") + if (sh.uris.isNotEmpty()) " (${sh.uris.size})" else "", Modifier.weight(1f), color = Color.Black, fontWeight = FontWeight.SemiBold)
-                Text(L("Cancel"), color = Color.Black, modifier = Modifier.clickable { Ui.share = null })
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(18.dp)).background(Color.Black).border(1.dp, Color.White.copy(alpha = 0.7f), RoundedCornerShape(18.dp)).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(L("Choose a chat to share") + if (sh.uris.isNotEmpty()) " (${sh.uris.size})" else "", Modifier.weight(1f), color = Color.White, fontWeight = FontWeight.SemiBold)
+                Text(L("Cancel"), color = Color.White, modifier = Modifier.clickable { Ui.share = null })
             }
         }
         accounts.filter { it.enabled && !it.loggedIn && it.network.kind != Kind.AI && (it.network.kind != Kind.WEB || app.booper.engine.Engine.gaveUp(it.id)) }.forEach { a ->
