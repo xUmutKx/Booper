@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -34,6 +35,8 @@ import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.ui.zIndex
 import androidx.compose.material3.RadioButton
 import androidx.compose.material.icons.automirrored.outlined.Label
+import androidx.compose.material.icons.automirrored.outlined.CallMerge
+import androidx.compose.material.icons.automirrored.outlined.CallSplit
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.AccessTime
 import androidx.compose.material.icons.outlined.Add
@@ -176,6 +179,19 @@ fun filterChats(space: String, all: List<Chat>, meta: Map<String, ChatMeta>, now
             (q.isBlank() || c.title.contains(q, true) || x.nick.contains(q, true) || (!x.locked && c.preview.contains(q, true)))
     }.toList().map { it to (if (it.time.isBlank() && it.order <= 0L) 0L else if (it.order > 1_000_000_000_000L) it.order else timeRank(it.time, it.order)) }
         .sortedWith(compareByDescending<Pair<Chat, Long>> { m(it.first).pinned }.thenByDescending { it.second }.thenBy { it.first.title }).map { it.first }
+        .let { l ->
+            // merged chats: one row per person, newest network on top, unread summed
+            if (l.none { m(it).link.isNotBlank() }) return@let l
+            val seen = HashSet<String>()
+            l.mapNotNull { c ->
+                val lk = m(c).link
+                when {
+                    lk.isBlank() -> c
+                    !seen.add(lk) -> null
+                    else -> c.copy(unread = l.filter { m(it).link == lk }.sumOf { it.unread.coerceAtLeast(0) })
+                }
+            }
+        }
 }
 
 /** Swipe / quick actions. */
@@ -569,6 +585,8 @@ fun ChatActions(key: String) {
                         Nav.auth(L("Chat lock")) { Store.editMeta(key) { it.copy(locked = !it.locked) } }; close()
                     }
                     MenuItem(if (m.hidden) L("Show in Inbox") else L("Hide from Inbox"), Icons.Outlined.VisibilityOff) { Store.editMeta(key) { it.copy(hidden = !it.hidden) }; close() }
+                    MenuItem(L("Merge with…"), Icons.AutoMirrored.Outlined.CallMerge) { dlg = "merge" }
+                    if (m.link.isNotBlank()) MenuItem(L("Unmerge"), Icons.AutoMirrored.Outlined.CallSplit) { Store.linked(key).forEach { Store.unmerge(it) }; close() }
                     MenuItem(L("Delete chat"), Icons.Outlined.Delete) { Store.removeChat(key); close() }
                     HorizontalDivider(Modifier.padding(vertical = 6.dp), color = Color(0xFF3A3A3C))
                     MenuItem(L("Label"), Icons.AutoMirrored.Outlined.Label, chevron = true) { dlg = "labels" }
@@ -582,7 +600,43 @@ fun ChatActions(key: String) {
             Store.editMeta(key) { it.copy(reminderAt = t) }; Notifier.alarm(t, ActionReceiver.REMIND, key, key.hashCode() + 11); close()
         }
         "labels" -> LabelPicker(key) { dlg = "" }
+        "merge" -> MergePicker(key) { dlg = ""; close() }
     }
+}
+
+/** Pick chats of the same person on other networks to merge into one conversation. */
+@Composable
+fun MergePicker(key: String, onDismiss: () -> Unit) {
+    val me = Store.chat(key) ?: return onDismiss()
+    val chatsMap by Store.chats.collectAsState()
+    val accounts by Store.accounts.collectAsState()
+    var q by remember { mutableStateOf("") }
+    var sel by remember { mutableStateOf(Store.linked(key).toSet() - key) }
+    val myName = me.name().lowercase()
+    val cands = chatsMap.filterKeys { it != me.accountId }.values.flatten().filter { !it.group && !isStoryChat(it.id) }
+    val shown = cands.filter { q.isBlank() || it.name().contains(q, true) }
+        .sortedWith(compareByDescending<Chat> { it.key in sel }.thenByDescending { it.name().lowercase() == myName }.thenByDescending { it.order }).take(60)
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(L("Merge with…")) },
+        confirmButton = { TextButton({ Store.merge(sel + key); onDismiss() }) { Text(L("Merge")) } },
+        dismissButton = { TextButton(onDismiss) { Text(L("Cancel")) } },
+        text = {
+            Column {
+                OutlinedTextField(q, { q = it }, placeholder = { Text(L("Search")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(8.dp))
+                LazyColumn(Modifier.heightIn(max = 380.dp)) {
+                    items(shown, key = { it.key }) { c ->
+                        val a = accounts.firstOrNull { it.id == c.accountId }
+                        Row(Modifier.fillMaxWidth().clickable { sel = if (c.key in sel) sel - c.key else sel + c.key }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(c.key in sel, null)
+                            Column(Modifier.weight(1f)) {
+                                Text(c.name(), maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = if (c.name().lowercase() == myName) FontWeight.Bold else FontWeight.Normal)
+                                Text(a?.name ?: "", fontSize = 12.sp, color = Color.Gray)
+                            }
+                        }
+                    }
+                }
+            }
+        })
 }
 
 @Composable

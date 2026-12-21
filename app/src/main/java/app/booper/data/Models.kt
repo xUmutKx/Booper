@@ -108,19 +108,20 @@ data class ChatMeta(
     val lastSeenMsg: String = "",
     val nick: String = "",
     val pinOrder: Long = 0,
-    val bubble: Int = 0              // 0 follow global setting, 1 always, 2 never
+    val bubble: Int = 0,             // 0 follow global setting, 1 always, 2 never
+    val link: String = ""            // merged-chat group id (same person on several networks)
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("p", pinned).put("a", archived).put("lp", lowPriority).put("m", muted).put("s", snoozeUntil)
         .put("l", locked).put("o", obscure).put("h", hidden).put("lb", JSONArray(labels.toList()))
         .put("bc", bubbleColor).put("r", reminderAt).put("mu", markedUnread).put("bm", JSONArray(bookmarks.toList()))
-        .put("ls", lastSeenMsg).put("nk", nick).put("po", pinOrder).put("bu", bubble)
+        .put("ls", lastSeenMsg).put("nk", nick).put("po", pinOrder).put("bu", bubble).put("lk", link)
 
     companion object {
         fun from(o: JSONObject) = ChatMeta(
             o.optBoolean("p"), o.optBoolean("a"), o.optBoolean("lp"), o.optBoolean("m"), o.optLong("s"),
             o.optBoolean("l"), o.optBoolean("o"), o.optBoolean("h"), o.optJSONArray("lb").strings().toSet(),
-            o.optLong("bc"), o.optLong("r"), o.optBoolean("mu"), o.optJSONArray("bm").strings().toSet(), o.optString("ls"), o.optString("nk"), o.optLong("po"), o.optInt("bu")
+            o.optLong("bc"), o.optLong("r"), o.optBoolean("mu"), o.optJSONArray("bm").strings().toSet(), o.optString("ls"), o.optString("nk"), o.optLong("po"), o.optInt("bu"), o.optString("lk")
         )
     }
 }

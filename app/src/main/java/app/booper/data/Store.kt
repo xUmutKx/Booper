@@ -130,6 +130,26 @@ object Store {
     fun meta(key: String) = meta.value[key] ?: ChatMeta()
     fun editMeta(key: String, f: (ChatMeta) -> ChatMeta) { meta.value = meta.value + (key to f(meta(key))); save() }
 
+    // ---------- merged chats (same person across networks)
+    /** All chat keys merged with [key], [key] first; just [key] when not merged. */
+    fun linked(key: String): List<String> {
+        val l = meta(key).link; if (l.isBlank()) return listOf(key)
+        return listOf(key) + meta.value.filter { (k, v) -> v.link == l && k != key }.keys.filter { chat(it) != null }
+    }
+    /** Primary chat of a merge group: the most recently active one. */
+    fun primary(key: String): String = linked(key).maxByOrNull { chat(it)?.order ?: 0 } ?: key
+    fun merge(keys: Collection<String>) {
+        if (keys.size < 2) return
+        val id = keys.firstNotNullOfOrNull { meta(it).link.ifBlank { null } } ?: UUID.randomUUID().toString().take(8)
+        meta.value = meta.value + keys.associateWith { meta(it).copy(link = id) }; save()
+    }
+    fun unmerge(key: String) {
+        val l = meta(key).link; if (l.isBlank()) return
+        val rest = meta.value.filter { (k, v) -> v.link == l && k != key }.keys
+        meta.value = meta.value + (key to meta(key).copy(link = "")) +
+            (if (rest.size == 1) rest.associateWith { meta(it).copy(link = "") } else emptyMap()); save()
+    }
+
     fun addLabel(name: String, color: Long): Label {
         val l = Label(UUID.randomUUID().toString().take(6), name, color); labels.value = labels.value + l; save(); return l
     }

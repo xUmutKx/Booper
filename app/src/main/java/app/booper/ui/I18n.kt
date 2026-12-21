@@ -5,6 +5,10 @@ import java.util.Locale
 
 /** Tiny i18n: English source strings, Turkish table. Settings › Language (System / English / Türkçe). */
 private val TR: Map<String, String> = hashMapOf(
+    "Merge with…" to "Birleştir…",
+    "Merge" to "Birleştir",
+    "Unmerge" to "Birleştirmeyi kaldır",
+    "Send to" to "Gönder:",
     "account syncing on this device" to "hesap bu cihazda senkronize ediliyor",
     "Photos" to "Fotoğraflar",
     "Videos" to "Videolar",
