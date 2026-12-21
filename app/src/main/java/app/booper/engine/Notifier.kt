@@ -152,7 +152,7 @@ object Notifier {
             .setStyle(style)
             .setShortcutId(c.key)
             .apply {
-                if (Prefs.v.bubbles && Build.VERSION.SDK_INT >= 30) runCatching {
+                if (((Prefs.v.bubbles && m.bubble != 2) || m.bubble == 1) && Build.VERSION.SDK_INT >= 30) runCatching {
                     val bi = PendingIntent.getActivity(app, id + 2, Intent(app, BubbleActivity::class.java).putExtra("chat", c.key).putExtra("bubble", true)
                         .setData(android.net.Uri.parse("booper://bubble/" + android.net.Uri.encode(c.key))), PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
                     val icon = avatar?.let { androidx.core.graphics.drawable.IconCompat.createWithAdaptiveBitmap(it) }

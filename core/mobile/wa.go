@@ -1043,3 +1043,32 @@ func (a *waAccount) groupDetails(chat string) string {
 	b, _ := json.Marshal(out)
 	return string(b)
 }
+
+// sendSticker sends a 512x512 webp as a real WhatsApp sticker.
+func (a *waAccount) sendSticker(chat string, data []byte) (string, error) {
+	if err := a.init(); err != nil {
+		return "", err
+	}
+	jid, err := parseJID(chat)
+	if err != nil {
+		return "", err
+	}
+	ctx := context.Background()
+	up, err := a.client.Upload(ctx, data, whatsmeow.MediaImage)
+	if err != nil {
+		return "", err
+	}
+	msg := &waE2E.Message{StickerMessage: &waE2E.StickerMessage{Mimetype: proto.String("image/webp"), URL: &up.URL, DirectPath: &up.DirectPath,
+		MediaKey: up.MediaKey, FileEncSHA256: up.FileEncSHA256, FileSHA256: up.FileSHA256, FileLength: proto.Uint64(uint64(len(data))),
+		Width: proto.Uint32(512), Height: proto.Uint32(512)}}
+	resp, err := a.client.SendMessage(ctx, jid, msg)
+	if err != nil {
+		return "", err
+	}
+	key := "wa_" + safe(resp.ID) + ".webp"
+	_ = os.WriteFile(mediaPath(key), data, 0o600)
+	m := jMsg{ID: resp.ID, Out: true, Time: hm(resp.Timestamp), Date: dmy(resp.Timestamp), TS: resp.Timestamp.UnixMilli(), Media: []jMedia{{Type: "sticker", Src: "bm:" + key, W: 512, H: 512}}}
+	emit("message", a.id, map[string]any{"chat": chat, "msg": m})
+	emit("chat", a.id, map[string]any{"chat": jChat{ID: chat, Preview: "🏷 Sticker", Time: clock(resp.Timestamp), TS: m.TS}})
+	return resp.ID, nil
+}

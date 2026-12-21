@@ -63,6 +63,8 @@ object Engine {
         else -> null
     }
     fun avatarDir() = File(app.filesDir, "avatars").apply { mkdirs() }
+    /** Saved sticker collection (kept out of the gallery). */
+    fun stickerDir() = File(app.filesDir, "stickers").apply { mkdirs() }
     /** Local avatar override chosen by the user (chat info › camera badge). */
     fun avatarOverride(key: String): String? { val h = hash(key); return if (File(avatarDir(), h).exists()) "av:$h" else null }
     fun setAvatarOverride(key: String, bytes: ByteArray?) {
