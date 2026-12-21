@@ -152,6 +152,7 @@ object Store {
 
     /** Same person on several networks (identical saved name, direct chats): link them automatically. */
     private fun autoMerge() {
+        if (!Prefs.v.autoMerge) return
         val byName = HashMap<String, MutableList<Chat>>()
         chats.value.values.forEach { l -> l.forEach { c ->
             val n = (meta(c.key).nick.ifBlank { c.title }).trim().lowercase()

@@ -252,6 +252,7 @@ object Engine {
     fun refresh(key: String) = js(key.substringBefore('|'), "__booper.tick(true)")
 
     fun send(key: String, text: String, replyTo: String = "") {
+        AutoArchive.onOutgoing(key)
         when (kind(key)) { Kind.NATIVE -> { Native.send(key, text, replyTo); return }; Kind.AI -> { Ai.send(key, text); return }; else -> {} }
         val acc = key.substringBefore('|'); val id = key.substringAfter('|')
         val s = sessions[acc]

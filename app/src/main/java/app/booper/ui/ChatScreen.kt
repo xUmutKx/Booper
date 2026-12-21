@@ -486,10 +486,15 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
             if (Native.typingNow.containsKey(key)) item(key = "typing") {
                 Box(Modifier.padding(top = 8.dp).clip(RoundedCornerShape(18.dp)).background(s.bubbleIn.color()).padding(horizontal = 16.dp, vertical = 13.dp)) { TypingDots(s.bubbleInText.color().copy(alpha = 0.8f)) }
             }
-            itemsIndexed(rev, key = { i, x -> x.id + "#" + i }) { i, msg ->
+            val keyed = rev.let { l -> val seen = HashMap<String, Int>(); l.map { x -> val c = (seen[x.id] ?: 0) + 1; seen[x.id] = c; x.id + "#" + c } }
+            itemsIndexed(rev, key = { i, _ -> keyed[i] }) { i, msg ->
                 val older = rev.getOrNull(i + 1)
                 val grouped = older != null && older.out == msg.out && older.sender == msg.sender && (msg.ts - older.ts) < 5 * 60_000
-                Box(Modifier.animateItem(fadeInSpec = tween(320), fadeOutSpec = tween(180), placementSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow))) { Bubble(msg, m, s, grouped, rev.getOrNull(i - 1).let { nw -> nw == null || nw.out != msg.out || nw.sender != msg.sender || (nw.ts - msg.ts) >= 5 * 60_000 }, chat?.group == true, msg.id in m.bookmarks, quick, mv, onLong = { selected = msg }, onReply = { reply = msg }, net = Store.account(sk(msg).substringBefore('|'))?.network) }
+                val fresh = remember { msg.out && i == 0 && System.currentTimeMillis() - msg.ts < 2500 }
+                val pop = remember { androidx.compose.animation.core.Animatable(if (fresh) 0f else 1f) }
+                LaunchedEffect(Unit) { if (fresh) pop.animateTo(1f, tween(320, easing = FastOutSlowInEasing)) }
+                Box(Modifier.graphicsLayer { alpha = pop.value; translationY = (1f - pop.value) * 70.dp.toPx(); val sc = 0.88f + 0.12f * pop.value; scaleX = sc; scaleY = sc; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, 1f) }
+                    .animateItem(fadeInSpec = tween(320), fadeOutSpec = tween(180), placementSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow))) { Bubble(msg, m, s, grouped, rev.getOrNull(i - 1).let { nw -> nw == null || nw.out != msg.out || nw.sender != msg.sender || (nw.ts - msg.ts) >= 5 * 60_000 }, chat?.group == true, msg.id in m.bookmarks, quick, mv, onLong = { selected = msg }, onReply = { reply = msg }, net = Store.account(sk(msg).substringBefore('|'))?.network) }
                 if (msg.id == newDividerAt) NewDivider()
                 if (s.timeSeparators && msg.date.isNotBlank() && (older == null || older.date != msg.date)) DateHeader(dateLabel(msg.date))
                 if (links.size > 1 && (older == null || sk(older) != sk(msg))) Store.account(sk(msg).substringBefore('|'))?.let { a ->
@@ -571,7 +576,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                     Text(L("Send to") + " " + (chat?.name() ?: "") + " · " + (acc?.network?.title ?: ""), fontSize = 12.sp, color = Color.White)
                     Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.size(16.dp), tint = Color.White)
                 }
-                DropdownMenu(viaMenu, { viaMenu = false }) {
+                DropdownMenu(viaMenu, { viaMenu = false }, containerColor = Color.Black, border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)), shadowElevation = 0.dp, tonalElevation = 0.dp) {
                     links.forEach { k ->
                         val a = Store.account(k.substringBefore('|'))
                         DropdownMenuItem(text = { Text((Store.chat(k)?.name() ?: "") + " · " + (a?.network?.title ?: "") + " (" + (a?.name ?: "") + ")", fontWeight = if (k == key) FontWeight.Bold else FontWeight.Normal) },

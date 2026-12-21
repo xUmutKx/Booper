@@ -198,8 +198,7 @@ fun LockScreen(unlock: () -> Unit) {
         androidx.compose.material3.Icon(androidx.compose.ui.res.painterResource(app.booper.R.drawable.fg_default), null, Modifier.size(96.dp), tint = androidx.compose.ui.graphics.Color.White)
         Spacer(Modifier.height(18.dp))
         Text("Booper", fontSize = 30.sp, color = androidx.compose.ui.graphics.Color.White)
-        Text(L("Touch the fingerprint sensor"), fontSize = 15.sp, color = androidx.compose.ui.graphics.Color(0xFF9A9A9F), modifier = Modifier.padding(top = 4.dp))
-        Spacer(Modifier.height(64.dp))
+        Spacer(Modifier.height(48.dp))
         Box(Modifier.size(84.dp).clip(androidx.compose.foundation.shape.CircleShape).clickable { unlock() }, contentAlignment = Alignment.Center) {
             androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Outlined.Fingerprint, null, Modifier.size(60.dp), tint = androidx.compose.ui.graphics.Color.White)
         }

@@ -599,6 +599,8 @@ fun CustomizeScreen() {
         item { MenuRow(Icons.Outlined.Swipe, L("Swipe left"), sub = actionLabel(s.swipeLeft)) { swipe = "l" } }
         item { Header(L("Inbox")) }
         item { SwitchRow(Icons.Outlined.FavoriteBorder, L("Favorites row"), L("Pinned chats as big avatars on top"), s.showFavorites) { v -> set { it.copy(showFavorites = v) } } }
+        if (s.showFavorites) item { SwitchRow(Icons.Outlined.ViewAgenda, L("Favorites in one row"), L("Off: two rows when there are more than 4"), s.favRows == 1) { v -> set { it.copy(favRows = if (v) 1 else 0) } } }
+        item { SwitchRow(Icons.Outlined.Link, L("Merge chats automatically"), L("Link the same person's chats on different networks by name"), s.autoMerge) { v -> set { it.copy(autoMerge = v) } } }
         item { SwitchRow(Icons.Outlined.ViewAgenda, L("Compact list"), null, s.compact) { v -> set { it.copy(compact = v) } } }
         item { SwitchRow(Icons.Outlined.HorizontalRule, L("Dividers"), null, s.dividers) { v -> set { it.copy(dividers = v) } } }
         item { SwitchRow(Icons.Outlined.Badge, L("Network badges on avatars"), null, s.netBadges) { v -> set { it.copy(netBadges = v) } } }
