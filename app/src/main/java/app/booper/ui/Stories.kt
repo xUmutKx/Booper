@@ -154,14 +154,25 @@ fun StoryViewer(groups: List<StoryGroup>, start: Int, onClose: () -> Unit) {
     val m = g.items.getOrNull(ii) ?: run { onClose(); return }
     fun next() { if (ii + 1 < g.items.size) ii++ else if (gi + 1 < groups.size) { gi++; ii = 0 } else onClose() }
     fun prev() { if (ii > 0) ii-- else if (gi > 0) { gi--; ii = 0 } }
-    LaunchedEffect(gi, ii) { kotlinx.coroutines.delay(6000); next() }
+    val vsrc = m.media.firstOrNull()?.src?.takeIf { "#v=" in it }?.substringAfter("#v=")
+    LaunchedEffect(gi, ii) { if (vsrc == null) { kotlinx.coroutines.delay(6000); next() } else { kotlinx.coroutines.delay(90_000); next() } }
     androidx.compose.ui.window.Dialog(onClose, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
         Box(Modifier.fillMaxSize().background(Color.Black).pointerInput(gi, ii) {
             detectTapGestures { o -> if (o.x > size.width / 3) next() else prev() }
         }) {
             val md = m.media.firstOrNull()
-            val model = md?.let { Engine.mediaFile(it.src) ?: it.src.takeIf { s -> s.startsWith("http") } }
+            val model = md?.let { val u = it.src.substringBefore("#v="); Engine.mediaFile(u) ?: u.takeIf { s -> s.startsWith("http") } }
             if (model != null) AsyncImage(model, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+            if (vsrc != null) androidx.compose.runtime.key(gi, ii) {
+                androidx.compose.ui.viewinterop.AndroidView(factory = { c ->
+                    android.widget.VideoView(c).also { vv ->
+                        vv.setVideoURI(android.net.Uri.parse(vsrc))
+                        vv.setOnPreparedListener { it.isLooping = false; vv.start() }
+                        vv.setOnCompletionListener { next() }
+                        vv.setOnErrorListener { _, _, _ -> true }
+                    }
+                }, modifier = Modifier.fillMaxSize())
+            }
             if (m.text.isNotBlank()) Text(m.text, Modifier.align(if (model != null) Alignment.BottomCenter else Alignment.Center).padding(24.dp).padding(bottom = 30.dp)
                 .clip(RoundedCornerShape(12.dp)).background(Color.Black.copy(alpha = if (model != null) 0.55f else 0f)).padding(10.dp),
                 color = Color.White, fontSize = if (model != null) 16.sp else 26.sp, textAlign = TextAlign.Center)

@@ -7,7 +7,7 @@ Object.assign(B.A, {
   rowPreview(el) { const l = B.lines(el); return l.length > 1 ? l.slice(1).join(' ') : ''; },
   open(id) { const r = this.findRow(id); if (r) { B.fire(r); setTimeout(() => { if (!document.querySelector('[data-testid="user-message"], [data-is-streaming]')) location.href = r.getAttribute('href') || id; }, 1500); } else location.href = id; },
   paneSel: 'main',
-  msgSel: '[data-testid="user-message"], [data-testid="messages-posted-ask-body"], [data-is-streaming], .font-claude-response, .font-claude-message, div[class*="font-claude"]',
+  msgSel: '[data-testid="user-message"], [data-testid="assistant-message"], [data-testid="messages-posted-ask-body"], [data-is-streaming], .font-claude-response, .font-claude-message, div[class*="font-claude"]',
   msgOut(el) { return el.getAttribute('data-testid') === 'user-message'; },
   msgText(el) { return B.txt(el); },
   composerSel: 'div[contenteditable="true"].ProseMirror, div[contenteditable="true"]',
