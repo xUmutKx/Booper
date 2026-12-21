@@ -300,6 +300,14 @@ func (a *tgAccount) inputPeer(key string) (tg.InputPeerClass, error) {
 			return &tg.InputPeerUser{UserID: id, AccessHash: u.AccessHash}, nil
 		}
 	case 'c':
+		// a basic group that was upgraded to a supergroup is dead (PEER_ID_INVALID): talk to its channel instead
+		if c, ok := a.chats[id]; ok {
+			if mig, ok := c.GetMigratedTo(); ok {
+				if ic, ok := mig.(*tg.InputChannel); ok {
+					return &tg.InputPeerChannel{ChannelID: ic.ChannelID, AccessHash: ic.AccessHash}, nil
+				}
+			}
+		}
 		return &tg.InputPeerChat{ChatID: id}, nil
 	case 'h':
 		if c, ok := a.channels[id]; ok {
@@ -374,6 +382,17 @@ func (a *tgAccount) loadDialogs(ctx context.Context) {
 			continue
 		}
 		k := peerKey(d.Peer)
+		if k != "" && k[0] == 'c' {
+			cid, _ := strconv.ParseInt(k[1:], 10, 64)
+			a.mu.Lock()
+			old := a.chats[cid]
+			a.mu.Unlock()
+			if old != nil {
+				if _, mig := old.GetMigratedTo(); mig || old.Deactivated {
+					continue // replaced by the supergroup's own dialog
+				}
+			}
+		}
 		title, group := a.peerTitle(k)
 		c := jChat{ID: k, Title: title, Unread: d.UnreadCount, Group: group}
 		if ns, ok := d.NotifySettings.GetMuteUntil(); ok && int64(ns) > time.Now().Unix() {

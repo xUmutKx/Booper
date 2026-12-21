@@ -44,6 +44,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.outlined.BugReport
@@ -185,10 +188,17 @@ class MainActivity : FragmentActivity() {
 @Composable
 fun LockScreen(unlock: () -> Unit) {
     LaunchedEffect(Unit) { unlock() }
-    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-        Icon(Icons.Outlined.Lock, null, Modifier.size(64.dp))
-        Spacer(Modifier.height(24.dp))
-        Button(onClick = unlock) { Text(L("Unlock")) }
+    // black screen with the logo and a big fingerprint target; tapping it brings the system prompt back
+    Column(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        androidx.compose.material3.Icon(androidx.compose.ui.res.painterResource(app.booper.R.drawable.fg_default), null, Modifier.size(96.dp), tint = androidx.compose.ui.graphics.Color.White)
+        Spacer(Modifier.height(18.dp))
+        Text("Booper", fontSize = 30.sp, color = androidx.compose.ui.graphics.Color.White)
+        Text(L("Touch the fingerprint sensor"), fontSize = 15.sp, color = androidx.compose.ui.graphics.Color(0xFF9A9A9F), modifier = Modifier.padding(top = 4.dp))
+        Spacer(Modifier.height(64.dp))
+        Box(Modifier.size(84.dp).clip(androidx.compose.foundation.shape.CircleShape).clickable { unlock() }, contentAlignment = Alignment.Center) {
+            androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Outlined.Fingerprint, null, Modifier.size(60.dp), tint = androidx.compose.ui.graphics.Color.White)
+        }
+        Text(L("Unlock"), Modifier.padding(top = 16.dp).clickable { unlock() }.padding(12.dp), color = androidx.compose.ui.graphics.Color.White, fontSize = 16.sp)
     }
 }
 
