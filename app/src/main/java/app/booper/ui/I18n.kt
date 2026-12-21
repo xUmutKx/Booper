@@ -21,6 +21,7 @@ private val TR: Map<String, String> = hashMapOf(
     "Group icons" to "Grup simgeleri", "Outlined" to "Çizgili", "Filled" to "Dolu", "Stacked" to "Üst üste", "Tiles" to "Karolar", "Minimal" to "Minimal",
     "Vivid" to "Canlı", "Pastel" to "Pastel", "Neon" to "Neon", "Mono" to "Tek renk",
     "Blue" to "Mavi", "Violet" to "Mor", "Rose" to "Gül", "Amber" to "Kehribar", "Green" to "Yeşil", "Teal" to "Turkuaz",
+    "pictures could not be opened and were skipped" to "görsel açılamadı, atlandı",
     "Hearts" to "Kalpler", "Stars" to "Yıldızlar", "Bubbles" to "Baloncuklar",
     "Social" to "Sosyal",
     "likes" to "beğeni",
