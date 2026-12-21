@@ -96,7 +96,7 @@ object Notifier {
     private fun post(acc: Account, c: Chat, image: java.io.File? = null) {
         val m = Store.meta(c.key)
         if (Engine.visibleChat == c.key) return
-        if (m.muted || c.mutedRemote || m.hidden || m.lowPriority) return
+        if (m.muted || c.mutedRemote || m.hidden || m.lowPriority || app.booper.ui.isStoryChat(c.id)) return
         if (m.snoozeUntil > System.currentTimeMillis()) return
         if (!canPost()) return
         val s = Prefs.v
