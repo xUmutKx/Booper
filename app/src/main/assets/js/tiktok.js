@@ -22,8 +22,8 @@ Object.assign(B.A, {
     const m = /url\(["']?([^"')]+)["']?\)/.exec(v.style.backgroundImage || '');
     const out = [];
     if (m && m[1]) out.push({ type: 'image', src: m[1].replace(/&amp;/g, '&') });
-    const lk = (v.closest('[data-e2e="dm-new-chat-item"]') || v).querySelector('a[href*="/video/"]');
-    const idm = lk && /\/video\/(\d+)/.exec(lk.href);
+    const lk = (v.closest('[data-e2e="dm-new-chat-item"]') || v).querySelector('a[href*="/video/"], a[href*="/photo/"]');
+    const idm = lk && /\/(?:video|photo)\/(\d+)/.exec(lk.href);
     if (idm && !(v.querySelector('video'))) { out.length = 0; out.push({ type: 'video', src: (m && m[1] ? m[1].replace(/&amp;/g, '&') : '') + '#v=https://www.tiktok.com/embed/v2/' + idm[1] }); return out; }
     const vid = v.querySelector('video'); if (vid && (vid.currentSrc || vid.src)) out.push({ type: 'video', src: (m ? m[1] + '#v=' : '#v=') + (vid.currentSrc || vid.src) });
     return out;
