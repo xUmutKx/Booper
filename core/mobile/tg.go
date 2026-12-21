@@ -531,6 +531,23 @@ func (a *tgAccount) toMsg(m *tg.Message, download bool) jMsg {
 				}
 			}
 		}
+	case *tg.MessageMediaPoll:
+		var b strings.Builder
+		b.WriteString("📊 " + md.Poll.Question.Text)
+		votes := map[string]int{}
+		for _, r := range md.Results.Results {
+			votes[string(r.Option)] = r.Voters
+		}
+		for _, o := range md.Poll.Answers {
+			b.WriteString("\n○ " + o.Text.Text)
+			if n, ok := votes[string(o.Option)]; ok {
+				b.WriteString(fmt.Sprintf(" · %d", n))
+			}
+		}
+		if md.Poll.Quiz {
+			b.WriteString("\n(quiz)")
+		}
+		jm.Text = strings.TrimSpace(jm.Text + "\n" + b.String())
 	case *tg.MessageMediaGeo:
 		if g, ok := md.Geo.(*tg.GeoPoint); ok {
 			jm.Text = fmt.Sprintf("📍 https://maps.google.com/?q=%f,%f", g.Lat, g.Long)

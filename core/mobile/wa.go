@@ -566,8 +566,20 @@ func (a *waAccount) toMsg(e *events.Message) (jMsg, bool) {
 		m.Text = fmt.Sprintf("📍 Live location https://maps.google.com/?q=%f,%f", l.GetDegreesLatitude(), l.GetDegreesLongitude())
 	case msg.GetContactMessage() != nil:
 		m.Text = "👤 " + msg.GetContactMessage().GetDisplayName()
-	case msg.GetPollCreationMessage() != nil:
-		m.Text = "📊 " + msg.GetPollCreationMessage().GetName()
+	case msg.GetPollCreationMessage() != nil || msg.GetPollCreationMessageV3() != nil:
+		p := msg.GetPollCreationMessage()
+		if p == nil {
+			p = msg.GetPollCreationMessageV3()
+		}
+		var b strings.Builder
+		b.WriteString("📊 " + p.GetName())
+		for _, o := range p.GetOptions() {
+			b.WriteString("\n○ " + o.GetOptionName())
+		}
+		if p.GetSelectableOptionsCount() > 1 {
+			b.WriteString("\n(multiple choice)")
+		}
+		m.Text = b.String()
 	}
 	if e.IsViewOnce && len(m.Media) > 0 {
 		m.Text = strings.TrimSpace("👁 " + m.Text)
