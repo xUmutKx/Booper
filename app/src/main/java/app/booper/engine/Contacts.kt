@@ -21,6 +21,7 @@ object Contacts {
                 while (cur.moveToNext()) {
                     val n = cur.getString(0) ?: continue; val d = cur.getString(1) ?: continue
                     val k = key(n); if (k.length >= 7) m[k] = d
+                    val k2 = n.filter { it.isDigit() }; if (k2.length >= 7) m[k2] = d
                 }
             }
             map = m
@@ -29,8 +30,9 @@ object Contacts {
 
     /** Name for a phone-number-looking string, or the input unchanged. */
     fun name(s: String): String {
-        if (map.isEmpty() || !num.matches(s.trim())) return s
-        return map[key(s)] ?: s
+        val t = s.trim().removePrefix("~").trim()
+        if (map.isEmpty() || !num.matches(t)) return s
+        return map[key(t)] ?: s
     }
 
     /** WhatsApp LIDs are 13+ digit ids with no phone number behind them. */
