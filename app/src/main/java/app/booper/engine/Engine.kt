@@ -213,6 +213,8 @@ object Engine {
         offscreen(s)
     }
 
+    /** Opens a URL (e.g. a Discord invite) inside the account's own web client. */
+    fun openUrl(accId: String, url: String) = main.post { Store.account(accId)?.let { (sessions[accId] ?: ensure(it)).web.loadUrl(url) } }
     fun reload(accId: String) = main.post { sessions[accId]?.web?.loadUrl(sessions[accId]!!.account.network.url) }
 
     fun stop(accId: String) = main.post {

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.verticalScroll
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -317,7 +318,7 @@ fun InboxScreen() {
     }
     if (Ui.labelDialog) CreateLabelDialog { Ui.labelDialog = false }
     if (Ui.newChat) NewChatDialog { Ui.newChat = false }
-    Ui.joinLink?.let { JoinDialog(it) { Ui.joinLink = null } }
+    Ui.joinLink?.takeIf { inviteNetwork(it) == null }?.let { JoinDialog(it) { Ui.joinLink = null } }
     if (Ui.createGroup) CreateGroupDialog { Ui.createGroup = false }
 }
 
@@ -332,7 +333,7 @@ fun JoinDialog(initial: String, onDismiss: () -> Unit) {
     val acc = accounts.firstOrNull { it.network == net && it.loggedIn }
     AlertDialog(onDismissRequest = onDismiss, title = { Text(L("Join with link")) }, text = {
         Column {
-            OutlinedTextField(link, { link = it }, label = { Text("chat.whatsapp.com/… · t.me/…") }, singleLine = true)
+            OutlinedTextField(link, { link = it; if (inviteNetwork(it.trim()) != null) Ui.joinLink = it.trim() }, label = { Text("chat.whatsapp.com/… · t.me/… · discord.gg/…") }, singleLine = true)
             Spacer(Modifier.height(8.dp))
             Text(when { net == null -> L("Paste a WhatsApp or Telegram invite link"); acc == null -> L("No connected account for this network"); else -> acc.name },
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -840,29 +841,39 @@ private fun PickRow(c: Chat) {
 @Composable
 fun CreateGroupDialog(onDismiss: () -> Unit) {
     val accounts by Store.accounts.collectAsState()
-    val nets = accounts.filter { it.loggedIn && (it.network == Network.WHATSAPP || it.network == Network.TELEGRAM) }
+    val native = setOf(Network.WHATSAPP, Network.TELEGRAM, Network.INSTAGRAM)
+    val nets = accounts.filter { it.enabled && ((it.loggedIn && it.network in native) || it.network == Network.DISCORD || it.network == Network.TIKTOK || it.network == Network.MESSENGER) }
     var sel by remember { mutableStateOf(nets.firstOrNull()?.id) }
     var name by remember { mutableStateOf("") }
     var members by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf<String?>(null) }
     val acc = nets.firstOrNull { it.id == sel }
+    val web = acc != null && acc.network !in native
     AlertDialog(onDismissRequest = onDismiss, title = { Text(L("Create group")) }, text = {
-        Column {
+        Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) {
             if (nets.isEmpty()) Text(L("No connected account for this network"))
-            nets.forEach { a -> Row(Modifier.fillMaxWidth().clickable { sel = a.id }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                RadioButton(sel == a.id, { sel = a.id }); Text(a.network.title + " · " + a.name) } }
-            OutlinedTextField(name, { name = it }, label = { Text(L("Group name")) }, singleLine = true)
-            OutlinedTextField(members, { members = it }, label = { Text(if (acc?.network == Network.TELEGRAM) "@user1, @user2" else "+90555…, +90532…") })
+            nets.forEach { a -> Row(Modifier.fillMaxWidth().clickable { sel = a.id }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                RadioButton(sel == a.id, { sel = a.id }); NetTile(a.network, 22.dp); Spacer(Modifier.width(8.dp)); Text(a.name) } }
+            if (web) Text(L("This network has no group API — its own app opens inside Booper to create the group there."), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
+            else {
+                OutlinedTextField(name, { name = it }, label = { Text(L("Group name")) }, singleLine = true)
+                OutlinedTextField(members, { members = it }, label = { Text(L("Members")) }, placeholder = {
+                    Text(when (acc?.network) { Network.TELEGRAM, Network.INSTAGRAM -> "@user1, @user2"; else -> "+90555…, +90532…" }) })
+            }
             err?.let { Text("⚠️ $it", color = Color(0xFFFF6B6B)) }
         }
     }, confirmButton = {
         TextButton({
             val a = acc ?: return@TextButton
+            if (web) {
+                val url = when (a.network) { Network.DISCORD -> "https://discord.com/channels/@me"; else -> a.network.url }
+                Engine.openUrl(a.id, url); onDismiss(); Nav.push(Screen.Web(a.id)); return@TextButton
+            }
             if (busy || name.isBlank()) return@TextButton
             busy = true
             app.booper.engine.Native.createGroup(a.id, name.trim(), members) { e -> busy = false; if (e != null) err = e else onDismiss() }
-        }) { Text(L("Create")) }
+        }) { Text(if (web) L("Open") else if (busy) L("Working…") else L("Create")) }
     }, dismissButton = { TextButton(onDismiss) { Text(L("Cancel")) } })
 }
 

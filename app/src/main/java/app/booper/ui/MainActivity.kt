@@ -2,6 +2,7 @@ package app.booper.ui
 
 import android.Manifest
 import android.content.Intent
+import androidx.core.net.toUri
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
@@ -151,7 +152,13 @@ class MainActivity : FragmentActivity() {
                 if (km.isKeyguardLocked) km.requestDismissKeyguard(this, null)
             }
         }
-        i?.data?.toString()?.takeIf { "whatsapp.com" in it || "t.me" in it || "telegram.me" in it || it.startsWith("tg:") }?.let { Nav.home(); Ui.joinLink = it }
+        i?.data?.toString()?.let { u ->
+            when {
+                inviteNetwork(u) != null || "whatsapp.com" in u -> { Nav.home(); Ui.joinLink = u }
+                "discord.com" in u || "discordapp.com" in u -> runCatching { startActivity(Intent(Intent.ACTION_VIEW, u.toUri()).setPackage("com.android.chrome")) }
+                    .onFailure { runCatching { startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW, u.toUri()), null)) } }
+            }
+        }
     }
 
     override fun onStop() { super.onStop(); if (!Nav.authing) stoppedAt = SystemClock.elapsedRealtime() }
@@ -218,6 +225,8 @@ fun Root() {
             Screen.CrashLog -> CrashLogScreen()
         }
     }
+    // invite links open as a draggable sheet over whatever screen is showing
+    Ui.joinLink?.takeIf { inviteNetwork(it) != null }?.let { InviteSheet(it) { Ui.joinLink = null } }
 }
 
 

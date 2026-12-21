@@ -333,6 +333,8 @@ func CreateGroup(acc, network, name, members string) (string, error) {
 		return waEnsure(acc).createGroup(name, members)
 	case "telegram":
 		return tgEnsure(acc).createGroup(name, members)
+	case "instagram":
+		return igEnsure(acc).createGroup(name, members)
 	}
 	return "", fmt.Errorf("not supported")
 }
