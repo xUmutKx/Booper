@@ -378,3 +378,11 @@ func SendSticker(acc, network, chat string, data []byte) (string, error) {
 	}
 	return SendMedia(acc, network, chat, "image/webp", "sticker.webp", data, "")
 }
+
+// Communities returns [{id,name,groups:[jid]}] for a WhatsApp account.
+func Communities(acc, network string) string {
+	if network == "whatsapp" {
+		return waEnsure(acc).communities()
+	}
+	return "[]"
+}

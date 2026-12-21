@@ -1095,3 +1095,45 @@ func (a *waAccount) senderAvatarLater(jid types.JID, name string) {
 		}
 	}()
 }
+
+// communities lists WhatsApp communities with their linked group JIDs.
+func (a *waAccount) communities() string {
+	if a.init() != nil {
+		return "[]"
+	}
+	gs, err := a.client.GetJoinedGroups(context.Background())
+	if err != nil {
+		return "[]"
+	}
+	type comm struct {
+		ID     string   `json:"id"`
+		Name   string   `json:"name"`
+		Groups []string `json:"groups"`
+	}
+	by := map[string]*comm{}
+	for _, g := range gs {
+		if g.IsParent {
+			c := by[g.JID.String()]
+			if c == nil {
+				c = &comm{ID: g.JID.String()}
+				by[g.JID.String()] = c
+			}
+			c.Name = g.Name
+		}
+		if !g.LinkedParentJID.IsEmpty() {
+			p := g.LinkedParentJID.String()
+			c := by[p]
+			if c == nil {
+				c = &comm{ID: p}
+				by[p] = c
+			}
+			c.Groups = append(c.Groups, g.JID.String())
+		}
+	}
+	out := []comm{}
+	for _, c := range by {
+		out = append(out, *c)
+	}
+	b, _ := json.Marshal(out)
+	return string(b)
+}

@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.Group
+import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -716,8 +717,17 @@ fun ChatInfoScreen(key: String) {
     var gPeople by remember { mutableStateOf(listOf<Triple<String, String, Boolean>>()) }
     var showPeople by remember { mutableStateOf(false) }
     var pq by remember { mutableStateOf("") }
+    var community by remember { mutableStateOf<Pair<String, List<String>>?>(null) }
     LaunchedEffect(key) {
         if (c?.group == true && acc?.network == Network.WHATSAPP) withContext(Dispatchers.IO) {
+            runCatching {
+                val arr = org.json.JSONArray(Native.communities(acc.id))
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i); val gs = o.optJSONArray("groups")
+                    val ids = (0 until (gs?.length() ?: 0)).map { gs!!.getString(it) } + o.optString("id")
+                    if (c.id in ids) { val nm = o.optString("name").ifBlank { L("Community") }; withContext(Dispatchers.Main) { community = nm to ids.map { "${acc.id}|$it" } } }
+                }
+            }
             runCatching {
                 val o = org.json.JSONObject(Native.groupDetails(key))
                 val ps = o.optJSONArray("people")
@@ -756,6 +766,15 @@ fun ChatInfoScreen(key: String) {
             }
         }
         if (c?.group == true && acc?.network == Network.WHATSAPP) {
+            community?.let { (cn, keys) ->
+                item { MenuRow(Icons.Outlined.Groups, L("Community") + ": " + cn, sub = "${keys.size - 1} " + L("groups")) {} }
+                item {
+                    val allHidden = keys.all { Store.meta(it).archived && Store.meta(it).muted }
+                    MenuRow(Icons.Outlined.Archive, if (allHidden) L("Show whole community") else L("Archive & mute whole community")) {
+                        keys.forEach { k -> Store.editMeta(k) { it.copy(archived = !allHidden, muted = !allHidden) } }
+                    }
+                }
+            }
             if (gDesc.isNotBlank()) item {
                 Text(L("Description"), Modifier.fillMaxWidth().padding(horizontal = 20.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(gDesc, Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), fontSize = 15.sp)
