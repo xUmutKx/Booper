@@ -143,7 +143,14 @@ class MainActivity : FragmentActivity() {
             Ui.share = ShareData(i.getStringExtra(Intent.EXTRA_TEXT).orEmpty(), uris)
             Nav.home(); return
         }
-        i?.getStringExtra("chat")?.let { Nav.home(); Nav.openChat(it) }
+        i?.getStringExtra("chat")?.let {
+            Nav.home(); Nav.openChat(it)
+            // opened from a lock-screen notification: ask to unlock the phone right away, chat is already open behind it
+            runCatching {
+                val km = getSystemService(android.app.KeyguardManager::class.java)
+                if (km.isKeyguardLocked) km.requestDismissKeyguard(this, null)
+            }
+        }
         i?.data?.toString()?.takeIf { "whatsapp.com" in it || "t.me" in it || "telegram.me" in it || it.startsWith("tg:") }?.let { Nav.home(); Ui.joinLink = it }
     }
 
