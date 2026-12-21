@@ -414,6 +414,15 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
         }
         val shown = if (search.isNullOrBlank()) msgs else msgs.filter { it.text.contains(search!!, true) }
         val rev = shown.asReversed()
+        // "New" sits above the oldest unread *incoming* message; never on my own messages, and gone once I've replied
+        val newDividerAt = remember(firstUnread, rev.size) {
+            if (firstUnread <= 0 || rev.firstOrNull()?.out != false) null
+            else {
+                var n = 0; var at: String? = null
+                for (x in rev) { if (x.out) break; n++; at = x.id; if (n >= firstUnread) break }
+                at
+            }
+        }
         LazyColumn(Modifier.weight(1f).fillMaxWidth().let { if (quick) it else it.bgAnimation(s.bgAnim) }, state = list, reverseLayout = true, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
             if (Native.typingNow.containsKey(key)) item(key = "typing") {
                 Box(Modifier.padding(top = 8.dp).clip(RoundedCornerShape(18.dp)).background(s.bubbleIn.color()).padding(horizontal = 16.dp, vertical = 13.dp)) { TypingDots(s.bubbleInText.color().copy(alpha = 0.8f)) }
@@ -422,7 +431,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                 val older = rev.getOrNull(i + 1)
                 val grouped = older != null && older.out == msg.out && older.sender == msg.sender && (msg.ts - older.ts) < 5 * 60_000
                 Box(Modifier.animateItem(fadeInSpec = tween(320), fadeOutSpec = tween(180), placementSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow))) { Bubble(msg, m, s, grouped, rev.getOrNull(i - 1).let { nw -> nw == null || nw.out != msg.out || nw.sender != msg.sender || (nw.ts - msg.ts) >= 5 * 60_000 }, chat?.group == true, msg.id in m.bookmarks, quick, mv, onLong = { selected = msg }, onReply = { reply = msg }, net = Store.account(sk(msg).substringBefore('|'))?.network) }
-                if (i == firstUnread - 1 && firstUnread > 0) NewDivider()
+                if (msg.id == newDividerAt) NewDivider()
                 if (s.timeSeparators && msg.date.isNotBlank() && (older == null || older.date != msg.date)) DateHeader(dateLabel(msg.date))
                 if (links.size > 1 && (older == null || sk(older) != sk(msg))) Store.account(sk(msg).substringBefore('|'))?.let { a ->
                     Text(a.network.title + " · " + a.name, Modifier.fillMaxWidth().padding(vertical = 6.dp), fontSize = 11.sp, color = Color.Gray, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
