@@ -65,18 +65,18 @@ type jMedia struct {
 }
 
 type jMsg struct {
-	ID     string   `json:"id"`
-	Out    bool     `json:"out"`
-	Text   string   `json:"text"`
-	Time   string   `json:"time"`
-	Date   string   `json:"date"`
-	Sender string   `json:"sender"`
-	Media  []jMedia `json:"media"`
-	Quote  string   `json:"quote"`
-	QuoteFrom string `json:"quoteFrom,omitempty"`
-	QuoteID   string `json:"quoteId,omitempty"`
-	React  string   `json:"react"`
-	TS     int64    `json:"ts"`
+	ID        string   `json:"id"`
+	Out       bool     `json:"out"`
+	Text      string   `json:"text"`
+	Time      string   `json:"time"`
+	Date      string   `json:"date"`
+	Sender    string   `json:"sender"`
+	Media     []jMedia `json:"media"`
+	Quote     string   `json:"quote"`
+	QuoteFrom string   `json:"quoteFrom,omitempty"`
+	QuoteID   string   `json:"quoteId,omitempty"`
+	React     string   `json:"react"`
+	TS        int64    `json:"ts"`
 }
 
 func emit(typ, acc string, payload map[string]any) {

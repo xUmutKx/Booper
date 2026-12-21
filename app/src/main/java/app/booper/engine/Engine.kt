@@ -256,6 +256,7 @@ object Engine {
     fun refresh(key: String) = js(key.substringBefore('|'), "__booper.tick(true)")
 
     fun send(key: String, text: String, replyTo: String = "") {
+        runCatching { app.getSharedPreferences("booper_sent", 0).edit().putLong(key, System.currentTimeMillis()).apply() }
         when (kind(key)) { Kind.NATIVE -> { Native.send(key, text, replyTo); return }; Kind.AI -> { Ai.send(key, text); return }; else -> {} }
         val acc = key.substringBefore('|'); val id = key.substringAfter('|')
         val s = sessions[acc]

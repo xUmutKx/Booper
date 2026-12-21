@@ -32,6 +32,7 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Chat
 import androidx.compose.material.icons.outlined.StickyNote2
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.LocalFireDepartment
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.ExpandLess
@@ -1186,6 +1187,24 @@ fun ChatInfoScreen(key: String) {
         item { MenuRow(Icons.Outlined.ChatBubbleOutline, L("Bubble"), sub = listOf(L("Default"), L("Always"), L("Never"))[m.bubble.coerceIn(0, 2)]) {
             Store.editMeta(key) { it.copy(bubble = (it.bubble + 1) % 3) }
         } }
+        if (acc?.network == Network.TIKTOK && c?.group != true) item {
+            var streakDlg by remember { mutableStateOf(false) }
+            MenuRow(Icons.Outlined.LocalFireDepartment, L("Keep streak"), sub = m.streakMsg.ifBlank { null }?.let { L("Daily") + ": " + it } ?: L("Off"),
+                trailing = { BSwitch(m.streakMsg.isNotBlank()) { v -> if (v) streakDlg = true else Store.editMeta(key) { it.copy(streakMsg = "") } } }) { streakDlg = true }
+            if (streakDlg) {
+                var v by remember { mutableStateOf(m.streakMsg.ifBlank { "🔥" }) }
+                AlertDialog(onDismissRequest = { streakDlg = false }, title = { Text(L("Keep streak")) }, text = {
+                    Column {
+                        Text(L("If you haven't written to this person by noon, Booper sends this once a day so the streak continues."), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            listOf("🔥", "❤️", "👋", "😘", "✨", "🫶").forEach { e -> Text(e, fontSize = 26.sp, modifier = Modifier.clip(CircleShape).clickable { v = e }.padding(6.dp)) }
+                        }
+                        TextField(v, { v = it }, singleLine = true, placeholder = { Text("🔥") })
+                    }
+                }, confirmButton = { TextButton({ Store.editMeta(key) { it.copy(streakMsg = v.trim()) }; streakDlg = false }) { Text(L("Save")) } },
+                    dismissButton = { TextButton({ Store.editMeta(key) { it.copy(streakMsg = "") }; streakDlg = false }) { Text(L("Off")) } })
+            }
+        }
         if (acc?.network?.kind == Kind.NATIVE) item {
             MenuRow(Icons.Outlined.Download, L("Media auto-download"), sub = listOf(L("Follow settings"), L("Always"), L("Never (preview only)"))[m.autoDl.coerceIn(0, 2)]) {
                 Native.setChatAuto(key, (m.autoDl + 1) % 3)

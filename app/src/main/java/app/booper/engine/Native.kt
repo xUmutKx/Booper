@@ -222,7 +222,7 @@ object Native : Listener {
         val q = if (replyTo.isNotBlank()) Store.messages.value[key]?.firstOrNull { it.id == replyTo } else null
         val now = System.currentTimeMillis()
         Store.mergeMessages(key, listOf(Message(pid, true, text, java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(now)),
-            quoted = q?.text?.ifBlank { if (q.media.isNotEmpty()) "📷" else "" } ?: "", quoteFrom = if (q?.out == true) "me" else q?.sender ?: "", quoteId = replyTo, ts = now, failed = "sending")))
+            quoted = if (q == null) "" else q.text.ifBlank { if (q.media.isNotEmpty()) "📷" else "" }, quoteFrom = if (q?.out == true) "me" else q?.sender ?: "", quoteId = replyTo, ts = now, failed = "sending")))
         runCatching { Mobile.sendText(key.substringBefore('|'), net(key), chatId(key), text, replyTo) }
             .onSuccess { Store.removeMessage(key, pid) }
             .onFailure { e ->

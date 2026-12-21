@@ -11,7 +11,10 @@ No server, no Google Play Services, no account with us. Inspired by Beeper's UX 
 
 <p align="center"><img src="docs/networks.png" alt="Booper networks" width="640"></p>
 
-Download the latest signed APK from **[Releases](https://github.com/xUmutKx/Booper/releases/latest)** (arm64). Latest CI build: **[Actions › Build](https://github.com/xUmutKx/Booper/actions/workflows/build.yml)** (download the `Booper` artifact).
+[![build](https://github.com/xUmutKx/Booper/actions/workflows/build.yml/badge.svg)](https://github.com/xUmutKx/Booper/actions/workflows/build.yml)
+[![release](https://img.shields.io/github/v/release/xUmutKx/Booper?label=latest%20build&color=black)](https://github.com/xUmutKx/Booper/releases/latest)
+
+**⬇ [Download the latest build (Booper.apk)](https://github.com/xUmutKx/Booper/releases/latest/download/Booper.apk)** · every push to `main` is built by [GitHub Actions](https://github.com/xUmutKx/Booper/actions/workflows/build.yml) and published under [Releases](https://github.com/xUmutKx/Booper/releases) (arm64). Latest CI build: **[Actions › Build](https://github.com/xUmutKx/Booper/actions/workflows/build.yml)** (download the `Booper` artifact).
 
 ---
 

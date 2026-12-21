@@ -903,6 +903,8 @@ fun AboutScreen() {
                 Text(L("A free and open source (GPL-3.0) unified messenger that runs entirely on your phone: no server, no Google Play Services. WhatsApp, Telegram and Instagram connect natively through an in-app Go core; networks without any open protocol run in a hidden session behind the same native UI. Not affiliated with Beeper."))
                 Spacer(Modifier.height(16.dp))
                 TextButton({ ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/xUmutKx/Booper"))) }) { Text("github.com/xUmutKx/Booper") }
+                TextButton({ ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/xUmutKx/Booper/releases/latest/download/Booper.apk"))) }) { Text(L("Download the latest build (APK)")) }
+                TextButton({ ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/xUmutKx/Booper/actions/workflows/build.yml"))) }) { Text(L("Build status (GitHub Actions)")) }
             }
         }
     }
