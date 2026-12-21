@@ -155,6 +155,9 @@ class MainActivity : FragmentActivity() {
             Ui.share = ShareData(i.getStringExtra(Intent.EXTRA_TEXT).orEmpty(), uris)
             Nav.home(); return
         }
+        i?.getStringExtra("mail")?.let { m ->
+            Nav.home(); Nav.push(Screen.Mail); m.substringAfterLast('|').toLongOrNull()?.let { Nav.push(Screen.MailRead(m.substringBeforeLast('|'), it)) }; return
+        }
         i?.getStringExtra("chat")?.let {
             Nav.home(); Nav.openChat(it)
             // opened from a lock-screen notification: ask to unlock the phone right away, chat is already open behind it
@@ -224,6 +227,10 @@ fun Root() {
             is Screen.Chat -> ChatScreen(s.key)
             is Screen.ChatInfo -> ChatInfoScreen(s.key)
             is Screen.MediaView -> MediaViewer(s.src)
+            is Screen.ChatSearch -> ChatSearchScreen(s.key)
+            Screen.Mail -> MailScreen()
+            is Screen.MailRead -> MailReadScreen(s.acc, s.uid)
+            is Screen.MailCompose -> MailComposeScreen(s.acc, s.to, s.subject, s.replyId, s.quote)
             is Screen.Web -> WebScreen(s.accId)
             is Screen.Login -> LoginScreen(s.accId, s.fresh)
             Screen.Customize -> CustomizeScreen()

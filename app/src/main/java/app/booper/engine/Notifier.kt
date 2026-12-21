@@ -139,7 +139,9 @@ object Notifier {
         // Chat photo when there is one, otherwise an AMOLED circle with the first letter.
         val photo = if (hidden) null else avatarBitmap(Engine.avatarOverride(c.key) ?: c.avatar ?: Store.chat(c.key)?.avatar)
         val plain = photo ?: initialsBitmap(if (hidden) acc.network.title else chatTitle)
-        val avatar = withNetBadge(plain, acc.network)
+        // with a conversation shortcut Android puts the app badge on the avatar itself: then ours would be a second one
+        val convo = ((Prefs.v.bubbles && m.bubble != 2) || m.bubble == 1) && Build.VERSION.SDK_INT >= 30
+        val avatar = if (convo) plain else withNetBadge(plain, acc.network)
         // In groups the message author gets their own letter avatar; the group photo stays on the conversation.
         val senderIcon = if (c.group && senderName != chatTitle) (Native.senderAvatars[senderName]?.let { avatarBitmap(it) } ?: initialsBitmap(senderName)) else avatar
         val person = androidx.core.app.Person.Builder().setName(senderName).setKey(c.key + senderName).setImportant(true)
@@ -147,9 +149,13 @@ object Notifier {
         val me = androidx.core.app.Person.Builder().setName(acc.name).build()
         val msg = NotificationCompat.MessagingStyle.Message(text.ifBlank { L("Photo") }, System.currentTimeMillis(), person)
         if (image != null && !hidden && !(s.obscureAll || m.obscure)) runCatching {
-            val uri = androidx.core.content.FileProvider.getUriForFile(app, "app.booper.files", image)
+            // stickers (webp, often animated) don't show in many notification shades: send a PNG of the first frame
+            val img = if (image.name.endsWith(".webp")) java.io.File(image.parentFile, image.name + ".notif.png").also { png ->
+                if (!png.exists()) android.graphics.BitmapFactory.decodeFile(image.absolutePath)?.let { b -> png.outputStream().use { b.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) } }
+            }.takeIf { it.exists() } ?: image else image
+            val uri = androidx.core.content.FileProvider.getUriForFile(app, "app.booper.files", img)
             app.grantUriPermission("com.android.systemui", uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            msg.setData(if (image.name.endsWith(".webp")) "image/webp" else "image/jpeg", uri)
+            msg.setData(if (img.name.endsWith(".png")) "image/png" else if (img.name.endsWith(".webp")) "image/webp" else "image/jpeg", uri)
         }
         val style = NotificationCompat.MessagingStyle(me).setConversationTitle(if (c.group) chatTitle else null).setGroupConversation(c.group)
         if (!hidden) runCatching {
@@ -267,7 +273,7 @@ object Notifier {
     /** Long-lived conversation shortcut so Android shows the message in the "Conversations" section. */
     private fun shortcut(key: String, title: String, avatar: android.graphics.Bitmap?) = runCatching {
         val intent = Intent(app, MainActivity::class.java).setAction(Intent.ACTION_VIEW).putExtra("chat", key)
-        val sc = androidx.core.content.pm.ShortcutInfoCompat.Builder(app, key).setShortLabel(title.take(25)).setLongLived(true).setIntent(intent)
+        val sc = androidx.core.content.pm.ShortcutInfoCompat.Builder(app, key).setShortLabel(title).setLongLabel(title).setLongLived(true).setIntent(intent)
             .setLocusId(androidx.core.content.LocusIdCompat(key))
             .setIcon(avatar?.let { androidx.core.graphics.drawable.IconCompat.createWithBitmap(it) } ?: androidx.core.graphics.drawable.IconCompat.createWithResource(app, R.drawable.ic_notify))
             .setPerson(androidx.core.app.Person.Builder().setName(title).setKey(key).setImportant(true).apply { avatar?.let { setIcon(androidx.core.graphics.drawable.IconCompat.createWithBitmap(it)) } }.build()).build()

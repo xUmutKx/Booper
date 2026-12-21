@@ -37,6 +37,7 @@ object Native : Listener {
             runCatching { Mobile.instagramLocale(java.util.Locale.getDefault().toString()) }
             pushIgWebCookie()
             applyAutoDownload(); watchNetwork(); applyChatAuto()
+            runCatching { Mail.start(c) }
         }.onFailure { android.util.Log.e("Booper", "core init", it) }
     }
 
@@ -268,6 +269,16 @@ object Native : Listener {
                 Store.setStatus(key.substringBefore('|'), L("Send failed") + ": " + it.message)
             }
     }
+    /** Voice note: WhatsApp gets Opus/Ogg with its length and waveform. */
+    fun sendVoice(key: String, data: ByteArray, wave: ByteArray, secs: Long) = io.launch {
+        val pid = "pending_" + System.currentTimeMillis()
+        runCatching { File(Engine.mediaDir(), "$pid.ogg").writeBytes(data) }
+        Store.mergeMessages(key, listOf(Message(pid, true, "", media = listOf(Media("audio", "bm:$pid.ogg", dur = "%02d:%02d".format(secs / 60, secs % 60))),
+            ts = System.currentTimeMillis(), failed = "sending")))
+        runCatching { Mobile.sendVoice(key.substringBefore('|'), net(key), chatId(key), data, wave, secs) }
+            .onSuccess { Store.removeMessage(key, pid) }
+            .onFailure { Store.editMessage(key, pid) { m -> m.copy(failed = it.message ?: L("Send failed")) }; Store.setStatus(key.substringBefore('|'), L("Send failed") + ": " + it.message) }
+    }
     /** First frame of a video as a JPEG (receivers see it before the video loads). */
     private fun videoThumb(data: ByteArray): ByteArray? = runCatching {
         val f = File.createTempFile("vt", ".mp4", Engine.mediaDir()); f.writeBytes(data)
@@ -338,6 +349,7 @@ object Native : Listener {
     fun close(key: String) = io.launch { if (!Prefs.v.incognito) runCatching { Mobile.chatOpen(key.substringBefore('|'), net(key), chatId(key), false) } }
 
     private fun handle(o: JSONObject) {
+        if (o.optString("type").startsWith("mail_")) { Mail.handle(o); return }
         val acc = o.getString("acc")
         val account = Store.account(acc) ?: return
         when (o.getString("type")) {

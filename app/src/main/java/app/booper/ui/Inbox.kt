@@ -45,6 +45,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.AccessTime
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AddBox
+import androidx.compose.material.icons.outlined.MailOutline
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.Bedtime
@@ -140,6 +141,8 @@ object Ui {
     var filter by mutableStateOf("all")
     var chatKey = ""
     var viewOnce = false
+    /** Message to scroll to when the chat opens again (from chat search). */
+    var jumpTo: String? = null
     var createGroup by mutableStateOf(false)
     val drafts = androidx.compose.runtime.mutableStateMapOf<String, String>()
     val listState = androidx.compose.foundation.lazy.LazyListState()
@@ -535,7 +538,8 @@ private fun BottomBar(unreadOnly: Boolean, compact: Boolean) {
         }
         BarBtn(Icons.Outlined.Inbox, Ui.space == "inbox" && !Ui.searching) { Ui.space = "inbox"; Ui.searching = false; Ui.query = "" }
         BarBtn(Icons.Outlined.Archive, Ui.space == "archive") { Ui.space = "archive"; Ui.searching = false; Ui.query = "" }
-        BarBtn(Icons.Outlined.AddBox, false, dashed = true) { Ui.labelDialog = true }
+        BarBtn(Icons.Outlined.MailOutline, false) { Nav.push(Screen.Mail) }
+        if (labelButton()) BarBtn(Icons.Outlined.AddBox, false, dashed = true) { Ui.labelDialog = true }
         BarBtn(Icons.Outlined.DynamicFeed, false) { Nav.push(Screen.Feed) }
         BarBtn(Icons.Outlined.Search, Ui.searching) { Ui.searching = !Ui.searching; if (!Ui.searching) Ui.query = "" }
         BarBtn(Icons.Outlined.Settings, false) { Nav.push(Screen.Settings) }
@@ -943,3 +947,6 @@ fun trPreview(p: String): String {
     }
     return who + t
 }
+
+/** The "new space / label" button in the bottom bar: off unless turned on in settings. */
+fun labelButton(): Boolean = app.booper.engine.Engine.appContext().getSharedPreferences("booper", 0).getBoolean("labelButton", false)

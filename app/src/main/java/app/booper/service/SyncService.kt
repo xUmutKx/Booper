@@ -67,6 +67,7 @@ class ActionReceiver : BroadcastReceiver() {
                 }, 600)
             }
             READ -> { val key = i.getStringExtra("chat") ?: return; Engine.markRead(key); Notifier.cancel(key) }
+            MUTE -> { val key = i.getStringExtra("chat") ?: return; Store.editMeta(key) { it.copy(muted = true) }; Notifier.cancel(key) }
             REMIND -> {
                 val key = i.getStringExtra("x") ?: return
                 Store.editMeta(key) { it.copy(reminderAt = 0) }
@@ -80,7 +81,7 @@ class ActionReceiver : BroadcastReceiver() {
         }
     }
     companion object {
-        const val REPLY = "app.booper.REPLY"; const val READ = "app.booper.READ"
+        const val REPLY = "app.booper.REPLY"; const val READ = "app.booper.READ"; const val MUTE = "app.booper.MUTE"
         const val REMIND = "app.booper.REMIND"; const val SEND_LATER = "app.booper.SEND_LATER"
     }
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -913,7 +914,26 @@ func (a *waAccount) ready() error {
 	return nil
 }
 
-func (a *waAccount) sendMediaFull(chat, mime, name string, data []byte, caption string, viewOnce bool, thumb []byte) (string, error) {
+// voiceMeta: what WhatsApp shows on a voice note (64-step waveform 0..100, length in seconds).
+type voiceMeta struct {
+	wave []byte
+	secs uint32
+}
+
+// oggSeconds reads an Ogg Opus file's length from the last page's granule position (48 kHz).
+func oggSeconds(b []byte) uint32 {
+	i := bytes.LastIndex(b, []byte("OggS"))
+	if i < 0 || i+14 > len(b) {
+		return 0
+	}
+	g := binary.LittleEndian.Uint64(b[i+6 : i+14])
+	if g == 0 || g > 1<<40 {
+		return 0
+	}
+	return uint32((g + 24000) / 48000)
+}
+
+func (a *waAccount) sendMediaFull(chat, mime, name string, data []byte, caption string, viewOnce bool, thumb []byte, voice ...voiceMeta) (string, error) {
 	if err := a.ready(); err != nil {
 		return "", err
 	}
@@ -960,8 +980,39 @@ func (a *waAccount) sendMediaFull(chat, mime, name string, data []byte, caption 
 		}
 		msg = &waE2E.Message{VideoMessage: vm}
 	case "audio":
-		msg = &waE2E.Message{AudioMessage: &waE2E.AudioMessage{Mimetype: proto.String(mime), PTT: proto.Bool(strings.Contains(mime, "ogg")), URL: &up.URL, DirectPath: &up.DirectPath,
-			MediaKey: up.MediaKey, FileEncSHA256: up.FileEncSHA256, FileSHA256: up.FileSHA256, FileLength: ln}}
+		// a voice note needs Opus in Ogg, its length and a waveform, or WhatsApp shows it as unavailable
+		ogg := bytes.HasPrefix(data, []byte("OggS"))
+		if ogg {
+			mime = "audio/ogg; codecs=opus"
+		} else if strings.Contains(mime, "ogg") {
+			mime = "audio/mp4"
+		}
+		am := &waE2E.AudioMessage{Mimetype: proto.String(mime), PTT: proto.Bool(ogg), URL: &up.URL, DirectPath: &up.DirectPath,
+			MediaKey: up.MediaKey, FileEncSHA256: up.FileEncSHA256, FileSHA256: up.FileSHA256, FileLength: ln}
+		secs := uint32(0)
+		if ogg {
+			secs = oggSeconds(data)
+		}
+		var wave []byte
+		if len(voice) > 0 {
+			if voice[0].secs > 0 && secs == 0 {
+				secs = voice[0].secs
+			}
+			wave = voice[0].wave
+		}
+		if secs > 0 {
+			am.Seconds = proto.Uint32(secs)
+		}
+		if ogg {
+			if len(wave) != 64 {
+				wave = make([]byte, 64)
+				for i := range wave {
+					wave[i] = byte(20 + (i*37)%50)
+				}
+			}
+			am.Waveform = wave
+		}
+		msg = &waE2E.Message{AudioMessage: am}
 	default:
 		msg = &waE2E.Message{DocumentMessage: &waE2E.DocumentMessage{Caption: proto.String(caption), FileName: proto.String(name), Title: proto.String(name), Mimetype: proto.String(mime),
 			URL: &up.URL, DirectPath: &up.DirectPath, MediaKey: up.MediaKey, FileEncSHA256: up.FileEncSHA256, FileSHA256: up.FileSHA256, FileLength: ln}}

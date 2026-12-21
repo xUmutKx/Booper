@@ -44,6 +44,7 @@ import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.BatteryAlert
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material.icons.outlined.AddBox
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.ColorLens
@@ -620,6 +621,12 @@ fun CustomizeScreen() {
         }
         item { Header(L("Chat")) }
         item { SwitchRow(Icons.Outlined.CameraAlt, L("Camera button in composer"), null, s.cameraButton) { v -> set { it.copy(cameraButton = v) } } }
+        item {
+            var lb by remember { mutableStateOf(labelButton()) }
+            SwitchRow(Icons.Outlined.AddBox, L("New label button in the bottom bar"), L("The Mail button takes its place when it's off"), lb) { v ->
+                lb = v; Engine.appContext().getSharedPreferences("booper", 0).edit().putBoolean("labelButton", v).apply()
+            }
+        }
         item { SwitchRow(Icons.Outlined.Link, L("Link previews"), null, s.linkPreviews) { v -> set { it.copy(linkPreviews = v) } } }
         item { SwitchRow(Icons.Outlined.Event, L("Date separators"), null, s.timeSeparators) { v -> set { it.copy(timeSeparators = v) } } }
         item { SwitchRow(Icons.Outlined.Reply, L("Swipe message to reply"), null, s.swipeReply) { v -> set { it.copy(swipeReply = v) } } }

@@ -473,6 +473,14 @@ func SendMediaThumb(acc, network, chat, mime, name string, data []byte, caption 
 	return SendMedia(acc, network, chat, mime, name, data, caption)
 }
 
+// SendVoice sends a recorded voice note; wave is 64 levels (0..100) drawn while recording, secs its length.
+func SendVoice(acc, network, chat string, data, wave []byte, secs int64) (string, error) {
+	if network == "whatsapp" {
+		return waEnsure(acc).sendMediaFull(chat, "audio/ogg; codecs=opus", "voice.ogg", data, "", false, nil, voiceMeta{wave: wave, secs: uint32(secs)})
+	}
+	return SendMedia(acc, network, chat, "audio/ogg; codecs=opus", "voice.ogg", data, "")
+}
+
 // PhoneFor returns the phone number ("+90…") behind a WhatsApp chat, also for chats WhatsApp addresses by LID; "" when unknown.
 func PhoneFor(acc, network, chat string) string {
 	if network != "whatsapp" {
