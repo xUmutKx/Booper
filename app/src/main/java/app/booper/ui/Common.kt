@@ -124,7 +124,7 @@ fun NetBadge(n: Network, modifier: Modifier = Modifier, size: Dp = 20.dp, accId:
         contentAlignment = Alignment.Center
     ) {
         if (custom != null && v >= 0) AsyncImage(custom, null, Modifier.fillMaxSize().clip(CircleShape), contentScale = ContentScale.Crop)
-        else if (n.tile != 0) androidx.compose.foundation.Image(painterResource(n.tile), null, Modifier.fillMaxSize().graphicsLayer { scaleX = 1.45f; scaleY = 1.45f }, contentScale = ContentScale.Fit, filterQuality = androidx.compose.ui.graphics.FilterQuality.High)
+        else if (n.tile != 0) androidx.compose.foundation.Image(painterResource(n.tile), null, Modifier.fillMaxSize().graphicsLayer { scaleX = 1.45f; scaleY = 1.45f }, contentScale = ContentScale.Fit)
         else if (n.glyph != 0) Icon(painterResource(n.glyph), null, Modifier.fillMaxSize(), tint = Color.White)
     }
 }
