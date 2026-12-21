@@ -42,6 +42,10 @@ object Native : Listener {
 
     /** WhatsApp-style "save incoming media to gallery". */
     private fun toGallery(key: String) {
+        if (key.endsWith(".webp")) { // stickers go to Booper's own sticker collection, never the gallery
+            runCatching { File(Engine.mediaDir(), key).takeIf { it.exists() }?.copyTo(File(Engine.stickerDir(), key), overwrite = true) }
+            return
+        }
         if (!Prefs.v.saveToGallery || key.startsWith("camera_") || key.startsWith("voice_") || key.endsWith(".ogg") || key.contains(".thumb")) return
         val f = File(Engine.mediaDir(), key).takeIf { it.exists() } ?: return
         val video = key.endsWith(".mp4")
@@ -177,8 +181,24 @@ object Native : Listener {
     fun sendMedia(key: String, mime: String, name: String, data: ByteArray, caption: String) = io.launch {
         val vo = app.booper.ui.Ui.viewOnce && (net(key) == "whatsapp" || net(key) == "telegram") && (mime.startsWith("image/") || mime.startsWith("video/"))
         app.booper.ui.Ui.viewOnce = false
+        // Show the message right away with an "Uploading…" label; the real one replaces it when the server confirms.
+        val pid = "pending_" + System.currentTimeMillis()
+        val ext = name.substringAfterLast('.', "bin").lowercase().take(5)
+        val type = when { mime.startsWith("image/") -> "image"; mime.startsWith("video/") -> "file"; mime.startsWith("audio/") -> "audio"; else -> "file" }
+        runCatching { File(Engine.mediaDir(), "$pid.$ext").writeBytes(data) }
+        val sz = if (data.size > 1 shl 20) "%.1f MB".format(data.size / 1048576f) else "${data.size / 1024} KB"
+        Store.mergeMessages(key, listOf(app.booper.data.Message(pid, true, (if (caption.isNotBlank()) "$caption\n" else "") + "⏳ " + L("Uploading…"),
+            media = listOf(app.booper.data.Media(type, "bm:$pid.$ext", dur = "$name|$sz")), ts = System.currentTimeMillis())))
         runCatching { if (vo) Mobile.sendViewOnce(key.substringBefore('|'), net(key), chatId(key), mime, name, data, caption)
             else Mobile.sendMedia(key.substringBefore('|'), net(key), chatId(key), mime, name, data, caption) }
+            .onSuccess { Store.removeMessage(key, pid) }
+            .onFailure {
+                Store.editMessage(key, pid) { m -> m.copy(text = "⚠ " + L("Send failed") + ": " + (it.message ?: "")) }
+                Store.setStatus(key.substringBefore('|'), L("Send failed") + ": " + it.message)
+            }
+    }
+    fun sendSticker(key: String, webp: ByteArray) = io.launch {
+        runCatching { Mobile.sendSticker(key.substringBefore('|'), net(key), chatId(key), webp) }
             .onFailure { Store.setStatus(key.substringBefore('|'), L("Send failed") + ": " + it.message) }
     }
     fun join(acc: String, link: String, done: (String?) -> Unit) = io.launch {

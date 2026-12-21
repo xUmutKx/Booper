@@ -370,3 +370,11 @@ func GroupDetails(acc, network, chat string) string {
 	}
 	return "{}"
 }
+
+// SendSticker sends a webp sticker (WhatsApp: real sticker; others: as an image).
+func SendSticker(acc, network, chat string, data []byte) (string, error) {
+	if network == "whatsapp" {
+		return waEnsure(acc).sendSticker(chat, data)
+	}
+	return SendMedia(acc, network, chat, "image/webp", "sticker.webp", data, "")
+}

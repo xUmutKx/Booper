@@ -28,6 +28,8 @@ import app.booper.engine.Native
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Chat
+import androidx.compose.material.icons.outlined.StickyNote2
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.Group
@@ -226,6 +228,7 @@ fun ChatView(key: String, quick: Boolean, bubble: Boolean = false, onClose: () -
     var burst by remember { mutableStateOf<String?>(null) }
     var callDlg by remember { mutableStateOf(false) }
     if (callDlg) CallDialog(key) { callDlg = false }
+    var stickers by remember { mutableStateOf(false) }
     burst?.let { EmojiBurst(it) { burst = null } }
     var emojis by remember { mutableStateOf(false) }
     var schedule by remember { mutableStateOf(false) }
@@ -403,7 +406,7 @@ fun ChatView(key: String, quick: Boolean, bubble: Boolean = false, onClose: () -
             }
         }
         Row(Modifier.fillMaxWidth().let { if (!attach && !emojis) it.navigationBarsPadding() else it }.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(42.dp).clip(CircleShape).background(if (attach) Color.White else Color.Transparent).clickable { attach = !attach; emojis = false }, contentAlignment = Alignment.Center) {
+            Box(Modifier.size(42.dp).clip(CircleShape).background(if (attach) Color.White else Color.Transparent).clickable { attach = !attach; emojis = false; stickers = false }, contentAlignment = Alignment.Center) {
                 Icon(if (attach) Icons.Outlined.Close else Icons.Outlined.Add, null, Modifier.size(24.dp), tint = if (attach) Color.Black else MaterialTheme.colorScheme.onSurface)
             }
             if (recording != null) {
@@ -438,9 +441,11 @@ fun ChatView(key: String, quick: Boolean, bubble: Boolean = false, onClose: () -
             } }
             item { AttachBtn(Icons.Outlined.Folder, L("Files")) { attach = false; pickFile.launch(arrayOf("*/*")) } }
             item { AttachBtn(Icons.Outlined.EmojiEmotions, L("Emojis")) { attach = false; emojis = true } }
+            item { AttachBtn(Icons.Outlined.StickyNote2, L("Stickers")) { attach = false; stickers = true } }
             item { AttachBtn(Icons.Outlined.LocationOn, L("Location")) { attach = false; locSheet = true } }
         }
         if (attach) RecentMedia { uri, mime -> attach = false; queue(uri, mime) }
+        if (stickers) Box(Modifier.navigationBarsPadding()) { StickerPanel(key) { stickers = false } }
         if (emojis) LazyRow(Modifier.navigationBarsPadding().padding(bottom = 10.dp), contentPadding = PaddingValues(horizontal = 12.dp)) {
             items(emojiSet) { e -> Text(e, fontSize = 30.sp, modifier = Modifier.clip(CircleShape).clickable { text += e }.padding(8.dp)) }
         }
@@ -704,8 +709,8 @@ fun ChatInfoScreen(key: String) {
             ctx.contentResolver.openOutputStream(u)?.use { it.write(txt.toByteArray()) }
         }
     }
-    var callDlg by remember { mutableStateOf(false) }
-    if (callDlg) CallDialog(key) { callDlg = false }
+    var callDlg2 by remember { mutableStateOf(false) }
+    if (callDlg2) CallDialog(key) { callDlg2 = false }
     var gDesc by remember { mutableStateOf("") }
     var gPeople by remember { mutableStateOf(listOf<Triple<String, String, Boolean>>()) }
     var showPeople by remember { mutableStateOf(false) }
@@ -740,7 +745,7 @@ fun ChatInfoScreen(key: String) {
             val sub = if (acc?.network == Network.WHATSAPP && digits.isNotEmpty() && digits.all(Char::isDigit)) "+$digits" else acc?.name ?: ""
             Text(sub, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
             Row(Modifier.padding(vertical = 20.dp), horizontalArrangement = Arrangement.spacedBy(56.dp)) {
-                Column(Modifier.clickable { callDlg = true }, horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(Modifier.clickable { callDlg2 = true }, horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(Icons.Outlined.Call, null, Modifier.size(24.dp)); Spacer(Modifier.height(8.dp)); Text(L("Call"), fontSize = 13.sp)
                 }
                 Column(Modifier.clickable { dlg = "info" }, horizontalAlignment = Alignment.CenterHorizontally) {
@@ -778,6 +783,9 @@ fun ChatInfoScreen(key: String) {
         item { MenuRow(Icons.Outlined.Bedtime, if (m.snoozeUntil > System.currentTimeMillis()) L("Unsnooze") else L("Snooze")) {
             if (m.snoozeUntil > System.currentTimeMillis()) Store.editMeta(key) { it.copy(snoozeUntil = 0) } else { dlg = "snooze" } } }
         item { MenuRow(Icons.Outlined.FormatPaint, L("Appearance")) { dlg = "color" } }
+        item { MenuRow(Icons.Outlined.ChatBubbleOutline, L("Bubble"), sub = listOf(L("Default"), L("Always"), L("Never"))[m.bubble.coerceIn(0, 2)]) {
+            Store.editMeta(key) { it.copy(bubble = (it.bubble + 1) % 3) }
+        } }
         item { Spacer(Modifier.height(18.dp)) }
         if (c?.group == true && acc?.network?.kind == Kind.NATIVE && acc.network != Network.INSTAGRAM) item {
             MenuRow(Icons.AutoMirrored.Outlined.ExitToApp, L("Leave group / channel")) { Native.leave(key); Store.editMeta(key) { it.copy(archived = true) }; Nav.pop() }
