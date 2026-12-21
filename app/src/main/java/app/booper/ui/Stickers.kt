@@ -13,6 +13,8 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -53,26 +55,70 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
 
-/** Turns any picture into a 512x512 WhatsApp-style sticker: transparent canvas, optional white outline. */
+/**
+ * Turns any picture into a 512x512 WhatsApp-style sticker on a transparent canvas.
+ * Modes (as in Beeper's sticker maker): 0 Auto = cut out the subject, 1 Circle, 2 Rounded, 3 Original.
+ */
 object StickerMaker {
-    fun make(ctx: android.content.Context, uri: Uri, border: Boolean, round: Boolean): ByteArray? = runCatching {
-        val src = ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) } ?: return null
+    const val AUTO = 0; const val CIRCLE = 1; const val ROUNDED = 2; const val ORIGINAL = 3
+
+    /** ML Kit subject segmentation; null when unavailable (model not downloaded yet, no Play services…). */
+    private fun cutout(src: Bitmap): Bitmap? = runCatching {
+        val opts = com.google.mlkit.vision.segmentation.subject.SubjectSegmenterOptions.Builder().enableForegroundBitmap().build()
+        val seg = com.google.mlkit.vision.segmentation.subject.SubjectSegmentation.getClient(opts)
+        val r = com.google.android.gms.tasks.Tasks.await(seg.process(com.google.mlkit.vision.common.InputImage.fromBitmap(src, 0)), 20, java.util.concurrent.TimeUnit.SECONDS)
+        seg.close()
+        r.foregroundBitmap?.let { trim(it) }
+    }.getOrNull()
+
+    /** Crops away fully transparent borders. */
+    private fun trim(b: Bitmap): Bitmap? {
+        val w = b.width; val h = b.height; val px = IntArray(w * h); b.getPixels(px, 0, w, 0, 0, w, h)
+        var l = w; var t = h; var r = -1; var bt = -1
+        for (y in 0 until h) for (x in 0 until w) if ((px[y * w + x] ushr 24) > 16) { if (x < l) l = x; if (x > r) r = x; if (y < t) t = y; if (y > bt) bt = y }
+        if (r < l || bt < t) return null
+        return Bitmap.createBitmap(b, l, t, r - l + 1, bt - t + 1)
+    }
+
+    fun make(ctx: android.content.Context, uri: Uri, border: Boolean, mode: Int): ByteArray? = runCatching {
+        val opt = BitmapFactory.Options().apply { inMutable = false }
+        var src = ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opt) } ?: return null
+        if (src.width > 1600 || src.height > 1600) { val k = 1600f / maxOf(src.width, src.height); src = Bitmap.createScaledBitmap(src, (src.width * k).toInt(), (src.height * k).toInt(), true) }
+        var m = mode
+        if (m == AUTO) { val cut = cutout(src); if (cut != null) src = cut else m = ROUNDED }
         val out = Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888)
         val c = Canvas(out)
-        val pad = if (border) 22f else 6f
+        val pad = if (border) 24f else 6f
         val box = 512f - pad * 2
+        if (m == CIRCLE) { // centre square crop
+            val s0 = minOf(src.width, src.height); src = Bitmap.createBitmap(src, (src.width - s0) / 2, (src.height - s0) / 2, s0, s0)
+        }
         val sc = minOf(box / src.width, box / src.height)
         val w = src.width * sc; val h = src.height * sc
         val r = RectF((512 - w) / 2, (512 - h) / 2, (512 + w) / 2, (512 + h) / 2)
-        val corner = if (round) minOf(w, h) / 2 else 36f
-        if (border) {
-            val br = RectF(r.left - 12, r.top - 12, r.right + 12, r.bottom + 12)
-            c.drawRoundRect(br, corner + 12, corner + 12, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE })
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        if (m == AUTO) {
+            if (border) { // white outline that follows the subject's shape
+                val mask = src.extractAlpha()
+                val white = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { color = android.graphics.Color.WHITE }
+                val o = 12f
+                for (i in 0 until 24) {
+                    val a = Math.PI * 2 * i / 24
+                    c.drawBitmap(mask, null, RectF(r.left + (o * kotlin.math.cos(a)).toFloat(), r.top + (o * kotlin.math.sin(a)).toFloat(), r.right + (o * kotlin.math.cos(a)).toFloat(), r.bottom + (o * kotlin.math.sin(a)).toFloat()), white)
+                }
+            }
+            c.drawBitmap(src, null, r, paint)
+        } else {
+            val corner = when (m) { CIRCLE -> w / 2; ROUNDED -> 36f; else -> 0f }
+            if (border) {
+                val br = RectF(r.left - 12, r.top - 12, r.right + 12, r.bottom + 12)
+                c.drawRoundRect(br, corner + 12, corner + 12, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE })
+            }
+            c.save()
+            if (corner > 0) c.clipPath(Path().apply { addRoundRect(r, corner, corner, Path.Direction.CW) })
+            c.drawBitmap(src, null, r, paint)
+            c.restore()
         }
-        c.save()
-        c.clipPath(Path().apply { addRoundRect(r, corner, corner, Path.Direction.CW) })
-        c.drawBitmap(src, null, r, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
-        c.restore()
         val bo = ByteArrayOutputStream()
         @Suppress("DEPRECATION")
         out.compress(if (Build.VERSION.SDK_INT >= 30) Bitmap.CompressFormat.WEBP_LOSSY else Bitmap.CompressFormat.WEBP, 85, bo)
@@ -89,19 +135,21 @@ fun StickerPanel(chatKey: String, onSent: () -> Unit) {
     val scope = rememberCoroutineScope()
     var ver by remember { mutableStateOf(0) }
     var border by remember { mutableStateOf(true) }
-    var round by remember { mutableStateOf(false) }
+    var mode by remember { mutableStateOf(StickerMaker.AUTO) }
     val files = remember(ver) { Engine.stickerDir().listFiles()?.filter { it.name.endsWith(".webp") }?.sortedByDescending { it.lastModified() }.orEmpty() }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { u ->
         if (u != null) scope.launch {
-            val b = withContext(Dispatchers.IO) { StickerMaker.make(ctx, u, border, round)?.also { StickerMaker.save(it) } }
+            val b = withContext(Dispatchers.IO) { StickerMaker.make(ctx, u, border, mode)?.also { StickerMaker.save(it) } }
             if (b == null) android.widget.Toast.makeText(ctx, L("Could not make sticker"), android.widget.Toast.LENGTH_SHORT).show()
             ver++
         }
     }
     Column(Modifier.fillMaxWidth().background(Color.Black).padding(8.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            listOf(L("Auto"), L("Circle"), L("Rounded"), L("Original")).forEachIndexed { i, n ->
+                FilterChip(mode == i, { mode = i }, { Text(n, fontSize = 13.sp) })
+            }
             FilterChip(border, { border = !border }, { Text(L("White outline"), fontSize = 13.sp) })
-            FilterChip(round, { round = !round }, { Text(L("Round"), fontSize = 13.sp) })
         }
         LazyVerticalGrid(GridCells.Fixed(4), Modifier.fillMaxWidth().heightIn(max = 300.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             item {
