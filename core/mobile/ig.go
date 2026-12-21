@@ -649,9 +649,25 @@ func (a *igAccount) item(it map[string]any, names map[string]string, group bool)
 			}
 		}
 		if md != nil {
-			if mm := igSharedMedia(md); mm != nil {
-				m.Media = []jMedia{*mm}
+			ms := a.sharedMedias(md)
+			if len(ms) == 0 {
+				// the thread item often carries only the media id: look the post up
+				if id := str(md["id"]); id != "" {
+					if res, code, err := a.do("GET", "media/"+id+"/info/", nil); err == nil && code < 400 {
+						if its := arr(res["items"]); len(its) > 0 {
+							full := obj(its[0])
+							ms = a.sharedMedias(full)
+							if cap := obj(full["caption"]); cap != nil && str(cap["text"]) != "" && md["caption"] == nil {
+								md["caption"] = cap
+							}
+							if md["user"] == nil {
+								md["user"] = full["user"]
+							}
+						}
+					}
+				}
 			}
+			m.Media = ms
 			if cap := obj(md["caption"]); cap != nil && str(cap["text"]) != "" {
 				m.Text = str(cap["text"])
 			} else if u := str(obj(md["user"])["username"]); u != "" {
@@ -1017,6 +1033,25 @@ func IGFeed(acc, maxID string) (string, error) {
 	}
 	b, _ := json.Marshal(map[string]any{"next": str(res["next_max_id"]), "posts": posts})
 	return string(b), nil
+}
+
+// sharedMedias returns every slide of a carousel post, or the single image/video.
+func (a *igAccount) sharedMedias(md map[string]any) []jMedia {
+	var out []jMedia
+	if cm := arr(md["carousel_media"]); len(cm) > 0 {
+		for _, c := range cm {
+			if mm := igSharedMedia(obj(c)); mm != nil {
+				out = append(out, *mm)
+			}
+		}
+		if len(out) > 0 {
+			return out
+		}
+	}
+	if mm := igSharedMedia(md); mm != nil {
+		out = append(out, *mm)
+	}
+	return out
 }
 
 // igSharedMedia maps a shared post/reel to chat media: best image, plus the mp4 when it is a video (src "thumb#v=mp4").
