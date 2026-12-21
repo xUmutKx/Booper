@@ -160,6 +160,7 @@ object Native : Listener {
         val r = runCatching { Mobile.createGroup(acc, a.network.id, name, members) }
         done(r.exceptionOrNull()?.message)
     }
+    fun groupDetails(key: String): String = runCatching { Mobile.groupDetails(key.substringBefore('|'), net(key), chatId(key)) }.getOrDefault("{}")
     fun leave(key: String) = io.launch { runCatching { Mobile.leaveChat(key.substringBefore('|'), net(key), chatId(key)) } }
     fun deleteMsg(key: String, id: String, remote: Boolean) = io.launch {
         if (remote) runCatching { Mobile.deleteMessage(key.substringBefore('|'), net(key), chatId(key), id) }
