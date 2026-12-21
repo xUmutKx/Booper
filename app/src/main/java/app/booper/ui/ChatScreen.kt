@@ -871,8 +871,12 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
                         else if (md.type == "video") { openVideo(ctx, md.src.replace(".thumb.jpg", ".mp4")) }
                         else { Nav.push(Screen.MediaView(md.src)) }
                     }, onLongClick = onLong)) {
-                    if (model != null && mv >= 0) AsyncImage(model, null, Modifier.widthIn(max = 300.dp).heightIn(max = if (md.type == "sticker") 170.dp else 440.dp)
-                        .let { if (obscure && !reveal && Build.VERSION.SDK_INT >= 31) it.blur(24.dp) else it }, contentScale = ContentScale.Fit)
+                    // photos and videos get their real shape up front: the small preview WhatsApp sends would otherwise show tiny
+                    val sized = md.type != "sticker" && (md.type == "video" || (md.w > 0 && md.h > 0))
+                    val ratio = if (md.w > 0 && md.h > 0) (md.w.toFloat() / md.h).coerceIn(0.56f, 1.9f) else 0.75f
+                    if (model != null && mv >= 0) AsyncImage(model, null, (if (sized) Modifier.width(260.dp).aspectRatio(ratio) else Modifier.widthIn(max = 300.dp).heightIn(max = if (md.type == "sticker") 170.dp else 440.dp))
+                        .let { if (obscure && !reveal && Build.VERSION.SDK_INT >= 31) it.blur(24.dp) else it }, contentScale = if (sized) ContentScale.Crop else ContentScale.Fit)
+                    else if (sized) Box(Modifier.width(260.dp).aspectRatio(ratio).background(Color(0xFF1C1C1E)))
                     else Box(Modifier.size(240.dp, 180.dp).background(MaterialTheme.colorScheme.surfaceVariant).clickable {
                         Native.downloadMedia(Ui.chatKey, md.src); Toast.makeText(ctx, L("Downloading…"), Toast.LENGTH_SHORT).show()
                     }, contentAlignment = Alignment.Center) {

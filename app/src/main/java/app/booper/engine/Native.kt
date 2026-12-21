@@ -331,6 +331,15 @@ object Native : Listener {
             .let { m -> if (m.viewOnce && m.id in voOpened()) m.copy(media = emptyList(), text = "vo:opened") else m }
     }
     private fun voOpened(): Set<String> = appCtx.getSharedPreferences("booper", 0).getStringSet("vo_opened", emptySet()) ?: emptySet()
+    /** Once a video is here, its first frame replaces WhatsApp's tiny blurry preview. */
+    private fun videoCover(key: String) = runCatching {
+        if (!key.endsWith(".mp4")) return@runCatching
+        val f = File(Engine.mediaDir(), key); val t = File(Engine.mediaDir(), key.removeSuffix(".mp4") + ".thumb.jpg")
+        if (!f.exists() || (t.exists() && t.length() > 12_000)) return@runCatching
+        val r = android.media.MediaMetadataRetriever(); r.setDataSource(f.absolutePath)
+        val b = r.getFrameAtTime(300_000) ?: r.frameAtTime; r.release()
+        if (b != null) { t.outputStream().use { b.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, it) }; Engine.mediaVersion.value++ }
+    }
     /** View-once files never go to the gallery. */
     val voFiles: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
     /** Opens a view-once photo/video one time; the file is deleted shortly after (an open video keeps playing). */
@@ -391,7 +400,7 @@ object Native : Listener {
                 val a = o.getJSONArray("msgs")
                 Store.mergeMessages("$acc|${o.getString("chat")}", (0 until a.length()).map { msgOf(a.getJSONObject(it)) })
             }
-            "media" -> { Engine.mediaVersion.value++; io.launch { toGallery(o.optString("key")) } }
+            "media" -> { Engine.mediaVersion.value++; io.launch { videoCover(o.optString("key")); toGallery(o.optString("key")) } }
             "senderAvatar" -> { val n = o.optString("name"); val u = o.optString("url"); if (n.isNotBlank() && u.isNotBlank()) { senderAvatars[Contacts.name(n)] = u; senderAvatars[n] = u } }
             "avatar" -> Store.setChatField("$acc|${o.getString("chat")}") { it.copy(avatar = o.getString("url")) }
             "names" -> {

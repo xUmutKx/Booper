@@ -704,7 +704,7 @@ func (a *waAccount) toMsgX(e *events.Message, live bool) (jMsg, bool) {
 	case msg.GetVideoMessage() != nil:
 		v := msg.GetVideoMessage()
 		m.Text = v.GetCaption()
-		m.Media = []jMedia{{Type: "video", Src: "bm:" + key + ".thumb.jpg", Dur: durStr(int(v.GetSeconds()))}}
+		m.Media = []jMedia{{Type: "video", Src: "bm:" + key + ".thumb.jpg", Dur: durStr(int(v.GetSeconds())), W: int(v.GetWidth()), H: int(v.GetHeight())}}
 		if th := v.GetJPEGThumbnail(); len(th) > 0 {
 			_ = os.WriteFile(mediaPath(key+".thumb.jpg"), th, 0o600)
 		}
