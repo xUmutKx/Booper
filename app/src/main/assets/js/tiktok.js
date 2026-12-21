@@ -14,3 +14,17 @@ Object.assign(B.A, {
   composerSel: '[data-e2e="message-input-area"] [contenteditable="true"], .public-DraftEditor-content[contenteditable="true"], [data-e2e="message-input-area"] textarea',
   sendSel: '[data-e2e="message-send"]'
 });
+// TikTok often lands on the For You feed after login: jump to the DM inbox so chats load.
+(function () {
+  const base = B.A.chats;
+  B.A.chats = function () {
+    const list = base.call(B.A);
+    if (!list.length && !/^\/messages/.test(location.pathname) && Date.now() - (B.ttGo || 0) > 15000) {
+      B.ttGo = Date.now();
+      const n = B.$('[data-e2e="nav-messages"], [data-e2e="top-dm-icon"]');
+      if (n) B.fire(n.closest('a,button,[role="button"]') || n);
+      setTimeout(() => { if (!/^\/messages/.test(location.pathname)) location.href = 'https://www.tiktok.com/messages'; }, 2500);
+    }
+    return list;
+  };
+})();
