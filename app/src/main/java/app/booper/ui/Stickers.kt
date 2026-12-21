@@ -31,6 +31,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -138,7 +139,17 @@ fun StickerPanel(chatKey: String, onSent: () -> Unit) {
     var ver by remember { mutableStateOf(0) }
     var border by remember { mutableStateOf(true) }
     var mode by remember { mutableStateOf(StickerMaker.AUTO) }
+    val sp = remember { Engine.appContext().getSharedPreferences("booper", 0) }
+    var favs by remember(ver) { mutableStateOf(sp.getStringSet("favStickers", emptySet()).orEmpty()) }
+    var menu by remember { mutableStateOf<java.io.File?>(null) }
     val files = remember(ver) { Engine.stickerDir().listFiles()?.filter { it.name.endsWith(".webp") }?.sortedByDescending { it.lastModified() }.orEmpty() }
+    val sorted = files.sortedByDescending { it.name in favs }
+    menu?.let { f -> androidx.compose.material3.AlertDialog(onDismissRequest = { menu = null }, text = {
+        Column {
+            androidx.compose.material3.TextButton({ val n = if (f.name in favs) favs - f.name else favs + f.name; sp.edit().putStringSet("favStickers", n).apply(); favs = n; menu = null }) { Text(if (f.name in favs) L("Remove from favorites") else L("Add to favorites")) }
+            androidx.compose.material3.TextButton({ f.delete(); ver++; menu = null }) { Text(L("Delete")) }
+        }
+    }, confirmButton = {}) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { u ->
         if (u != null) scope.launch {
             val b = withContext(Dispatchers.IO) { StickerMaker.make(ctx, u, border, mode)?.also { StickerMaker.save(it) } }
@@ -160,13 +171,16 @@ fun StickerPanel(chatKey: String, onSent: () -> Unit) {
                     Icon(Icons.Outlined.Add, null, Modifier.size(30.dp), tint = Color.White)
                 }
             }
-            items(files.size) { i ->
-                val f = files[i]
-                AsyncImage(f, null, Modifier.aspectRatio(1f).combinedClickable(
-                    onClick = { scope.launch { val b = withContext(Dispatchers.IO) { f.readBytes() }; Native.sendSticker(chatKey, b); onSent() } },
-                    onLongClick = { f.delete(); ver++ }), contentScale = ContentScale.Fit)
+            items(sorted.size) { i ->
+                val f = sorted[i]
+                Box(Modifier.aspectRatio(1f)) {
+                    AsyncImage(f, null, Modifier.fillMaxSize().combinedClickable(
+                        onClick = { scope.launch { val b = withContext(Dispatchers.IO) { f.readBytes() }; Native.sendSticker(chatKey, b); onSent() } },
+                        onLongClick = { menu = f }), contentScale = ContentScale.Fit)
+                    if (f.name in favs) Icon(Icons.Outlined.Star, null, Modifier.align(Alignment.TopEnd).size(16.dp), tint = Color(0xFFFFC107))
+                }
             }
         }
-        Text(L("Tap to send · long-press to remove · + makes a sticker from a photo"), fontSize = 11.sp, color = Color.Gray, modifier = Modifier.padding(4.dp))
+        Text(L("Tap to send · long-press for favorite/delete · + makes a sticker from a photo"), fontSize = 11.sp, color = Color.Gray, modifier = Modifier.padding(4.dp))
     }
 }

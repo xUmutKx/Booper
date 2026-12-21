@@ -594,13 +594,13 @@ func (a *igAccount) item(it map[string]any, names map[string]string, group bool)
 			md = obj(obj(it["visual_media"])["media"])
 		}
 		if once {
-			m.Text = "👁"
+			m.Text = "View once"
 			if vm := str(obj(it["visual_media"])["view_mode"]); vm == "replayable" {
-				m.Text = "👁 ↻"
+				m.Text = "View once (replayable)"
 			}
 		}
 		if md == nil {
-			m.Text = "📷 Photo (view once)"
+			m.Text = "Photo (view once)"
 			break
 		}
 		if c := arr(obj(md["image_versions2"])["candidates"]); len(c) > 0 {
@@ -622,7 +622,7 @@ func (a *igAccount) item(it map[string]any, names map[string]string, group bool)
 		im := obj(obj(obj(it["animated_media"])["images"])["fixed_height"])
 		m.Media = []jMedia{{Type: "sticker", Src: str(im["url"])}}
 	case "clip", "media_share", "xma_media_share", "story_share", "reel_share", "xma_clip", "felix_share", "xma_reel_share", "xma_story_share":
-		m.Text = "🎬 Shared a post"
+		m.Text = "Shared a post"
 		typ := str(it["item_type"])
 		var md map[string]any
 		switch typ {
@@ -653,9 +653,9 @@ func (a *igAccount) item(it map[string]any, names map[string]string, group bool)
 				m.Media = []jMedia{*mm}
 			}
 			if cap := obj(md["caption"]); cap != nil && str(cap["text"]) != "" {
-				m.Text = "🎬 " + str(cap["text"])
+				m.Text = str(cap["text"])
 			} else if u := str(obj(md["user"])["username"]); u != "" {
-				m.Text = "🎬 @" + u
+				m.Text = "@" + u
 			}
 		} else if x := arr(it[typ]); len(x) > 0 { // xma_* shares arrive as a list of cards
 			card := obj(x[0])
@@ -673,9 +673,9 @@ func (a *igAccount) item(it map[string]any, names map[string]string, group bool)
 				}
 			}
 			if t := str(card["title_text"]); t != "" {
-				m.Text = "🎬 " + t
+				m.Text = t
 			} else if t := str(card["header_title_text"]); t != "" {
-				m.Text = "🎬 " + t
+				m.Text = t
 			}
 		}
 	case "action_log", "placeholder":

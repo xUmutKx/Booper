@@ -299,7 +299,7 @@ fun MailViewScreen(folder: String, uid: Long, from: String, subject: String, dat
                         }
                     } }, update = { w -> w.settings.blockNetworkImage = !pics; w.loadDataWithBaseURL(null, css + b.html, "text/html", "utf-8", null) }, modifier = Modifier.fillMaxWidth().height(520.dp))
                 } else Text(linkifyMail(b.text), fontSize = 15.sp)
-                b.attachments.forEach { Text("📎 $it", Modifier.padding(top = 8.dp), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                b.attachments.forEach { Text(L("Attachment") + ": $it", Modifier.padding(top = 8.dp), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
         }
         val b = body

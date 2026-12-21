@@ -150,6 +150,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.material.icons.automirrored.outlined.Send
+import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -377,7 +378,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(30)) { l -> if (l.isNotEmpty()) { l.forEach { queue(it) }; previewAt = 0 } }
     val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { l -> l.forEach { u -> queue(u, "doc:" + (ctx.contentResolver.getType(u) ?: "application/octet-stream")) } }
     val camUri = remember { FileProvider.getUriForFile(ctx, "app.booper.files", camFile) }
-    val takePic = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok -> if (ok) queue(camUri, "image/jpeg") }
+    val takePic = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok -> if (ok) { queue(camUri, "image/jpeg"); previewAt = pending.size - 1 } }
     val camPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) takePic.launch(camUri) }
     fun camera() {
         attach = false
@@ -531,7 +532,11 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                     Row(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 10.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(if (hd) "HD" else "SD", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp,
                             modifier = Modifier.clip(RoundedCornerShape(16.dp)).background(Color(0xFF2A2A2A)).clickable { hd = !hd }.padding(horizontal = 18.dp, vertical = 14.dp))
-                        Spacer(Modifier.width(8.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Box(Modifier.size(48.dp).clip(CircleShape).background(if (Ui.viewOnce) Color.White else Color(0xFF2A2A2A)).clickable { Ui.viewOnce = !Ui.viewOnce }, contentAlignment = Alignment.Center) {
+                            Icon(Icons.Outlined.Visibility, null, tint = if (Ui.viewOnce) Color.Black else Color.White)
+                        }
+                        Spacer(Modifier.width(6.dp))
                         TextField(text, { text = it }, Modifier.weight(1f), placeholder = { Text(L("Add a caption")) }, maxLines = 4,
                             colors = TextFieldDefaults.colors(focusedContainerColor = Color(0xFF1C1C1E), unfocusedContainerColor = Color(0xFF1C1C1E), focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent, focusedTextColor = Color.White, unfocusedTextColor = Color.White),
                             shape = RoundedCornerShape(22.dp))
@@ -562,7 +567,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
         reply?.let { r ->
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(RoundedCornerShape(16.dp)).background(Color.Black).border(1.dp, Color.White.copy(alpha = 0.7f), RoundedCornerShape(16.dp)).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.AutoMirrored.Outlined.Reply, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp))
-                Text(r.text.ifBlank { "📷" }, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(r.text.ifBlank { L("Photo") }, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 IconButton({ reply = null }, Modifier.size(28.dp)) { Icon(Icons.Outlined.Close, null) }
             }
         }
@@ -590,7 +595,6 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
         }
         if (attach) LazyRow(Modifier.navigationBarsPadding().padding(bottom = 14.dp), contentPadding = PaddingValues(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             item { AttachBtn(Icons.Outlined.CameraAlt, L("Camera")) { camera() } }
-            item { AttachBtn(Icons.Outlined.Visibility, L("View once")) { attach = false; Ui.viewOnce = true; pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) } }
             item { AttachBtn(Icons.Outlined.PhotoLibrary, L("Gallery")) { attach = false; pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) } }
             item { AttachBtn(Icons.Outlined.ContentPaste, L("Paste")) {
                 attach = false
@@ -639,7 +643,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                         }
                     }
                     if (msg.text.isNotBlank() || pm == null) Box(Modifier.padding(top = if (pm != null) 6.dp else 0.dp).widthIn(max = 330.dp).clip(RoundedCornerShape(22.dp)).background(Color.Black).border(1.dp, Color(0xFF3A3A3C), RoundedCornerShape(22.dp)).padding(horizontal = 14.dp, vertical = 9.dp)) {
-                        Text(msg.text.ifBlank { if (msg.media.isNotEmpty()) "📎" else "" }, maxLines = 8, overflow = TextOverflow.Ellipsis, fontSize = s.msgFontSize.sp, lineHeight = (s.msgFontSize * 1.25f).sp, color = Color.White)
+                        Text(msg.text.ifBlank { if (msg.media.isNotEmpty()) L("Attachment") else "" }, maxLines = 8, overflow = TextOverflow.Ellipsis, fontSize = s.msgFontSize.sp, lineHeight = (s.msgFontSize * 1.25f).sp, color = Color.White)
                     }
                     Text(listOf(if (msg.date.isNotBlank()) dateLabel(msg.date) else "", msg.time).filter { it.isNotBlank() }.joinToString(" "), Modifier.padding(horizontal = 6.dp, vertical = 4.dp), fontSize = 11.sp, color = Color.White.copy(alpha = 0.85f), letterSpacing = 0.3.sp)
                     Row(Modifier.clip(RoundedCornerShape(24.dp)).background(Color.Black).padding(horizontal = 6.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -668,6 +672,12 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                             PopRow(Icons.AutoMirrored.Outlined.Forward, L("Forward")) { Ui.share = ShareData(msg.text, emptyList()); close(); onClose() }
                             PopRow(Icons.Outlined.Delete, L("Delete"), danger = true) { delMenu = true }
                             PopRow(Icons.Outlined.MarkChatUnread, L("Mark as Unread")) { Store.editMeta(key) { it.copy(markedUnread = true) }; close(); onClose() }
+                            msg.media.firstOrNull { it.type == "sticker" }?.let { st -> PopRow(Icons.Outlined.StarBorder, L("Save sticker")) {
+                                val f = Engine.mediaFile(st.src)
+                                if (f != null) { runCatching { f.copyTo(java.io.File(Engine.stickerDir(), "sv_" + f.name.substringAfterLast('/').let { n -> if (n.endsWith(".webp")) n else "$n.webp" }), overwrite = true) }; Toast.makeText(ctx, L("Sticker saved"), Toast.LENGTH_SHORT).show() }
+                                else Toast.makeText(ctx, L("Download the sticker first"), Toast.LENGTH_SHORT).show()
+                                close()
+                            } }
                             PopRow(if (msg.id in m.bookmarks) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder, if (msg.id in m.bookmarks) L("Remove bookmark") else L("Bookmark")) {
                                 Store.editMeta(key) { if (msg.id in it.bookmarks) it.copy(bookmarks = it.bookmarks - msg.id) else it.copy(bookmarks = it.bookmarks + msg.id) }; close()
                             }
@@ -806,10 +816,11 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
                     }, onLongClick = onLong)) {
                     if (model != null && mv >= 0) AsyncImage(model, null, Modifier.widthIn(max = 300.dp).heightIn(max = if (md.type == "sticker") 170.dp else 440.dp)
                         .let { if (obscure && !reveal && Build.VERSION.SDK_INT >= 31) it.blur(24.dp) else it }, contentScale = ContentScale.Fit)
-                    else Box(Modifier.size(240.dp, 180.dp).background(MaterialTheme.colorScheme.surfaceVariant).clickable {
+                    else Row(Modifier.background(MaterialTheme.colorScheme.surfaceVariant).clickable {
                         Native.downloadMedia(Ui.chatKey, md.src); Toast.makeText(ctx, L("Downloading…"), Toast.LENGTH_SHORT).show()
-                    }, contentAlignment = Alignment.Center) {
-                        Icon(Icons.Outlined.Download, null, Modifier.size(44.dp))
+                    }.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.Download, null, Modifier.size(24.dp))
+                        Text(when (md.type) { "video" -> L("Video"); "sticker" -> L("Sticker"); else -> L("Photo") }, Modifier.padding(start = 10.dp), fontSize = 15.sp)
                     }
                     if (md.type == "video") Box(Modifier.align(Alignment.Center).size(56.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
                         Icon(Icons.Outlined.PlayArrow, null, tint = Color.White, modifier = Modifier.size(36.dp))

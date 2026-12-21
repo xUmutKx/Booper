@@ -64,7 +64,7 @@ object Notifier {
     /** Native core: one notification per incoming message. */
     fun native(acc: Account, key: String, m: Message) {
         val c = Store.chat(key) ?: Chat(acc.id, key.substringAfter('|'), m.sender.ifBlank { acc.network.title })
-        val body = m.text.ifBlank { if (m.media.isNotEmpty()) when (m.media[0].type) { "audio" -> "🎤"; "video" -> "🎬"; else -> "📷" } else "" }
+        val body = m.text.ifBlank { if (m.media.isNotEmpty()) when (m.media[0].type) { "audio" -> L("Voice message"); "video" -> L("Video"); else -> L("Photo") } else "" }
         val md = m.media.firstOrNull { it.type == "image" || it.type == "video" || it.type == "sticker" }
         val preview = c.copy(preview = if (m.sender.isNotBlank()) "${m.sender}: $body" else body)
         if (md == null || !Prefs.v.notifPreview) { message(acc, preview); return }
@@ -133,7 +133,7 @@ object Notifier {
         val person = androidx.core.app.Person.Builder().setName(senderName).setKey(c.key + senderName).setImportant(true)
             .setIcon(androidx.core.graphics.drawable.IconCompat.createWithBitmap(senderIcon)).build()
         val me = androidx.core.app.Person.Builder().setName(acc.name).build()
-        val msg = NotificationCompat.MessagingStyle.Message(text.ifBlank { "📷" }, System.currentTimeMillis(), person)
+        val msg = NotificationCompat.MessagingStyle.Message(text.ifBlank { L("Photo") }, System.currentTimeMillis(), person)
         if (image != null && !hidden && !(s.obscureAll || m.obscure)) runCatching {
             val uri = androidx.core.content.FileProvider.getUriForFile(app, "app.booper.files", image)
             app.grantUriPermission("com.android.systemui", uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)

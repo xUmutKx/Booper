@@ -14,7 +14,7 @@ Object.assign(B.A, {
     const t = el.querySelector('[data-e2e="dm-new-message-text"]');
     if (t) return B.txt(t);
     const sv = el.querySelector('[data-e2e="dm-new-shared-video"]');
-    if (sv) { const n = sv.querySelector('[class*="PNickname"]'); const a = el.querySelector('a[href*="/video/"]'); return '🎬 ' + (n ? '@' + B.txt(n) : 'Shared video') + (a ? ' ' + a.href : ''); }
+    if (sv) { const n = sv.querySelector('[class*="PNickname"]'); const a = el.querySelector('a[href*="/video/"]'); return '' + (n ? '@' + B.txt(n) : 'Shared video') + (a ? ' ' + a.href : ''); }
     return '';
   },
   msgMedia(el) {

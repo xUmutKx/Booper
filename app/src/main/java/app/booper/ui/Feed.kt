@@ -119,7 +119,7 @@ private fun redditPage(after: String): Pair<List<FeedPost>, String> {
         }
         val body = d.optString("selftext")
         out.add(FeedPost(d.optString("name"), "r/" + d.optString("subreddit"), "", d.optString("title") + if (body.isNotBlank()) "\n\n" + body else "", d.optLong("score"), d.optLong("created_utc") * 1000,
-            media, Network.REDDIT, "u/" + d.optString("author") + " · " + d.optInt("num_comments") + " 💬", "https://www.reddit.com" + d.optString("permalink"), d.optBoolean("over_18")))
+            media, Network.REDDIT, "u/" + d.optString("author") + " · " + d.optInt("num_comments") + " comments", "https://www.reddit.com" + d.optString("permalink"), d.optBoolean("over_18")))
     }
     return out to root.optString("after")
 }
@@ -220,7 +220,7 @@ private fun PostCard(p: FeedPost) {
         if (p.media.size > 1) Text("${pager.currentPage + 1}/${p.media.size}", Modifier.padding(start = 12.dp, top = 6.dp), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         val ctx = androidx.compose.ui.platform.LocalContext.current
         Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (p.likes != 0L) Text((if (p.net == Network.REDDIT) "▲ " else "♥ ") + p.likes, Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold) else Box(Modifier.weight(1f))
+            if (p.likes != 0L) Text(p.likes.toString() + (if (p.net == Network.REDDIT) " points" else " likes"), Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold) else Box(Modifier.weight(1f))
             if (p.link.isNotBlank()) Text(L("Share"), Modifier.clickable { ctx.startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, p.link), null)) }.padding(8.dp), fontSize = 14.sp, color = MaterialTheme.colorScheme.primary)
         }
         if (p.caption.isNotBlank()) Text(p.caption, Modifier.padding(horizontal = 12.dp), fontSize = 14.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)

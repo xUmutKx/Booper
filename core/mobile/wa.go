@@ -232,7 +232,7 @@ func (a *waAccount) handle(evt any) {
 		}
 		if e.IsUnavailable && e.UnavailableType == events.UnavailableTypeViewOnce && !e.Info.IsFromMe {
 			chat := e.Info.Chat.String()
-			m := jMsg{ID: e.Info.ID, Text: "👁 View-once message: WhatsApp only lets the phone open it", Time: hm(e.Info.Timestamp), Date: dmy(e.Info.Timestamp), TS: e.Info.Timestamp.UnixMilli()}
+			m := jMsg{ID: e.Info.ID, Text: "View-once message: WhatsApp only lets the phone open it", Time: hm(e.Info.Timestamp), Date: dmy(e.Info.Timestamp), TS: e.Info.Timestamp.UnixMilli()}
 			emit("message", a.id, map[string]any{"chat": chat, "msg": m})
 		}
 	case *events.PushName:
@@ -562,19 +562,19 @@ func (a *waAccount) toMsg(e *events.Message) (jMsg, bool) {
 		}
 	case msg.GetLocationMessage() != nil:
 		l := msg.GetLocationMessage()
-		m.Text = fmt.Sprintf("📍 https://maps.google.com/?q=%f,%f", l.GetDegreesLatitude(), l.GetDegreesLongitude())
+		m.Text = fmt.Sprintf("Location https://maps.google.com/?q=%f,%f", l.GetDegreesLatitude(), l.GetDegreesLongitude())
 	case msg.GetLiveLocationMessage() != nil:
 		l := msg.GetLiveLocationMessage()
-		m.Text = fmt.Sprintf("📍 Live location https://maps.google.com/?q=%f,%f", l.GetDegreesLatitude(), l.GetDegreesLongitude())
+		m.Text = fmt.Sprintf("Location Live location https://maps.google.com/?q=%f,%f", l.GetDegreesLatitude(), l.GetDegreesLongitude())
 	case msg.GetContactMessage() != nil:
-		m.Text = "👤 " + msg.GetContactMessage().GetDisplayName()
+		m.Text = "Contact: " + msg.GetContactMessage().GetDisplayName()
 	case msg.GetPollCreationMessage() != nil || msg.GetPollCreationMessageV3() != nil:
 		p := msg.GetPollCreationMessage()
 		if p == nil {
 			p = msg.GetPollCreationMessageV3()
 		}
 		var b strings.Builder
-		b.WriteString("📊 " + p.GetName())
+		b.WriteString("Poll: " + p.GetName())
 		for _, o := range p.GetOptions() {
 			b.WriteString("\n○ " + o.GetOptionName())
 		}
@@ -584,7 +584,7 @@ func (a *waAccount) toMsg(e *events.Message) (jMsg, bool) {
 		m.Text = b.String()
 	}
 	if e.IsViewOnce && len(m.Media) > 0 {
-		m.Text = strings.TrimSpace("👁 " + m.Text)
+		m.Text = strings.TrimSpace("View once " + m.Text)
 		for _, md := range m.Media {
 			n := strings.TrimPrefix(md.Src, "bm:")
 			n = strings.TrimSuffix(n, ".thumb.jpg")
@@ -736,7 +736,7 @@ func (a *waAccount) sendMediaCtx(ctx context.Context, chat, mime, name string, d
 	}
 	key := "wa_" + safe(resp.ID)
 	if viewOnce {
-		caption = strings.TrimSpace("👁 " + caption)
+		caption = strings.TrimSpace("View once " + caption)
 	}
 	m := jMsg{ID: resp.ID, Out: true, Text: caption, Time: hm(resp.Timestamp), Date: dmy(resp.Timestamp), TS: resp.Timestamp.UnixMilli()}
 	ext := map[string]string{"image": ".jpg", "video": ".mp4", "audio": ".ogg"}[kind]
@@ -1100,7 +1100,7 @@ func (a *waAccount) sendSticker(chat string, data []byte) (string, error) {
 	_ = os.WriteFile(mediaPath(key), data, 0o600)
 	m := jMsg{ID: resp.ID, Out: true, Time: hm(resp.Timestamp), Date: dmy(resp.Timestamp), TS: resp.Timestamp.UnixMilli(), Media: []jMedia{{Type: "sticker", Src: "bm:" + key, W: 512, H: 512}}}
 	emit("message", a.id, map[string]any{"chat": chat, "msg": m})
-	emit("chat", a.id, map[string]any{"chat": jChat{ID: chat, Preview: "🏷 Sticker", Time: clock(resp.Timestamp), TS: m.TS}})
+	emit("chat", a.id, map[string]any{"chat": jChat{ID: chat, Preview: "Sticker", Time: clock(resp.Timestamp), TS: m.TS}})
 	return resp.ID, nil
 }
 

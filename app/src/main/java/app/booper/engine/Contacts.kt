@@ -31,8 +31,17 @@ object Contacts {
     /** Name for a phone-number-looking string, or the input unchanged. */
     fun name(s: String): String {
         val t = s.trim().removePrefix("~").trim()
-        if (map.isEmpty() || !num.matches(t)) return s
-        return map[key(t)] ?: s
+        if (!num.matches(t)) return s
+        if (map.isEmpty()) return fmt(t)
+        return map[key(t)] ?: fmt(t)
+    }
+
+    /** Turkish numbers as "+90 506 516 32 13"; anything else is left as it came. */
+    fun fmt(n: String): String {
+        val d = n.filter { it.isDigit() }
+        return if (d.length == 12 && d.startsWith("90")) "+90 ${d.substring(2, 5)} ${d.substring(5, 8)} ${d.substring(8, 10)} ${d.substring(10)}"
+        else if (d.length == 11 && d.startsWith("0")) "+90 ${d.substring(1, 4)} ${d.substring(4, 7)} ${d.substring(7, 9)} ${d.substring(9)}"
+        else n
     }
 
     /** WhatsApp LIDs are 13+ digit ids with no phone number behind them. */

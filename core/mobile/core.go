@@ -138,15 +138,15 @@ func preview(m jMsg) string {
 	for _, md := range m.Media {
 		switch md.Type {
 		case "image":
-			return "📷 Photo"
+			return "Photo"
 		case "video":
-			return "🎬 Video"
+			return "Video"
 		case "audio":
-			return "🎤 Voice message"
+			return "Voice message"
 		case "sticker":
-			return "🏷 Sticker"
+			return "Sticker"
 		case "file":
-			return "📄 " + strings.SplitN(md.Dur, "|", 2)[0]
+			return "File: " + strings.SplitN(md.Dur, "|", 2)[0]
 		}
 	}
 	return ""
