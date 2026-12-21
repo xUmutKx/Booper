@@ -813,7 +813,7 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
         horizontalAlignment = if (msg.out) Alignment.End else Alignment.Start) {
         if (group && !msg.out && !grouped && msg.sender.isNotBlank() && !app.booper.engine.Contacts.isLid(msg.sender))
             Text(msg.sender, fontSize = 14.sp, color = nameColor(msg.sender), modifier = Modifier.padding(start = 16.dp, bottom = 3.dp), fontWeight = FontWeight.SemiBold)
-        if (msg.quoted.isNotBlank()) Text(msg.quoted, fontSize = 14.sp, maxLines = 2, color = Color.White,
+        if (msg.quoted.isNotBlank() && msg.text.isBlank()) Text(msg.quoted, fontSize = 14.sp, maxLines = 2, color = Color.White,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp).widthIn(max = 300.dp).clip(RoundedCornerShape(12.dp)).background(Color.Black).border(1.dp, Color.White.copy(alpha = 0.7f), RoundedCornerShape(12.dp)).padding(10.dp))
         val upl = msg.id.startsWith("pending_") && !msg.text.startsWith("⚠")
         Box(contentAlignment = Alignment.Center) {
@@ -832,9 +832,12 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
                     if (model != null && mv >= 0) AsyncImage(model, null, Modifier.widthIn(max = 300.dp).heightIn(max = if (md.type == "sticker") 170.dp else 440.dp)
                         .let { if (obscure && !reveal && Build.VERSION.SDK_INT >= 31) it.blur(24.dp) else it }, contentScale = ContentScale.Fit)
                     else Row(Modifier.background(MaterialTheme.colorScheme.surfaceVariant).clickable {
-                        Native.downloadMedia(Ui.chatKey, md.src); Toast.makeText(ctx, L("Downloading…"), Toast.LENGTH_SHORT).show()
+                        Native.downloadMedia(Ui.chatKey, md.src)
                     }.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.Download, null, Modifier.size(24.dp))
+                        // pictures and stickers fetch themselves when they scroll into view (no toast); the preview replaces this chip when ready
+                        var asked by remember(md.src) { mutableStateOf(false) }
+                        LaunchedEffect(md.src, mv) { if (!asked && md.type != "video" && s.autoPhotos && !md.src.startsWith("bm:pending_")) { asked = true; Native.downloadMedia(Ui.chatKey, md.src) } }
+                        if (asked) androidx.compose.material3.CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp) else Icon(Icons.Outlined.Download, null, Modifier.size(24.dp))
                         Text(when (md.type) { "video" -> L("Video"); "sticker" -> L("Sticker"); else -> L("Photo") }, Modifier.padding(start = 10.dp), fontSize = 15.sp)
                     }
                     if (md.type == "video") Box(Modifier.align(Alignment.Center).size(56.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
@@ -854,6 +857,14 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.widthIn(max = 330.dp).clip(shape).background(bg).let { if (s.bubbleBorder) it.border(0.8.dp, Color.White.copy(alpha = 0.28f), shape) else it }
                     .combinedClickable(onClick = { if (obscure) reveal = !reveal }, onLongClick = { if (s.haptics) hap.performHapticFeedback(HapticFeedbackType.LongPress); onLong() })) {
+                    if (msg.quoted.isNotBlank()) {
+                        // the replied-to message sits inside the bubble; mine is labelled "You"
+                        val mine = remember(msg.quoted) { Store.messages.value[Ui.chatKey].orEmpty().any { it.out && it.text.trim() == msg.quoted.trim() } }
+                        Column(Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp).clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = 0.12f)).padding(horizontal = 10.dp, vertical = 6.dp)) {
+                            Text(if (mine) L("You") else (msg.sender.ifBlank { L("Reply") }), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = fg.copy(alpha = 0.8f))
+                            Text(msg.quoted, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, color = fg.copy(alpha = 0.9f))
+                        }
+                    }
                     if (url != null) LinkCard(url)
                     var expanded by remember(msg.id) { mutableStateOf(false) }
                     var overflow by remember(msg.id) { mutableStateOf(false) }
@@ -885,7 +896,7 @@ internal fun openVideo(ctx: Context, src: String) {
     if ("#v=" in src) { Nav.push(Screen.Video(src.substringAfter("#v="))); return }
     if (src.startsWith("http")) { Nav.push(Screen.Video(src)); return }
     val f = Engine.mediaFile(src)
-    if (f == null) { Native.downloadMedia(Ui.chatKey, src); Toast.makeText(ctx, L("Downloading…"), Toast.LENGTH_SHORT).show(); return }
+    if (f == null) { Native.downloadMedia(Ui.chatKey, src); return }
     Nav.push(Screen.Video(f.absolutePath))
 }
 
@@ -984,7 +995,7 @@ private fun VoiceBubble(id: String, src: String, dur: String, bg: Color, fg: Col
         when {
             f != null -> Voice.toggle(id, f)
             src.startsWith("http") -> ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(src)))
-            else -> { Native.downloadMedia(Ui.chatKey, src); Toast.makeText(ctx, L("Downloading…"), Toast.LENGTH_SHORT).show() }
+            else -> { Native.downloadMedia(Ui.chatKey, src) }
         }
     }
     Row(Modifier.padding(vertical = 2.dp).fillMaxWidth(0.86f).widthIn(max = 340.dp).clip(shape).background(bg)
@@ -1519,7 +1530,7 @@ private fun FileCard(md: app.booper.data.Media, bg: Color, fg: Color, shape: Sha
     val f = Engine.mediaFile(md.src)
     Row(Modifier.padding(vertical = 2.dp).widthIn(max = 300.dp).clip(shape).background(bg)
         .combinedClickable(onClick = {
-            if (f == null) { Native.downloadMedia(Ui.chatKey, md.src); Toast.makeText(ctx, L("Downloading…"), Toast.LENGTH_SHORT).show(); return@combinedClickable }
+            if (f == null) { Native.downloadMedia(Ui.chatKey, md.src); return@combinedClickable }
             val uri = FileProvider.getUriForFile(ctx, "app.booper.files", f)
             val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "*/*"
             runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)) }
