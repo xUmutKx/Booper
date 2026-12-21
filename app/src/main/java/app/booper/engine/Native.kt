@@ -210,6 +210,17 @@ object Native : Listener {
         runCatching { Mobile.editMessage(key.substringBefore('|'), net(key), chatId(key), id, text) }
         Store.editMessage(key, id) { it.copy(text = text) }
     }
+    /** WhatsApp chats that are still a LID: ask the core which phone number they belong to and link them to that chat. */
+    fun resolveLids(acc: String) {
+        if (Store.account(acc)?.network != app.booper.data.Network.WHATSAPP) return
+        io.launch {
+            val lids = Store.chats.value[acc].orEmpty().filter { it.id.endsWith("@lid") }.map { it.id }
+            if (lids.isEmpty()) return@launch
+            val r = runCatching { Mobile.resolveLids(acc, lids.joinToString(",")) }.getOrDefault("")
+            r.split(',').filter { it.contains('=') }.forEach { p -> Store.addAlias("$acc|" + p.substringBefore('='), "$acc|" + p.substringAfter('=')) }
+        }
+    }
+
     fun send(key: String, text: String, replyTo: String = "") = io.launch {
         AutoArchive.onOutgoing(key)
         runCatching { Mobile.sendText(key.substringBefore('|'), net(key), chatId(key), text, replyTo) }
@@ -300,6 +311,7 @@ object Native : Listener {
                 val merged = incoming.map { c -> old[c.id]?.let { p -> c.copy(avatar = c.avatar ?: p.avatar, title = c.title.ifBlank { p.title }) } ?: c }
                 val ids = merged.map { it.id }.toHashSet()
                 Store.setChats(acc, merged + old.values.filter { it.id !in ids })
+                resolveLids(acc)
             }
             "chat" -> {
                 val c = chatOf(acc, o.getJSONObject("chat"))

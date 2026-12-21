@@ -280,6 +280,11 @@ func autoFor(name string) bool {
 // SendReadReceipts controls whether opening a WhatsApp chat tells the sender "read". Default off.
 var SendReadReceipts = false
 
+// ResolveLids maps WhatsApp LID chat ids ("a@lid,b@lid") to phone-number ids; answers "lid=pn" pairs separated by commas.
+func ResolveLids(acc, ids string) string {
+	return waEnsure(acc).resolveLids(ids)
+}
+
 // DeleteMessage deletes one of the user's own messages for everyone.
 func DeleteMessage(acc, network, chat, msgID string) {
 	switch network {

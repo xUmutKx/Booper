@@ -218,6 +218,23 @@ func (a *waAccount) canon(j, alt types.JID) types.JID {
 	return out
 }
 
+func (a *waAccount) resolveLids(ids string) string {
+	if a.client == nil || a.client.Store == nil {
+		return ""
+	}
+	var out []string
+	for _, id := range strings.Split(ids, ",") {
+		j, err := types.ParseJID(strings.TrimSpace(id))
+		if err != nil || j.Server != types.HiddenUserServer {
+			continue
+		}
+		if pn := a.canon(j, types.EmptyJID); pn.Server == types.DefaultUserServer {
+			out = append(out, j.String()+"="+pn.String())
+		}
+	}
+	return strings.Join(out, ",")
+}
+
 func (a *waAccount) handle(evt any) {
 	switch e := evt.(type) {
 	case *events.Connected:
