@@ -53,6 +53,15 @@ object Store {
                 messages.value = o.keys().asSequence().associateWith { k -> msgsFrom(o.getJSONArray(k)) }
             }
         }
+        val flags = c.getSharedPreferences("booper", 0)
+        if (!flags.getBoolean("remerged", false)) {
+            // links inside a single account were made automatically by the old rule: drop them, autoMerge redoes the right ones
+            val old = meta.value.entries.filter { it.value.link.isNotBlank() }.groupBy { it.value.link }
+                .filterValues { g -> g.map { it.key.substringBefore('|') }.distinct().size == 1 }.keys
+            meta.value = meta.value.mapValues { (_, m) -> m.copy(noMerge = false, link = if (m.link in old) "" else m.link) }
+            flags.edit().putBoolean("remerged", true).apply()
+            save()
+        }
     }
 
     // ---------- accounts
@@ -138,16 +147,37 @@ object Store {
     }
     /** Primary chat of a merge group: the most recently active one. */
     fun primary(key: String): String = linked(key).maxByOrNull { chat(it)?.order ?: 0 } ?: key
+
+    private fun net(key: String) = account(key.substringBefore('|'))?.network
+    /** Of several chats on one network the phone-number one is written to, else the most recent. */
+    private fun best(keys: List<String>): String =
+        keys.maxWith(compareBy<String> { it.endsWith("@s.whatsapp.net") }.thenBy { chat(it)?.order ?: 0 })
+    /** One send target per network of a merged person: several ids on the same network look like one chat. */
+    fun channels(key: String): List<String> = linked(key).groupBy { net(it) }.values.map { best(it) }
+    /** The chat to send through when [key] is opened. */
+    fun sendTarget(key: String): String = linked(key).filter { net(it) == net(key) }.let { if (it.isEmpty()) key else best(it) }
+
+    /** Puts [keys], and everything already merged with any of them, into one group. */
+    private fun unify(m: Map<String, ChatMeta>, keys: Collection<String>): Map<String, ChatMeta> {
+        val ids = keys.mapNotNull { m[it]?.link?.ifBlank { null } }.toSet()
+        val id = ids.firstOrNull() ?: UUID.randomUUID().toString().take(8)
+        val all = keys.toSet() + m.filterValues { it.link in ids }.keys
+        if (all.all { m[it]?.link == id }) return m
+        return m + all.associateWith { (m[it] ?: ChatMeta()).copy(link = id) }
+    }
     fun merge(keys: Collection<String>) {
         if (keys.size < 2) return
-        val id = keys.firstNotNullOfOrNull { meta(it).link.ifBlank { null } } ?: UUID.randomUUID().toString().take(8)
-        meta.value = meta.value + keys.associateWith { meta(it).copy(link = id) }; save()
+        meta.value = unify(meta.value, keys); save()
     }
+    /** Splits the networks of a merged person; ids of one network stay together. */
     fun unmerge(key: String) {
-        val l = meta(key).link; if (l.isBlank()) return
-        val rest = meta.value.filter { (k, v) -> v.link == l && k != key }.keys
-        meta.value = meta.value + (key to meta(key).copy(link = "", noMerge = true)) +
-            (if (rest.size == 1) rest.associateWith { meta(it).copy(link = "", noMerge = true) } else emptyMap()); save()
+        if (meta(key).link.isBlank()) return
+        var m = meta.value
+        linked(key).groupBy { net(it) }.values.forEach { g ->
+            val id = if (g.size > 1) UUID.randomUUID().toString().take(8) else ""
+            g.forEach { k -> m = m + (k to (m[k] ?: ChatMeta()).copy(link = id, noMerge = true)) }
+        }
+        meta.value = m; save()
     }
 
     /** WhatsApp told us a LID chat id and a phone-number chat id are the same person; remembered and applied on every save. */
@@ -157,29 +187,40 @@ object Store {
         save()
     }
 
-    /** Same person on several networks (identical saved name, direct chats): link them automatically. */
+    private fun isPerson(c: Chat) = !c.group && !c.id.endsWith("@status") && c.id != "status@broadcast"
+    private fun isNumber(t: String) = t.all { it.isDigit() || it in "+ -()" }
+    /** Last ten digits of the chat's phone number, from a phone-number id or a number used as the title. */
+    private fun phoneOf(c: Chat): String? {
+        val d = when {
+            c.id.endsWith("@s.whatsapp.net") -> c.id.substringBefore('@')
+            c.title.isNotBlank() && isNumber(c.title) -> c.title
+            else -> return null
+        }.filter { it.isDigit() }
+        return if (d.length >= 10 && !app.booper.engine.Contacts.isLid(d)) d.takeLast(10) else null
+    }
+
+    /** The same WhatsApp person on one account under two ids, or (optionally) on several networks: link them automatically. */
     private fun autoMerge() {
-        // two chats of one account with the same name (phone-number id vs. LID id) are the same person: always show them as one
-        run {
-            var m = meta.value
-            chats.value.forEach { (_, l) ->
-                l.filter { c -> !c.group && c.title.trim().length >= 3 && !c.id.endsWith("@status") && c.id != "status@broadcast" && !meta(c.key).noMerge && !c.title.all { it.isDigit() || it == '+' || it == ' ' } }
-                    .groupBy { (meta(it.key).nick.ifBlank { it.title }).trim().lowercase() }.values.filter { it.size > 1 }.forEach { g ->
-                        val id = g.firstNotNullOfOrNull { m[it.key]?.link?.ifBlank { null } } ?: UUID.randomUUID().toString().take(8)
-                        g.forEach { c -> val x = m[c.key] ?: ChatMeta(); if (x.link != id) m = m + (c.key to x.copy(link = id)) }
-                    }
+        // one WhatsApp account, same phone number or same saved name (phone-number id vs. hidden id): always one chat
+        var m: Map<String, ChatMeta> = meta.value
+        chats.value.forEach { (acc, l) ->
+            if (account(acc)?.network != Network.WHATSAPP) return@forEach
+            val groups = HashMap<String, MutableList<String>>()
+            l.filter { isPerson(it) }.forEach { c ->
+                val name = app.booper.engine.Contacts.name(meta(c.key).nick.ifBlank { c.title }).trim().lowercase()
+                if (name.length >= 3 && !isNumber(name)) groups.getOrPut("n$name") { mutableListOf() }.add(c.key)
+                phoneOf(c)?.let { groups.getOrPut("p$it") { mutableListOf() }.add(c.key) }
             }
-            if (m !== meta.value) meta.value = m
+            // a name shared by two different numbers may be two people: those are left apart
+            groups.filter { (g, keys) -> keys.size > 1 && (g.startsWith("p") || keys.mapNotNull { k -> chat(k)?.let { phoneOf(it) } }.distinct().size <= 1) }
+                .values.forEach { m = unify(m, it) }
         }
         runCatching {
-            var m = meta.value
             aliasPrefs().all.forEach { (lk, pk) ->
-                if (pk !is String || chat(lk) == null || chat(pk) == null || meta(lk).noMerge || meta(pk).noMerge) return@forEach
-                val id = listOf(lk, pk).firstNotNullOfOrNull { m[it]?.link?.ifBlank { null } } ?: UUID.randomUUID().toString().take(8)
-                listOf(lk, pk).forEach { k -> val x = m[k] ?: ChatMeta(); if (x.link != id) m = m + (k to x.copy(link = id)) }
+                if (pk is String && chat(lk) != null && chat(pk) != null) m = unify(m, listOf(lk, pk))
             }
-            if (m !== meta.value) meta.value = m
         }
+        if (m !== meta.value) meta.value = m
         if (!Prefs.v.autoMerge) return
         val byName = HashMap<String, MutableList<Chat>>()
         chats.value.values.forEach { l -> l.forEach { c ->
@@ -187,13 +228,9 @@ object Store {
             if (!c.group && n.length >= 3 && !n.all { it.isDigit() || it == '+' || it == ' ' } && !c.id.endsWith("@status") && c.id != "status@broadcast" && !meta(c.key).noMerge)
                 byName.getOrPut(n) { mutableListOf() }.add(c)
         } }
-        var m = meta.value
         for ((_, l) in byName) {
             if (l.map { it.accountId }.distinct().size < 2) continue
-            val one = l.distinctBy { it.accountId }
-            if (one.size < 2) continue
-            val id = one.firstNotNullOfOrNull { m[it.key]?.link?.ifBlank { null } } ?: UUID.randomUUID().toString().take(8)
-            one.forEach { c -> val x = m[c.key] ?: ChatMeta(); if (x.link != id) m = m + (c.key to x.copy(link = id)) }
+            m = unify(m, l.map { it.key })
         }
         if (m !== meta.value) meta.value = m
     }

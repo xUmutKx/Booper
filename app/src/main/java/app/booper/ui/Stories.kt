@@ -1,5 +1,18 @@
 package app.booper.ui
 
+import kotlinx.coroutines.launch
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.combinedClickable
@@ -59,6 +72,9 @@ import coil.compose.AsyncImage
 fun isStoryChat(id: String) = id == "status@broadcast" || id.endsWith("@status")
 
 /** One person's stories across networks. */
+/** Extra facts about an Instagram story item: its own link and the post shared into it. */
+private val storyExtra = java.util.concurrent.ConcurrentHashMap<String, Triple<String, String, String>>() // id -> (account, link, post id)
+
 data class StoryGroup(val who: String, val net: String, val items: List<Message>, val pic: String? = null, val close: Boolean = false) {
     val network get() = app.booper.data.Network.entries.firstOrNull { it.title == net }
     val last get() = items.maxOf { it.ts }
@@ -77,7 +93,10 @@ fun igStoryGroups(): List<StoryGroup> = Store.accounts.value.filter { it.enabled
             val o = arr.getJSONObject(i); val its = o.getJSONArray("items"); val who = o.optString("user")
             StoryGroup(who, "Instagram", (0 until its.length()).map { k ->
                 val it = its.getJSONObject(k); val ts = it.optLong("ts")
-                Message("ig_${who}_$k", false, "", java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(ts)), who,
+                val mid = "ig_${who}_$k"
+                val pk = it.optString("id")
+                storyExtra[mid] = Triple(a.id, if (pk.isBlank()) "" else "https://www.instagram.com/stories/$who/$pk/", it.optString("post"))
+                Message(mid, false, "", java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(ts)), who,
                     media = listOf(app.booper.data.Media(it.optString("type"), it.optString("url"))), ts = ts)
             }, o.optString("pic").ifBlank { null }, o.optBoolean("close"))
         }
@@ -145,7 +164,7 @@ fun StoryRing(name: String, size: Int, pic: String? = null, muted: Boolean = fal
     }
 }
 
-/** Full-screen story player: tap right/left to move, auto-advance, swipe through people. */
+/** Full-screen story player: tap right/left to move, hold to pause, auto-advance, slide between people. */
 @Composable
 fun StoryViewer(groups: List<StoryGroup>, start: Int, onClose: () -> Unit) {
     var gi by remember { mutableIntStateOf(start) }
@@ -154,39 +173,84 @@ fun StoryViewer(groups: List<StoryGroup>, start: Int, onClose: () -> Unit) {
     val m = g.items.getOrNull(ii) ?: run { onClose(); return }
     fun next() { if (ii + 1 < g.items.size) ii++ else if (gi + 1 < groups.size) { gi++; ii = 0 } else onClose() }
     fun prev() { if (ii > 0) ii-- else if (gi > 0) { gi--; ii = 0 } }
-    val vsrc = m.media.firstOrNull()?.src?.takeIf { "#v=" in it }?.substringAfter("#v=")
-    LaunchedEffect(gi, ii) { if (vsrc == null) { kotlinx.coroutines.delay(6000); next() } else { kotlinx.coroutines.delay(90_000); next() } }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var held by remember { mutableStateOf(false) }
+    var sharing by remember { mutableStateOf(false) }
+    var opening by remember { mutableStateOf(false) }
+    val video = remember(gi, ii) { VideoState() }
+    val progress = remember(gi, ii) { Animatable(0f) }
+    val md = m.media.firstOrNull()
+    val isVideo = md != null && (md.type == "video" || "#v=" in md.src)
+    val vsrc = md?.src?.let { if (!isVideo) null else if ("#v=" in it) it.substringAfter("#v=") else Engine.mediaFile(it.replace(".thumb.jpg", ".mp4"))?.absolutePath }
+    val extra = storyExtra[m.id]
+    val paused = held || sharing || opening
+    var clean by remember { mutableStateOf(false) }
+    LaunchedEffect(held) { if (held) kotlinx.coroutines.delay(220); clean = held }
+    LaunchedEffect(gi, ii, paused) {
+        if (paused || vsrc != null) return@LaunchedEffect
+        progress.animateTo(1f, tween((6000 * (1f - progress.value)).toInt(), easing = LinearEasing))
+        next()
+    }
+    LaunchedEffect(gi, ii, video.pos) { if (vsrc != null && video.dur > 0) progress.animateTo(video.pos.toFloat() / video.dur, tween(200, easing = LinearEasing)) }
     androidx.compose.ui.window.Dialog(onClose, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
         Box(Modifier.fillMaxSize().background(Color.Black).pointerInput(gi, ii) {
-            detectTapGestures { o -> if (o.x > size.width / 3) next() else prev() }
+            var downAt = 0L
+            detectTapGestures(
+                onPress = { downAt = System.currentTimeMillis(); held = true; tryAwaitRelease(); held = false },
+                onLongPress = {},
+                onTap = { o -> if (System.currentTimeMillis() - downAt < 300) { if (o.x > size.width / 3) next() else prev() } })
         }) {
-            val md = m.media.firstOrNull()
-            val model = md?.let { val u = it.src.substringBefore("#v="); Engine.mediaFile(u) ?: u.takeIf { s -> s.startsWith("http") } }
-            if (model != null) AsyncImage(model, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-            if (vsrc != null) androidx.compose.runtime.key(gi, ii) {
-                androidx.compose.ui.viewinterop.AndroidView(factory = { c ->
-                    android.widget.VideoView(c).also { vv ->
-                        vv.setVideoURI(android.net.Uri.parse(vsrc))
-                        vv.setOnPreparedListener { it.isLooping = false; vv.start() }
-                        vv.setOnCompletionListener { next() }
-                        vv.setOnErrorListener { _, _, _ -> true }
-                    }
-                }, modifier = Modifier.fillMaxSize())
+            AnimatedContent(Triple(gi, ii, m), Modifier.fillMaxSize(), transitionSpec = {
+                val forward = targetState.first > initialState.first
+                if (targetState.first != initialState.first)
+                    (slideInHorizontally(tween(320)) { if (forward) it else -it } + fadeIn()) togetherWith (slideOutHorizontally(tween(320)) { if (forward) -it else it } + fadeOut())
+                else fadeIn(tween(220)) togetherWith fadeOut(tween(220))
+            }, label = "story") { (tg, ti, item) ->
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    val media = item.media.firstOrNull()
+                    val model = media?.let { val u = it.src.substringBefore("#v="); Engine.mediaFile(u) ?: u.takeIf { s -> s.startsWith("http") } }
+                    if (model != null) AsyncImage(model, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                    if (tg == gi && ti == ii && vsrc != null) VideoPlayer(vsrc, emptyMap(), !paused, 1f, video, Modifier.fillMaxSize(), onEnd = { next() })
+                    if (item.text.isNotBlank()) Text(item.text, Modifier.align(if (model != null) Alignment.BottomCenter else Alignment.Center).padding(24.dp).padding(bottom = 80.dp)
+                        .clip(RoundedCornerShape(12.dp)).background(Color.Black.copy(alpha = if (model != null) 0.55f else 0f)).padding(10.dp),
+                        color = Color.White, fontSize = if (model != null) 16.sp else 26.sp, textAlign = TextAlign.Center)
+                }
             }
-            if (m.text.isNotBlank()) Text(m.text, Modifier.align(if (model != null) Alignment.BottomCenter else Alignment.Center).padding(24.dp).padding(bottom = 30.dp)
-                .clip(RoundedCornerShape(12.dp)).background(Color.Black.copy(alpha = if (model != null) 0.55f else 0f)).padding(10.dp),
-                color = Color.White, fontSize = if (model != null) 16.sp else 26.sp, textAlign = TextAlign.Center)
-            Column(Modifier.fillMaxWidth().statusBarsPadding().padding(10.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                    g.items.indices.forEach { k -> Box(Modifier.weight(1f).height(3.dp).clip(RoundedCornerShape(2.dp)).background(if (k <= ii) Color.White else Color.White.copy(alpha = 0.3f))) }
+            // holding pauses and clears the screen
+            if (!clean) {
+                Column(Modifier.fillMaxWidth().statusBarsPadding().padding(10.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        g.items.indices.forEach { k ->
+                            Box(Modifier.weight(1f).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.3f))) {
+                                Box(Modifier.fillMaxHeight().fillMaxWidth(if (k < ii) 1f else if (k == ii) progress.value.coerceIn(0f, 1f) else 0f).background(Color.White))
+                            }
+                        }
+                    }
+                    Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        StoryRing(g.who, 34, g.pic, false, g.network, g.close); Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) { Text(g.who, color = Color.White, fontWeight = FontWeight.SemiBold); Text(m.time, color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp) }
+                        if (md != null) IconButton({ sharing = true }) { Icon(Icons.Outlined.Share, L("Share"), tint = Color.White) }
+                        IconButton(onClose) { Icon(Icons.Outlined.Close, null, tint = Color.White) }
+                    }
                 }
-                Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    StoryRing(g.who, 34, g.pic, false, g.network, g.close); Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) { Text(g.who, color = Color.White, fontWeight = FontWeight.SemiBold); Text(m.time, color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp) }
-                    IconButton(onClose) { Icon(Icons.Outlined.Close, null, tint = Color.White) }
-                }
+                if (extra != null && extra.third.isNotBlank()) Text(if (opening) "…" else L("View post"), color = Color.Black, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 28.dp).clip(RoundedCornerShape(22.dp)).background(Color.White)
+                        .clickable(enabled = !opening) {
+                            opening = true
+                            scope.launch {
+                                val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { org.json.JSONObject(app.booper.engine.Native.igMedia(extra.first, extra.third)) } }
+                                opening = false
+                                r.onSuccess { o ->
+                                    val a = o.optJSONArray("media") ?: return@onSuccess
+                                    val items = (0 until a.length()).map { i -> a.getJSONObject(i).let { GalleryItem(it.optString("url"), it.optString("type") == "video", link = o.optString("link")) } }
+                                    if (items.isNotEmpty()) { onClose(); Nav.push(Screen.Gallery(items, 0)) }
+                                }.onFailure { android.widget.Toast.makeText(ctx, it.message, android.widget.Toast.LENGTH_SHORT).show() }
+                            }
+                        }.padding(horizontal = 22.dp, vertical = 11.dp))
             }
         }
+        if (sharing && md != null) ShareMediaDialog(GalleryItem(md.src, isVideo, link = "")) { sharing = false }
     }
 }
 

@@ -37,6 +37,8 @@ android {
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true; buildConfig = true }
     packaging { resources { excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "DebugProbesKt.bin", "kotlin-tooling-metadata.json") } }
+    // the Go core is 32 MB: stored compressed it makes the download less than half the size
+    packaging { jniLibs { useLegacyPackaging = true } }
     dependenciesInfo { includeInApk = false; includeInBundle = false }
 }
 dependencies {

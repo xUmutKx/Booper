@@ -2,6 +2,7 @@
 
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import android.os.Build
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -145,6 +146,7 @@ object Ui {
     var viewOnce = false
     var createGroup by mutableStateOf(false)
     val drafts = androidx.compose.runtime.mutableStateMapOf<String, String>()
+    var replyTo by androidx.compose.runtime.mutableStateOf<app.booper.data.Message?>(null)
     val listState = androidx.compose.foundation.lazy.LazyListState()
     var query by mutableStateOf("")
     var searching by mutableStateOf(false)
@@ -213,7 +215,14 @@ fun filterChats(space: String, all: List<Chat>, meta: Map<String, ChatMeta>, now
                 when {
                     lk.isBlank() -> c
                     !seen.add(lk) -> null
-                    else -> c.copy(unread = l.filter { m(it).link == lk }.sumOf { it.unread.coerceAtLeast(0) })
+                    else -> {
+                        val all = l.filter { m(it).link == lk }
+                        // two ids on one network carry the same messages: count them once, and borrow the saved name and photo
+                        val unread = all.groupBy { Store.account(it.accountId)?.network }.values.sumOf { g -> g.maxOf { it.unread.coerceAtLeast(0) } }
+                        val named = all.firstOrNull { x -> app.booper.engine.Contacts.name(x.title).any { it.isLetter() } }
+                        c.copy(unread = unread, title = if (app.booper.engine.Contacts.name(c.title).any { it.isLetter() }) c.title else named?.title ?: c.title,
+                            avatar = c.avatar ?: all.firstNotNullOfOrNull { it.avatar })
+                    }
                 }
             }
         }
@@ -562,9 +571,8 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
                     val mm = if (s.senderDots && !m.locked) senderRe.find(app.booper.engine.Contacts.preview(c.preview))?.takeUnless { app.booper.engine.Contacts.isLid(it.groupValues[1]) } else null
                     val shownPreview = app.booper.engine.Contacts.preview(c.preview).let { p -> senderRe.find(p)?.takeIf { app.booper.engine.Contacts.isLid(it.groupValues[1]) }?.groupValues?.get(2) ?: p }
                     Row(Modifier.weight(1f).let { if (hidden && !m.locked && Build.VERSION.SDK_INT >= 31) it.blur(6.dp) else it }, verticalAlignment = Alignment.Top) {
-                        Text(if (m.locked) "🔒 " + L("Locked chat") else if (app.booper.engine.Native.typingNow.containsKey(c.key)) L("typing…") else if (mm != null) "${mm.groupValues[1].trim()}: ${mm.groupValues[2]}" else shownPreview,
-                            fontSize = 14.sp, lineHeight = 19.sp, maxLines = if (s.compact) 1 else 2, overflow = TextOverflow.Ellipsis,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (unread) 1f else 0.82f))
+                        PreviewText(if (app.booper.engine.Native.typingNow.containsKey(c.key)) L("typing…") else if (mm != null) "${mm.groupValues[1].trim()}: ${mm.groupValues[2]}" else shownPreview,
+                            m.locked, if (s.compact) 1 else 2, MaterialTheme.colorScheme.onSurface.copy(alpha = if (unread) 1f else 0.82f))
                     }
                     if (unread) Box(Modifier.padding(start = 8.dp, top = 2.dp).defaultMinSize(minWidth = 20.dp, minHeight = 20.dp).clip(CircleShape).background(MaterialTheme.colorScheme.onSurface).padding(horizontal = 5.dp), contentAlignment = Alignment.Center) {
                         Text(if (c.unread > 0) c.unread.toString() else "", color = MaterialTheme.colorScheme.surface, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
@@ -686,7 +694,7 @@ fun ChatActions(key: String) {
                     MenuItem(if (m.locked) L("Unlock chat") else L("Lock chat"), if (m.locked) Icons.Outlined.LockOpen else Icons.Outlined.Lock) {
                         Nav.auth(L("Chat lock")) { Store.editMeta(key) { it.copy(locked = !it.locked) } }; close()
                     }
-                    if (m.link.isNotBlank()) MenuItem(L("Unmerge"), Icons.AutoMirrored.Outlined.CallSplit) { Store.linked(key).forEach { Store.unmerge(it) }; close() }
+                    if (Store.channels(key).size > 1) MenuItem(L("Unmerge"), Icons.AutoMirrored.Outlined.CallSplit) { Store.unmerge(key); close() }
                     MenuItem(L("Delete chat"), Icons.Outlined.Delete) { Store.removeChat(key); close() }
                     HorizontalDivider(Modifier.padding(vertical = 6.dp), color = Color(0xFF3A3A3C))
                     MenuItem(L("Label"), Icons.AutoMirrored.Outlined.Label, chevron = true) { dlg = "labels" }
@@ -704,39 +712,59 @@ fun ChatActions(key: String) {
     }
 }
 
-/** Pick chats of the same person on other networks to merge into one conversation. */
+/** Full-screen choice of the chats that belong to the same person; likely matches come first. */
 @Composable
 fun MergePicker(key: String, onDismiss: () -> Unit) {
     val me = Store.chat(key) ?: return onDismiss()
     val chatsMap by Store.chats.collectAsState()
     val accounts by Store.accounts.collectAsState()
     var q by remember { mutableStateOf("") }
-    var sel by remember { mutableStateOf(Store.linked(key).toSet() - key) }
-    val myName = me.name().lowercase()
-    val cands = chatsMap.filterKeys { it != me.accountId }.values.flatten().filter { !it.group && !isStoryChat(it.id) }
-    val shown = cands.filter { q.isBlank() || it.name().contains(q, true) }
-        .sortedWith(compareByDescending<Chat> { it.key in sel }.thenByDescending { it.name().lowercase() == myName }.thenByDescending { it.order }).take(60)
-    AlertDialog(onDismissRequest = onDismiss, title = { Text(L("Merge with…")) },
-        confirmButton = { TextButton({ Store.merge(sel + key); onDismiss() }) { Text(L("Merge")) } },
-        dismissButton = { TextButton(onDismiss) { Text(L("Cancel")) } },
-        text = {
-            Column {
-                OutlinedTextField(q, { q = it }, placeholder = { Text(L("Search")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Spacer(Modifier.height(8.dp))
-                LazyColumn(Modifier.heightIn(max = 380.dp)) {
-                    items(shown, key = { it.key }) { c ->
-                        val a = accounts.firstOrNull { it.id == c.accountId }
-                        Row(Modifier.fillMaxWidth().clickable { sel = if (c.key in sel) sel - c.key else sel + c.key }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(c.key in sel, null)
-                            Column(Modifier.weight(1f)) {
-                                Text(c.name(), maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = if (c.name().lowercase() == myName) FontWeight.Bold else FontWeight.Normal)
-                                Text(a?.name ?: "", fontSize = 12.sp, color = Color.Gray)
-                            }
+    val already = remember(key) { Store.linked(key).toSet() - key }
+    var sel by remember { mutableStateOf(already) }
+    val cands = remember(chatsMap) { chatsMap.values.flatten().filter { !it.group && !isStoryChat(it.id) && it.key != key } }
+    val similar = remember(cands) { cands.associate { it.key to likeness(me, it) } }
+    val shown = cands.filter { q.isBlank() || it.name().contains(q, true) || app.booper.engine.Contacts.name(it.name()).contains(q, true) || it.id.substringBefore('@').contains(q) }
+        .sortedWith(compareByDescending<Chat> { it.key in already }.thenByDescending { similar[it.key] ?: 0 }.thenByDescending { it.order })
+    androidx.compose.ui.window.Dialog(onDismiss, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onDismiss) { Icon(Icons.Outlined.Close, null, tint = Color.White) }
+                Text(L("Merge with…"), Modifier.weight(1f).padding(start = 8.dp), fontSize = 20.sp, color = Color.White)
+                TextButton({ Store.merge(sel + key); onDismiss() }, enabled = sel.any { it !in already }) { Text(L("Merge")) }
+            }
+            OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp), placeholder = { Text(L("Search")) }, singleLine = true, shape = RoundedCornerShape(24.dp))
+            LazyColumn(Modifier.weight(1f).padding(top = 8.dp)) {
+                items(shown, key = { it.key }) { c ->
+                    val a = accounts.firstOrNull { it.id == c.accountId }
+                    val on = c.key in sel
+                    Row(Modifier.fillMaxWidth().clickable(enabled = c.key !in already) { sel = if (on) sel - c.key else sel + c.key }.padding(horizontal = 18.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Avatar(c.avatarSrc(), app.booper.engine.Contacts.name(c.name()), 48.dp, a?.network, accId = a?.id)
+                        Spacer(Modifier.width(14.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(app.booper.engine.Contacts.name(c.name()), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 17.sp, color = Color.White,
+                                fontWeight = if ((similar[c.key] ?: 0) > 0) FontWeight.SemiBold else FontWeight.Normal)
+                            val num = c.id.takeIf { it.endsWith("@s.whatsapp.net") }?.substringBefore('@')
+                            Text(listOfNotNull(num?.let { "+$it" }, a?.name).joinToString(" · "), fontSize = 12.sp, color = Color.Gray, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
+                        Icon(if (on) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked, null, tint = if (on) Color.White else Color.Gray)
                     }
                 }
             }
-        })
+        }
+    }
+}
+
+/** How likely two chats are the same person: same number, same name, shared name parts. */
+private fun likeness(a: Chat, b: Chat): Int {
+    fun name(c: Chat) = app.booper.engine.Contacts.name(c.name()).trim().lowercase()
+    fun phone(c: Chat) = (c.id.substringBefore('@').takeIf { c.id.endsWith("@s.whatsapp.net") } ?: c.title.takeIf { t -> t.none { it.isLetter() } }.orEmpty())
+        .filter { it.isDigit() }.takeLast(10)
+    val pa = phone(a); val na = name(a); val nb = name(b)
+    if (pa.length == 10 && pa == phone(b)) return 100
+    if (na == nb) return 90
+    fun parts(n: String) = n.split(' ', '.', '_', '-').filter { it.length >= 3 }.toSet()
+    val shared = parts(na).intersect(parts(nb)).size
+    return if (shared > 0) 40 + shared * 10 else if (na.length >= 4 && (na in nb || nb.length >= 4 && nb in na)) 30 else 0
 }
 
 @Composable
