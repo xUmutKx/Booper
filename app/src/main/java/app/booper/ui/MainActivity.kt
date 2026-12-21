@@ -248,7 +248,7 @@ class BubbleActivity : FragmentActivity() {
                             override fun onAuthenticationSucceeded(r: androidx.biometric.BiometricPrompt.AuthenticationResult) { locked = false }
                         }).authenticate(androidx.biometric.BiometricPrompt.PromptInfo.Builder().setTitle(L("Unlock Booper"))
                             .setAllowedAuthenticators(androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK or androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL).build())
-                    } else ChatView(key, quick = false, onClose = { finish() })
+                    } else ChatView(key, quick = false, bubble = true, onClose = { finish() })
                 }
             }
         }
