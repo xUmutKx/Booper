@@ -242,19 +242,26 @@ object Notifier {
         if (s.noisyMode && !m.locked) main.post { speak("${c.title}: ${if (s.obscureAll || m.obscure) L("new message") else c.preview}") }
     }
 
-    /** The chat picture with a mini network logo on its lower left corner. */
+    /** The chat picture with the network logo as a mini round badge floating over its lower left edge. */
     private fun withNetwork(avatar: android.graphics.Bitmap, tile: Int): android.graphics.Bitmap {
         val size = 192
         val out = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
         val cv = android.graphics.Canvas(out)
-        cv.drawBitmap(avatar, null, android.graphics.Rect(0, 0, size, size), android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG))
+        val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG)
         val logo = if (tile == 0) null else androidx.core.content.ContextCompat.getDrawable(app, tile)
+        // the picture leaves a small margin so the badge can hang over its edge
+        val inset = if (logo == null) 0 else 14
+        cv.drawBitmap(avatar, null, android.graphics.Rect(inset, 0, size, size - inset), p)
         if (logo != null) {
-            val d = 78
-            // a clear gap around the logo separates it from the picture
-            val gap = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.CLEAR) }
-            cv.drawCircle(d / 2f, size - d / 2f, d / 2f + 7, gap)
+            val d = 80
+            val r = d / 2f; val cx = r; val cy = size - r
+            p.color = android.graphics.Color.BLACK; cv.drawCircle(cx, cy, r, p)
+            cv.save()
+            cv.clipPath(android.graphics.Path().apply { addCircle(cx, cy, r, android.graphics.Path.Direction.CW) })
             logo.setBounds(0, size - d, d, size); logo.draw(cv)
+            cv.restore()
+            p.style = android.graphics.Paint.Style.STROKE; p.strokeWidth = 4f; p.color = android.graphics.Color.WHITE
+            cv.drawCircle(cx, cy, r - 2f, p)
         }
         return out
     }
