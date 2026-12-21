@@ -86,7 +86,7 @@ data class Settings(
 ) {
     fun netMode(n: Network): Int = netVis.split(',').firstOrNull { it.startsWith(n.name + "=") }?.substringAfter('=')?.toIntOrNull() ?: 0
     fun withNetMode(n: Network, m: Int): Settings = copy(netVis = (netVis.split(',').filter { it.isNotBlank() && !it.startsWith(n.name + "=") } + (if (m != 0) listOf("${n.name}=$m") else emptyList())).joinToString(","))
- {
+
     fun toJson(): JSONObject = JSONObject().apply {
         put("themeMode", themeMode); put("amoled", amoled); put("dyn", dynamicColor); put("accent", accent)
         put("bo", bubbleOut); put("bi", bubbleIn); put("bot", bubbleOutText); put("bit", bubbleInText); put("br", bubbleRadius)
