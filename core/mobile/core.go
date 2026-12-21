@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"go.mau.fi/whatsmeow/types"
 )
 
 // Listener is implemented in Kotlin.
@@ -454,4 +456,43 @@ func SendMediaThumb(acc, network, chat, mime, name string, data []byte, caption 
 		return waEnsure(acc).sendMediaFull(chat, mime, name, data, caption, false, thumb)
 	}
 	return SendMedia(acc, network, chat, mime, name, data, caption)
+}
+
+// PhoneFor returns the phone number ("+90…") behind a WhatsApp chat, also for chats WhatsApp addresses by LID; "" when unknown.
+func PhoneFor(acc, network, chat string) string {
+	if network != "whatsapp" {
+		return ""
+	}
+	a := waEnsure(acc)
+	if a.init() != nil {
+		return ""
+	}
+	j, err := types.ParseJID(chat)
+	if err != nil {
+		return ""
+	}
+	p := a.pnChat(j)
+	if p.Server == types.DefaultUserServer && p.User != "" {
+		return "+" + p.User
+	}
+	return ""
+}
+
+// ResolveLIDs maps WhatsApp LID chat ids (comma separated) to phone-number chat ids: {"<lid>":"<pn>"} for the known ones.
+func ResolveLIDs(acc, ids string) string {
+	out := map[string]string{}
+	a := waEnsure(acc)
+	if a.init() == nil {
+		for _, id := range strings.Split(ids, ",") {
+			j, err := types.ParseJID(strings.TrimSpace(id))
+			if err != nil || j.Server != types.HiddenUserServer {
+				continue
+			}
+			if p := a.pnChat(j); p.Server == types.DefaultUserServer {
+				out[j.String()] = p.String()
+			}
+		}
+	}
+	b, _ := json.Marshal(out)
+	return string(b)
 }

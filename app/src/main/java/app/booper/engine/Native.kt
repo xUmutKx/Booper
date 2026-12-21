@@ -202,6 +202,14 @@ object Native : Listener {
         kotlinx.coroutines.withContext(Dispatchers.Main) { done(r.exceptionOrNull()?.message) }
     }
     fun igFeed(acc: String, maxId: String): String = Mobile.igFeed(acc, maxId)
+    /** Phone number behind a chat ("+90…"), "" when unknown. Call off the main thread. */
+    fun phoneFor(key: String): String = runCatching { Mobile.phoneFor(key.substringBefore('|'), net(key), chatId(key)) }.getOrDefault("")
+    /** Folds chats WhatsApp showed under a hidden LID into the person's phone-number chat. */
+    fun foldLidChats(acc: String) = io.launch {
+        val lids = Store.chats.value[acc].orEmpty().map { it.id }.filter { it.endsWith("@lid") }
+        if (lids.isEmpty()) return@launch
+        runCatching { val o = JSONObject(Mobile.resolveLIDs(acc, lids.joinToString(","))); o.keys().forEach { l -> Store.foldChat("$acc|$l", "$acc|${o.getString(l)}") } }
+    }
     fun igStories(acc: String): String = runCatching { Mobile.igStories(acc) }.getOrDefault("[]")
     fun communities(acc: String): String = runCatching { Mobile.communities(acc, Store.account(acc)?.network?.id ?: "") }.getOrDefault("[]")
     fun groupDetails(key: String): String = runCatching { Mobile.groupDetails(key.substringBefore('|'), net(key), chatId(key)) }.getOrDefault("{}")
@@ -313,6 +321,7 @@ object Native : Listener {
                 Store.setStatus(acc, L(o.optString("text")))
                 if (li) setLogin(acc, LoginEvent("done"))
                 if (li && account.network.id == "whatsapp") io.launch {
+                    kotlinx.coroutines.delay(4000); foldLidChats(acc)
                     for (d in longArrayOf(6000, 25000, 60000, 120000)) {
                         kotlinx.coroutines.delay(d)
                         val ids = Store.chats.value[acc].orEmpty().filter { it.avatar == null && it.id.isNotBlank() }.map { it.id }
