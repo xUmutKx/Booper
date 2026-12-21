@@ -125,6 +125,8 @@ object Native : Listener {
         if (!Prefs.v.incognito) markRead(key)
     }
     val typingNow = androidx.compose.runtime.mutableStateMapOf<String, Long>()
+    /** Message id -> (delivered at, read at), as seen by this device. */
+    val receiptTimes = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Long>>()
     /** Group member name -> profile photo URL. */
     val senderAvatars = androidx.compose.runtime.mutableStateMapOf<String, String>()
     private var lastTyping = 0L
@@ -287,7 +289,11 @@ object Native : Listener {
             "receipt" -> if (!o.optBoolean("self")) {
                 val ids = o.optJSONArray("ids"); val ck = "$acc|${o.getString("chat")}"
                 val rd = o.optString("level") != "delivered"
-                if (ids != null) for (i in 0 until ids.length()) Store.editMessage(ck, ids.getString(i)) { if (rd) it.copy(seen = true, delivered = true) else it.copy(delivered = true) }
+                if (ids != null) for (i in 0 until ids.length()) {
+                    val id = ids.getString(i); val now = System.currentTimeMillis()
+                    receiptTimes[id] = (receiptTimes[id] ?: (0L to 0L)).let { (d, r) -> if (rd) (if (d == 0L) now else d) to now else now to r }
+                    Store.editMessage(ck, id) { if (rd) it.copy(seen = true, delivered = true) else it.copy(delivered = true) }
+                }
             }
             "reaction" -> Store.editMessage("$acc|${o.getString("chat")}", o.getString("id")) { it.copy(reactions = o.optString("emoji")) }
             "qr" -> if (login.value[acc]?.type != "code") setLogin(acc, LoginEvent("qr", o.optString("code")))
