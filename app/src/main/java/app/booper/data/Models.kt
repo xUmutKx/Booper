@@ -96,7 +96,9 @@ data class Message(
     val quoteFrom: String = "",
     val quoteId: String = "",
     /** Local send state: "" sent/received, "sending", or the error text when it failed. */
-    val failed: String = ""
+    val failed: String = "",
+    /** WhatsApp view-once: opens one time, then the file is deleted. */
+    val viewOnce: Boolean = false
 )
 
 /** Local-only per-chat state (pin, archive, labels, snooze…). */

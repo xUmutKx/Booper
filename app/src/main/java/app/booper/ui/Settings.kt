@@ -848,6 +848,12 @@ fun StorageScreen() {
                 ap = v; Engine.appContext().getSharedPreferences("booper", 0).edit().putBoolean("autoplayVideos", v).apply()
             }
         }
+        item {
+            var hdp by remember { mutableStateOf(photoHd()) }
+            SwitchRow(Icons.Outlined.Photo, L("Send photos in HD"), L("On: the original photo. Off: a smaller photo (1600 px) that uses less data. You can switch it for each send too."), hdp) { v ->
+                hdp = v; Engine.appContext().getSharedPreferences("booper", 0).edit().putBoolean("photoHd", v).apply()
+            }
+        }
         item { Header(L("Media visibility")) }
         item { SwitchRow(Icons.Outlined.Image, L("Save to gallery"), L("Incoming photos and videos are copied to Pictures/Booper and Movies/Booper"), st.saveToGallery) { v -> set { it.copy(saveToGallery = v) } } }
         item { Header(L("Per account")) }

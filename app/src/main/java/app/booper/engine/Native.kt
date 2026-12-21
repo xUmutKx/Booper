@@ -73,6 +73,7 @@ object Native : Listener {
             runCatching { File(Engine.mediaDir(), key).takeIf { it.exists() }?.copyTo(File(Engine.stickerDir(), key), overwrite = true) }
             return
         }
+        if (key.substringBefore('.') in voFiles) return
         if (!Prefs.v.saveToGallery || key.startsWith("camera_") || key.startsWith("voice_") || key.endsWith(".ogg") || key.contains(".thumb")) return
         val f = File(Engine.mediaDir(), key).takeIf { it.exists() } ?: return
         val video = key.endsWith(".mp4")
@@ -148,6 +149,7 @@ object Native : Listener {
 
     // ---- chat operations
     fun open(key: String) = io.launch {
+        if (!Prefs.v.incognito) runCatching { Mobile.chatOpen(key.substringBefore('|'), net(key), chatId(key), true) }
         runCatching { Mobile.loadHistory(key.substringBefore('|'), net(key), chatId(key), 50L) }
         if (!Prefs.v.incognito) markRead(key)
     }
@@ -255,14 +257,14 @@ object Native : Listener {
         val type = when { mime.startsWith("image/") -> "image"; mime.startsWith("video/") -> "file"; mime.startsWith("audio/") -> "audio"; else -> "file" }
         runCatching { File(Engine.mediaDir(), "$pid.$ext").writeBytes(data) }
         val sz = if (data.size > 1 shl 20) "%.1f MB".format(data.size / 1048576f) else "${data.size / 1024} KB"
-        Store.mergeMessages(key, listOf(app.booper.data.Message(pid, true, (if (caption.isNotBlank()) "$caption\n" else "") + "⏳ " + L("Uploading…"),
+        Store.mergeMessages(key, listOf(app.booper.data.Message(pid, true, (if (caption.isNotBlank()) "$caption\n" else "") + L("Uploading…"),
             media = listOf(app.booper.data.Media(type, "bm:$pid.$ext", dur = "$name|$sz")), ts = System.currentTimeMillis())))
         val thumb = if (mime.startsWith("video/")) videoThumb(data) else null
         runCatching { if (vo) Mobile.sendViewOnce(key.substringBefore('|'), net(key), chatId(key), mime, name, data, caption)
             else Mobile.sendMediaThumb(key.substringBefore('|'), net(key), chatId(key), mime, name, data, caption, thumb ?: ByteArray(0)) }
             .onSuccess { Store.removeMessage(key, pid) }
             .onFailure {
-                Store.editMessage(key, pid) { m -> m.copy(text = "⚠ " + L("Send failed") + ": " + (it.message ?: "")) }
+                Store.editMessage(key, pid) { m -> m.copy(text = L("Send failed") + ": " + (it.message ?: "")) }
                 Store.setStatus(key.substringBefore('|'), L("Send failed") + ": " + it.message)
             }
     }
@@ -313,8 +315,27 @@ object Native : Listener {
         return Message(o.getString("id"), o.optBoolean("out"), o.optString("text"), o.optString("time"), Contacts.name(o.optString("sender")),
             (0 until med.length()).map { i -> med.getJSONObject(i).let { Media(it.optString("type"), it.optString("src"), null, it.optInt("w"), it.optInt("h"), it.optString("dur"), it.optString("url"), it.optString("video")) } },
             o.optString("react"), o.optString("quote"), o.optString("date"), o.optLong("ts"),
-            quoteFrom = o.optString("quoteFrom").let { Contacts.name(it) }, quoteId = o.optString("quoteId"))
+            quoteFrom = o.optString("quoteFrom").let { Contacts.name(it) }, quoteId = o.optString("quoteId"), viewOnce = o.optBoolean("vo"))
+            .also { m -> if (m.viewOnce) m.media.forEach { md -> voFiles.add(md.src.removePrefix("bm:").substringBefore('.')) } }
+            .let { m -> if (m.viewOnce && m.id in voOpened()) m.copy(media = emptyList(), text = "vo:opened") else m }
     }
+    private fun voOpened(): Set<String> = appCtx.getSharedPreferences("booper", 0).getStringSet("vo_opened", emptySet()) ?: emptySet()
+    /** View-once files never go to the gallery. */
+    val voFiles: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
+    /** Opens a view-once photo/video one time; the file is deleted shortly after (an open video keeps playing). */
+    fun openViewOnce(key: String, m: Message, open: () -> Unit) {
+        open()
+        Store.editMessage(key, m.id) { it.copy(media = emptyList(), text = "vo:opened") }
+        runCatching { val p = appCtx.getSharedPreferences("booper", 0); p.edit().putStringSet("vo_opened", (voOpened() + m.id).toList().takeLast(500).toSet()).apply() }
+        io.launch {
+            kotlinx.coroutines.delay(20_000)
+            m.media.forEach { md -> val n = md.src.removePrefix("bm:").substringBefore('.')
+                Engine.mediaDir().listFiles()?.filter { it.name.startsWith(n) }?.forEach { it.delete() } }
+            Engine.mediaVersion.value++
+        }
+    }
+    /** WhatsApp only sends "typing…" while this device is online in the chat. */
+    fun close(key: String) = io.launch { if (!Prefs.v.incognito) runCatching { Mobile.chatOpen(key.substringBefore('|'), net(key), chatId(key), false) } }
 
     private fun handle(o: JSONObject) {
         val acc = o.getString("acc")

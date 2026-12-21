@@ -498,7 +498,7 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
                 Row(verticalAlignment = Alignment.Top) {
                     val hidden = m.obscure || s.obscureAll
                     val mm = if (s.senderDots && !m.locked) senderRe.find(app.booper.engine.Contacts.preview(c.preview))?.takeUnless { app.booper.engine.Contacts.isLid(it.groupValues[1]) } else null
-                    val shownPreview = app.booper.engine.Contacts.preview(c.preview).let { p -> senderRe.find(p)?.takeIf { app.booper.engine.Contacts.isLid(it.groupValues[1]) }?.groupValues?.get(2) ?: p }
+                    val shownPreview = app.booper.engine.Contacts.preview(c.preview).let { p -> senderRe.find(p)?.takeIf { app.booper.engine.Contacts.isLid(it.groupValues[1]) }?.groupValues?.get(2) ?: p }.let { trPreview(it) }
                     Row(Modifier.weight(1f).let { if (hidden && !m.locked && Build.VERSION.SDK_INT >= 31) it.blur(6.dp) else it }, verticalAlignment = Alignment.Top) {
                         Text(if (m.locked) "🔒 " + L("Locked chat") else if (app.booper.engine.Native.typingNow.containsKey(c.key)) L("typing…") else if (mm != null) "${mm.groupValues[1].trim()}: ${mm.groupValues[2]}" else shownPreview,
                             fontSize = 14.sp, lineHeight = 19.sp, maxLines = if (s.compact) 1 else 2, overflow = TextOverflow.Ellipsis,
@@ -930,4 +930,16 @@ fun BlastScreen() {
             }, enabled = text.isNotBlank() && sel.isNotEmpty()) { Icon(Icons.AutoMirrored.Outlined.Send, null) }
         }
     }
+}
+
+/** Media labels the core writes in English ("Photo", "Document: x") shown in the app's language. */
+fun trPreview(p: String): String {
+    val i = p.indexOf(": ")
+    val (who, rest) = if (i > 0 && !p.startsWith("Document: ")) p.substring(0, i + 2) to p.substring(i + 2) else "" to p
+    val t = when {
+        rest in setOf("Photo", "Video", "Voice message", "Sticker", "View-once message") -> L(rest)
+        rest.startsWith("Document: ") -> L("Document") + ": " + rest.removePrefix("Document: ")
+        else -> return p
+    }
+    return who + t
 }
