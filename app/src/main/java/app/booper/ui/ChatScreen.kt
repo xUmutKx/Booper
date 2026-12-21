@@ -43,6 +43,8 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -932,14 +934,32 @@ fun VideoScreen(src: String) {
     var tried by remember(src) { mutableStateOf(ttId == null) }
     LaunchedEffect(src) { if (ttId != null) { direct = withContext(kotlinx.coroutines.Dispatchers.IO) { tiktokDirect(ttId) }; tried = true } }
     var dragY by remember { mutableFloatStateOf(0f) }
+    var zoom by remember { mutableFloatStateOf(1f) }
+    var zoff by remember { mutableStateOf(Offset.Zero) }
+    val zm = Modifier.graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = zoff.x; translationY = zoff.y }
     Box(Modifier.fillMaxSize().background(Color.Black).pointerInput(Unit) {
         detectVerticalDragGestures(onDragEnd = { if (dragY > 260f) Nav.pop(); dragY = 0f }, onDragCancel = { dragY = 0f }) { _, d -> if (d > 0 || dragY > 0) dragY += d }
+    }.pointerInput(Unit) {
+        // two fingers zoom freely (0.5x - 8x), one finger pans while zoomed; otherwise the touch is left for swipe-down-to-close
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false)
+            do {
+                val ev = awaitPointerEvent()
+                val down = ev.changes.count { it.pressed }
+                if (down >= 2 || zoom > 1.01f) {
+                    if (down >= 2) zoom = (zoom * ev.calculateZoom()).coerceIn(0.5f, 8f)
+                    zoff = if (zoom > 1f) zoff + ev.calculatePan() else Offset.Zero
+                    ev.changes.forEach { it.consume() }
+                }
+            } while (ev.changes.any { it.pressed })
+            if (zoom < 1f) { zoom = 1f; zoff = Offset.Zero }
+        }
     }) {
         if (!tried) androidx.compose.material3.CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
         else if (direct != null && direct!!.images.isNotEmpty()) {
             val imgs = direct!!.images
             val pg = androidx.compose.foundation.pager.rememberPagerState { imgs.size }
-            androidx.compose.foundation.pager.HorizontalPager(pg, Modifier.fillMaxSize()) { i -> AsyncImage(imgs[i], null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
+            androidx.compose.foundation.pager.HorizontalPager(pg, Modifier.fillMaxSize().then(zm)) { i -> AsyncImage(imgs[i], null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
             Text("${pg.currentPage + 1} / ${imgs.size}", color = Color.White, modifier = Modifier.align(Alignment.BottomCenter).padding(24.dp).navigationBarsPadding())
         }
         else if (ttId != null && direct == null) androidx.compose.ui.viewinterop.AndroidView(factory = { c ->
@@ -966,7 +986,7 @@ fun VideoScreen(src: String) {
                     vv.setOnErrorListener { _, _, _ -> Toast.makeText(c, L("Could not play video"), Toast.LENGTH_SHORT).show(); true }
                     vvRef = vv
                 }
-            }, modifier = Modifier.fillMaxSize().padding(bottom = 130.dp))
+            }, modifier = Modifier.fillMaxSize().padding(bottom = 130.dp).then(zm))
             fun tm(ms: Int) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
             Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(start = 18.dp, end = 18.dp, bottom = 40.dp)) {
                 androidx.compose.material3.Slider(pos.toFloat(), { v -> pos = v.toInt(); vvRef?.seekTo(v.toInt()) }, valueRange = 0f..dur.toFloat(),
@@ -1416,20 +1436,25 @@ fun MediaViewer(src: String) {
     var off by remember { mutableStateOf(Offset.Zero) }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         var dragY by remember { mutableFloatStateOf(0f) }
-        val sc by animateFloatAsState(scale, tween(220), label = "zoom")
+        var gesturing by remember { mutableStateOf(false) }
+        val sc by animateFloatAsState(scale, if (gesturing) androidx.compose.animation.core.snap<Float>() else tween(220), label = "zoom")
         AsyncImage(mediaModel(src), null, Modifier.fillMaxSize().pointerInput(Unit) {
             // spring back when the finger lifts without closing
             awaitEachGesture {
                 awaitFirstDown(requireUnconsumed = false)
+                gesturing = true
                 do { val e = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Final) } while (e.changes.any { it.pressed })
+                gesturing = false
+                if (scale < 1f) { scale = 1f; off = Offset.Zero }
                 dragY = 0f
             }
         }.pointerInput(Unit) {
-            detectTapGestures(onDoubleTap = { if (scale > 1f) { scale = 1f; off = Offset.Zero } else scale = 2.5f })
+            detectTapGestures(onDoubleTap = { if (scale != 1f) { scale = 1f; off = Offset.Zero } else scale = 2.5f })
         }.pointerInput(Unit) {
             detectTransformGestures { _, pan, zoom, _ ->
-                scale = (scale * zoom).coerceIn(1f, 6f)
-                if (scale == 1f) { off = Offset.Zero; dragY += pan.y; if (kotlin.math.abs(dragY) > 380f) { dragY = 0f; Nav.pop() } } else off += pan
+                // free pinch: smaller than the screen and up to 8x; letting go below 1x snaps back
+                scale = (scale * zoom).coerceIn(0.5f, 8f)
+                if (scale <= 1f) { off = Offset.Zero; if (kotlin.math.abs(zoom - 1f) < 0.01f) { dragY += pan.y; if (kotlin.math.abs(dragY) > 380f) { dragY = 0f; Nav.pop() } } } else off += pan
             }
         }.graphicsLayer(scaleX = sc, scaleY = sc, translationX = off.x, translationY = off.y + dragY, alpha = 1f - (kotlin.math.abs(dragY) / 900f).coerceIn(0f, 0.6f)), contentScale = ContentScale.Fit)
         Row(Modifier.fillMaxWidth().statusBarsPadding().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
