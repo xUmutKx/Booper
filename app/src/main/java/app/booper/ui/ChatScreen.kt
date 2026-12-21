@@ -27,6 +27,9 @@ import androidx.compose.material.icons.automirrored.outlined.Forward
 import app.booper.engine.Native
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.Group
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -693,6 +696,20 @@ fun ChatInfoScreen(key: String) {
             ctx.contentResolver.openOutputStream(u)?.use { it.write(txt.toByteArray()) }
         }
     }
+    var gDesc by remember { mutableStateOf("") }
+    var gPeople by remember { mutableStateOf(listOf<Triple<String, String, Boolean>>()) }
+    var showPeople by remember { mutableStateOf(false) }
+    var pq by remember { mutableStateOf("") }
+    LaunchedEffect(key) {
+        if (c?.group == true && acc?.network == Network.WHATSAPP) withContext(Dispatchers.IO) {
+            runCatching {
+                val o = org.json.JSONObject(Native.groupDetails(key))
+                val ps = o.optJSONArray("people")
+                val l = (0 until (ps?.length() ?: 0)).map { i -> ps!!.getJSONObject(i).let { Triple(it.optString("name"), it.optString("phone"), it.optBoolean("admin")) } }
+                withContext(Dispatchers.Main) { gDesc = o.optString("description"); gPeople = l }
+            }
+        }
+    }
     val pickAvatar = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { u ->
         if (u != null) scope.launch { val b = withContext(Dispatchers.IO) { ctx.contentResolver.openInputStream(u)?.use { it.readBytes() } }; Engine.setAvatarOverride(key, b) }
     }
@@ -718,6 +735,30 @@ fun ChatInfoScreen(key: String) {
                 }
                 Column(Modifier.clickable { dlg = "info" }, horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(Icons.Outlined.AccountCircle, null, Modifier.size(24.dp)); Spacer(Modifier.height(8.dp)); Text(L("Info"), fontSize = 13.sp)
+                }
+            }
+        }
+        if (c?.group == true && acc?.network == Network.WHATSAPP) {
+            if (gDesc.isNotBlank()) item {
+                Text(L("Description"), Modifier.fillMaxWidth().padding(horizontal = 20.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(gDesc, Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), fontSize = 15.sp)
+            }
+            if (gPeople.isNotEmpty()) item {
+                MenuRow(Icons.Outlined.Group, L("People") + " (${gPeople.size})", trailing = { Icon(if (showPeople) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null) }) { showPeople = !showPeople }
+            }
+            if (showPeople) {
+                item { OutlinedTextField(pq, { pq = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp), singleLine = true, placeholder = { Text(L("Search")) }, shape = RoundedCornerShape(24.dp)) }
+                items(gPeople.filter { pq.isBlank() || it.first.contains(pq, true) || it.second.contains(pq) }) { (nm, ph, adm) ->
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(36.dp).clip(CircleShape).background(Color.Black).border(1.dp, nameColor(nm), CircleShape), contentAlignment = Alignment.Center) {
+                            Text(nm.trimStart('~', '+', ' ').take(1).uppercase().ifBlank { "?" }, color = Color.White, fontWeight = FontWeight.Bold)
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(nm, fontSize = 16.sp); if (ph.isNotBlank() && ph != nm.removePrefix("+")) Text("+$ph", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (adm) Text(L("Admin"), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
         }

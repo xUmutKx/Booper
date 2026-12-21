@@ -1,6 +1,7 @@
 package mobile
 
 import (
+	"encoding/json"
 	"context"
 	"database/sql"
 	"errors"
@@ -999,4 +1000,38 @@ func (a *waAccount) sendLocation(chat string, lat, lng float64, live bool, seq i
 		a.mu.Unlock()
 	}
 	return err
+}
+
+// groupDetails returns the description and participant list of a group as JSON.
+func (a *waAccount) groupDetails(chat string) string {
+	if a.init() != nil {
+		return "{}"
+	}
+	jid, err := parseJID(chat)
+	if err != nil || jid.Server != types.GroupServer {
+		return "{}"
+	}
+	gi, err := a.client.GetGroupInfo(context.Background(), jid)
+	if err != nil {
+		return "{}"
+	}
+	type part struct {
+		Name  string `json:"name"`
+		Phone string `json:"phone"`
+		Admin bool   `json:"admin"`
+	}
+	out := struct {
+		Description string `json:"description"`
+		People      []part `json:"people"`
+	}{Description: gi.Topic}
+	for _, p := range gi.Participants {
+		name := a.senderName(p.JID, p.PhoneNumber, "")
+		phone := p.PhoneNumber.User
+		if phone == "" && p.JID.Server == types.DefaultUserServer {
+			phone = p.JID.User
+		}
+		out.People = append(out.People, part{Name: name, Phone: phone, Admin: p.IsAdmin || p.IsSuperAdmin})
+	}
+	b, _ := json.Marshal(out)
+	return string(b)
 }

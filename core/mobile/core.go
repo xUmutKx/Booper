@@ -359,3 +359,11 @@ func SendViewOnce(acc, network, chat, mime, name string, data []byte, caption st
 	}
 	return SendMedia(acc, network, chat, mime, name, data, caption)
 }
+
+// GroupDetails returns {"description":...,"people":[{name,phone,admin}]} for a WhatsApp group.
+func GroupDetails(acc, network, chat string) string {
+	if network == "whatsapp" {
+		return waEnsure(acc).groupDetails(chat)
+	}
+	return "{}"
+}
