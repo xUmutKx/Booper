@@ -119,9 +119,9 @@ object Notifier {
         val readPi = PendingIntent.getBroadcast(app, id + 1, Intent(app, ActionReceiver::class.java).setAction(ActionReceiver.READ).putExtra("chat", c.key),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val hidden = m.locked
-        val chatTitle = if (hidden) acc.network.title else Store.meta(c.key).nick.ifBlank { Store.chat(c.key)?.title?.takeIf { it.isNotBlank() } ?: c.title }
-        val senderName = c.preview.substringBefore(": ", "").takeIf { c.group && it.isNotBlank() && it.length < 40 } ?: chatTitle
-        val text = if (senderName != chatTitle && body.startsWith("$senderName: ")) body.removePrefix("$senderName: ") else body
+        val chatTitle = if (hidden) acc.network.title else Store.meta(c.key).nick.ifBlank { Contacts.name(Store.chat(c.key)?.title?.takeIf { it.isNotBlank() } ?: c.title) }
+        val senderName = Contacts.name(c.preview.substringBefore(": ", "")).takeIf { c.group && it.isNotBlank() && it.length < 40 } ?: chatTitle
+        val text = Contacts.preview(body).let { b -> if (senderName != chatTitle && b.startsWith("$senderName: ")) b.removePrefix("$senderName: ") else b }
         // Chat photo when there is one, otherwise an AMOLED circle with the first letter.
         val photo = if (hidden) null else avatarBitmap(Engine.avatarOverride(c.key) ?: c.avatar ?: Store.chat(c.key)?.avatar)
         val avatar = photo ?: initialsBitmap(if (hidden) acc.network.title else chatTitle)

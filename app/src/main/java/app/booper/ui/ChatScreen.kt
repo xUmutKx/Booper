@@ -601,7 +601,7 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
             if (msg.reactions.isNotBlank()) Text(msg.reactions, fontSize = 15.sp, modifier = Modifier.padding(end = 6.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 6.dp))
             if (msg.time.isNotBlank() && lastOfRun) {
                 Text(msg.time, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (msg.out) Ticks(msg.seen || msg.delivered, if (msg.seen) Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
+                if (msg.out) Ticks(msg.seen || msg.delivered, if (msg.seen) Color.White else Color(0xFF6B6B70))
             }
         }
     }
@@ -707,7 +707,7 @@ fun ChatInfoScreen(key: String) {
             runCatching {
                 val o = org.json.JSONObject(Native.groupDetails(key))
                 val ps = o.optJSONArray("people")
-                val l = (0 until (ps?.length() ?: 0)).map { i -> ps!!.getJSONObject(i).let { Triple(it.optString("name"), it.optString("phone"), it.optBoolean("admin")) } }
+                val l = (0 until (ps?.length() ?: 0)).map { i -> ps!!.getJSONObject(i).let { Triple(app.booper.engine.Contacts.name(it.optString("name").ifBlank { "+" + it.optString("phone") }), it.optString("phone"), it.optBoolean("admin")) } }
                 withContext(Dispatchers.Main) { gDesc = o.optString("description"); gPeople = l }
             }
         }
