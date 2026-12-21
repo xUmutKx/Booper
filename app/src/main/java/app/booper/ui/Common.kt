@@ -260,7 +260,7 @@ fun GroupCollage(names: List<String>, size: Dp) {
     }
 }
 
-/** Soft animated particles behind the chat: 1 cherry blossoms, 2 supernova, 3 snow. */
+/** Soft animated particles behind the chat: 1 cherry blossoms, 2 supernova, 3 snow, 4 hearts, 5 stars, 6 bubbles. */
 @androidx.compose.runtime.Composable
 fun androidx.compose.ui.Modifier.bgAnimation(kind: Int): androidx.compose.ui.Modifier {
     if (kind == 0) return this
@@ -286,6 +286,31 @@ fun androidx.compose.ui.Modifier.bgAnimation(kind: Int): androidx.compose.ui.Mod
                     val a = (1f - p).coerceIn(0f, 1f)
                     drawCircle(Color(if (sp > 0.8f) 0xFFFFC27A else 0xFFFFFFFF).copy(alpha = a * 0.8f), 1.5f * sz * density + p * 2f * density,
                         Offset(center.x + kotlin.math.cos(ang) * r, center.y + kotlin.math.sin(ang) * r))
+                }
+                4 -> {
+                    val x = ((x0 + kotlin.math.sin((p * 6.28f) + sp * 6f) * 0.05f).mod(1f)) * size.width
+                    val y = (1f - p) * size.height
+                    val r = 7f * sz * density
+                    val path = androidx.compose.ui.graphics.Path().apply {
+                        moveTo(x, y + r * 0.9f)
+                        cubicTo(x - r * 2f, y - r * 0.4f, x - r * 0.9f, y - r * 1.6f, x, y - r * 0.5f)
+                        cubicTo(x + r * 0.9f, y - r * 1.6f, x + r * 2f, y - r * 0.4f, x, y + r * 0.9f)
+                        close()
+                    }
+                    drawPath(path, Color(if (sp > 0.5f) 0xFFFF6B8A else 0xFFFF9EB5).copy(alpha = 0.45f * (1f - kotlin.math.abs(p - 0.5f) * 1.2f)))
+                }
+                5 -> {
+                    val x = ((x0 + kotlin.math.sin(p * 6.28f) * 0.02f).mod(1f)) * size.width
+                    val y = y0 * size.height
+                    val tw = (0.5f + 0.5f * kotlin.math.sin(p * 12.56f + sp * 9f))
+                    val r = 4f * sz * density * (0.6f + tw)
+                    drawLine(Color.White.copy(alpha = 0.25f + 0.55f * tw), Offset(x - r, y), Offset(x + r, y), strokeWidth = 1.6f * density)
+                    drawLine(Color.White.copy(alpha = 0.25f + 0.55f * tw), Offset(x, y - r), Offset(x, y + r), strokeWidth = 1.6f * density)
+                }
+                6 -> {
+                    val x = ((x0 + kotlin.math.sin((p * 6.28f) + sp * 6f) * 0.04f).mod(1f)) * size.width
+                    val y = (1f - p) * size.height
+                    drawCircle(Color(0xFF7FD8FF).copy(alpha = 0.35f * (1f - p)), 6f * sz * density * (1f + p), Offset(x, y), style = androidx.compose.ui.graphics.drawscope.Stroke(1.4f * density))
                 }
                 else -> drawCircle(Color.White.copy(alpha = 0.6f), 2.2f * sz * density,
                     Offset(((x0 + kotlin.math.sin(p * 6.28f) * 0.03f).mod(1f)) * size.width, p * size.height))

@@ -502,11 +502,11 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
         }
         previewAt?.let { start ->
             if (pending.isEmpty()) previewAt = null
-            else androidx.compose.ui.window.Dialog({ previewAt = null }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+            else androidx.compose.ui.window.Dialog({ pending = pending.filter { it.first != camUri }; camFile.delete(); previewAt = null }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
                 val pager = androidx.compose.foundation.pager.rememberPagerState(start.coerceIn(0, pending.size - 1)) { pending.size }
                 Column(Modifier.fillMaxSize().background(Color.Black)) {
                     Row(Modifier.fillMaxWidth().statusBarsPadding().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        IconButton({ previewAt = null }) { Icon(Icons.Outlined.Close, null, tint = Color.White) }
+                        IconButton({ pending = pending.filter { it.first != camUri }; camFile.delete(); previewAt = null }) { Icon(Icons.Outlined.Close, null, tint = Color.White) }
                         Text("${pager.currentPage + 1} / ${pending.size}", color = Color.White, modifier = Modifier.weight(1f).padding(start = 6.dp), fontSize = 18.sp)
                         IconButton({ val k = pager.currentPage; pending = pending.filterIndexed { j, _ -> j != k }; if (pending.isEmpty()) previewAt = null }) { Icon(Icons.Outlined.Delete, null, tint = Color.White) }
                     }
