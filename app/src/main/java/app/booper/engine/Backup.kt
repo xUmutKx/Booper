@@ -52,10 +52,49 @@ object Backup {
             runCatching {
                 val f = crashFile(c)
                 if (f.length() > 512_000) f.writeText("")
-                f.appendText("=== ${java.util.Date()} · thread ${t.name} · ${app.booper.BuildConfig.VERSION_NAME}\n${e.stackTraceToString()}\n")
+                val entry = "=== ${java.util.Date()} · thread ${t.name} · ${app.booper.BuildConfig.VERSION_NAME}\n${e.stackTraceToString()}\n"
+                f.appendText(entry)
+                pendingFile(c).writeText("Crash\n" + entry.take(12000))
             }
             prev?.uncaughtException(t, e)
         }
+    }
+
+    private fun pendingFile(c: Context) = File(c.filesDir, "problem.pending")
+
+    /**
+     * A crash or ANR since the last check, as text for a bug report; null when there is none.
+     * Crashes come from our own handler; ANRs (and native crashes) from the system's exit records (Android 11+).
+     */
+    fun pendingProblem(c: Context): String? {
+        val sp = c.getSharedPreferences("booper", 0)
+        var out = pendingFile(c).takeIf { it.exists() }?.readText()
+        if (android.os.Build.VERSION.SDK_INT >= 30) runCatching {
+            val since = sp.getLong("exitChecked", System.currentTimeMillis())
+            val am = c.getSystemService(android.app.ActivityManager::class.java)
+            val r = am.getHistoricalProcessExitReasons(c.packageName, 0, 5).firstOrNull {
+                it.timestamp > since && (it.reason == android.app.ApplicationExitInfo.REASON_ANR || it.reason == android.app.ApplicationExitInfo.REASON_CRASH_NATIVE)
+            }
+            sp.edit().putLong("exitChecked", System.currentTimeMillis()).apply()
+            if (r != null && out == null) {
+                val kind = if (r.reason == android.app.ApplicationExitInfo.REASON_ANR) "ANR (app not responding)" else "Native crash"
+                val trace = runCatching { r.traceInputStream?.bufferedReader()?.use { it.readText() } }.getOrNull().orEmpty()
+                    .lines().filter { "app.booper" in it || it.startsWith("\"main\"") || "at " in it }.take(80).joinToString("\n")
+                out = "$kind\n=== ${java.util.Date(r.timestamp)} · ${r.description ?: ""}\n$trace"
+                runCatching { crashFile(c).appendText(out + "\n") }
+            }
+        }
+        return out
+    }
+    fun clearProblem(c: Context) { pendingFile(c).delete() }
+
+    /** GitHub "new issue" link prefilled with the problem (the user reviews it before submitting). */
+    fun issueUrl(problem: String): String {
+        val title = "Crash: " + problem.lineSequence().drop(1).firstOrNull { "Exception" in it || "Error" in it || "ANR" in it }?.trim()?.take(90).orEmpty().ifBlank { problem.lineSequence().first() }
+        val body = "**Booper ${app.booper.BuildConfig.VERSION_NAME}** · Android ${android.os.Build.VERSION.RELEASE} · ${android.os.Build.MODEL}\n\n" +
+            "What were you doing when it happened?\n\n\n```\n" + problem.take(5500) + "\n```"
+        fun e(x: String) = java.net.URLEncoder.encode(x, "UTF-8")
+        return "https://github.com/xUmutKx/Booper/issues/new?title=${e(title)}&labels=bug&body=${e(body)}"
     }
 
     /** Crash log plus this app's recent logcat lines (own process only, no root needed). */

@@ -44,6 +44,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
@@ -225,6 +228,7 @@ fun Root() {
             Screen.CrashLog -> CrashLogScreen()
         }
     }
+    ProblemReportDialog()
     // invite links open as a draggable sheet over whatever screen is showing
     Ui.joinLink?.takeIf { inviteNetwork(it) != null }?.let { InviteSheet(it) { Ui.joinLink = null } }
 }
@@ -276,4 +280,34 @@ class BubbleActivity : FragmentActivity() {
             }
         }
     }
+}
+
+
+/** After a crash / ANR: offer to open a prefilled GitHub issue. */
+@Composable
+fun ProblemReportDialog() {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var problem by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) { problem = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { app.booper.engine.Backup.pendingProblem(ctx) } }
+    val p = problem ?: return
+    val anr = p.startsWith("ANR")
+    val done = { app.booper.engine.Backup.clearProblem(ctx); problem = null }
+    val clip = androidx.compose.ui.platform.LocalClipboardManager.current
+    androidx.compose.material3.AlertDialog(onDismissRequest = done,
+        icon = { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Outlined.BugReport, null) },
+        title = { Text(if (anr) L("Booper stopped responding") else L("Booper crashed")) },
+        text = {
+            androidx.compose.foundation.layout.Column {
+                Text(L("Do you want to report this as an issue? It opens GitHub with the error filled in; you can check it before sending."))
+                Text(p.lineSequence().drop(1).take(4).joinToString("\n"), Modifier.padding(top = 10.dp), fontSize = 11.sp, maxLines = 4,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+            }
+        },
+        confirmButton = { androidx.compose.material3.TextButton({
+            runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, app.booper.engine.Backup.issueUrl(p).toUri())) }; done()
+        }) { Text(L("Report issue")) } },
+        dismissButton = { androidx.compose.foundation.layout.Row {
+            androidx.compose.material3.TextButton({ clip.setText(androidx.compose.ui.text.AnnotatedString(p)); done() }) { Text(L("Copy")) }
+            androidx.compose.material3.TextButton(done) { Text(L("No")) }
+        } })
 }
