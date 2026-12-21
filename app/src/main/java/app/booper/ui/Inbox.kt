@@ -489,7 +489,7 @@ private fun Favorite(c: Chat, m: ChatMeta, s: Settings, index: Int, rows: Int, o
         },
         horizontalAlignment = Alignment.CenterHorizontally) {
         Box {
-            Avatar(c.avatarSrc(), c.name(), 80.dp, null, m.locked)
+            if (c.group && c.avatarSrc() == null) GroupDefault(80.dp) else Avatar(c.avatarSrc(), c.name(), 80.dp, null, m.locked)
             if (c.unread > 0 || m.markedUnread) Box(Modifier.align(Alignment.TopEnd).size(22.dp).clip(CircleShape).background(MaterialTheme.colorScheme.background).padding(3.dp).clip(CircleShape).background(MaterialTheme.colorScheme.onSurface))
             if (acc != null && s.netBadges) NetBadge(acc.network, Modifier.align(Alignment.BottomEnd), 24.dp, acc.id)
         }
@@ -548,7 +548,7 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
             val gsrc = if (mv >= 0) c.avatarSrc() else null
             if (c.group && gsrc == null) {
                 val senders = Store.messages.value[c.key].orEmpty().asReversed().map { it.sender }.filter { it.isNotBlank() && !app.booper.engine.Contacts.isLid(it) }
-                GroupCollage(senders.ifEmpty { listOf(c.name()) }, av)
+                if (senders.distinct().size > 1) GroupCollage(senders, av) else GroupDefault(av)
             } else Avatar(gsrc, c.name(), av, acc?.network, m.locked, s.netBadges, c.accountId)
             if (c.key in Ui.selected) Icon(Icons.Outlined.CheckCircle, null, Modifier.align(Alignment.BottomStart).size(22.dp).clip(CircleShape).background(Color.Black), tint = Color.White)
         }

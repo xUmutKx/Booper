@@ -467,7 +467,8 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
             } else {
                 Row(Modifier.weight(1f).clickable { if (!quick) Nav.push(Screen.ChatInfo(key)) }, verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = if (quick) Arrangement.Center else Arrangement.Start) {
-                    Avatar(if (mv >= 0) chat?.avatarSrc() else null, chat?.name() ?: "", 38.dp, badge = false)
+                    val head = if (mv >= 0) chat?.avatarSrc() else null
+                    if (chat?.group == true && head == null) GroupDefault(38.dp) else Avatar(head, chat?.name() ?: "", 38.dp, badge = false)
                     Spacer(Modifier.width(12.dp))
                     Column {
                         Text(chat?.name()?.let { app.booper.engine.Contacts.name(it) } ?: L("Chat"), fontSize = 18.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1127,7 +1128,7 @@ fun ChatInfoScreen(key: String) {
         item {
             Box {
                 val avs = if (mv >= 0) c?.avatarSrc() else null
-                Box(Modifier.clip(CircleShape).clickable { avs?.let { Nav.push(Screen.MediaView(it)) } }) { Avatar(avs, c?.name() ?: "", 88.dp, badge = false) }
+                Box(Modifier.clip(CircleShape).clickable { avs?.let { Nav.push(Screen.MediaView(it)) } }) { if (c?.group == true && avs == null) GroupDefault(88.dp) else Avatar(avs, c?.name() ?: "", 88.dp, badge = false) }
                 Box(Modifier.align(Alignment.BottomEnd).offset(x = 4.dp, y = 4.dp).size(30.dp).clip(CircleShape).background(Color.White)
                     .clickable { pickAvatar.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, contentAlignment = Alignment.Center) {
                     Icon(Icons.Outlined.PhotoCamera, null, tint = Color.Black, modifier = Modifier.size(16.dp))
@@ -1205,6 +1206,7 @@ fun ChatInfoScreen(key: String) {
             }
         }
         item { MenuRow(Icons.Outlined.Search, L("Search & Media")) { Nav.push(Screen.ChatMedia(key)) } }
+        if (c?.group == true) item { MenuRow(Icons.Outlined.Groups, L("Group icon")) { dlg = "icon" } }
         item {
             fun flip() { Store.editMeta(key) { it.copy(gallery = !it.gallery) }; if (Store.meta(key).gallery) scope.launch(Dispatchers.IO) { exportChatMedia(ctx, key) } }
             MenuRow(Icons.Outlined.PhotoLibrary, L("Media visibility"), sub = L("Show downloaded media in the gallery"), trailing = { BSwitch(m.gallery) { flip() } }) { flip() }
@@ -1246,6 +1248,7 @@ fun ChatInfoScreen(key: String) {
         "remind" -> TimePickDialog(L("Remind me"), { dlg = "" }) { t -> Store.editMeta(key) { it.copy(reminderAt = t) }; Notifier.alarm(t, ActionReceiver.REMIND, key, key.hashCode() + 11) }
         "labels" -> LabelPicker(key) { dlg = "" }
         "merge" -> MergePicker(key) { dlg = "" }
+        "icon" -> GroupIconPicker(key) { dlg = "" }
         "color" -> ColorPickDialog(L("Bubble color for this chat"), m.bubbleColor, { dlg = "" }) { col -> Store.editMeta(key) { it.copy(bubbleColor = col) } }
         "nick" -> NickDialog(m.nick, c?.title ?: "", { dlg = "" }) { n -> Store.editMeta(key) { it.copy(nick = n) } }
         "info" -> AlertDialog(onDismissRequest = { dlg = "" }, confirmButton = { TextButton({ dlg = "" }) { Text(L("Close")) } }, title = { Text(c?.title ?: "") }, text = {
