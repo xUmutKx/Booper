@@ -10,6 +10,7 @@ private val TR: Map<String, String> = hashMapOf(
     "Unmerge" to "Birleştirmeyi kaldır",
     "Send to" to "Gönder:",
     "Blast" to "Toplu gönder",
+    "Copy number" to "Numarayı kopyala",
     "Add a group description" to "Grup açıklaması ekle",
     "Group name" to "Grup adı",
     "Add members" to "Üye ekle",

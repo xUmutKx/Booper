@@ -156,6 +156,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.paint
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -620,6 +621,30 @@ private fun nativeBubble(n: Network): Long = when (n) {
 }
 
 private val urlRe = Regex("""https?://[^\s]+""")
+private val linkRe = Regex("""(https?://|www\.)[^\s]+|(?<![\w@])(chat\.whatsapp\.com|t\.me|wa\.me)/[^\s]+""")
+
+/** Text with tappable links (opens in the browser / the right app, invite links join inside Booper). */
+@Composable
+fun linkified(t: String): androidx.compose.ui.text.AnnotatedString {
+    val col = MaterialTheme.colorScheme.primary
+    return remember(t, col) {
+        androidx.compose.ui.text.buildAnnotatedString {
+            var i = 0
+            linkRe.findAll(t).forEach { mt ->
+                append(t.substring(i, mt.range.first))
+                val raw = mt.value.trimEnd('.', ',', ')', '!', '?', ';', ':')
+                val url = if (raw.startsWith("http")) raw else "https://$raw"
+                withLink(androidx.compose.ui.text.LinkAnnotation.Clickable(url, androidx.compose.ui.text.TextLinkStyles(androidx.compose.ui.text.SpanStyle(color = col, textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline))) {
+                    if ("chat.whatsapp.com" in url || "t.me/" in url || "telegram.me" in url) { Nav.home(); Ui.joinLink = url }
+                    else runCatching { Engine.appContext().startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                }) { append(raw) }
+                append(mt.value.substring(raw.length))
+                i = mt.range.last + 1
+            }
+            append(t.substring(i))
+        }
+    }
+}
 
 @Composable
 private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, lastOfRun: Boolean, group: Boolean, bookmarked: Boolean, quick: Boolean, mv: Int,
@@ -690,7 +715,7 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
                     var expanded by remember(msg.id) { mutableStateOf(false) }
                     var overflow by remember(msg.id) { mutableStateOf(false) }
                     val maxL = if (expanded || s.collapseLines <= 0) Int.MAX_VALUE else s.collapseLines
-                    Text(msg.text, color = fg, fontSize = s.msgFontSize.sp, lineHeight = (s.msgFontSize * 1.25f).sp, maxLines = maxL, overflow = TextOverflow.Ellipsis,
+                    Text(if (obscure && !reveal) androidx.compose.ui.text.AnnotatedString(msg.text) else linkified(msg.text), color = fg, fontSize = s.msgFontSize.sp, lineHeight = (s.msgFontSize * 1.25f).sp, maxLines = maxL, overflow = TextOverflow.Ellipsis,
                         onTextLayout = { if (!expanded) overflow = it.hasVisualOverflow },
                         modifier = Modifier.padding(start = 13.dp, end = 13.dp, top = 7.dp, bottom = if (overflow || expanded) 2.dp else 7.dp)
                             .let { if (obscure && !reveal && Build.VERSION.SDK_INT >= 31) it.blur(8.dp) else it })
@@ -815,6 +840,8 @@ fun ChatInfoScreen(key: String) {
     var gPerson by remember { mutableStateOf<GroupPerson?>(null) }
     var gLink by remember { mutableStateOf<String?>(null) }
     val groupOk = c?.group == true && (acc?.network == Network.WHATSAPP || acc?.network == Network.TELEGRAM)
+    // WhatsApp lets every member edit name/description unless "only admins can edit" is on
+    val canEdit = gAdmin || (acc?.network == Network.WHATSAPP && !gLocked)
     fun gRun(action: String, arg: String = "", done: (String) -> Unit = { gVer++ }) = scope.launch {
         val res = withContext(Dispatchers.IO) { runCatching { Native.groupAction(key, action, arg) } }
         res.onSuccess { done(it) }.onFailure { Toast.makeText(ctx, L("Failed") + ": " + (it.message ?: ""), Toast.LENGTH_LONG).show() }
@@ -890,8 +917,14 @@ fun ChatInfoScreen(key: String) {
                     if (gp.phone.isNotBlank()) MenuRow(Icons.Outlined.Call, L("Call") + " +" + gp.phone) {
                         gPerson = null; ctx.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:+" + gp.phone)))
                     }
-                    MenuRow(Icons.Outlined.Shield, if (gp.admin) L("Dismiss as admin") else L("Make group admin")) { gPerson = null; gRun(if (gp.admin) "demote" else "promote", gp.id) }
-                    MenuRow(Icons.Outlined.PersonRemove, L("Remove from group")) { gPerson = null; gRun("remove", gp.id) }
+                    if (gp.phone.isNotBlank()) {
+                        val clip = LocalClipboardManager.current
+                        MenuRow(Icons.Outlined.ContentCopy, L("Copy number")) { clip.setText(androidx.compose.ui.text.AnnotatedString("+" + gp.phone)); gPerson = null }
+                    }
+                    if (gAdmin) {
+                        MenuRow(Icons.Outlined.Shield, if (gp.admin) L("Dismiss as admin") else L("Make group admin")) { gPerson = null; gRun(if (gp.admin) "demote" else "promote", gp.id) }
+                        MenuRow(Icons.Outlined.PersonRemove, L("Remove from group")) { gPerson = null; gRun("remove", gp.id) }
+                    }
                 }
             },
             confirmButton = { TextButton({ gPerson = null }) { Text(L("Close")) } })
@@ -932,20 +965,25 @@ fun ChatInfoScreen(key: String) {
                     }
                 }
             }
-            item {
-                Column(Modifier.fillMaxWidth().clickable { gEdit = "topic" }.padding(horizontal = 20.dp, vertical = 6.dp)) {
+            if (gDesc.isNotBlank() || canEdit) item {
+                val clip = LocalClipboardManager.current
+                Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(L("Description"), Modifier.weight(1f), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Icon(Icons.Outlined.Edit, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (gDesc.isNotBlank()) IconButton({ clip.setText(androidx.compose.ui.text.AnnotatedString(gDesc)); Toast.makeText(ctx, L("Copied"), Toast.LENGTH_SHORT).show() }, Modifier.size(32.dp)) {
+                            Icon(Icons.Outlined.ContentCopy, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (canEdit) IconButton({ gEdit = "topic" }, Modifier.size(32.dp)) { Icon(Icons.Outlined.Edit, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
                     }
-                    androidx.compose.foundation.text.selection.SelectionContainer {
-                        Text(gDesc.ifBlank { L("Add a group description") }, Modifier.padding(top = 4.dp), fontSize = 15.sp,
-                            color = if (gDesc.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
+                    // everyone can read, select/copy and tap links in the description
+                    if (gDesc.isBlank()) Text(L("Add a group description"), Modifier.padding(top = 4.dp).clickable { gEdit = "topic" }, fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    else androidx.compose.foundation.text.selection.SelectionContainer {
+                        Text(linkified(gDesc), Modifier.padding(top = 4.dp), fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurface)
                     }
                 }
             }
-            item { MenuRow(Icons.Outlined.Edit, L("Group name"), sub = gName.ifBlank { c?.title }) { gEdit = "name" } }
-            item { MenuRow(Icons.Outlined.PersonAdd, L("Add members")) { gEdit = "add" } }
+            if (canEdit) item { MenuRow(Icons.Outlined.Edit, L("Group name"), sub = gName.ifBlank { c?.title }) { gEdit = "name" } }
+            if (gAdmin) item { MenuRow(Icons.Outlined.PersonAdd, L("Add members")) { gEdit = "add" } }
             item { MenuRow(Icons.Outlined.Link, L("Invite link")) { gRun("invite") { gLink = it } } }
             if (acc?.network == Network.WHATSAPP && gAdmin) {
                 item { MenuRow(Icons.Outlined.Campaign, L("Only admins can send messages"), trailing = { BSwitch(gAnnounce) { v -> gAnnounce = v; gRun("announce", if (v) "1" else "0") } }) {
