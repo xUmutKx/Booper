@@ -230,6 +230,19 @@ fun ChatView(key: String, quick: Boolean, bubble: Boolean = false, onClose: () -
     var callDlg by remember { mutableStateOf(false) }
     if (callDlg) CallDialog(key) { callDlg = false }
     var stickers by remember { mutableStateOf(false) }
+    var infoMsg by remember { mutableStateOf<Message?>(null) }
+    infoMsg?.let { im ->
+        val (d, r) = Native.receiptTimes[im.id] ?: (0L to 0L)
+        val f = java.text.SimpleDateFormat("dd.MM.yyyy HH:mm", java.util.Locale.getDefault())
+        fun t(x: Long, known: Boolean) = if (x > 0) f.format(java.util.Date(x)) else if (known) "✓" else "—"
+        AlertDialog(onDismissRequest = { infoMsg = null }, confirmButton = { TextButton({ infoMsg = null }) { Text(L("Close")) } }, title = { Text(L("Message info")) }, text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row { Ticks(false, Color.Gray); Spacer(Modifier.width(10.dp)); Text(L("Sent") + ": " + t(im.ts, true)) }
+                Row { Ticks(true, Color(0xFF6B6B70)); Spacer(Modifier.width(10.dp)); Text(L("Delivered") + ": " + t(d, im.delivered)) }
+                Row { Ticks(true, Color.White); Spacer(Modifier.width(10.dp)); Text(L("Read") + ": " + t(r, im.seen)) }
+            }
+        })
+    }
     burst?.let { EmojiBurst(it) { burst = null } }
     var emojis by remember { mutableStateOf(false) }
     var schedule by remember { mutableStateOf(false) }
@@ -477,6 +490,7 @@ fun ChatView(key: String, quick: Boolean, bubble: Boolean = false, onClose: () -
                         }
                         val native = acc?.network?.kind == Kind.NATIVE
                         if (msg.out && native && acc?.network != Network.INSTAGRAM && msg.text.isNotBlank()) MenuRow(Icons.Outlined.Edit, L("Edit")) { editing = msg; text = msg.text; selected = null }
+                        if (msg.out) MenuRow(Icons.Outlined.Info, L("Info")) { infoMsg = msg; selected = null }
                         MenuRow(Icons.AutoMirrored.Outlined.Forward, L("Forward")) { Ui.share = ShareData(msg.text, emptyList()); selected = null; onClose() }
                         if (native && (msg.out && acc?.network != Network.INSTAGRAM)) MenuRow(Icons.Outlined.Delete, L("Delete for everyone")) { Native.deleteMsg(key, msg.id, true); selected = null }
                         MenuRow(Icons.Outlined.DeleteOutline, L("Delete for me")) { Native.deleteMsg(key, msg.id, false); selected = null }
