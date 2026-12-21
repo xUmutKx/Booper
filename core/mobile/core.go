@@ -82,6 +82,7 @@ type jMsg struct {
 	QuoteID   string   `json:"quoteId,omitempty"`
 	React     string   `json:"react"`
 	TS        int64    `json:"ts"`
+	VO        bool     `json:"vo,omitempty"`
 }
 
 func emit(typ, acc string, payload map[string]any) {
@@ -138,21 +139,24 @@ func mediaPath(k string) string { return filepath.Join(mediaDir, k) }
 func durStr(sec int) string     { return fmt.Sprintf("%02d:%02d", sec/60, sec%60) }
 
 func preview(m jMsg) string {
+	if m.VO {
+		return "View-once message"
+	}
 	if m.Text != "" {
 		return m.Text
 	}
 	for _, md := range m.Media {
 		switch md.Type {
 		case "image":
-			return "📷 Photo"
+			return "Photo"
 		case "video":
-			return "🎬 Video"
+			return "Video"
 		case "audio":
-			return "🎤 Voice message"
+			return "Voice message"
 		case "sticker":
-			return "🏷 Sticker"
+			return "Sticker"
 		case "file":
-			return "📄 " + strings.SplitN(md.Dur, "|", 2)[0]
+			return "Document: " + strings.SplitN(md.Dur, "|", 2)[0]
 		}
 	}
 	return ""
@@ -346,6 +350,14 @@ func CreateGroup(acc, network, name, members string) (string, error) {
 		return igEnsure(acc).createGroup(name, members)
 	}
 	return "", fmt.Errorf("not supported")
+}
+
+// ChatOpen is called when a chat is opened (on=true) or left. WhatsApp only sends "typing…"
+// to a linked device that is online and subscribed to the contact, like WhatsApp Web does.
+func ChatOpen(acc, network, chat string, on bool) {
+	if network == "whatsapp" {
+		go waEnsure(acc).chatOpen(chat, on)
+	}
 }
 
 // Typing tells the other side that the user is (not) typing.

@@ -2,6 +2,11 @@
 
 package app.booper.ui
 
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import android.Manifest
 import android.content.ClipData
 import android.content.ContentValues
@@ -310,14 +315,18 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     LaunchedEffect(msgs.size) { if (list.firstVisibleItemIndex < 3) list.animateScrollToItem(0) }
     LaunchedEffect(list.canScrollForward, msgs.size) { if (!list.canScrollForward && msgs.size >= 20) Engine.loadMore(key) }
 
+    var hd by remember { mutableStateOf(photoHd()) }
     fun queue(uri: Uri, mime: String? = null) { pending = pending + (uri to mime) }
     fun sendBytes(uri: Uri, forcedMime: String? = null, caption: String = text.trim()) = scope.launch {
         val cr = ctx.contentResolver
         val mime = forcedMime ?: cr.getType(uri) ?: "application/octet-stream"
         val bytes = withContext(Dispatchers.IO) { cr.openInputStream(uri)?.use { it.readBytes() } } ?: return@launch
         if (bytes.size > 90 * 1024 * 1024) { Toast.makeText(ctx, L("File too large"), Toast.LENGTH_SHORT).show(); return@launch }
-        val name = displayName(ctx, uri)
-        Engine.sendFile(key, name, mime, bytes, caption); replied = true
+        var name = displayName(ctx, uri)
+        // "Normal" quality: long side 1600 px, JPEG 80. HD sends the original file untouched.
+        val out = if (!hd && mime.startsWith("image/") && mime != "image/gif" && mime != "image/webp")
+            withContext(Dispatchers.Default) { shrinkPhoto(bytes) }?.also { name = name.substringBeforeLast('.') + ".jpg" } else null
+        Engine.sendFile(key, name, if (out != null) "image/jpeg" else mime, out ?: bytes, caption); replied = true
     }
     LaunchedEffect(key) {
         // content shared into Booper from another app
@@ -471,6 +480,15 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
         }
         }
         if (pending.isNotEmpty()) LazyRow(Modifier.fillMaxWidth().padding(top = 6.dp), contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (pending.any { (u, m) -> (m ?: ctx.contentResolver.getType(u) ?: "").startsWith("image/") }) item {
+                // HD = original file, SD = smaller photo; tap to switch for this send
+                Box(Modifier.size(74.dp).clip(RoundedCornerShape(14.dp)).background(if (hd) Color.White else Color(0xFF1C1C1E)).clickable { hd = !hd }, contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(if (hd) "HD" else "SD", fontWeight = FontWeight.Bold, fontSize = 20.sp, color = if (hd) Color.Black else Color.White)
+                        Text(if (hd) L("Original") else L("Smaller"), fontSize = 10.sp, color = if (hd) Color.Black else Color.White)
+                    }
+                }
+            }
             items(pending.size) { i ->
                 Box(Modifier.size(74.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFF1C1C1E)).clickable { previewAt = i }) {
                     val pm = pending[i].second ?: ctx.contentResolver.getType(pending[i].first) ?: ""
@@ -762,7 +780,8 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
             Text(msg.sender, fontSize = 14.sp, color = nameColor(msg.sender), modifier = Modifier.padding(start = 16.dp, bottom = 3.dp), fontWeight = FontWeight.SemiBold)
         // a reply shows the quoted message inside the bubble (WhatsApp style); media-only replies get it on top
         if (msg.quoted.isNotBlank() && msg.text.isBlank()) Box(Modifier.widthIn(max = 300.dp).clip(shape).background(bg).padding(4.dp)) { QuoteBlock(msg, fg) }
-        msg.media.forEach { md ->
+        if (msg.viewOnce) ViewOnceCard(msg, bg, fg, shape, onLong)
+        if (!msg.viewOnce) msg.media.forEach { md ->
             if (md.type == "audio") VoiceBubble(msg.id, md.src, md.dur, bg, fg, shape, onLong)
             else if (md.type == "file") FileCard(md, bg, fg, shape, onLong)
             else if (md.type == "shared") SharedVideoCard(md, bg, fg, shape, onLong, onReply)
@@ -790,7 +809,8 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
                 }
             }
         }
-        if (msg.text.isNotBlank()) {
+        if (!msg.viewOnce && msg.text.length > LONG_TEXT) LongTextCard(msg.text, bg, fg, shape, onLong)
+        else if (!msg.viewOnce && msg.text.isNotBlank()) {
             val url = if (s.linkPreviews) urlRe.find(msg.text)?.value else null
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.widthIn(max = 330.dp).clip(shape).background(bg).let { if (s.bubbleBorder) it.border(0.8.dp, Color.White.copy(alpha = 0.28f), shape) else it }
@@ -810,7 +830,7 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
                 if (quick && !msg.out) IconButton(onReply) { Icon(Icons.AutoMirrored.Outlined.Reply, null) }
             }
         }
-        if (msg.failed.isNotBlank()) Text(if (msg.failed == "sending") "🕓 " + L("Sending…") else "⚠ " + L("Not sent") + " · " + L("Tap to retry"),
+        if (msg.failed.isNotBlank()) Text(if (msg.failed == "sending") L("Sending…") else L("Not sent") + " · " + L("Tap to retry"),
             Modifier.padding(horizontal = 10.dp, vertical = 2.dp).let { if (msg.failed != "sending") it.clickable { Native.retry(Ui.chatKey, msg) } else it },
             fontSize = 12.sp, color = if (msg.failed == "sending") MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
         if (msg.reactions.isNotBlank() || bookmarked || (msg.time.isNotBlank() && lastOfRun)) Row(Modifier.padding(horizontal = 10.dp, vertical = 1.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -846,6 +866,25 @@ private fun QuoteBlock(msg: Message, fg: Color) {
 }
 
 /** Autoplay of shared videos (Settings › Media): muted and looped right in the chat. */
+fun photoHd(): Boolean = Engine.appContext().getSharedPreferences("booper", 0).getBoolean("photoHd", true)
+
+/** Long side 1600 px, JPEG 80, EXIF rotation applied. */
+fun shrinkPhoto(bytes: ByteArray): ByteArray? = runCatching {
+    val bo = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bo)
+    var sample = 1; while (maxOf(bo.outWidth, bo.outHeight) / (sample * 2) >= 1600) sample *= 2
+    var b = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
+    val rot = runCatching { when (android.media.ExifInterface(bytes.inputStream()).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, 1)) {
+        android.media.ExifInterface.ORIENTATION_ROTATE_90 -> 90; android.media.ExifInterface.ORIENTATION_ROTATE_180 -> 180
+        android.media.ExifInterface.ORIENTATION_ROTATE_270 -> 270; else -> 0 } }.getOrDefault(0)
+    val scale = 1600f / maxOf(b.width, b.height)
+    if (scale < 1f || rot != 0) {
+        val mx = android.graphics.Matrix().apply { if (scale < 1f) postScale(scale, scale); if (rot != 0) postRotate(rot.toFloat()) }
+        b = android.graphics.Bitmap.createBitmap(b, 0, 0, b.width, b.height, mx, true)
+    }
+    java.io.ByteArrayOutputStream().also { b.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, it) }.toByteArray()
+}.getOrNull()
+
 fun autoplayVideos(): Boolean = Engine.appContext().getSharedPreferences("booper", 0).getBoolean("autoplayVideos", false)
 
 /**
@@ -1503,25 +1542,153 @@ private fun RecentMedia(onPick: (Uri, String) -> Unit) {
 @Composable
 private fun FileCard(md: app.booper.data.Media, bg: Color, fg: Color, shape: Shape, onLong: () -> Unit) {
     val ctx = LocalContext.current
+    val mv by Engine.mediaVersion.collectAsState()
     val name = md.dur.substringBefore('|').ifBlank { "file" }
     val size = md.dur.substringAfter('|', "")
     val ext = name.substringAfterLast('.', "").lowercase()
-    val f = Engine.mediaFile(md.src)
-    Row(Modifier.padding(vertical = 2.dp).widthIn(max = 300.dp).clip(shape).background(bg)
-        .combinedClickable(onClick = {
-            if (f == null) { Native.downloadMedia(Ui.chatKey, md.src); Toast.makeText(ctx, L("Downloading…"), Toast.LENGTH_SHORT).show(); return@combinedClickable }
-            val uri = FileProvider.getUriForFile(ctx, "app.booper.files", f)
-            val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "*/*"
-            runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                .onFailure { Toast.makeText(ctx, L("No app can open this file"), Toast.LENGTH_SHORT).show() }
-        }, onLongClick = onLong).padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
-            Icon(Icons.Outlined.Description, null, tint = fg, modifier = Modifier.size(24.dp))
+    val f = remember(md.src, mv) { Engine.mediaFile(md.src)?.takeIf { it.length() > 0 } }
+    var waiting by remember(md.src) { mutableStateOf(false) }
+    var openAfter by remember(md.src) { mutableStateOf(false) }
+    // first-page preview: the sender's thumbnail, or our own render of the PDF once it's here
+    val thumb = remember(md.src, mv, f != null) { fileThumb(md.src, f, ext) }
+    fun open(file: java.io.File) {
+        val uri = FileProvider.getUriForFile(ctx, "app.booper.files", file)
+        val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "*/*"
+        runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            .onFailure { Toast.makeText(ctx, L("No app can open this file"), Toast.LENGTH_SHORT).show() }
+    }
+    LaunchedEffect(f != null, waiting) {
+        if (f != null) { waiting = false; if (openAfter) { openAfter = false; open(f) } }
+        else if (waiting) { kotlinx.coroutines.delay(120_000); if (waiting) { waiting = false; Toast.makeText(ctx, L("Download failed"), Toast.LENGTH_SHORT).show() } }
+    }
+    fun fetch(thenOpen: Boolean) { waiting = true; openAfter = thenOpen; Native.downloadMedia(Ui.chatKey, md.src) }
+    Column(Modifier.padding(vertical = 2.dp).widthIn(max = 300.dp).clip(shape).background(bg)
+        .combinedClickable(onClick = { if (f != null) open(f) else if (!waiting) fetch(true) }, onLongClick = onLong)) {
+        if (thumb != null) androidx.compose.foundation.Image(thumb, null, Modifier.fillMaxWidth().heightIn(max = 170.dp).background(Color.White), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
+                if (waiting) CircularProgressIndicator(Modifier.size(24.dp), color = fg, strokeWidth = 2.5.dp)
+                else Icon(Icons.Outlined.Description, null, tint = fg, modifier = Modifier.size(24.dp))
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f, fill = false)) {
+                Text(name, color = fg, fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+                Text(if (waiting) L("Downloading…") + (if (size.isNotBlank()) " · $size" else "")
+                    else listOf(ext.uppercase().ifBlank { null }, size.ifBlank { null }).filterNotNull().joinToString(" · "), color = fg.copy(alpha = 0.65f), fontSize = 13.sp)
+            }
+            Spacer(Modifier.width(6.dp))
+            // save to the phone's Download folder
+            IconButton({
+                if (f == null) { if (!waiting) fetch(false); Toast.makeText(ctx, L("Downloading…"), Toast.LENGTH_SHORT).show() }
+                else { val ok = saveToDownloads(ctx, f, name); Toast.makeText(ctx, if (ok) L("Saved to Download") else L("Couldn't save"), Toast.LENGTH_SHORT).show() }
+            }, Modifier.size(36.dp)) { Icon(Icons.Outlined.Download, null, tint = fg, modifier = Modifier.size(22.dp)) }
         }
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f, fill = false)) {
-            Text(name, color = fg, fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
-            Text(listOf(ext.uppercase().ifBlank { null }, size.ifBlank { null }).filterNotNull().joinToString(" · "), color = fg.copy(alpha = 0.65f), fontSize = 13.sp)
+    }
+}
+
+private fun fileThumb(src: String, f: java.io.File?, ext: String): androidx.compose.ui.graphics.ImageBitmap? = runCatching {
+    val tf = java.io.File(Engine.mediaDir(), src.removePrefix("bm:") + ".thumb.jpg")
+    if (!tf.exists() && f != null && ext == "pdf") {
+        android.os.ParcelFileDescriptor.open(f, android.os.ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+            android.graphics.pdf.PdfRenderer(pfd).use { r ->
+                r.openPage(0).use { pg ->
+                    val w = 600; val h = (w.toFloat() * pg.height / pg.width).toInt().coerceAtMost(1200)
+                    val b = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+                    b.eraseColor(android.graphics.Color.WHITE)
+                    pg.render(b, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    tf.outputStream().use { b.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, it) }
+                }
+            }
+        }
+    }
+    if (tf.exists()) android.graphics.BitmapFactory.decodeFile(tf.absolutePath)?.asImageBitmap() else null
+}.getOrNull()
+
+/** Copies a received file into the phone's Download folder. */
+fun saveToDownloads(ctx: Context, f: java.io.File, name: String): Boolean = runCatching {
+    val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream"
+    if (Build.VERSION.SDK_INT >= 29) {
+        val cv = android.content.ContentValues().apply {
+            put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mime)
+            put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS)
+        }
+        val uri = ctx.contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv) ?: return false
+        ctx.contentResolver.openOutputStream(uri)?.use { out -> f.inputStream().use { it.copyTo(out) } } ?: return false
+    } else {
+        @Suppress("DEPRECATION") val dir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS).apply { mkdirs() }
+        f.copyTo(java.io.File(dir, name), overwrite = true)
+    }
+    true
+}.getOrDefault(false)
+
+/** Messages longer than this show as a text-file card with a preview; tap reads the whole text. */
+private const val LONG_TEXT = 1200
+
+@Composable
+private fun LongTextCard(text: String, bg: Color, fg: Color, shape: Shape, onLong: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Column(Modifier.padding(vertical = 2.dp).widthIn(max = 300.dp).clip(shape).background(bg)
+        .combinedClickable(onClick = { open = true }, onLongClick = onLong).padding(horizontal = 14.dp, vertical = 12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
+                Icon(Icons.Outlined.Description, null, tint = fg, modifier = Modifier.size(22.dp))
+            }
+            Spacer(Modifier.width(10.dp))
+            Column {
+                Text(L("Long message"), color = fg, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Text("TXT · " + L("%d characters").format(text.length), color = fg.copy(alpha = 0.65f), fontSize = 12.sp)
+            }
+        }
+        Text(text.take(400), color = fg.copy(alpha = 0.85f), fontSize = 14.sp, maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
+        Text(L("Tap to read"), color = fg, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
+    }
+    if (open) androidx.compose.ui.window.Dialog({ open = false }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        Column(Modifier.fillMaxSize().background(Color.Black).systemBarsPadding()) {
+            Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton({ open = false }) { Icon(Icons.Outlined.Close, null, tint = Color.White) }
+                Text(L("Long message"), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            }
+            androidx.compose.foundation.text.selection.SelectionContainer {
+                Text(linkified(text), color = Color.White, fontSize = 16.sp, lineHeight = 23.sp,
+                    modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 8.dp))
+            }
+        }
+    }
+}
+
+/** WhatsApp view-once: one tap opens it, then it's gone. */
+@Composable
+private fun ViewOnceCard(msg: Message, bg: Color, fg: Color, shape: Shape, onLong: () -> Unit) {
+    val ctx = LocalContext.current
+    val mv by Engine.mediaVersion.collectAsState()
+    val md = msg.media.firstOrNull()
+    val video = md?.type == "video"
+    val full = md?.let { if (video) it.src.replace(".thumb.jpg", ".mp4") else it.src }
+    val ready = remember(full, mv) { full != null && Engine.mediaFile(full) != null && !Engine.isPreviewOnly(full) }
+    val (label, sub) = when {
+        msg.text == "vo:opened" -> L("Opened") to null
+        md == null -> L("View-once message") to L("Waiting for your phone to send it")
+        msg.out -> (if (video) L("Video") else L("Photo")) to L("View once")
+        !ready -> (if (video) L("Video") else L("Photo")) to L("Downloading…")
+        else -> (if (video) L("Video") else L("Photo")) to L("View once · tap to open")
+    }
+    LaunchedEffect(md?.src) { if (md != null && !msg.out && !ready) Native.downloadMedia(Ui.chatKey, md.src) }
+    Row(Modifier.padding(vertical = 2.dp).clip(shape).background(bg)
+        .combinedClickable(onClick = {
+            if (md != null && !msg.out && msg.text != "vo:opened") {
+                if (!ready) { Native.downloadMedia(Ui.chatKey, md.src); Toast.makeText(ctx, L("Downloading…"), Toast.LENGTH_SHORT).show() }
+                else Native.openViewOnce(Ui.chatKey, msg) { if (video) Player.open(full!!) else Nav.push(Screen.MediaView(full!!)) }
+            }
+        }, onLongClick = onLong).padding(horizontal = 14.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(30.dp).clip(CircleShape).border(1.6.dp, fg.copy(alpha = if (msg.text == "vo:opened") 0.4f else 1f), CircleShape), contentAlignment = Alignment.Center) {
+            if (md != null && !msg.out && !ready && msg.text != "vo:opened") CircularProgressIndicator(Modifier.size(18.dp), color = fg, strokeWidth = 2.dp)
+            else Text("1", color = fg.copy(alpha = if (msg.text == "vo:opened") 0.4f else 1f), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        }
+        Spacer(Modifier.width(10.dp))
+        Column {
+            Text(label, color = fg.copy(alpha = if (msg.text == "vo:opened") 0.6f else 1f), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            if (sub != null) Text(sub, color = fg.copy(alpha = 0.6f), fontSize = 12.sp)
         }
     }
 }

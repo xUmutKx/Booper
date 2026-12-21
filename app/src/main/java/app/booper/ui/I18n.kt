@@ -437,7 +437,23 @@ private val TR: Map<String, String> = hashMapOf(
     "Reels, posts and videos play muted right in the chat" to "Reels, post ve videolar sohbetin içinde sessiz oynar",
     "Data" to "Veri",
     "Export, import, back up, restore" to "Dışa aktar, içe aktar, yedekle, geri yükle",
-    "could not load (blocked)" to "yüklenemedi (engellendi)"
+    "could not load (blocked)" to "yüklenemedi (engellendi)",
+    "Document" to "Belge",
+    "View-once message" to "Tek seferlik mesaj",
+    "Opened" to "Açıldı",
+    "Waiting for your phone to send it" to "Telefonunun göndermesi bekleniyor",
+    "View once" to "Tek seferlik",
+    "View once · tap to open" to "Tek seferlik · açmak için dokun",
+    "Long message" to "Uzun mesaj",
+    "%d characters" to "%d karakter",
+    "Tap to read" to "Okumak için dokun",
+    "Download failed" to "İndirilemedi",
+    "Saved to Download" to "Download klasörüne kaydedildi",
+    "Couldn't save" to "Kaydedilemedi",
+    "Smaller" to "Küçük",
+    "Send photos in HD" to "Fotoğrafları HD gönder",
+    "On: the original photo. Off: a smaller photo (1600 px) that uses less data. You can switch it for each send too." to "Açık: fotoğrafın aslı gider. Kapalı: daha az veri harcayan küçük fotoğraf (1600 px). Her gönderimde ayrıca değiştirebilirsin.",
+    "Uploading…" to "Yükleniyor…",
 )
 
 fun isTurkish(): Boolean = when (Prefs.v.lang) { 1 -> false; 2 -> true; else -> Locale.getDefault().language == "tr" }

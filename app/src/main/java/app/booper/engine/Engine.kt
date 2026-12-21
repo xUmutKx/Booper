@@ -278,6 +278,7 @@ object Engine {
         js(acc, "__booper.open(${q(id)})")
     }
     fun closeChat(key: String) {
+        if (kind(key) == Kind.NATIVE) { Native.close(key); return }
         if (kind(key) != Kind.WEB) return
         val acc = key.substringBefore('|'); sessions[acc]?.activeChat = null; js(acc, "__booper.close()") }
     fun loadMore(key: String) { if (kind(key) == Kind.NATIVE) Native.loadMore(key) else if (kind(key) == Kind.WEB) js(key.substringBefore('|'), "__booper.loadMore()") }

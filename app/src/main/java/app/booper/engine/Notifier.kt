@@ -64,10 +64,12 @@ object Notifier {
     /** Native core: one notification per incoming message. */
     fun native(acc: Account, key: String, m: Message) {
         val c = Store.chat(key) ?: Chat(acc.id, key.substringAfter('|'), m.sender.ifBlank { acc.network.title })
-        val kind = if (m.media.isNotEmpty()) when (m.media[0].type) { "audio" -> "🎤 " + L("Voice message"); "video" -> "🎬 " + L("Video"); "sticker" -> "🏷 " + L("Sticker"); "file" -> "📄 " + m.media[0].dur.substringBefore('|'); else -> "📷 " + L("Photo") } else ""
-        val body = if (m.text.isBlank()) kind else if (kind.isNotBlank() && m.media[0].type != "file") kind.substringBefore(' ') + " " + m.text else m.text
+        // plain words, no emoji: notification text can't carry icons
+        val kind = if (m.viewOnce) L("View-once message")
+            else if (m.media.isNotEmpty()) when (m.media[0].type) { "audio" -> L("Voice message"); "video" -> L("Video"); "sticker" -> L("Sticker"); "file" -> L("Document") + ": " + m.media[0].dur.substringBefore('|'); else -> L("Photo") } else ""
+        val body = if (m.viewOnce || m.text.isBlank()) kind else if (kind.isNotBlank() && m.media[0].type != "file") "$kind: ${m.text}" else m.text
         if (m.sender.isNotBlank()) synchronized(lastSender) { lastSender[key] = m.sender }
-        val md = m.media.firstOrNull { it.type == "image" || it.type == "video" || it.type == "sticker" }
+        val md = if (m.viewOnce) null else m.media.firstOrNull { it.type == "image" || it.type == "video" || it.type == "sticker" }
         val preview = c.copy(preview = if (m.sender.isNotBlank()) "${m.sender}: $body" else body)
         if (md == null || !Prefs.v.notifPreview) { message(acc, preview); return }
         // wait briefly for the media download so the notification can show the picture
@@ -136,13 +138,14 @@ object Notifier {
         val text = Contacts.preview(body).let { b -> if (senderName != chatTitle && b.startsWith("$senderName: ")) b.removePrefix("$senderName: ") else b }
         // Chat photo when there is one, otherwise an AMOLED circle with the first letter.
         val photo = if (hidden) null else avatarBitmap(Engine.avatarOverride(c.key) ?: c.avatar ?: Store.chat(c.key)?.avatar)
-        val avatar = withNetBadge(photo ?: initialsBitmap(if (hidden) acc.network.title else chatTitle), acc.network)
+        val plain = photo ?: initialsBitmap(if (hidden) acc.network.title else chatTitle)
+        val avatar = withNetBadge(plain, acc.network)
         // In groups the message author gets their own letter avatar; the group photo stays on the conversation.
         val senderIcon = if (c.group && senderName != chatTitle) (Native.senderAvatars[senderName]?.let { avatarBitmap(it) } ?: initialsBitmap(senderName)) else avatar
         val person = androidx.core.app.Person.Builder().setName(senderName).setKey(c.key + senderName).setImportant(true)
             .setIcon(androidx.core.graphics.drawable.IconCompat.createWithBitmap(senderIcon)).build()
         val me = androidx.core.app.Person.Builder().setName(acc.name).build()
-        val msg = NotificationCompat.MessagingStyle.Message(text.ifBlank { "📷" }, System.currentTimeMillis(), person)
+        val msg = NotificationCompat.MessagingStyle.Message(text.ifBlank { L("Photo") }, System.currentTimeMillis(), person)
         if (image != null && !hidden && !(s.obscureAll || m.obscure)) runCatching {
             val uri = androidx.core.content.FileProvider.getUriForFile(app, "app.booper.files", image)
             app.grantUriPermission("com.android.systemui", uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -155,7 +158,8 @@ object Notifier {
             old?.messages?.takeLast(6)?.forEach { style.addMessage(it) }
         }
         style.addMessage(msg)
-        shortcut(c.key, chatTitle, avatar)
+        // bubbles take their picture from the shortcut: plain photo, no badge cut off by the circle
+        shortcut(c.key, chatTitle, plain)
         val nb = NotificationCompat.Builder(app, if (hit || (s.bypassDnd && s.showBypassDnd)) CH_KEY else CH_MSG)
             .setSmallIcon(acc.network.glyph.takeIf { it != 0 } ?: R.drawable.ic_notify)
             .setContentTitle(chatTitle)
@@ -168,7 +172,7 @@ object Notifier {
                 if (((Prefs.v.bubbles && m.bubble != 2) || m.bubble == 1) && Build.VERSION.SDK_INT >= 30) runCatching {
                     val bi = PendingIntent.getActivity(app, id + 2, Intent(app, BubbleActivity::class.java).putExtra("chat", c.key).putExtra("bubble", true)
                         .setData(android.net.Uri.parse("booper://bubble/" + android.net.Uri.encode(c.key))), PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-                    val icon = avatar?.let { androidx.core.graphics.drawable.IconCompat.createWithAdaptiveBitmap(it) }
+                    val icon = plain.let { androidx.core.graphics.drawable.IconCompat.createWithAdaptiveBitmap(padded(it)) }
                         ?: androidx.core.graphics.drawable.IconCompat.createWithResource(app, R.drawable.ic_notify)
                     setBubbleMetadata(NotificationCompat.BubbleMetadata.Builder(bi, icon).setDesiredHeight(640).setAutoExpandBubble(false).setSuppressNotification(false).build())
                 }
@@ -191,6 +195,14 @@ object Notifier {
         runCatching { NotificationManagerCompat.from(app).notify(id, n) }
         if (s.noisyMode && !m.locked) main.post { speak("${c.title}: ${if (s.obscureAll || m.obscure) L("new message") else c.preview}") }
     }
+
+    /** Adaptive icons only show the middle 72/108 of the picture; pad so the whole round photo fits. */
+    private fun padded(b: android.graphics.Bitmap): android.graphics.Bitmap = runCatching {
+        val size = (b.width * 108f / 72f).toInt()
+        val out = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
+        android.graphics.Canvas(out).apply { drawColor(android.graphics.Color.BLACK); drawBitmap(b, (size - b.width) / 2f, (size - b.height) / 2f, null) }
+        out
+    }.getOrDefault(b)
 
     private val avatarCache = HashMap<String, android.graphics.Bitmap?>()
     /** Circular avatar for conversation-style notifications (file or https). */

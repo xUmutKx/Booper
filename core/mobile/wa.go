@@ -240,7 +240,7 @@ func (a *waAccount) handle(evt any) {
 		}
 		if e.IsUnavailable && e.UnavailableType == events.UnavailableTypeViewOnce && !e.Info.IsFromMe {
 			chat := a.normChat(e.Info).String()
-			m := jMsg{ID: e.Info.ID, Text: "👁 View-once message: WhatsApp only lets the phone open it", Time: hm(e.Info.Timestamp), Date: dmy(e.Info.Timestamp), TS: e.Info.Timestamp.UnixMilli()}
+			m := jMsg{ID: e.Info.ID, Text: "vo:pending", VO: true, Time: hm(e.Info.Timestamp), Date: dmy(e.Info.Timestamp), TS: e.Info.Timestamp.UnixMilli()}
 			emit("message", a.id, map[string]any{"chat": chat, "msg": m})
 		}
 	case *events.PushName:
@@ -620,6 +620,15 @@ func (a *waAccount) selfUser() string {
 func (a *waAccount) toMsg(e *events.Message) (jMsg, bool) { return a.toMsgX(e, true) }
 
 // toMsgX converts a WhatsApp message; live=false for history sync (media is never downloaded automatically then).
+// viewOnceFlag catches view-once media that arrives without the wrapper (flag on the media itself).
+func viewOnceFlag(m *waE2E.Message) bool {
+	if m == nil {
+		return false
+	}
+	return m.GetImageMessage().GetViewOnce() || m.GetVideoMessage().GetViewOnce() || m.GetAudioMessage().GetViewOnce() ||
+		m.GetViewOnceMessage() != nil || m.GetViewOnceMessageV2() != nil || m.GetViewOnceMessageV2Extension() != nil
+}
+
 func (a *waAccount) toMsgX(e *events.Message, live bool) (jMsg, bool) {
 	msg := e.Message
 	if msg == nil || msg.GetProtocolMessage() != nil {
@@ -717,6 +726,13 @@ func (a *waAccount) toMsgX(e *events.Message, live bool) (jMsg, bool) {
 		}
 		m.Text = d.GetCaption()
 		m.Media = []jMedia{{Type: "file", Src: "bm:" + key + ext, Dur: nm + "|" + fileSize(int64(d.GetFileLength()))}}
+		// first-page preview the sender's phone attached (PDFs, Office files)
+		if t := d.GetJPEGThumbnail(); len(t) > 0 {
+			tp := mediaPath(key + ext + ".thumb.jpg")
+			if _, err := os.Stat(tp); err != nil {
+				_ = os.WriteFile(tp, t, 0o600)
+			}
+		}
 		if d.GetFileLength() < 100<<20 {
 			a.fetchA(key+ext, d, nil, ok(ext))
 		}
@@ -743,8 +759,10 @@ func (a *waAccount) toMsgX(e *events.Message, live bool) (jMsg, bool) {
 		}
 		m.Text = b.String()
 	}
-	if e.IsViewOnce && len(m.Media) > 0 {
-		m.Text = strings.TrimSpace("👁 " + m.Text)
+	if e.IsViewOnce || viewOnceFlag(msg) {
+		m.VO = true
+	}
+	if m.VO && len(m.Media) > 0 {
 		for _, md := range m.Media {
 			n := strings.TrimPrefix(md.Src, "bm:")
 			n = strings.TrimSuffix(n, ".thumb.jpg")
@@ -1239,6 +1257,26 @@ func (a *waAccount) createGroup(name, members string) (string, error) {
 	}
 	emit("chat", a.id, map[string]any{"chat": jChat{ID: info.JID.String(), Title: name, Group: true, Time: clock(time.Now()), TS: time.Now().UnixMilli()}})
 	return info.JID.String(), nil
+}
+
+func (a *waAccount) chatOpen(chat string, on bool) {
+	if a.init() != nil || a.client == nil || !a.client.IsLoggedIn() {
+		return
+	}
+	jid, err := parseJID(chat)
+	if err != nil {
+		return
+	}
+	ctx := context.Background()
+	if on {
+		_ = a.client.SendPresence(ctx, types.PresenceAvailable)
+		if jid.Server != types.GroupServer {
+			_ = a.client.SubscribePresence(ctx, jid)
+		}
+	} else {
+		// back to offline so the phone keeps getting its own notifications
+		_ = a.client.SendPresence(ctx, types.PresenceUnavailable)
+	}
 }
 
 func (a *waAccount) typing(chat string, on bool) {
