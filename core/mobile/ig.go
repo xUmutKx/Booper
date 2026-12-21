@@ -741,10 +741,43 @@ func (a *igAccount) item(it map[string]any, names map[string]string, group bool)
 			m.Text = "[" + str(it["item_type"]) + "]"
 		}
 	}
+	// a pasted/linked post or reel: fetch the post itself instead of showing the bare link
+	if len(m.Media) == 0 && m.Text != "" && len(m.Text) < 400 {
+		if mm := igShortRe.FindStringSubmatch(m.Text); mm != nil {
+			if ms, cap := a.resolveShort(mm[2]); len(ms) > 0 {
+				m.Media = ms
+				if strings.TrimSpace(strings.Replace(m.Text, mm[0], "", 1)) == "" || strings.HasPrefix(strings.TrimSpace(m.Text), "http") {
+					m.Text = cap
+				}
+			}
+		}
+	}
 	if m.Text == "" && len(m.Media) == 0 {
 		return m, false
 	}
 	return m, true
+}
+
+// resolveShort loads a post/reel by its shortcode: all media (carousel slides, video with mp4) and the caption.
+func (a *igAccount) resolveShort(code string) ([]jMedia, string) {
+	id := igShortToID(code)
+	if id == "" {
+		return nil, ""
+	}
+	res, st, err := a.do("GET", "media/"+id+"/info/", nil)
+	if err != nil || st >= 400 {
+		return nil, ""
+	}
+	its := arr(res["items"])
+	if len(its) == 0 {
+		return nil, ""
+	}
+	full := obj(its[0])
+	cap := ""
+	if c := obj(full["caption"]); c != nil {
+		cap = str(c["text"])
+	}
+	return a.sharedMedias(full), cap
 }
 
 func (a *igAccount) history(chat string, limit int) {
