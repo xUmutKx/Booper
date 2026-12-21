@@ -81,6 +81,9 @@ sealed class Screen {
     data object Stories : Screen()
     data object Blast : Screen()
     data object Feed : Screen()
+    data object Mail : Screen()
+    data class MailView(val folder: String, val uid: Long, val from: String, val subject: String, val date: Long) : Screen()
+    data class MailCompose(val to: String, val cc: String, val subject: String, val body: String, val replyId: String = "") : Screen()
     data class Video(val src: String) : Screen()
 }
 

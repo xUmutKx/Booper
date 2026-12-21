@@ -785,6 +785,7 @@ fun NewChatScreen() {
             item { NewRow(Icons.Outlined.Add, L("Join with link")) { Nav.pop(); Ui.joinLink = q.takeIf { "/" in it } ?: "" } }
             if (q.isBlank()) item { NewRow(Icons.Outlined.Campaign, L("Blast")) { Nav.pop(); Nav.push(Screen.Blast) } }
             if (q.isBlank()) item { NewRow(Icons.Outlined.Image, L("Social")) { Nav.pop(); Nav.push(Screen.Feed) } }
+            if (q.isBlank()) item { NewRow(Icons.Outlined.Mail, L("Mail")) { Nav.pop(); Nav.push(Screen.Mail) } }
             if (wa != null && digits.length >= 8) item {
                 NewRow(Icons.Outlined.Mail, L("Message") + " +$digits · WhatsApp") {
                     val key = "${wa.id}|$digits@s.whatsapp.net"
