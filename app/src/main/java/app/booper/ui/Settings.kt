@@ -65,6 +65,7 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.RestartAlt
@@ -151,6 +152,7 @@ import app.booper.data.Store
 import app.booper.engine.Engine
 import app.booper.engine.LoginEvent
 import app.booper.engine.Native
+import app.booper.engine.Notifier
 import app.booper.service.SyncService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -680,6 +682,16 @@ fun NotificationsScreen() {
     val s by Prefs.s.collectAsState()
     val ctx = LocalContext.current
     var kw by remember { mutableStateOf(false) }
+    var soundDlg by remember { mutableStateOf(false) }
+    var sound by remember { mutableStateOf(Notifier.currentSound()) }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        if (r.resultCode == android.app.Activity.RESULT_OK) {
+            val u = r.data?.getParcelableExtra<Uri>(android.media.RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
+            val v = u?.toString() ?: "none"
+            Notifier.setSound(ctx, v); sound = v
+            u?.let { runCatching { android.media.RingtoneManager.getRingtone(ctx, it).play() } }
+        }
+    }
     SubPage(L("Notifications")) {
         item { SwitchRow(Icons.Outlined.Notifications, L("Notifications"), null, s.notifications) { v -> set { it.copy(notifications = v) } } }
         item { SwitchRow(Icons.Outlined.ChatBubbleOutline, L("Message preview"), null, s.notifPreview) { v -> set { it.copy(notifPreview = v) } } }
@@ -695,12 +707,35 @@ fun NotificationsScreen() {
                 BSlider(s.syncIntervalSec.toFloat(), { v -> set { it.copy(syncIntervalSec = v.toInt()) } }, 2f..30f)
             }
         }
+        item { MenuRow(Icons.Outlined.MusicNote, L("Notification sound"), sub = Notifier.soundLabel(sound)) { soundDlg = true } }
         item { MenuRow(Icons.Outlined.Key, L("Notification keywords"), sub = s.keywords.ifBlank { L("None") }) { kw = true } }
         item { SwitchRow(Icons.Outlined.RecordVoiceOver, L("Noisy mode"), L("Read notifications out loud"), s.noisyMode) { v -> set { it.copy(noisyMode = v) } } }
         if (s.showBypassDnd) item { SwitchRow(Icons.Outlined.DoNotDisturbOn, L("Bypass Do Not Disturb"), null, s.bypassDnd) { v -> set { it.copy(bypassDnd = v) } } }
         item { MenuRow(Icons.Outlined.Notifications, L("System notification settings")) {
             ctx.startActivity(Intent(SysSettings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(SysSettings.EXTRA_APP_PACKAGE, ctx.packageName)) } }
     }
+    if (soundDlg) AlertDialog(onDismissRequest = { soundDlg = false }, title = { Text(L("Notification sound")) },
+        text = {
+            Column {
+                listOf("" to "Booper", "default" to L("System default"), "none" to L("Silent")).forEach { (v, label) ->
+                    Row(Modifier.fillMaxWidth().clickable {
+                        Notifier.setSound(ctx, v); sound = v; soundDlg = false
+                        if (v != "none") runCatching { android.media.RingtoneManager.getRingtone(ctx, Notifier.soundUri()).play() }
+                    }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(sound == v, null, colors = RadioButtonDefaults.colors(selectedColor = Color.White)); Spacer(Modifier.width(12.dp)); Text(label)
+                    }
+                }
+                Row(Modifier.fillMaxWidth().clickable {
+                    soundDlg = false
+                    pick.launch(Intent(android.media.RingtoneManager.ACTION_RINGTONE_PICKER).putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_TYPE, android.media.RingtoneManager.TYPE_NOTIFICATION)
+                        .putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, true)
+                        .putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, Notifier.soundUri()))
+                }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(sound !in listOf("", "default", "none"), null, colors = RadioButtonDefaults.colors(selectedColor = Color.White)); Spacer(Modifier.width(12.dp))
+                    Text(if (sound !in listOf("", "default", "none")) L("Choose from device") + ": " + Notifier.soundLabel(sound) else L("Choose from device") + "…")
+                }
+            }
+        }, confirmButton = { TextButton({ soundDlg = false }) { Text(L("Close")) } })
     if (kw) {
         var t by remember { mutableStateOf(s.keywords) }
         AlertDialog(onDismissRequest = { kw = false }, title = { Text(L("Notification keywords")) },

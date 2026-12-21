@@ -31,24 +31,44 @@ import java.util.Locale
 object Notifier {
     private lateinit var app: Context
     private var tts: TextToSpeech? = null
-    const val CH_MSG = "messages3"
-    const val CH_KEY = "keywords2"
+    // The sound lives in the channel, and a channel keeps the sound it was created with: every sound choice gets its own channel ids.
+    private fun soundPref(): String = (if (::app.isInitialized) app else Engine.appContext()).getSharedPreferences("booper", 0).getString("notifSound", "") ?: ""
+    private fun tag() = if (soundPref().isEmpty()) "b" else Integer.toHexString(soundPref().hashCode())
+    val CH_MSG: String get() = "msg_" + tag()
+    val CH_KEY: String get() = "key_" + tag()
+    val CH_REM: String get() = "rem_" + tag()
     const val CH_SYNC = "sync"
-    const val CH_REM = "reminders"
+
+    /** "" Booper's own sound, "default" system default, "none" silent, anything else a sound picked on the device. */
+    fun soundUri(): android.net.Uri? = when (val p = soundPref()) {
+        "" -> android.net.Uri.parse("android.resource://" + app.packageName + "/" + R.raw.booper_push)
+        "none" -> null
+        "default" -> android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION)
+        else -> android.net.Uri.parse(p)
+    }
+    fun setSound(c: Context, pref: String) {
+        c.applicationContext.getSharedPreferences("booper", 0).edit().putString("notifSound", pref).apply()
+        init(c)
+    }
+    fun soundLabel(pref: String): String = when (pref) {
+        "" -> "Booper"; "none" -> L("Silent"); "default" -> L("System default")
+        else -> runCatching { android.media.RingtoneManager.getRingtone(app, android.net.Uri.parse(pref)).getTitle(app) }.getOrNull() ?: L("Custom")
+    }
+    fun currentSound() = soundPref()
 
     fun init(c: Context) {
         app = c.applicationContext
         val nm = app.getSystemService(NotificationManager::class.java)
-        // a channel keeps the sound it was created with, so the old ones are replaced by new ids that carry Booper's own sound
-        listOf("messages2", "keywords").forEach { runCatching { nm.deleteNotificationChannel(it) } }
-        val pushSound = android.net.Uri.parse("android.resource://" + app.packageName + "/" + R.raw.booper_push)
-        val pushAttrs = android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
+        val keep = setOf(CH_MSG, CH_KEY, CH_REM, CH_SYNC)
+        nm.notificationChannels.filter { it.id !in keep }.forEach { runCatching { nm.deleteNotificationChannel(it.id) } }
+        val snd = soundUri()
+        val attrs = android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
         nm.createNotificationChannel(NotificationChannel(CH_MSG, L("Messages"), NotificationManager.IMPORTANCE_HIGH).apply {
             if (Build.VERSION.SDK_INT >= 29) setAllowBubbles(true)
-            setSound(pushSound, pushAttrs)
+            setSound(snd, attrs)
         })
-        nm.createNotificationChannel(NotificationChannel(CH_KEY, L("Keywords / Important"), NotificationManager.IMPORTANCE_HIGH).apply { setBypassDnd(true); setSound(pushSound, pushAttrs); if (Build.VERSION.SDK_INT >= 29) setAllowBubbles(true) })
-        nm.createNotificationChannel(NotificationChannel(CH_REM, L("Reminders"), NotificationManager.IMPORTANCE_HIGH))
+        nm.createNotificationChannel(NotificationChannel(CH_KEY, L("Keywords / Important"), NotificationManager.IMPORTANCE_HIGH).apply { setBypassDnd(true); setSound(snd, attrs); if (Build.VERSION.SDK_INT >= 29) setAllowBubbles(true) })
+        nm.createNotificationChannel(NotificationChannel(CH_REM, L("Reminders"), NotificationManager.IMPORTANCE_HIGH).apply { setSound(snd, attrs) })
         nm.createNotificationChannel(NotificationChannel(CH_SYNC, L("Background connection"), NotificationManager.IMPORTANCE_MIN))
     }
 
