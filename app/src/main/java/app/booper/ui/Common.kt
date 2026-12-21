@@ -80,6 +80,7 @@ sealed class Screen {
     data object CrashLog : Screen()
     data object Stories : Screen()
     data object Blast : Screen()
+    data object Feed : Screen()
 }
 
 fun Long.color() = Color(this.toInt())

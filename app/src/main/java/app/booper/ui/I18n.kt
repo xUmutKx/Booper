@@ -10,6 +10,8 @@ private val TR: Map<String, String> = hashMapOf(
     "Unmerge" to "Birleştirmeyi kaldır",
     "Send to" to "Gönder:",
     "Blast" to "Toplu gönder",
+    "Social" to "Sosyal",
+    "Add an Instagram account to see posts of the people you follow." to "Takip ettiklerinin gönderilerini görmek için bir Instagram hesabı ekle.",
     "Touch the fingerprint sensor" to "Parmak izi sensörüne dokun",
     "Mute stories" to "Hikayeleri sessize al",
     "Unmute stories" to "Hikaye sesini aç",
