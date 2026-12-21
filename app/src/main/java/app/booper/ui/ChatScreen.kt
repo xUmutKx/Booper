@@ -5,6 +5,7 @@ package app.booper.ui
 import android.Manifest
 import android.content.ClipData
 import android.content.ContentValues
+import android.graphics.BitmapFactory
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -378,7 +379,18 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     if (locSheet) AlertDialog(onDismissRequest = { locSheet = false }, title = { Text(L("Location")) }, text = { Text(L("Share your location")) },
         confirmButton = { TextButton({ locSheet = false; pendingLive = true; locPerm.launch(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION)) }) { Text(L("Live (15 min)")) } },
         dismissButton = { TextButton({ locSheet = false; pendingLive = false; locPerm.launch(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION)) }) { Text(L("Current location")) } })
-    val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(30)) { l -> if (l.isNotEmpty()) { l.forEach { queue(it) }; previewAt = 0 } }
+    val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(30)) { l ->
+        if (l.isNotEmpty()) {
+            // skip pictures that cannot be opened (broken files, unsupported formats) instead of queueing a black preview
+            val good = l.filter { u ->
+                val t = ctx.contentResolver.getType(u) ?: ""
+                if (!t.startsWith("image/")) true
+                else runCatching { val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }; ctx.contentResolver.openInputStream(u)?.use { BitmapFactory.decodeStream(it, null, o) }; o.outWidth > 0 }.getOrDefault(false)
+            }
+            if (good.size < l.size) Toast.makeText(ctx, "${l.size - good.size} " + L("pictures could not be opened and were skipped"), Toast.LENGTH_LONG).show()
+            if (good.isNotEmpty()) { val first = pending.size; good.forEach { queue(it) }; previewAt = first }
+        }
+    }
     val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { l -> l.forEach { u -> queue(u, "doc:" + (ctx.contentResolver.getType(u) ?: "application/octet-stream")) } }
     val camUri = remember { FileProvider.getUriForFile(ctx, "app.booper.files", camFile) }
     val takePic = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok -> if (ok) { queue(camUri, "image/jpeg"); previewAt = pending.size - 1 } }
@@ -532,7 +544,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                             }
                         }
                     }
-                    Row(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 10.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 36.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(if (hd) "HD" else "SD", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp,
                             modifier = Modifier.clip(RoundedCornerShape(16.dp)).background(Color(0xFF2A2A2A)).clickable { hd = !hd }.padding(horizontal = 18.dp, vertical = 14.dp))
                         Spacer(Modifier.width(6.dp))
