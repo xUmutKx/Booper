@@ -191,7 +191,7 @@ object Notifier {
         val tile = android.graphics.BitmapFactory.decodeResource(app.resources, res) ?: return base
         val out = base.copy(android.graphics.Bitmap.Config.ARGB_8888, true)
         val cv = android.graphics.Canvas(out)
-        val d = out.width * 0.42f; val x = out.width - d; val y = out.height - d
+        val d = out.width * 0.42f; val x = 0f; val y = out.height - d
         val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
         p.color = android.graphics.Color.BLACK; cv.drawCircle(x + d / 2, y + d / 2, d / 2 + 3f, p)
         val clip = android.graphics.Path().apply { addCircle(x + d / 2, y + d / 2, d / 2, android.graphics.Path.Direction.CW) }

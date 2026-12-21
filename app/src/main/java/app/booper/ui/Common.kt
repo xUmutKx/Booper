@@ -107,7 +107,7 @@ fun Avatar(src: String?, title: String, size: Dp = 56.dp, network: Network? = nu
             Text(initials, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = (size.value * 0.34f).sp)
             if (model != null && v >= 0) AsyncImage(model, null, Modifier.size(size).clip(CircleShape), contentScale = ContentScale.Crop)
         }
-        if (network != null && badge) NetBadge(network, Modifier.align(Alignment.BottomEnd).offset(x = 2.dp, y = 2.dp), (size * 0.36f).coerceAtLeast(16.dp), accId)
+        if (network != null && badge) NetBadge(network, Modifier.align(Alignment.BottomEnd).offset(x = 2.dp, y = 2.dp), (size * 0.414f).coerceAtLeast(18.dp), accId)
     }
 }
 

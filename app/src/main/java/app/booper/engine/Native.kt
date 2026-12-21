@@ -85,6 +85,15 @@ object Native : Listener {
     fun connectAll() = io.launch {
         Store.accounts.value.filter { it.enabled && it.network.native }.forEach { a -> runCatching { Mobile.connect(a.id, a.network.id) } }
     }
+    /** Send failure text; connection problems read "Disconnected, reconnecting" and kick off a reconnect. */
+    private fun sendErr(key: String, e: Throwable): String {
+        val m = e.message ?: ""
+        val acc = key.substringBefore('|')
+        if (Regex("not connected|disconnect|unavailable|no session|login_required|offline|EOF|timeout|connection", RegexOption.IGNORE_CASE).containsMatchIn(m)) {
+            connect(acc); return L("Disconnected, reconnecting…")
+        }
+        return L("Send failed") + ": " + m
+    }
     fun connect(accId: String) = io.launch { Store.account(accId)?.let { runCatching { Mobile.connect(it.id, it.network.id) } } }
 
     private fun net(key: String) = Store.account(key.substringBefore('|'))?.network?.id ?: ""
@@ -203,7 +212,7 @@ object Native : Listener {
     }
     fun send(key: String, text: String, replyTo: String = "") = io.launch {
         runCatching { Mobile.sendText(key.substringBefore('|'), net(key), chatId(key), text, replyTo) }
-            .onFailure { Store.setStatus(key.substringBefore('|'), L("Send failed") + ": " + it.message) }
+            .onFailure { Store.setStatus(key.substringBefore('|'), sendErr(key, it)) }
     }
     private val cancelled = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     /** The ✕ on an uploading photo/video/file/voice message: aborts the upload and drops the bubble. */
@@ -227,13 +236,13 @@ object Native : Listener {
             .onSuccess { Store.removeMessage(key, pid) }
             .onFailure {
                 if (pid in cancelled) { cancelled.remove(pid); Store.removeMessage(key, pid); return@onFailure }
-                Store.editMessage(key, pid) { m -> m.copy(text = "⚠ " + L("Send failed") + ": " + (it.message ?: "")) }
-                Store.setStatus(key.substringBefore('|'), L("Send failed") + ": " + it.message)
+                Store.editMessage(key, pid) { m -> m.copy(text = "⚠ " + sendErr(key, it)) }
+                Store.setStatus(key.substringBefore('|'), sendErr(key, it))
             }
     }
     fun sendSticker(key: String, webp: ByteArray) = io.launch {
         runCatching { Mobile.sendSticker(key.substringBefore('|'), net(key), chatId(key), webp) }
-            .onFailure { Store.setStatus(key.substringBefore('|'), L("Send failed") + ": " + it.message) }
+            .onFailure { Store.setStatus(key.substringBefore('|'), sendErr(key, it)) }
     }
     fun join(acc: String, link: String, done: (String?) -> Unit) = joinThen(acc, link) { e, _ -> done(e) }
     /** Joins; [done] gets (error, chat id or ""). */
