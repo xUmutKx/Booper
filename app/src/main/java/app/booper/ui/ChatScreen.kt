@@ -90,6 +90,12 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.PersonAdd
+import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.Campaign
+import androidx.compose.material.icons.outlined.Mail
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.PersonRemove
 import androidx.compose.material.icons.outlined.EmojiEmotions
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FormatPaint
@@ -799,30 +805,96 @@ fun ChatInfoScreen(key: String) {
     var callDlg2 by remember { mutableStateOf(false) }
     if (callDlg2) CallDialog(key) { callDlg2 = false }
     var gDesc by remember { mutableStateOf("") }
-    var gPeople by remember { mutableStateOf(listOf<Triple<String, String, Boolean>>()) }
+    var gPeople by remember { mutableStateOf(listOf<GroupPerson>()) }
+    var gName by remember { mutableStateOf("") }
+    var gAdmin by remember { mutableStateOf(false) }
+    var gAnnounce by remember { mutableStateOf(false) }
+    var gLocked by remember { mutableStateOf(false) }
+    var gVer by remember { mutableStateOf(0) }
+    var gEdit by remember { mutableStateOf("") }        // "name" | "topic" | "add"
+    var gPerson by remember { mutableStateOf<GroupPerson?>(null) }
+    var gLink by remember { mutableStateOf<String?>(null) }
+    val groupOk = c?.group == true && (acc?.network == Network.WHATSAPP || acc?.network == Network.TELEGRAM)
+    fun gRun(action: String, arg: String = "", done: (String) -> Unit = { gVer++ }) = scope.launch {
+        val res = withContext(Dispatchers.IO) { runCatching { Native.groupAction(key, action, arg) } }
+        res.onSuccess { done(it) }.onFailure { Toast.makeText(ctx, L("Failed") + ": " + (it.message ?: ""), Toast.LENGTH_LONG).show() }
+    }
     var showPeople by remember { mutableStateOf(false) }
     var pq by remember { mutableStateOf("") }
     var community by remember { mutableStateOf<Pair<String, List<String>>?>(null) }
-    LaunchedEffect(key) {
-        if (c?.group == true && acc?.network == Network.WHATSAPP) withContext(Dispatchers.IO) {
-            runCatching {
+    LaunchedEffect(key, gVer) {
+        if (groupOk) withContext(Dispatchers.IO) {
+            if (acc?.network == Network.WHATSAPP) runCatching {
                 val arr = org.json.JSONArray(Native.communities(acc.id))
                 for (i in 0 until arr.length()) {
                     val o = arr.getJSONObject(i); val gs = o.optJSONArray("groups")
                     val ids = (0 until (gs?.length() ?: 0)).map { gs!!.getString(it) } + o.optString("id")
-                    if (c.id in ids) { val nm = o.optString("name").ifBlank { L("Community") }; withContext(Dispatchers.Main) { community = nm to ids.map { "${acc.id}|$it" } } }
+                    if (c?.id in ids) { val nm = o.optString("name").ifBlank { L("Community") }; withContext(Dispatchers.Main) { community = nm to ids.map { "${acc.id}|$it" } } }
                 }
             }
             runCatching {
                 val o = org.json.JSONObject(Native.groupDetails(key))
                 val ps = o.optJSONArray("people")
-                val l = (0 until (ps?.length() ?: 0)).map { i -> ps!!.getJSONObject(i).let { Triple(app.booper.engine.Contacts.name(it.optString("name").ifBlank { "+" + it.optString("phone") }), it.optString("phone"), it.optBoolean("admin")) } }
-                withContext(Dispatchers.Main) { gDesc = o.optString("description"); gPeople = l }
+                val l = (0 until (ps?.length() ?: 0)).map { i -> ps!!.getJSONObject(i).let {
+                    GroupPerson(it.optString("id"), app.booper.engine.Contacts.name(it.optString("name").ifBlank { "+" + it.optString("phone") }), it.optString("phone"), it.optBoolean("admin"), it.optBoolean("me"))
+                } }.sortedWith(compareByDescending<GroupPerson> { it.me }.thenByDescending { it.admin }.thenBy { it.name.lowercase() })
+                withContext(Dispatchers.Main) {
+                    gDesc = o.optString("description"); gPeople = l; gName = o.optString("name"); gAdmin = o.optBoolean("iAmAdmin")
+                    gAnnounce = o.optBoolean("announce"); gLocked = o.optBoolean("locked")
+                }
             }
         }
     }
     val pickAvatar = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { u ->
         if (u != null) scope.launch { val b = withContext(Dispatchers.IO) { ctx.contentResolver.openInputStream(u)?.use { it.readBytes() } }; Engine.setAvatarOverride(key, b) }
+    }
+    if (gEdit.isNotEmpty()) {
+        var v by remember(gEdit) { mutableStateOf(when (gEdit) { "name" -> gName.ifBlank { c?.title ?: "" }; "topic" -> gDesc; else -> "" }) }
+        AlertDialog(onDismissRequest = { gEdit = "" },
+            title = { Text(when (gEdit) { "name" -> L("Group name"); "topic" -> L("Description"); else -> L("Add members") }) },
+            text = {
+                Column {
+                    OutlinedTextField(v, { v = it }, Modifier.fillMaxWidth(), singleLine = gEdit != "topic", maxLines = if (gEdit == "topic") 8 else 1,
+                        placeholder = { if (gEdit == "add") Text(if (acc?.network == Network.TELEGRAM) "@username" else "+90 555 123 4567") })
+                    if (gEdit == "add") Text(L("Separate several with commas"), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
+                }
+            },
+            confirmButton = { TextButton({
+                val a = gEdit; val t = v.trim(); gEdit = ""
+                if (a == "add") t.split(',').map { it.trim() }.filter { it.isNotEmpty() }.forEach { gRun("add", it) }
+                else gRun(a, t) { if (a == "name") Store.setChatField(key) { ch -> ch.copy(title = t) }; gVer++ }
+            }) { Text(L("Save")) } },
+            dismissButton = { TextButton({ gEdit = "" }) { Text(L("Cancel")) } })
+    }
+    gLink?.let { link ->
+        val clip = LocalClipboardManager.current
+        AlertDialog(onDismissRequest = { gLink = null }, title = { Text(L("Invite link")) },
+            text = { androidx.compose.foundation.text.selection.SelectionContainer { Text(link) } },
+            confirmButton = { TextButton({ clip.setText(androidx.compose.ui.text.AnnotatedString(link)); gLink = null; Toast.makeText(ctx, L("Copied"), Toast.LENGTH_SHORT).show() }) { Text(L("Copy")) } },
+            dismissButton = { Row {
+                TextButton({ gRun("revoke") { gLink = it } }) { Text(L("Reset link")) }
+                TextButton({ ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link), null)); gLink = null }) { Text(L("Share")) }
+            } })
+    }
+    gPerson?.let { gp ->
+        AlertDialog(onDismissRequest = { gPerson = null }, title = { Text(gp.name) },
+            text = {
+                Column {
+                    MenuRow(Icons.Outlined.Mail, L("Message")) {
+                        gPerson = null
+                        val cid = if (acc?.network == Network.WHATSAPP) (gp.phone.takeIf { it.isNotBlank() }?.let { "$it@s.whatsapp.net" } ?: gp.id) else gp.id
+                        val k = "${acc?.id}|$cid"
+                        if (Store.chat(k) == null && acc != null) Store.addChat(app.booper.data.Chat(acc.id, cid, gp.name, "", "", 0, null, false, false, System.currentTimeMillis()))
+                        Nav.openChat(k)
+                    }
+                    if (gp.phone.isNotBlank()) MenuRow(Icons.Outlined.Call, L("Call") + " +" + gp.phone) {
+                        gPerson = null; ctx.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:+" + gp.phone)))
+                    }
+                    MenuRow(Icons.Outlined.Shield, if (gp.admin) L("Dismiss as admin") else L("Make group admin")) { gPerson = null; gRun(if (gp.admin) "demote" else "promote", gp.id) }
+                    MenuRow(Icons.Outlined.PersonRemove, L("Remove from group")) { gPerson = null; gRun("remove", gp.id) }
+                }
+            },
+            confirmButton = { TextButton({ gPerson = null }) { Text(L("Close")) } })
     }
     LazyColumn(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally, contentPadding = PaddingValues(bottom = 40.dp)) {
         item { Row(Modifier.fillMaxWidth().padding(10.dp)) { IconButton({ Nav.pop() }) { Icon(Icons.Outlined.Close, null, Modifier.size(24.dp)) } } }
@@ -850,7 +922,7 @@ fun ChatInfoScreen(key: String) {
                 }
             }
         }
-        if (c?.group == true && acc?.network == Network.WHATSAPP) {
+        if (groupOk) {
             community?.let { (cn, keys) ->
                 item { MenuRow(Icons.Outlined.Groups, L("Community") + ": " + cn, sub = "${keys.size - 1} " + L("groups")) {} }
                 item {
@@ -860,17 +932,35 @@ fun ChatInfoScreen(key: String) {
                     }
                 }
             }
-            if (gDesc.isNotBlank()) item {
-                Text(L("Description"), Modifier.fillMaxWidth().padding(horizontal = 20.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(gDesc, Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), fontSize = 15.sp)
+            item {
+                Column(Modifier.fillMaxWidth().clickable { gEdit = "topic" }.padding(horizontal = 20.dp, vertical = 6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(L("Description"), Modifier.weight(1f), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Icon(Icons.Outlined.Edit, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    androidx.compose.foundation.text.selection.SelectionContainer {
+                        Text(gDesc.ifBlank { L("Add a group description") }, Modifier.padding(top = 4.dp), fontSize = 15.sp,
+                            color = if (gDesc.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
+                    }
+                }
+            }
+            item { MenuRow(Icons.Outlined.Edit, L("Group name"), sub = gName.ifBlank { c?.title }) { gEdit = "name" } }
+            item { MenuRow(Icons.Outlined.PersonAdd, L("Add members")) { gEdit = "add" } }
+            item { MenuRow(Icons.Outlined.Link, L("Invite link")) { gRun("invite") { gLink = it } } }
+            if (acc?.network == Network.WHATSAPP && gAdmin) {
+                item { MenuRow(Icons.Outlined.Campaign, L("Only admins can send messages"), trailing = { BSwitch(gAnnounce) { v -> gAnnounce = v; gRun("announce", if (v) "1" else "0") } }) {
+                    gAnnounce = !gAnnounce; gRun("announce", if (gAnnounce) "1" else "0") } }
+                item { MenuRow(Icons.Outlined.Lock, L("Only admins can edit group info"), trailing = { BSwitch(gLocked) { v -> gLocked = v; gRun("locked", if (v) "1" else "0") } }) {
+                    gLocked = !gLocked; gRun("locked", if (gLocked) "1" else "0") } }
             }
             if (gPeople.isNotEmpty()) item {
                 MenuRow(Icons.Outlined.Group, L("People") + " (${gPeople.size})", trailing = { Icon(if (showPeople) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null) }) { showPeople = !showPeople }
             }
             if (showPeople) {
                 item { OutlinedTextField(pq, { pq = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp), singleLine = true, placeholder = { Text(L("Search")) }, shape = RoundedCornerShape(24.dp)) }
-                items(gPeople.filter { pq.isBlank() || it.first.contains(pq, true) || it.second.contains(pq) }) { (nm, ph, adm) ->
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                items(gPeople.filter { pq.isBlank() || it.name.contains(pq, true) || it.phone.contains(pq) }) { gp ->
+                    val nm = if (gp.me) L("You") else gp.name; val ph = gp.phone; val adm = gp.admin
+                    Row(Modifier.fillMaxWidth().clickable(enabled = !gp.me) { gPerson = gp }.padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(36.dp).clip(CircleShape).background(Color.Black).border(1.dp, nameColor(nm), CircleShape), contentAlignment = Alignment.Center) {
                             Text(nm.trimStart('~', '+', ' ').take(1).uppercase().ifBlank { "?" }, color = Color.White, fontWeight = FontWeight.Bold)
                         }
@@ -1170,6 +1260,8 @@ internal fun displayName(ctx: android.content.Context, uri: Uri): String {
 }
 
 /** Ask how to call: normal phone call or WhatsApp (opens the official app; the protocol library cannot place calls). */
+data class GroupPerson(val id: String, val name: String, val phone: String, val admin: Boolean, val me: Boolean)
+
 @Composable
 private fun CallDialog(key: String, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
