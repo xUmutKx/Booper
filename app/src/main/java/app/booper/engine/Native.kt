@@ -205,6 +205,13 @@ object Native : Listener {
         runCatching { Mobile.sendText(key.substringBefore('|'), net(key), chatId(key), text, replyTo) }
             .onFailure { Store.setStatus(key.substringBefore('|'), L("Send failed") + ": " + it.message) }
     }
+    private val cancelled = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    /** The ✕ on an uploading photo/video/file/voice message: aborts the upload and drops the bubble. */
+    fun cancelUpload(key: String, pid: String) {
+        cancelled.add(pid)
+        runCatching { Mobile.cancelUpload(pid) }
+        Store.removeMessage(key, pid)
+    }
     fun sendMedia(key: String, mime: String, name: String, data: ByteArray, caption: String) = io.launch {
         val vo = app.booper.ui.Ui.viewOnce && (net(key) == "whatsapp" || net(key) == "telegram") && (mime.startsWith("image/") || mime.startsWith("video/"))
         app.booper.ui.Ui.viewOnce = false
@@ -214,12 +221,12 @@ object Native : Listener {
         val type = when { mime.startsWith("doc:") -> "file"; mime.startsWith("image/") -> "image"; mime.startsWith("video/") -> "file"; mime.startsWith("audio/") -> "audio"; else -> "file" }
         runCatching { File(Engine.mediaDir(), "$pid.$ext").writeBytes(data) }
         val sz = if (data.size > 1 shl 20) "%.1f MB".format(data.size / 1048576f) else "${data.size / 1024} KB"
-        Store.mergeMessages(key, listOf(app.booper.data.Message(pid, true, (if (caption.isNotBlank()) "$caption\n" else "") + "⏳ " + L("Uploading…"),
+        Store.mergeMessages(key, listOf(app.booper.data.Message(pid, true, caption,
             media = listOf(app.booper.data.Media(type, "bm:$pid.$ext", dur = "$name|$sz")), ts = System.currentTimeMillis())))
-        runCatching { if (vo) Mobile.sendViewOnce(key.substringBefore('|'), net(key), chatId(key), mime, name, data, caption)
-            else Mobile.sendMedia(key.substringBefore('|'), net(key), chatId(key), mime, name, data, caption) }
+        runCatching { Mobile.sendMediaC(pid, key.substringBefore('|'), net(key), chatId(key), mime, name, data, caption, vo) }
             .onSuccess { Store.removeMessage(key, pid) }
             .onFailure {
+                if (pid in cancelled) { cancelled.remove(pid); Store.removeMessage(key, pid); return@onFailure }
                 Store.editMessage(key, pid) { m -> m.copy(text = "⚠ " + L("Send failed") + ": " + (it.message ?: "")) }
                 Store.setStatus(key.substringBefore('|'), L("Send failed") + ": " + it.message)
             }

@@ -1,8 +1,10 @@
 package mobile
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -674,6 +676,10 @@ func (a *waAccount) sendMedia(chat, mime, name string, data []byte, caption stri
 }
 
 func (a *waAccount) sendMediaVO(chat, mime, name string, data []byte, caption string, viewOnce bool) (string, error) {
+	return a.sendMediaCtx(context.Background(), chat, mime, name, data, caption, viewOnce)
+}
+
+func (a *waAccount) sendMediaCtx(ctx context.Context, chat, mime, name string, data []byte, caption string, viewOnce bool) (string, error) {
 	if err := a.init(); err != nil {
 		return "", err
 	}
@@ -681,7 +687,6 @@ func (a *waAccount) sendMediaVO(chat, mime, name string, data []byte, caption st
 	if err != nil {
 		return "", err
 	}
-	ctx := context.Background()
 	var msg *waE2E.Message
 	kind := "document"
 	forceDoc := strings.HasPrefix(mime, "doc:")
@@ -709,8 +714,18 @@ func (a *waAccount) sendMediaVO(chat, mime, name string, data []byte, caption st
 		msg = &waE2E.Message{VideoMessage: &waE2E.VideoMessage{Caption: proto.String(caption), Mimetype: proto.String(mime), URL: &up.URL, DirectPath: &up.DirectPath,
 			MediaKey: up.MediaKey, FileEncSHA256: up.FileEncSHA256, FileSHA256: up.FileSHA256, FileLength: ln, ViewOnce: proto.Bool(viewOnce)}}
 	case "audio":
-		msg = &waE2E.Message{AudioMessage: &waE2E.AudioMessage{Mimetype: proto.String(mime), PTT: proto.Bool(strings.Contains(mime, "ogg")), URL: &up.URL, DirectPath: &up.DirectPath,
-			MediaKey: up.MediaKey, FileEncSHA256: up.FileEncSHA256, FileSHA256: up.FileSHA256, FileLength: ln}}
+		ptt := strings.Contains(mime, "ogg") || strings.Contains(mime, "opus")
+		am := &waE2E.AudioMessage{Mimetype: proto.String(mime), PTT: proto.Bool(ptt), URL: &up.URL, DirectPath: &up.DirectPath,
+			MediaKey: up.MediaKey, FileEncSHA256: up.FileEncSHA256, FileSHA256: up.FileSHA256, FileLength: ln}
+		if ptt {
+			// WhatsApp refuses to download a voice note without its exact opus mimetype and length
+			am.Mimetype = proto.String("audio/ogg; codecs=opus")
+			if sec := oggSeconds(data); sec > 0 {
+				am.Seconds = proto.Uint32(sec)
+			}
+			am.Waveform = fakeWaveform(data)
+		}
+		msg = &waE2E.Message{AudioMessage: am}
 	default:
 		msg = &waE2E.Message{DocumentMessage: &waE2E.DocumentMessage{Caption: proto.String(caption), FileName: proto.String(name), Title: proto.String(name), Mimetype: proto.String(mime),
 			URL: &up.URL, DirectPath: &up.DirectPath, MediaKey: up.MediaKey, FileEncSHA256: up.FileEncSHA256, FileSHA256: up.FileSHA256, FileLength: ln}}
@@ -1151,4 +1166,39 @@ func (a *waAccount) communities() string {
 	}
 	b, _ := json.Marshal(out)
 	return string(b)
+}
+
+// oggSeconds reads the duration of an Ogg/Opus file from the last page's granule position (48 kHz).
+func oggSeconds(b []byte) uint32 {
+	i := bytes.LastIndex(b, []byte("OggS"))
+	if i < 0 || i+14 > len(b) {
+		return 0
+	}
+	g := binary.LittleEndian.Uint64(b[i+6 : i+14])
+	if g == 0 || g > 1<<40 {
+		return 0
+	}
+	s := uint32((g + 47999) / 48000)
+	if s == 0 {
+		s = 1
+	}
+	return s
+}
+
+// fakeWaveform builds the 64-sample bar graph WhatsApp draws, from the byte energy of the file.
+func fakeWaveform(b []byte) []byte {
+	w := make([]byte, 64)
+	if len(b) < 64 {
+		return w
+	}
+	step := len(b) / 64
+	for i := range w {
+		var sum int
+		for _, c := range b[i*step : (i+1)*step] {
+			sum += int(c)
+		}
+		v := sum / step
+		w[i] = byte(20 + (v*60)/255)
+	}
+	return w
 }

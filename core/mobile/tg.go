@@ -740,6 +740,10 @@ func (a *tgAccount) sendMedia(chat, mime, name string, data []byte, caption stri
 
 // sendMediaVO sends media; viewOnce uses Telegram's self-destruct TTL "view once" value (private chats).
 func (a *tgAccount) sendMediaVO(chat, mime, name string, data []byte, caption string, viewOnce bool) (string, error) {
+	return a.sendMediaCtx(a.ctx, chat, mime, name, data, caption, viewOnce)
+}
+
+func (a *tgAccount) sendMediaCtx(ctx context.Context, chat, mime, name string, data []byte, caption string, viewOnce bool) (string, error) {
 	if err := a.waitReady(); err != nil {
 		return "", err
 	}
@@ -747,7 +751,7 @@ func (a *tgAccount) sendMediaVO(chat, mime, name string, data []byte, caption st
 	if err != nil {
 		return "", err
 	}
-	f, err := uploader.NewUploader(a.api).FromBytes(a.ctx, name, data)
+	f, err := uploader.NewUploader(a.api).FromBytes(ctx, name, data)
 	if err != nil {
 		return "", err
 	}
@@ -771,7 +775,7 @@ func (a *tgAccount) sendMediaVO(chat, mime, name string, data []byte, caption st
 		}
 		media = ud
 	}
-	_, err = a.api.MessagesSendMedia(a.ctx, &tg.MessagesSendMediaRequest{Peer: peer, Media: media, Message: caption, RandomID: randID()})
+	_, err = a.api.MessagesSendMedia(ctx, &tg.MessagesSendMediaRequest{Peer: peer, Media: media, Message: caption, RandomID: randID()})
 	if err != nil {
 		return "", err
 	}

@@ -3,6 +3,7 @@
 package mobile
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -402,4 +403,40 @@ func Communities(acc, network string) string {
 		return waEnsure(acc).communities()
 	}
 	return "[]"
+}
+
+var (
+	upMu     sync.Mutex
+	upCancel = map[string]context.CancelFunc{}
+)
+
+// SendMediaC uploads and sends media like SendMedia, but the upload can be aborted with CancelUpload(token).
+func SendMediaC(token, acc, network, chat, mime, name string, data []byte, caption string, viewOnce bool) (string, error) {
+	ctx, cancel := context.WithCancel(context.Background())
+	upMu.Lock()
+	upCancel[token] = cancel
+	upMu.Unlock()
+	defer func() {
+		upMu.Lock()
+		delete(upCancel, token)
+		upMu.Unlock()
+		cancel()
+	}()
+	switch network {
+	case "whatsapp":
+		return waEnsure(acc).sendMediaCtx(ctx, chat, mime, name, data, caption, viewOnce)
+	case "telegram":
+		return tgEnsure(acc).sendMediaCtx(ctx, chat, mime, name, data, caption, viewOnce)
+	}
+	return SendMedia(acc, network, chat, mime, name, data, caption)
+}
+
+// CancelUpload aborts a running SendMediaC upload.
+func CancelUpload(token string) {
+	upMu.Lock()
+	c := upCancel[token]
+	upMu.Unlock()
+	if c != nil {
+		c()
+	}
 }
