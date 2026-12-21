@@ -65,14 +65,18 @@ object Nav {
     @Volatile var authing = false
     @Volatile var authEndedAt = 0L
 
-    fun auth(title: String, ok: () -> Unit) {
+    fun auth(title: String, pinOnly: Boolean = false, ok: () -> Unit) {
         val a = activity ?: return ok()
         if (authing) return
         val bm = BiometricManager.from(a)
-        val auths = BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        val bio = BiometricManager.Authenticators.BIOMETRIC_WEAK
+        val auths = bio or BiometricManager.Authenticators.DEVICE_CREDENTIAL
         if (Build.VERSION.SDK_INT >= 30 && bm.canAuthenticate(auths) != BiometricManager.BIOMETRIC_SUCCESS) return ok()
+        // Fingerprint first (no PIN pad); "Use PIN" falls back to the device credential.
+        val fingerOnly = !pinOnly && bm.canAuthenticate(bio) == BiometricManager.BIOMETRIC_SUCCESS
         val info = BiometricPrompt.PromptInfo.Builder().setTitle(title).apply {
-            if (Build.VERSION.SDK_INT >= 30) setAllowedAuthenticators(auths) else @Suppress("DEPRECATION") setDeviceCredentialAllowed(true)
+            if (fingerOnly) { setAllowedAuthenticators(bio); setNegativeButtonText(L("Use PIN")); setConfirmationRequired(false) }
+            else if (Build.VERSION.SDK_INT >= 30) setAllowedAuthenticators(auths) else @Suppress("DEPRECATION") setDeviceCredentialAllowed(true)
         }.build()
         authing = true
         BiometricPrompt(a, ContextCompat.getMainExecutor(a), object : BiometricPrompt.AuthenticationCallback() {
@@ -81,6 +85,7 @@ object Nav {
             }
             override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                 authing = false; authEndedAt = SystemClock.elapsedRealtime()
+                if (fingerOnly && errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON) auth(title, true, ok)
             }
         }).authenticate(info)
     }
