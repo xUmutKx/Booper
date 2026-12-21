@@ -16,6 +16,8 @@ import app.booper.R
 import app.booper.ui.L
 import app.booper.data.Account
 import app.booper.data.glyph
+import app.booper.data.Network
+import app.booper.data.tile
 import app.booper.data.Chat
 import app.booper.data.Message
 import app.booper.data.Prefs
@@ -125,7 +127,7 @@ object Notifier {
         val text = Contacts.preview(body).let { b -> if (senderName != chatTitle && b.startsWith("$senderName: ")) b.removePrefix("$senderName: ") else b }
         // Chat photo when there is one, otherwise an AMOLED circle with the first letter.
         val photo = if (hidden) null else avatarBitmap(Engine.avatarOverride(c.key) ?: c.avatar ?: Store.chat(c.key)?.avatar)
-        val avatar = photo ?: initialsBitmap(if (hidden) acc.network.title else chatTitle)
+        val avatar = withNetBadge(photo ?: initialsBitmap(if (hidden) acc.network.title else chatTitle), acc.network)
         // In groups the message author gets their own letter avatar; the group photo stays on the conversation.
         val senderIcon = if (c.group && senderName != chatTitle) initialsBitmap(senderName) else avatar
         val person = androidx.core.app.Person.Builder().setName(senderName).setKey(c.key + senderName).setImportant(true)
@@ -151,8 +153,9 @@ object Notifier {
             .setContentText(body)
             .setSubText(acc.name)
             .setStyle(style)
-            .setShortcutId(c.key)
             .apply {
+                // a shortcut makes Android overlay the Booper app icon on the avatar; only attach one when bubbles need it
+                if (((Prefs.v.bubbles && m.bubble != 2) || m.bubble == 1) && Build.VERSION.SDK_INT >= 30) setShortcutId(c.key)
                 if (((Prefs.v.bubbles && m.bubble != 2) || m.bubble == 1) && Build.VERSION.SDK_INT >= 30) runCatching {
                     val bi = PendingIntent.getActivity(app, id + 2, Intent(app, BubbleActivity::class.java).putExtra("chat", c.key).putExtra("bubble", true)
                         .setData(android.net.Uri.parse("booper://bubble/" + android.net.Uri.encode(c.key))), PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -161,7 +164,6 @@ object Notifier {
                     setBubbleMetadata(NotificationCompat.BubbleMetadata.Builder(bi, icon).setDesiredHeight(640).setAutoExpandBubble(false).setSuppressNotification(false).build())
                 }
             }
-            .setLocusId(androidx.core.content.LocusIdCompat(c.key))
             .apply { avatar?.let { setLargeIcon(it) } }
             .setColor(0xFF000000.toInt())
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
@@ -183,6 +185,22 @@ object Notifier {
 
     private val avatarCache = HashMap<String, android.graphics.Bitmap?>()
     /** Circular avatar for conversation-style notifications (file or https). */
+    /** Network logo tile drawn in the avatar's bottom-right corner, like Beeper. */
+    private fun withNetBadge(base: android.graphics.Bitmap, n: Network): android.graphics.Bitmap = runCatching {
+        val res = n.tile.takeIf { it != 0 } ?: return base
+        val tile = android.graphics.BitmapFactory.decodeResource(app.resources, res) ?: return base
+        val out = base.copy(android.graphics.Bitmap.Config.ARGB_8888, true)
+        val cv = android.graphics.Canvas(out)
+        val d = out.width * 0.42f; val x = out.width - d; val y = out.height - d
+        val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        p.color = android.graphics.Color.BLACK; cv.drawCircle(x + d / 2, y + d / 2, d / 2 + 3f, p)
+        val clip = android.graphics.Path().apply { addCircle(x + d / 2, y + d / 2, d / 2, android.graphics.Path.Direction.CW) }
+        cv.save(); cv.clipPath(clip)
+        cv.drawBitmap(tile, null, android.graphics.RectF(x, y, x + d, y + d), p)
+        cv.restore()
+        out
+    }.getOrDefault(base)
+
     private fun avatarBitmap(src: String?): android.graphics.Bitmap? {
         if (src.isNullOrBlank()) return null
         synchronized(avatarCache) { avatarCache[src] }?.let { return it }
