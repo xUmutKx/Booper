@@ -5,6 +5,7 @@ package app.booper.ui
 import android.Manifest
 import android.content.ClipData
 import android.content.ContentValues
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import android.graphics.BitmapFactory
 import android.content.Context
 import android.content.Intent
@@ -927,7 +928,7 @@ fun VideoScreen(src: String) {
     LaunchedEffect(src) { if (ttId != null) { direct = withContext(kotlinx.coroutines.Dispatchers.IO) { tiktokDirect(ttId) }; tried = true } }
     var dragY by remember { mutableFloatStateOf(0f) }
     Box(Modifier.fillMaxSize().background(Color.Black).pointerInput(Unit) {
-        androidx.compose.foundation.gestures.detectVerticalDragGestures(onDragEnd = { if (dragY > 260f) Nav.pop(); dragY = 0f }, onDragCancel = { dragY = 0f }) { _, d -> if (d > 0 || dragY > 0) dragY += d }
+        detectVerticalDragGestures(onDragEnd = { if (dragY > 260f) Nav.pop(); dragY = 0f }, onDragCancel = { dragY = 0f }) { _, d -> if (d > 0 || dragY > 0) dragY += d }
     }) {
         if (!tried) androidx.compose.material3.CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
         else if (direct != null && direct!!.images.isNotEmpty()) {
