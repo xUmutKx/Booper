@@ -60,6 +60,7 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.Mail
 import androidx.compose.material.icons.outlined.Campaign
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.MarkEmailRead
 import androidx.compose.material.icons.outlined.MarkEmailUnread
@@ -782,6 +783,7 @@ fun NewChatScreen() {
             item { NewRow(Icons.Outlined.Group, L("Create group")) { Nav.pop(); Ui.createGroup = true } }
             item { NewRow(Icons.Outlined.Add, L("Join with link")) { Nav.pop(); Ui.joinLink = q.takeIf { "/" in it } ?: "" } }
             if (q.isBlank()) item { NewRow(Icons.Outlined.Campaign, L("Blast")) { Nav.pop(); Nav.push(Screen.Blast) } }
+            if (q.isBlank()) item { NewRow(Icons.Outlined.Image, L("Social")) { Nav.pop(); Nav.push(Screen.Feed) } }
             if (wa != null && digits.length >= 8) item {
                 NewRow(Icons.Outlined.Mail, L("Message") + " +$digits · WhatsApp") {
                     val key = "${wa.id}|$digits@s.whatsapp.net"

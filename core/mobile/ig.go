@@ -869,3 +869,78 @@ func igStoryItems(list []any) []igStoryItem {
 	}
 	return out
 }
+
+// IGFeed returns one page of the home timeline (posts of people you follow, ads dropped).
+// Nothing is marked as seen. {"next":"..","posts":[{id,user,pic,caption,likes,ts,media:[{url,type}]}]}
+func IGFeed(acc, maxID string) (string, error) {
+	a := igEnsure(acc)
+	if a.s.Auth == "" {
+		return `{"posts":[]}`, nil
+	}
+	f := url.Values{}
+	f.Set("_uuid", a.s.UUID)
+	f.Set("device_id", a.s.AndroidID)
+	f.Set("is_pull_to_refresh", "0")
+	if maxID == "" {
+		f.Set("reason", "cold_start_fetch")
+	} else {
+		f.Set("reason", "pagination")
+		f.Set("max_id", maxID)
+	}
+	res, code, err := a.do("POST", "feed/timeline/", f)
+	if err != nil {
+		return `{"posts":[]}`, err
+	}
+	if code >= 400 {
+		return `{"posts":[]}`, fmt.Errorf("instagram feed: %s", str(res["message"]))
+	}
+	type media struct {
+		URL  string `json:"url"`
+		Type string `json:"type"`
+	}
+	type post struct {
+		ID      string  `json:"id"`
+		User    string  `json:"user"`
+		Pic     string  `json:"pic"`
+		Caption string  `json:"caption"`
+		Likes   int64   `json:"likes"`
+		TS      int64   `json:"ts"`
+		Media   []media `json:"media"`
+	}
+	one := func(m map[string]any) *media {
+		if v := arr(m["video_versions"]); len(v) > 0 {
+			return &media{str(obj(v[0])["url"]), "video"}
+		}
+		if c := arr(obj(m["image_versions2"])["candidates"]); len(c) > 0 {
+			return &media{str(obj(c[0])["url"]), "image"}
+		}
+		return nil
+	}
+	var posts []post
+	for _, fi := range arr(res["feed_items"]) {
+		m := obj(obj(fi)["media_or_ad"])
+		if m == nil || m["ad_id"] != nil || m["injected"] != nil {
+			continue
+		}
+		u := obj(m["user"])
+		p := post{ID: str(m["pk"]), User: str(u["username"]), Pic: str(u["profile_pic_url"]), Likes: num(m["like_count"]), TS: num(m["taken_at"]) * 1000}
+		if p.ID == "" {
+			p.ID = str(m["id"])
+		}
+		p.Caption = str(obj(m["caption"])["text"])
+		if cm := arr(m["carousel_media"]); len(cm) > 0 {
+			for _, c := range cm {
+				if x := one(obj(c)); x != nil {
+					p.Media = append(p.Media, *x)
+				}
+			}
+		} else if x := one(m); x != nil {
+			p.Media = append(p.Media, *x)
+		}
+		if len(p.Media) > 0 && p.User != "" {
+			posts = append(posts, p)
+		}
+	}
+	b, _ := json.Marshal(map[string]any{"next": str(res["next_max_id"]), "posts": posts})
+	return string(b), nil
+}

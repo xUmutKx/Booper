@@ -231,6 +231,7 @@ fun Root() {
             Screen.Settings -> SettingsScreen()
             Screen.Stories -> StoriesScreen()
             Screen.Blast -> BlastScreen()
+            Screen.Feed -> FeedScreen()
             Screen.Accounts -> AccountsScreen()
             Screen.Appearance -> AppearanceScreen()
             Screen.Notifications -> NotificationsScreen()
