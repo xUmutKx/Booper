@@ -17,6 +17,8 @@
     </LinearLayout>
     <ImageView android:id="@+id/n_thumb" android:layout_width="36dp" android:layout_height="36dp" android:layout_marginStart="8dp"
         android:scaleType="centerCrop" android:visibility="gone" android:importantForAccessibility="no"/>
+    <ImageView android:id="@+id/n_read" android:layout_width="34dp" android:layout_height="34dp" android:layout_marginStart="8dp" android:padding="8dp"
+        android:background="@drawable/bg_n_button" android:src="@drawable/ic_n_read" android:contentDescription="@null"/>
     <ImageView android:id="@+id/n_reply" android:layout_width="34dp" android:layout_height="34dp" android:layout_marginStart="8dp" android:padding="8dp"
         android:background="@drawable/bg_n_button" android:src="@drawable/ic_n_reply" android:contentDescription="@null"/>
 </LinearLayout>

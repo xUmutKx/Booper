@@ -1,5 +1,10 @@
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.ModeComment
+import androidx.compose.material.icons.outlined.BlurOn
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.blur
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -59,7 +64,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 private data class FeedMedia(val url: String, val video: Boolean)
-private data class FeedPost(val id: String, val user: String, val pic: String, val caption: String, val likes: Long, val ts: Long, val media: List<FeedMedia>, val net: Network = Network.INSTAGRAM, val extra: String = "", val link: String = "", val nsfw: Boolean = false)
+private data class FeedPost(val id: String, val user: String, val pic: String, val caption: String, val likes: Long, val ts: Long, val media: List<FeedMedia>, val net: Network = Network.INSTAGRAM, val extra: String = "", val link: String = "", val nsfw: Boolean = false, val flair: String = "", val spoiler: Boolean = false)
 
 /** Social tab: posts of the people you follow (Instagram), loaded on demand, nothing is marked as seen. */
 private fun redditCookie() = runCatching { android.webkit.CookieManager.getInstance().getCookie("https://www.reddit.com") }.getOrNull().orEmpty()
@@ -100,20 +105,53 @@ private fun redditToken(): String? {
     return rToken
 }
 
-/** Home feed (newest first): official API when an app key is set, otherwise the signed-in web session's cookies. */
-private fun redditPage(after: String): Pair<List<FeedPost>, String> {
-    val tok = redditToken()
-    val c = redditCookie(); if (tok == null && c.isBlank()) return emptyList<FeedPost>() to ""
-    val q = "new.json?limit=30&raw_json=1" + if (after.isNotBlank()) "&after=$after" else ""
-    val u = java.net.URL(if (tok != null) "https://oauth.reddit.com/" + q.replace("new.json", "new") else "https://old.reddit.com/$q")
-    val cn = (u.openConnection() as java.net.HttpURLConnection).apply {
-        connectTimeout = 12000; readTimeout = 15000
-        if (tok != null) { setRequestProperty("Authorization", "bearer $tok"); setRequestProperty("User-Agent", redditAgent()) }
-        else { setRequestProperty("Cookie", c); setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14; SM-S911B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36") }
-        setRequestProperty("Accept", "application/json")
+/** The JSON page as a hidden WebView sees it, so the signed-in browser session (mature content included) is used. */
+@android.annotation.SuppressLint("SetJavaScriptEnabled")
+private suspend fun webJson(url: String): String = withContext(Dispatchers.Main) {
+    android.webkit.CookieManager.getInstance().setCookie("https://old.reddit.com", "over18=1; Domain=.reddit.com; Path=/")
+    val w = android.webkit.WebView(app.booper.engine.Engine.appContext())
+    try {
+        kotlinx.coroutines.withTimeout(20000) {
+            val done = kotlinx.coroutines.CompletableDeferred<String>()
+            w.settings.javaScriptEnabled = true
+            w.webViewClient = object : android.webkit.WebViewClient() {
+                override fun onPageFinished(v: android.webkit.WebView, u: String) {
+                    v.evaluateJavascript("document.body ? document.body.innerText : ''") { r ->
+                        val t = runCatching { org.json.JSONTokener(r).nextValue() as? String }.getOrNull().orEmpty().trim()
+                        if (t.startsWith("{") || t.startsWith("[")) done.complete(t)
+                    }
+                }
+            }
+            w.loadUrl(url)
+            done.await()
+        }
+    } finally { w.destroy() }
+}
+
+/** One Reddit JSON page: the web session first when there is one (it shows what the site shows), else the official API. */
+private suspend fun redditGet(path: String): String {
+    val session = "reddit_session" in redditCookie()
+    if (session) runCatching { return webJson("https://old.reddit.com/$path") }
+    return withContext(Dispatchers.IO) {
+        val tok = redditToken()
+        val c = redditCookie()
+        val u = java.net.URL(if (tok != null) "https://oauth.reddit.com/" + path.replace(".json", "") else "https://old.reddit.com/$path")
+        val cn = (u.openConnection() as java.net.HttpURLConnection).apply {
+            connectTimeout = 12000; readTimeout = 15000
+            if (tok != null) { setRequestProperty("Authorization", "bearer $tok"); setRequestProperty("User-Agent", redditAgent()) }
+            else { setRequestProperty("Cookie", "$c; over18=1"); setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14; SM-S911B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36") }
+            setRequestProperty("Accept", "application/json")
+        }
+        if (cn.responseCode != 200) error("Reddit " + cn.responseCode + if (tok == null) " – " + L("set a Reddit API key (gear icon)") else "")
+        cn.inputStream.bufferedReader().readText()
     }
-    if (cn.responseCode != 200) error("Reddit " + cn.responseCode + if (tok == null) " – " + L("set a Reddit API key (gear icon)") else "")
-    val root = JSONObject(cn.inputStream.bufferedReader().readText()).getJSONObject("data")
+}
+
+/** Home feed, newest first. */
+private suspend fun redditPage(after: String): Pair<List<FeedPost>, String> {
+    if (redditCookie().isBlank() && withContext(Dispatchers.IO) { redditToken() } == null) return emptyList<FeedPost>() to ""
+    val q = "new.json?limit=30&raw_json=1&sr_detail=true&include_over_18=on" + if (after.isNotBlank()) "&after=$after" else ""
+    val root = JSONObject(redditGet(q)).getJSONObject("data")
     val ch = root.getJSONArray("children"); val out = ArrayList<FeedPost>()
     for (i in 0 until ch.length()) {
         val d = ch.getJSONObject(i).getJSONObject("data")
@@ -130,8 +168,11 @@ private fun redditPage(after: String): Pair<List<FeedPost>, String> {
             else d.optJSONObject("preview")?.optJSONArray("images")?.optJSONObject(0)?.optJSONObject("source")?.optString("url")?.takeIf { it.isNotBlank() }?.let { media.add(FeedMedia(unesc(it), false)) }
         }
         val body = d.optString("selftext")
-        out.add(FeedPost(d.optString("name"), "r/" + d.optString("subreddit"), "", d.optString("title") + if (body.isNotBlank()) "\n\n" + body else "", d.optLong("score"), d.optLong("created_utc") * 1000,
-            media, Network.REDDIT, "u/" + d.optString("author") + " · " + d.optInt("num_comments") + " comments", "https://www.reddit.com" + d.optString("permalink"), d.optBoolean("over_18")))
+        val sr = d.optJSONObject("sr_detail")
+        val icon = unesc(sr?.optString("community_icon")?.takeIf { it.startsWith("http") } ?: sr?.optString("icon_img").orEmpty())
+        out.add(FeedPost(d.optString("name"), "r/" + d.optString("subreddit"), icon, d.optString("title") + if (body.isNotBlank()) "\n\n" + body else "", d.optLong("score"), d.optLong("created_utc") * 1000,
+            media, Network.REDDIT, "u/" + d.optString("author"), "https://www.reddit.com" + d.optString("permalink"), d.optBoolean("over_18"),
+            d.optString("link_flair_text").takeIf { it != "null" }.orEmpty(), d.optBoolean("spoiler")))
     }
     return out to root.optString("after")
 }
@@ -152,7 +193,10 @@ fun FeedScreen() {
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val sp = remember { app.booper.engine.Engine.appContext().getSharedPreferences("booper", 0) }
     val hiddenSeen = remember { mutableStateListOf<String>() }
-    var nsfw by remember { mutableStateOf(sp.getBoolean("feedNsfw", false)) }
+    var nsfw by remember { mutableStateOf(sp.getBoolean("feedNsfw", true)) }
+    var blur by remember { mutableStateOf(sp.getBoolean("feedBlur", true)) }
+    val revealed = remember { mutableStateListOf<String>() }
+    fun covered(p: FeedPost) = blur && (p.nsfw || p.spoiler) && p.id !in revealed
     var igMore by remember { mutableStateOf(ig != null) }
     var rdMore by remember { mutableStateOf(rd != null) }
     suspend fun load(reset: Boolean) {
@@ -169,7 +213,7 @@ fun FeedScreen() {
             }
             igNext = o.optString("next"); igMore = igNext.isNotBlank()
         }.onFailure { errs.add("Instagram: " + (it.message ?: "")) }
-        if (rd != null && (reset || rdMore)) withContext(Dispatchers.IO) { runCatching { redditPage(if (reset) "" else rdNext) } }.onSuccess { (l, n) ->
+        if (rd != null && (reset || rdMore)) runCatching { redditPage(if (reset) "" else rdNext) }.onSuccess { (l, n) ->
             fresh.addAll(l); rdNext = n; rdMore = n.isNotBlank()
         }.onFailure { errs.add(it.message ?: "Reddit") }
         if (reset) { posts.clear(); hiddenSeen.clear(); hiddenSeen.addAll(sp.getStringSet("feedSeen", emptySet()).orEmpty()) }
@@ -196,20 +240,20 @@ fun FeedScreen() {
         if (ig == null && rd == null) Text(L("Add an Instagram or Reddit account to see posts here."), Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (err.isNotBlank()) Text(err, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val subs = posts.filter { it.net == Network.REDDIT && (nsfw || !it.nsfw) }.groupingBy { it.user }.eachCount().entries.sortedByDescending { it.value }.take(8).map { it.key }
-            val chips = buildList { add("all" to L("All")); if (ig != null) add("ig" to "Instagram"); if (rd != null) add("rd" to "Reddit"); subs.forEach { add("sub:$it" to it) } }
+            val chips = buildList { add("all" to L("All")); if (ig != null) add("ig" to "Instagram"); if (rd != null) add("rd" to "Reddit") }
             chips.forEach { (k, name) -> FilterChip(src == k, { src = k }, { if (k == "rd") NetBadge(Network.REDDIT, Modifier, 22.dp) else if (k == "ig") NetBadge(Network.INSTAGRAM, Modifier, 22.dp) else Text(name) }) }
             FilterChip(nsfw, { nsfw = !nsfw; sp.edit().putBoolean("feedNsfw", nsfw).apply() }, { Icon(Icons.Outlined.NoAdultContent, "NSFW", Modifier.size(20.dp)) })
+            if (rd != null) FilterChip(blur, { blur = !blur; revealed.clear(); sp.edit().putBoolean("feedBlur", blur).apply() }, { Icon(Icons.Outlined.BlurOn, L("Blur"), Modifier.size(20.dp)) })
         }
-        val shown = posts.filter { p -> (nsfw || !p.nsfw) && p.id !in hiddenSeen && when { src == "all" -> true; src == "ig" -> p.net == Network.INSTAGRAM; src == "rd" -> p.net == Network.REDDIT; else -> p.user == src.removePrefix("sub:") } }
+        val shown = posts.filter { p -> (nsfw || !p.nsfw) && p.id !in hiddenSeen && when { src == "all" -> true; src == "ig" -> p.net == Network.INSTAGRAM; else -> p.net == Network.REDDIT } }
         LazyColumn(Modifier.weight(1f).vScrollbar(state), state = state) {
             // stories belong to Instagram and WhatsApp, so they step aside on the Reddit filters
             if (src == "all" || src == "ig") item(key = "stories") { StoriesRow() }
             itemsIndexed(shown, key = { _, p -> p.id }) { _, p ->
                 androidx.compose.runtime.DisposableEffect(p.id) { onDispose { markSeen(p.id) } }
-                PostCard(p) { url ->
+                PostCard(p, covered(p), { revealed.add(p.id) }) { url ->
                     // swiping in the viewer goes on through every photo and video of the posts below
-                    val all = shown.flatMap { x -> x.media.map { GalleryItem(it.url, it.video, link = x.link) } }
+                    val all = shown.filterNot { covered(it) }.flatMap { x -> x.media.map { GalleryItem(it.url, it.video, link = x.link) } }
                     Nav.push(Screen.Gallery(all, all.indexOfFirst { it.src == url }.coerceAtLeast(0)))
                 }
             }
@@ -220,13 +264,17 @@ fun FeedScreen() {
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun PostCard(p: FeedPost, onOpen: (String) -> Unit) {
+private fun PostCard(p: FeedPost, covered: Boolean, reveal: () -> Unit, onOpen: (String) -> Unit) {
+    var comments by remember { mutableStateOf(false) }
+    if (comments) RedditComments(p.link) { comments = false }
     var sharing by remember { mutableStateOf<GalleryItem?>(null) }
     sharing?.let { ShareMediaDialog(it) { sharing = null } }
     Column(Modifier.fillMaxWidth().padding(bottom = 14.dp)) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (p.pic.isNotBlank()) AsyncImage(p.pic, null, Modifier.size(34.dp).clip(CircleShape), contentScale = ContentScale.Crop)
-            else NetTile(p.net, 34.dp)
+            else if (p.net == Network.REDDIT) Box(Modifier.size(34.dp).clip(CircleShape).background(Color.Black).border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape), contentAlignment = Alignment.Center) {
+                Text(p.user.removePrefix("r/").take(1).uppercase(), color = Color.White, fontWeight = FontWeight.Bold)
+            } else NetTile(p.net, 34.dp)
             Column(Modifier.padding(start = 10.dp).weight(1f)) {
                 Text(p.user, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (p.extra.isNotBlank()) Text(p.extra, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
@@ -236,20 +284,65 @@ private fun PostCard(p: FeedPost, onOpen: (String) -> Unit) {
         val pager = rememberPagerState { p.media.size }
         if (p.media.isNotEmpty()) HorizontalPager(pager, Modifier.fillMaxWidth().aspectRatio(1f).background(Color.Black)) { i ->
             val m = p.media[i]
-            Box(Modifier.fillMaxSize().clickable { onOpen(m.url) }, contentAlignment = Alignment.Center) {
-                AsyncImage(m.url.substringBefore("#v="), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-                if (m.video) Box(Modifier.size(54.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxSize().clickable { if (covered) reveal() else onOpen(m.url) }, contentAlignment = Alignment.Center) {
+                // system blur needs Android 12; older phones get a plain black cover
+                if (!covered || android.os.Build.VERSION.SDK_INT >= 31) AsyncImage(m.url.substringBefore("#v="), null, Modifier.fillMaxSize().then(if (covered) Modifier.blur(60.dp) else Modifier), contentScale = ContentScale.Fit)
+                if (covered) Text(if (p.nsfw) "NSFW" else "Spoiler", Modifier.clip(CircleShape).background(Color.Black.copy(alpha = 0.7f)).padding(horizontal = 16.dp, vertical = 8.dp), color = Color.White, fontWeight = FontWeight.SemiBold)
+                else if (m.video) Box(Modifier.size(54.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
                     Icon(Icons.Outlined.PlayArrow, null, tint = Color.White, modifier = Modifier.size(34.dp))
                 }
             }
         }
         if (p.media.size > 1) Text("${pager.currentPage + 1}/${p.media.size}", Modifier.padding(start = 12.dp, top = 6.dp), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (p.likes != 0L) Text(p.likes.toString() + (if (p.net == Network.REDDIT) " points" else " likes"), Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold) else Box(Modifier.weight(1f))
+            if (p.net == Network.INSTAGRAM && p.likes != 0L) Text(p.likes.toString() + " likes", Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold) else Box(Modifier.weight(1f))
             val m = p.media.getOrNull(pager.currentPage)
-            if (m != null || p.link.isNotBlank()) Text(L("Share"), Modifier.clickable { sharing = GalleryItem(m?.url.orEmpty(), m?.video == true, link = p.link) }.padding(8.dp), fontSize = 14.sp, color = MaterialTheme.colorScheme.primary)
+            if (p.net == Network.REDDIT) IconButton({ comments = true }) { Icon(Icons.Outlined.ModeComment, L("Comments"), Modifier.size(22.dp)) }
+            if (m != null || p.link.isNotBlank()) IconButton({ sharing = GalleryItem(m?.url.orEmpty(), m?.video == true, link = p.link) }) { Icon(Icons.Outlined.Share, L("Share"), Modifier.size(22.dp)) }
         }
         if (p.caption.isNotBlank()) Text(p.caption, Modifier.padding(horizontal = 12.dp), fontSize = 14.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
+        if (p.flair.isNotBlank()) Text(p.flair, Modifier.padding(start = 12.dp, top = 6.dp).border(1.dp, MaterialTheme.colorScheme.outline, CircleShape).padding(horizontal = 10.dp, vertical = 3.dp), fontSize = 12.sp, maxLines = 1)
+    }
+}
+
+private class RComment(val depth: Int, val author: String, val body: String)
+
+private fun readComments(list: org.json.JSONArray, depth: Int, out: MutableList<RComment>) {
+    for (i in 0 until list.length()) {
+        val o = list.getJSONObject(i)
+        if (o.optString("kind") != "t1") continue
+        val d = o.getJSONObject("data")
+        out.add(RComment(depth, d.optString("author"), d.optString("body")))
+        d.optJSONObject("replies")?.optJSONObject("data")?.optJSONArray("children")?.let { readComments(it, depth + 1, out) }
+    }
+}
+
+/** Comments of a post, read only. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+fun RedditComments(link: String, close: () -> Unit) {
+    var list by remember(link) { mutableStateOf<List<RComment>?>(null) }
+    var err by remember(link) { mutableStateOf("") }
+    LaunchedEffect(link) {
+        runCatching {
+            val path = link.substringAfter("reddit.com/").trimEnd('/') + ".json?raw_json=1&limit=150&depth=6"
+            val children = org.json.JSONArray(redditGet(path)).getJSONObject(1).getJSONObject("data").getJSONArray("children")
+            ArrayList<RComment>().also { readComments(children, 0, it) }
+        }.onSuccess { list = it }.onFailure { err = it.message ?: "Reddit"; list = emptyList() }
+    }
+    androidx.compose.material3.ModalBottomSheet(close, sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        val l = list
+        if (l == null) Text("…", Modifier.fillMaxWidth().padding(30.dp))
+        else if (l.isEmpty()) Text(err.ifBlank { L("No comments") }, Modifier.fillMaxWidth().padding(30.dp))
+        else androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxWidth()) {
+            items(l.size) { i ->
+                val c = l[i]
+                Column(Modifier.fillMaxWidth().padding(start = (14 + minOf(c.depth, 5) * 14).dp, end = 14.dp, top = 6.dp, bottom = 6.dp)) {
+                    Text("u/" + c.author, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(c.body, fontSize = 14.sp)
+                }
+            }
+        }
     }
 }
 
