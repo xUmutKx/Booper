@@ -878,7 +878,16 @@ internal fun openVideo(ctx: Context, src: String) {
 fun VideoScreen(src: String) {
     val ctx = LocalContext.current
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        androidx.compose.ui.viewinterop.AndroidView(factory = { c ->
+        if (src.contains("tiktok.com/embed")) androidx.compose.ui.viewinterop.AndroidView(factory = { c ->
+            android.webkit.WebView(c).also { w ->
+                w.settings.javaScriptEnabled = true; w.settings.domStorageEnabled = true; w.settings.mediaPlaybackRequiresUserGesture = false
+                w.settings.userAgentString = "Mozilla/5.0 (Linux; Android 14; SM-S911B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+                w.setBackgroundColor(android.graphics.Color.BLACK)
+                w.webViewClient = android.webkit.WebViewClient()
+                w.loadUrl(src)
+            }
+        }, onRelease = { it.destroy() }, modifier = Modifier.fillMaxSize().statusBarsPadding().padding(top = 48.dp))
+        else androidx.compose.ui.viewinterop.AndroidView(factory = { c ->
             android.widget.FrameLayout(c).also { fl ->
                 val vv = android.widget.VideoView(c)
                 fl.addView(vv, android.widget.FrameLayout.LayoutParams(-1, -1, android.view.Gravity.CENTER))
