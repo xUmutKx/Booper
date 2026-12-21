@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
+import app.booper.ui.isStoryChat
 import android.content.Intent
 import android.os.Build
 import android.speech.tts.TextToSpeech
@@ -96,7 +97,7 @@ object Notifier {
     private fun post(acc: Account, c: Chat, image: java.io.File? = null) {
         val m = Store.meta(c.key)
         if (Engine.visibleChat == c.key) return
-        if (m.muted || c.mutedRemote || m.hidden || m.lowPriority || app.booper.ui.isStoryChat(c.id)) return
+        if (m.muted || c.mutedRemote || m.hidden || m.lowPriority || isStoryChat(c.id)) return
         if (m.snoozeUntil > System.currentTimeMillis()) return
         if (!canPost()) return
         val s = Prefs.v
