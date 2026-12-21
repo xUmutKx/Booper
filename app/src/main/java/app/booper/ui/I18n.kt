@@ -11,6 +11,7 @@ private val TR: Map<String, String> = hashMapOf(
     "Send to" to "Gönder:",
     "Blast" to "Toplu gönder",
     "Social" to "Sosyal",
+    "Add an Instagram or Reddit account to see posts here." to "Gönderileri görmek için Instagram veya Reddit hesabı ekle.",
     "Add an Instagram account to see posts of the people you follow." to "Takip ettiklerinin gönderilerini görmek için bir Instagram hesabı ekle.",
     "Touch the fingerprint sensor" to "Parmak izi sensörüne dokun",
     "Mute stories" to "Hikayeleri sessize al",

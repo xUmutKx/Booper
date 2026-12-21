@@ -73,6 +73,7 @@ import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.DynamicFeed
 import androidx.compose.material.icons.outlined.UnfoldLess
 import androidx.compose.material.icons.outlined.UnfoldMore
 import androidx.compose.material.icons.outlined.Update
@@ -530,7 +531,7 @@ private fun BottomBar(unreadOnly: Boolean, compact: Boolean) {
         BarBtn(Icons.Outlined.Inbox, Ui.space == "inbox") { Ui.space = "inbox" }
         BarBtn(Icons.Outlined.Archive, Ui.space == "archive") { Ui.space = "archive" }
         BarBtn(Icons.Outlined.AddBox, false, dashed = true) { Ui.labelDialog = true }
-        BarBtn(if (compact) Icons.Outlined.UnfoldMore else Icons.Outlined.UnfoldLess, false) { Prefs.update { it.copy(compact = !it.compact) } }
+        BarBtn(Icons.Outlined.DynamicFeed, false) { Nav.push(Screen.Feed) }
         BarBtn(Icons.Outlined.Search, Ui.searching) { Ui.searching = !Ui.searching; if (!Ui.searching) Ui.query = "" }
         BarBtn(Icons.Outlined.Settings, false) { Nav.push(Screen.Settings) }
     }
