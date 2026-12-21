@@ -125,6 +125,8 @@ object Native : Listener {
         if (!Prefs.v.incognito) markRead(key)
     }
     val typingNow = androidx.compose.runtime.mutableStateMapOf<String, Long>()
+    /** Group member name -> profile photo URL. */
+    val senderAvatars = androidx.compose.runtime.mutableStateMapOf<String, String>()
     private var lastTyping = 0L
     fun typing(key: String, on: Boolean) {
         val t = System.currentTimeMillis()
@@ -267,6 +269,7 @@ object Native : Listener {
                 Store.mergeMessages("$acc|${o.getString("chat")}", (0 until a.length()).map { msgOf(a.getJSONObject(it)) })
             }
             "media" -> { Engine.mediaVersion.value++; io.launch { toGallery(o.optString("key")) } }
+            "senderAvatar" -> { val n = o.optString("name"); val u = o.optString("url"); if (n.isNotBlank() && u.isNotBlank()) { senderAvatars[Contacts.name(n)] = u; senderAvatars[n] = u } }
             "avatar" -> Store.setChatField("$acc|${o.getString("chat")}") { it.copy(avatar = o.getString("url")) }
             "names" -> {
                 val n = o.getJSONObject("names")

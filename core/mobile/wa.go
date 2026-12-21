@@ -516,6 +516,7 @@ func (a *waAccount) toMsg(e *events.Message) (jMsg, bool) {
 	if e.Info.IsGroup && !e.Info.IsFromMe {
 		a.learnGroup(e.Info.Chat)
 		m.Sender = a.senderName(e.Info.Sender, e.Info.SenderAlt, e.Info.PushName)
+		a.senderAvatarLater(e.Info.Sender, m.Sender)
 	}
 	key := "wa_" + safe(e.Info.ID)
 	switch {
@@ -1071,4 +1072,26 @@ func (a *waAccount) sendSticker(chat string, data []byte) (string, error) {
 	emit("message", a.id, map[string]any{"chat": chat, "msg": m})
 	emit("chat", a.id, map[string]any{"chat": jChat{ID: chat, Preview: "🏷 Sticker", Time: clock(resp.Timestamp), TS: m.TS}})
 	return resp.ID, nil
+}
+
+// senderAvatarLater fetches a group member's profile photo once and tells Kotlin which name it belongs to.
+func (a *waAccount) senderAvatarLater(jid types.JID, name string) {
+	if jid.IsEmpty() || name == "" {
+		return
+	}
+	k := "s:" + jid.String()
+	a.mu.Lock()
+	if a.avatars[k] {
+		a.mu.Unlock()
+		return
+	}
+	a.avatars[k] = true
+	a.mu.Unlock()
+	go func() {
+		time.Sleep(time.Duration(len(k)%10) * 200 * time.Millisecond)
+		info, err := a.client.GetProfilePictureInfo(context.Background(), jid, &whatsmeow.GetProfilePictureParams{Preview: true})
+		if err == nil && info != nil && info.URL != "" {
+			emit("senderAvatar", a.id, map[string]any{"name": name, "url": info.URL})
+		}
+	}()
 }
