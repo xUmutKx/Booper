@@ -181,7 +181,6 @@ object Notifier {
             .setSmallIcon(acc.network.glyph.takeIf { it != 0 } ?: R.drawable.ic_notify)
             .setContentTitle(chatTitle)
             .setContentText(body)
-            .setSubText(acc.name)
             .apply {
                 if (custom) return@apply
                 setStyle(style)
@@ -204,17 +203,21 @@ object Notifier {
                     history.getOrPut(c.key) { mutableListOf() }.also { if (!hidden) { it.add(line); while (it.size > 7) it.removeAt(0) } }.toList()
                 }
                 val picture = if (image != null && !hidden && !(s.obscureAll || m.obscure)) smallPicture(image) else null
-                fun views(layout: Int, body2: String) = android.widget.RemoteViews(app.packageName, layout).apply {
-                    val tile = acc.network.tile
-                    if (tile != 0) setImageViewResource(R.id.n_net, tile)
-                    setImageViewBitmap(R.id.n_avatar, avatar)
+                val count = if (hidden) 0 else maxOf(c.unread, lines.size)
+                val badged = withNetwork(avatar, acc.network.tile)
+                fun views(layout: Int, body2: CharSequence) = android.widget.RemoteViews(app.packageName, layout).apply {
+                    setImageViewBitmap(R.id.n_avatar, badged)
                     setTextViewText(R.id.n_title, chatTitle)
                     setTextViewText(R.id.n_text, body2)
+                    setOnClickPendingIntent(R.id.n_reply, quickPi)
+                    if (count > 1) { setTextViewText(R.id.n_count, if (count > 99) "99+" else count.toString()); setViewVisibility(R.id.n_count, android.view.View.VISIBLE) }
                 }
-                val last = if (hidden) body else lines.lastOrNull() ?: body
-                val full = if (hidden) body else lines.joinToString("\n").ifBlank { body }
+                val last = bold(if (hidden) body else lines.lastOrNull() ?: body, c.group)
+                val full = bold(if (hidden) body else lines.joinToString("\n").ifBlank { body }, c.group)
                 setStyle(NotificationCompat.DecoratedCustomViewStyle())
-                setCustomContentView(views(R.layout.notif_small, last))
+                setCustomContentView(views(R.layout.notif_small, last).apply {
+                    if (picture != null) { setImageViewBitmap(R.id.n_thumb, picture); setViewVisibility(R.id.n_thumb, android.view.View.VISIBLE) }
+                })
                 setCustomBigContentView(views(R.layout.notif_big, full).apply {
                     if (picture != null) { setImageViewBitmap(R.id.n_picture, picture); setViewVisibility(R.id.n_picture, android.view.View.VISIBLE) }
                 })
@@ -237,6 +240,35 @@ object Notifier {
         val n = nb.build()
         runCatching { NotificationManagerCompat.from(app).notify(id, n) }
         if (s.noisyMode && !m.locked) main.post { speak("${c.title}: ${if (s.obscureAll || m.obscure) L("new message") else c.preview}") }
+    }
+
+    /** The chat picture with a mini network logo on its lower left corner. */
+    private fun withNetwork(avatar: android.graphics.Bitmap, tile: Int): android.graphics.Bitmap {
+        val size = 192
+        val out = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
+        val cv = android.graphics.Canvas(out)
+        cv.drawBitmap(avatar, null, android.graphics.Rect(0, 0, size, size), android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG))
+        val logo = if (tile == 0) null else androidx.core.content.ContextCompat.getDrawable(app, tile)
+        if (logo != null) {
+            val d = 78
+            // a clear gap around the logo separates it from the picture
+            val gap = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.CLEAR) }
+            cv.drawCircle(d / 2f, size - d / 2f, d / 2f + 7, gap)
+            logo.setBounds(0, size - d, d, size); logo.draw(cv)
+        }
+        return out
+    }
+    /** Sender names in bold: every "name: text" line in groups, and the own replies. */
+    private fun bold(text: String, group: Boolean): CharSequence {
+        val out = android.text.SpannableString(text)
+        var at = 0
+        for (line in text.split('\n')) {
+            val colon = line.indexOf(": ")
+            if (colon in 1..39 && (group || line.startsWith(L("You") + ": ")))
+                out.setSpan(android.text.style.StyleSpan(android.graphics.Typeface.BOLD), at, at + colon + 1, 0)
+            at += line.length + 1
+        }
+        return out
     }
 
     private val avatarCache = HashMap<String, android.graphics.Bitmap?>()
@@ -305,9 +337,9 @@ object Notifier {
         val (b, st) = synchronized(threads) { threads[key] } ?: return@runCatching
         val own = synchronized(history) { history[key]?.also { it.add(L("You") + ": " + text) }?.joinToString("\n") }
         if (own != null && Prefs.v.customNotif && Store.meta(key).bubble != 1) {
-            fun update(v: android.widget.RemoteViews?) = v?.setTextViewText(R.id.n_text, own.substringAfterLast("\n"))
-            update(b.contentView)
-            b.bigContentView?.setTextViewText(R.id.n_text, own)
+            val group = Store.chat(key)?.group == true
+            b.contentView?.setTextViewText(R.id.n_text, bold(own.substringAfterLast("\n"), group))
+            b.bigContentView?.setTextViewText(R.id.n_text, bold(own, group))
         } else { st.addMessage(text, System.currentTimeMillis(), null as androidx.core.app.Person?); b.setStyle(st) }
         b.setOnlyAlertOnce(true)
         NotificationManagerCompat.from(app).notify(key.hashCode(), b.build())
