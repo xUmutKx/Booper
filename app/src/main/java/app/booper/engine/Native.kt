@@ -34,11 +34,28 @@ object Native : Listener {
             java.util.TimeZone.getDefault().let { Mobile.setTimezone(it.id, (it.getOffset(System.currentTimeMillis()) / 1000).toLong()) }
             Mobile.init(File(c.filesDir, "core").absolutePath, Engine.mediaDir().absolutePath, this)
             ready = true
-            applyAutoDownload()
+            applyAutoDownload(); watchNetwork()
         }.onFailure { android.util.Log.e("Booper", "core init", it) }
     }
 
-    fun applyAutoDownload() = runCatching { Prefs.v.let { Mobile.setAutoDownload(it.autoPhotos, it.autoVideos, it.autoAudio) } }
+    fun applyAutoDownload() = runCatching {
+        val ok = !Prefs.v.wifiOnly || runCatching {
+            val cm = Engine.appContext().getSystemService(android.net.ConnectivityManager::class.java)
+            !cm.isActiveNetworkMetered
+        }.getOrDefault(true)
+        Prefs.v.let { Mobile.setAutoDownload(ok && it.autoPhotos, ok && it.autoVideos, ok && it.autoAudio) }
+    }
+    private var netWatch = false
+    /** Re-evaluates the Wi-Fi-only rule whenever the active network changes. */
+    fun watchNetwork() {
+        if (netWatch) return; netWatch = true
+        runCatching {
+            Engine.appContext().getSystemService(android.net.ConnectivityManager::class.java).registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
+                override fun onCapabilitiesChanged(n: android.net.Network, c: android.net.NetworkCapabilities) { applyAutoDownload() }
+                override fun onLost(n: android.net.Network) { applyAutoDownload() }
+            })
+        }
+    }
 
     /** WhatsApp-style "save incoming media to gallery". */
     private fun toGallery(key: String) {
@@ -266,7 +283,7 @@ object Native : Listener {
                 val key = "$acc|${o.getString("chat")}"
                 val m = msgOf(o.getJSONObject("msg"))
                 Store.mergeMessages(key, listOf(m))
-                if (!m.out) Notifier.native(account, key, m)
+                if (!m.out) { AutoArchive.onIncoming(key); Notifier.native(account, key, m) }
             }
             "messages" -> {
                 val a = o.getJSONArray("msgs")

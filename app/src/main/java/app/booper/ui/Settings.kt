@@ -59,6 +59,8 @@ import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.FormatSize
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Inbox
+import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Language
@@ -496,6 +498,15 @@ fun WebScreen(accId: String) {
 fun AppearanceScreen() {
     val s by Prefs.s.collectAsState()
     var pick by remember { mutableStateOf("") }
+    val actx = LocalContext.current
+    val wallPick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { u ->
+        if (u != null) runCatching {
+            val name = "wallpaper_${System.currentTimeMillis()}.jpg"
+            actx.contentResolver.openInputStream(u)?.use { i -> java.io.File(actx.filesDir, name).outputStream().use { i.copyTo(it) } }
+            if (s.wallpaperImage.isNotBlank()) java.io.File(actx.filesDir, s.wallpaperImage).delete()
+            set { it.copy(wallpaperImage = name) }
+        }
+    }
     SubPage(L("Appearance")) {
         item { Header(L("Theme")) }
         item {
@@ -512,6 +523,12 @@ fun AppearanceScreen() {
         item { MenuRow(Icons.Outlined.TextFields, L("Outgoing text color"), trailing = { Dot(s.bubbleOutText) }) { pick = "bot" } }
         item { MenuRow(Icons.Outlined.TextFields, L("Incoming text color"), trailing = { Dot(s.bubbleInText) }) { pick = "bit" } }
         item { MenuRow(Icons.Outlined.Wallpaper, L("Chat background"), trailing = { Dot(s.chatWallpaper) }) { pick = "wp" } }
+        item { MenuRow(Icons.Outlined.Image, L("Wallpaper image"), sub = if (s.wallpaperImage.isBlank()) L("None") else L("Set")) {
+            wallPick.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) } }
+        if (s.wallpaperImage.isNotBlank()) item { MenuRow(Icons.Outlined.Delete, L("Remove wallpaper image")) {
+            java.io.File(actx.filesDir, s.wallpaperImage).delete(); set { it.copy(wallpaperImage = "") } } }
+        item { SwitchRow(Icons.Outlined.ColorLens, L("Use native network colors"), L("Outgoing bubbles take WhatsApp green, Telegram blue…"), s.nativeColors) { v -> set { it.copy(nativeColors = v) } } }
+        item { SwitchRow(Icons.Outlined.ChatBubbleOutline, L("Bubble border"), L("Thin outline around messages"), s.bubbleBorder) { v -> set { it.copy(bubbleBorder = v) } } }
         item {
             Column(Modifier.padding(horizontal = 32.dp, vertical = 8.dp)) {
                 Text(L("Background animation"))
@@ -559,6 +576,26 @@ fun CustomizeScreen() {
         item { SwitchRow(Icons.Outlined.HorizontalRule, L("Dividers"), null, s.dividers) { v -> set { it.copy(dividers = v) } } }
         item { SwitchRow(Icons.Outlined.Badge, L("Network badges on avatars"), null, s.netBadges) { v -> set { it.copy(netBadges = v) } } }
         item { SwitchRow(Icons.Outlined.Person, L("Sender dots in previews"), null, s.senderDots) { v -> set { it.copy(senderDots = v) } } }
+        item { Header(L("Auto-archive")) }
+        item {
+            Column(Modifier.padding(horizontal = 32.dp, vertical = 6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(L("Off"), L("After reading"), L("After replying")).forEachIndexed { i, n -> Pill(n, s.autoArchive == i) { set { it.copy(autoArchive = i) } } }
+                }
+                if (s.autoArchive != 0) {
+                    Text(L("Delay") + ": " + if (s.autoArchiveMin == 0) L("Immediately") else "${s.autoArchiveMin} " + L("min"), Modifier.padding(top = 10.dp))
+                    BSlider(s.autoArchiveMin.toFloat(), { v -> set { it.copy(autoArchiveMin = v.toInt()) } }, 0f..60f)
+                    Text(L("Archived chats come back to the inbox on the next incoming message."), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+        item { Header(L("Inbox visibility per network")) }
+        Network.entries.filter { it.kind != Kind.AI }.forEach { n ->
+            item(key = "nv" + n.name) {
+                val mode = s.netMode(n)
+                MenuRow(Icons.Outlined.Inbox, n.title, sub = listOf(L("All chats"), L("Only DMs"), L("None"))[mode]) { set { it.withNetMode(n, (mode + 1) % 3) } }
+            }
+        }
         item {
             Column(Modifier.padding(horizontal = 32.dp)) {
                 Text(L("Avatar size") + ": ${s.avatarSize} dp")
@@ -788,6 +825,7 @@ fun StorageScreen() {
         item { SwitchRow(Icons.Outlined.Photo, L("Photos"), null, st.autoPhotos) { v -> set { it.copy(autoPhotos = v) } } }
         item { SwitchRow(Icons.Outlined.Movie, L("Videos"), null, st.autoVideos) { v -> set { it.copy(autoVideos = v) } } }
         item { SwitchRow(Icons.Outlined.Mic, L("Voice messages"), null, st.autoAudio) { v -> set { it.copy(autoAudio = v) } } }
+        item { SwitchRow(Icons.Outlined.Wifi, L("Only on Wi-Fi"), L("Don't auto-download on mobile data"), st.wifiOnly) { v -> set { it.copy(wifiOnly = v) } } }
         item { Header(L("Media visibility")) }
         item { SwitchRow(Icons.Outlined.Image, L("Save to gallery"), L("Incoming photos and videos are copied to Pictures/Booper and Movies/Booper"), st.saveToGallery) { v -> set { it.copy(saveToGallery = v) } } }
         item { Header(L("Per account")) }
