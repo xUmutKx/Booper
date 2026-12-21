@@ -512,7 +512,7 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
     val ctx = LocalContext.current
     val gIn = group && !msg.out
     Box(Modifier.fillMaxWidth()) {
-    val p = (kotlin.math.abs(drag) / 140f).coerceIn(0f, 1f)
+    val p = (kotlin.math.abs(drag) / 300f).coerceIn(0f, 1f)
     if (p > 0.05f) Icon(Icons.AutoMirrored.Outlined.Reply, null, Modifier.align(if (msg.out) Alignment.CenterEnd else Alignment.CenterStart).padding(horizontal = 14.dp)
         .size((14 + 12 * p).dp).graphicsLayer { alpha = p; scaleX = 0.6f + 0.4f * p; scaleY = 0.6f + 0.4f * p }, tint = if (p >= 1f) Color.White else Color.Gray)
     if (gIn && !grouped) {
@@ -525,15 +525,15 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
         .offset { IntOffset(drag.roundToInt(), 0) }
         .let { mod ->
             if (s.swipeReply) mod.pointerInput(msg.id) {
-                detectHorizontalDragGestures(onDragEnd = { if (kotlin.math.abs(drag) > 140f) { if (s.haptics) hap.performHapticFeedback(HapticFeedbackType.LongPress); onReply() }; drag = 0f },
-                    onDragCancel = { drag = 0f }) { _, d -> drag = (drag + d).coerceIn(if (msg.out) -220f else 0f, if (msg.out) 0f else 220f) }
+                detectHorizontalDragGestures(onDragEnd = { if (kotlin.math.abs(drag) > 300f) { if (s.haptics) hap.performHapticFeedback(HapticFeedbackType.LongPress); onReply() }; drag = 0f },
+                    onDragCancel = { drag = 0f }) { _, d -> drag = (drag + d * 0.5f).coerceIn(if (msg.out) -320f else 0f, if (msg.out) 0f else 320f) }
             } else mod
         },
         horizontalAlignment = if (msg.out) Alignment.End else Alignment.Start) {
         if (group && !msg.out && !grouped && msg.sender.isNotBlank() && !app.booper.engine.Contacts.isLid(msg.sender))
             Text(msg.sender, fontSize = 14.sp, color = nameColor(msg.sender), modifier = Modifier.padding(start = 16.dp, bottom = 3.dp), fontWeight = FontWeight.SemiBold)
-        if (msg.quoted.isNotBlank()) Text(msg.quoted, fontSize = 14.sp, maxLines = 2, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp).widthIn(max = 300.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(10.dp))
+        if (msg.quoted.isNotBlank()) Text(msg.quoted, fontSize = 14.sp, maxLines = 2, color = Color.White,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp).widthIn(max = 300.dp).clip(RoundedCornerShape(12.dp)).background(Color.Black).border(1.dp, Color.White.copy(alpha = 0.7f), RoundedCornerShape(12.dp)).padding(10.dp))
         msg.media.forEach { md ->
             if (md.type == "audio") VoiceBubble(msg.id, md.src, md.dur, bg, fg, shape, onLong)
             else if (md.type == "file") FileCard(md, bg, fg, shape, onLong)

@@ -63,6 +63,9 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.RestartAlt
+import androidx.compose.material.icons.outlined.Logout
+import androidx.compose.material.icons.outlined.Login
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.NotificationsActive
@@ -245,12 +248,12 @@ fun AccountsScreen() {
                     }
                 }
                 Row(Modifier.padding(top = 8.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton({ Nav.push(Screen.Login(a.id)) }) { Text(if (a.loggedIn) L("Connection") else L("Log in")) }
-                    TextButton({ if (a.network.native) Native.connect(a.id) else Engine.reload(a.id) }) { Text(L("Reconnect")) }
-                    TextButton({ Engine.logout(a.id); Store.updateAccount(a.copy(loggedIn = false)) }) { Text(L("Log out")) }
-                    TextButton({ iconFor = a.id; pickIcon.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) { Text(L("Icon")) }
-                    if (Engine.avatarOverride("acc|${a.id}") != null) TextButton({ Engine.setAvatarOverride("acc|${a.id}", null) }) { Text(L("Reset icon")) }
-                    TextButton({ confirm = a.id }) { Text(L("Remove"), color = Color(0xFFFF5A5A)) }
+                    IconButton({ Nav.push(Screen.Login(a.id)) }) { Icon(if (a.loggedIn) Icons.Outlined.Link else Icons.Outlined.Login, L("Connection")) }
+                    IconButton({ if (a.network.native) Native.connect(a.id) else Engine.reload(a.id) }) { Icon(Icons.Outlined.Refresh, L("Reconnect")) }
+                    IconButton({ Engine.logout(a.id); Store.updateAccount(a.copy(loggedIn = false)) }) { Icon(Icons.Outlined.Logout, L("Log out")) }
+                    IconButton({ iconFor = a.id; pickIcon.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) { Icon(Icons.Outlined.Image, L("Icon")) }
+                    if (Engine.avatarOverride("acc|${a.id}") != null) IconButton({ Engine.setAvatarOverride("acc|${a.id}", null) }) { Icon(Icons.Outlined.RestartAlt, L("Reset icon")) }
+                    IconButton({ confirm = a.id }) { Icon(Icons.Outlined.Delete, L("Remove"), tint = Color(0xFFFF5A5A)) }
                 }
             }
         }

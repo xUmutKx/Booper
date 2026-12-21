@@ -33,6 +33,15 @@ func Init(data, media string, l Listener) {
 	_ = os.MkdirAll(mediaDir, 0o700)
 }
 
+// SetTimezone makes all formatted times follow the device clock (Go on Android defaults to UTC).
+func SetTimezone(name string, offsetSec int) {
+	if loc, err := time.LoadLocation(name); err == nil && name != "" {
+		time.Local = loc
+		return
+	}
+	time.Local = time.FixedZone(name, offsetSec)
+}
+
 // ---- JSON payloads shared with Kotlin ----
 
 type jChat struct {
