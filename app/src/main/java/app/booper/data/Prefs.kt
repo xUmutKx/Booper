@@ -75,8 +75,18 @@ data class Settings(
     val lockBubbles: Boolean = false,
     val bubbles: Boolean = true,
     val inlineReply: Boolean = true,  // system inline reply field (its colour follows the phone theme)
-    val bgAnim: Int = 0               // chat background animation: 0 off, 1 cherry blossoms, 2 supernova, 3 snow
+    val bgAnim: Int = 0,              // chat background animation: 0 off, 1 cherry blossoms, 2 supernova, 3 snow
+    val wifiOnly: Boolean = false,    // auto-download media only on Wi-Fi / unmetered networks
+    val autoArchive: Int = 0,         // 0 off, 1 after reading, 2 after replying
+    val autoArchiveMin: Int = 0,      // delay in minutes before auto-archiving
+    val netVis: String = "",          // per-network inbox visibility: "WHATSAPP=1,TELEGRAM=2" (0 all, 1 only DMs, 2 none)
+    val bubbleBorder: Boolean = false,// outline around message bubbles
+    val nativeColors: Boolean = false,// outgoing bubbles use each network's own colour
+    val wallpaperImage: String = ""   // file name of a chat wallpaper picture in filesDir
 ) {
+    fun netMode(n: Network): Int = netVis.split(',').firstOrNull { it.startsWith(n.name + "=") }?.substringAfter('=')?.toIntOrNull() ?: 0
+    fun withNetMode(n: Network, m: Int): Settings = copy(netVis = (netVis.split(',').filter { it.isNotBlank() && !it.startsWith(n.name + "=") } + (if (m != 0) listOf("${n.name}=$m") else emptyList())).joinToString(","))
+ {
     fun toJson(): JSONObject = JSONObject().apply {
         put("themeMode", themeMode); put("amoled", amoled); put("dyn", dynamicColor); put("accent", accent)
         put("bo", bubbleOut); put("bi", bubbleIn); put("bot", bubbleOutText); put("bit", bubbleInText); put("br", bubbleRadius)
@@ -89,7 +99,7 @@ data class Settings(
         put("lang", lang); put("swr", swipeRight); put("swl", swipeLeft); put("avs", avatarSize); put("div", dividers); put("nb", netBadges)
         put("bt", bubbleTails); put("mfs", msgFontSize); put("cam", cameraButton); put("lp", linkPreviews); put("qr2", quickReply)
         put("sst", sendStyle); put("sd", senderDots); put("ts", timeSeparators); put("swrp", swipeReply); put("cll", collapseLines); put("laf", longAsFile); put("igua", igUserAgent); put("stg", saveToGallery); put("kmd", keepMediaDays)
-        put("bga", bgAnim); put("adp", autoPhotos); put("adv", autoVideos); put("ada", autoAudio)
+        put("bga", bgAnim); put("wfo", wifiOnly); put("aar", autoArchive); put("aam", autoArchiveMin); put("nv", netVis); put("bbd", bubbleBorder); put("ncl", nativeColors); put("wpi", wallpaperImage); put("adp", autoPhotos); put("adv", autoVideos); put("ada", autoAudio)
     }
 
     companion object {
@@ -107,7 +117,8 @@ data class Settings(
                 o.optInt("lang", 0), o.optString("swr", "archive"), o.optString("swl", "mute"), o.optInt("avs", 46).let { if (it == 60 || it == 52) 46 else it }, o.optBoolean("div", true), o.optBoolean("nb", true),
                 o.optBoolean("bt"), o.optInt("mfs", 15).let { if (it == 18 || it == 16) 15 else it }, o.optBoolean("cam", true), o.optBoolean("lp", true), o.optBoolean("qr2", false),
                 o.optInt("sst", 0), o.optBoolean("sd", true), o.optBoolean("ts", true), o.optBoolean("swrp", true), o.optInt("cll", 5), o.optBoolean("laf", true), o.optString("igua"),
-                o.optBoolean("stg"), o.optInt("kmd"), o.optBoolean("adp", true), o.optBoolean("adv", true), o.optBoolean("ada", true), o.optBoolean("psn"), o.optInt("lkm", 0), o.optBoolean("lkb"), o.optBoolean("bub", true), o.optBoolean("irp2", true), o.optInt("bga", 0)
+                o.optBoolean("stg"), o.optInt("kmd"), o.optBoolean("adp", true), o.optBoolean("adv", true), o.optBoolean("ada", true), o.optBoolean("psn"), o.optInt("lkm", 0), o.optBoolean("lkb"), o.optBoolean("bub", true), o.optBoolean("irp2", true), o.optInt("bga", 0),
+                o.optBoolean("wfo"), o.optInt("aar"), o.optInt("aam"), o.optString("nv"), o.optBoolean("bbd"), o.optBoolean("ncl"), o.optString("wpi")
             )
         }
     }
@@ -129,7 +140,7 @@ object Prefs {
         val old = _s.value
         _s.value = f(_s.value)
         val n = _s.value
-        if (old.autoPhotos != n.autoPhotos || old.autoVideos != n.autoVideos || old.autoAudio != n.autoAudio) app.booper.engine.Native.applyAutoDownload()
+        if (old.autoPhotos != n.autoPhotos || old.autoVideos != n.autoVideos || old.autoAudio != n.autoAudio || old.wifiOnly != n.wifiOnly) app.booper.engine.Native.applyAutoDownload()
         ctx.getSharedPreferences("booper", 0).edit().putString("settings", _s.value.toJson().toString()).apply()
     }
 

@@ -149,6 +149,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.paint
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -272,6 +273,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     val scope = rememberCoroutineScope()
     val list = rememberLazyListState()
     val firstUnread = remember(key) { chat?.unread ?: 0 }
+    var replied by remember(key) { mutableStateOf(false) }
     val camFile = remember { File(Engine.mediaDir(), "camera_${System.currentTimeMillis()}.jpg") }
     val recFile = remember { File(Engine.mediaDir(), "voice_${System.currentTimeMillis()}.ogg") }
 
@@ -289,6 +291,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
             Voice.stop()
             Store.editMeta(key) { it.copy(lastSeenMsg = Store.messages.value[key]?.lastOrNull()?.id ?: it.lastSeenMsg) }
             Engine.closeChat(key)
+            if (!quick && !bubble) app.booper.engine.AutoArchive.onLeave(key, replied)
         }
     }
     LaunchedEffect(msgs.size) { if (list.firstVisibleItemIndex < 3) list.animateScrollToItem(0) }
@@ -301,7 +304,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
         val bytes = withContext(Dispatchers.IO) { cr.openInputStream(uri)?.use { it.readBytes() } } ?: return@launch
         if (bytes.size > 90 * 1024 * 1024) { Toast.makeText(ctx, L("File too large"), Toast.LENGTH_SHORT).show(); return@launch }
         val name = displayName(ctx, uri)
-        Engine.sendFile(key, name, mime, bytes, caption)
+        Engine.sendFile(key, name, mime, bytes, caption); replied = true
     }
     LaunchedEffect(key) {
         // content shared into Booper from another app
@@ -364,7 +367,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
             } else t.chunked(limit).forEach { Engine.send(key, it) }
             text = ""; reply = null; return
         }
-        Engine.send(key, t, reply?.takeIf { sk(it) == key }?.id ?: "")
+        Engine.send(key, t, reply?.takeIf { sk(it) == key }?.id ?: ""); replied = true
         text = ""; reply = null; Ui.drafts.remove(key)
     }
 
@@ -374,7 +377,9 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     LaunchedEffect(Unit) { entered = true; if (quick) { kotlinx.coroutines.delay(250); runCatching { focus.requestFocus(); kb?.show() } } }
     val enter by animateFloatAsState(if (entered) 1f else 0f, tween(380, easing = FastOutSlowInEasing), label = "enter")
     val wall = if (s.chatWallpaper != 0L) s.chatWallpaper.color() else MaterialTheme.colorScheme.background
-    Column(Modifier.fillMaxSize().graphicsLayer { alpha = enter; translationY = (1f - enter) * 90f }.background(if (quick) Color.Black.copy(alpha = 0.92f) else wall).statusBarsPadding().imePadding()) {
+    val wallImg = remember(s.wallpaperImage) { s.wallpaperImage.takeIf { it.isNotBlank() }?.let { File(ctx.filesDir, it) }?.takeIf { it.exists() } }
+    Column(Modifier.fillMaxSize().graphicsLayer { alpha = enter; translationY = (1f - enter) * 90f }.background(if (quick) Color.Black.copy(alpha = 0.92f) else wall)
+        .let { if (wallImg != null && !quick) it.paint(coil.compose.rememberAsyncImagePainter(wallImg), contentScale = ContentScale.Crop) else it }.statusBarsPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             if (!quick) IconButton(onClose) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null, Modifier.size(28.dp)) } else Spacer(Modifier.width(48.dp))
             if (search != null) {
@@ -407,7 +412,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
             itemsIndexed(rev, key = { i, x -> x.id + "#" + i }) { i, msg ->
                 val older = rev.getOrNull(i + 1)
                 val grouped = older != null && older.out == msg.out && older.sender == msg.sender && (msg.ts - older.ts) < 5 * 60_000
-                Box(Modifier.animateItem(fadeInSpec = tween(320), fadeOutSpec = tween(180), placementSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow))) { Bubble(msg, m, s, grouped, rev.getOrNull(i - 1).let { nw -> nw == null || nw.out != msg.out || nw.sender != msg.sender || (nw.ts - msg.ts) >= 5 * 60_000 }, chat?.group == true, msg.id in m.bookmarks, quick, mv, onLong = { selected = msg }, onReply = { reply = msg }) }
+                Box(Modifier.animateItem(fadeInSpec = tween(320), fadeOutSpec = tween(180), placementSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow))) { Bubble(msg, m, s, grouped, rev.getOrNull(i - 1).let { nw -> nw == null || nw.out != msg.out || nw.sender != msg.sender || (nw.ts - msg.ts) >= 5 * 60_000 }, chat?.group == true, msg.id in m.bookmarks, quick, mv, onLong = { selected = msg }, onReply = { reply = msg }, net = Store.account(sk(msg).substringBefore('|'))?.network) }
                 if (i == firstUnread - 1 && firstUnread > 0) NewDivider()
                 if (s.timeSeparators && msg.date.isNotBlank() && (older == null || older.date != msg.date)) DateHeader(dateLabel(msg.date))
                 if (links.size > 1 && (older == null || sk(older) != sk(msg))) Store.account(sk(msg).substringBefore('|'))?.let { a ->
@@ -601,13 +606,20 @@ private fun bubbleShape(out: Boolean, r: Int, tails: Boolean, grouped: Boolean):
     if (!tails || grouped) RoundedCornerShape(r.dp)
     else if (out) RoundedCornerShape(r.dp, r.dp, 6.dp, r.dp) else RoundedCornerShape(r.dp, r.dp, r.dp, 6.dp)
 
+/** Dark-theme outgoing bubble colour of each network's own app. */
+private fun nativeBubble(n: Network): Long = when (n) {
+    Network.WHATSAPP -> 0xFF005C4B; Network.TELEGRAM -> 0xFF2B5278; Network.INSTAGRAM -> 0xFF6E3AF0
+    Network.MESSENGER -> 0xFF0A7CFF; Network.DISCORD -> 0xFF4752C4; Network.TIKTOK -> 0xFFD8264A
+    else -> n.color
+}
+
 private val urlRe = Regex("""https?://[^\s]+""")
 
 @Composable
 private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, lastOfRun: Boolean, group: Boolean, bookmarked: Boolean, quick: Boolean, mv: Int,
-                   onLong: () -> Unit, onReply: () -> Unit) {
+                   onLong: () -> Unit, onReply: () -> Unit, net: Network? = null) {
     val hap = LocalHapticFeedback.current
-    val bg = if (msg.out) (if (m.bubbleColor != 0L) m.bubbleColor else s.bubbleOut).color() else s.bubbleIn.color()
+    val bg = if (msg.out) (if (m.bubbleColor != 0L) m.bubbleColor else if (s.nativeColors && net != null) nativeBubble(net) else s.bubbleOut).color() else s.bubbleIn.color()
     val fg = if (msg.out) s.bubbleOutText.color() else s.bubbleInText.color()
     val shape = bubbleShape(msg.out, s.bubbleRadius, s.bubbleTails, grouped)
     val obscure = s.obscureAll || m.obscure
@@ -666,7 +678,7 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
         if (msg.text.isNotBlank()) {
             val url = if (s.linkPreviews) urlRe.find(msg.text)?.value else null
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.widthIn(max = 330.dp).clip(shape).background(bg)
+                Column(Modifier.widthIn(max = 330.dp).clip(shape).background(bg).let { if (s.bubbleBorder) it.border(0.8.dp, Color.White.copy(alpha = 0.28f), shape) else it }
                     .combinedClickable(onClick = { if (obscure) reveal = !reveal }, onLongClick = { if (s.haptics) hap.performHapticFeedback(HapticFeedbackType.LongPress); onLong() })) {
                     if (url != null) LinkCard(url)
                     var expanded by remember(msg.id) { mutableStateOf(false) }

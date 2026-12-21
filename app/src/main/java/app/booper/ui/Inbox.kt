@@ -168,7 +168,7 @@ fun filterChats(space: String, all: List<Chat>, meta: Map<String, ChatMeta>, now
         if (c.preview.isBlank() && (c.time.isBlank() || c.time.startsWith("01.01.1970")) && c.title.removePrefix("+").let { t -> t.length >= 5 && t.all { it.isDigit() } } && !x.pinned && space == "inbox") return@filter false
         if (isStoryChat(c.id)) return@filter false
         val base = when {
-            space == "inbox" -> !x.archived && !x.lowPriority && !snoozed && !x.hidden
+            space == "inbox" -> !x.archived && !x.lowPriority && !snoozed && !x.hidden && (Store.account(c.accountId)?.network?.let { n -> app.booper.data.Prefs.v.netMode(n) } ?: 0).let { v -> v == 0 || (v == 1 && !c.group) }
             space == "archive" -> x.archived && !x.lowPriority
             space == "lowp" -> x.lowPriority
             space == "snoozed" -> snoozed
