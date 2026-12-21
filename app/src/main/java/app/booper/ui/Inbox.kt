@@ -166,6 +166,15 @@ fun spaceTitle(space: String): String = when {
     else -> space
 }
 
+/** Digits of a phone number in international form (05555555555, +90 555 555 55 55 and 905555555555 all give 905555555555). */
+fun normDigits(s: String): String {
+    var d = s.filter { it.isDigit() }
+    if (d.startsWith("00")) d = d.drop(2)
+    else if (d.length == 11 && d.startsWith("0")) d = "90" + d.drop(1)
+    else if (d.length == 10 && d.startsWith("5")) d = "90$d"
+    return d
+}
+
 private val phoneRe = Regex("""^\+?[\d\s()\-]{7,}$""")
 
 fun filterChats(space: String, all: List<Chat>, meta: Map<String, ChatMeta>, now: Long, unreadOnly: Boolean, q: String): List<Chat> {
@@ -174,7 +183,8 @@ fun filterChats(space: String, all: List<Chat>, meta: Map<String, ChatMeta>, now
         val x = m(c); val snoozed = x.snoozeUntil > now
         if (c.preview.isBlank() && (c.time.isBlank() || c.time.startsWith("01.01.1970")) && c.title.removePrefix("+").let { t -> t.length >= 5 && t.all { it.isDigit() } } && !x.pinned && space == "inbox") return@filter false
         if (isStoryChat(c.id)) return@filter false
-        val base = when {
+        val searching = q.isNotBlank()
+        val base = if (searching) !x.hidden || x.pinned else when {
             space == "inbox" -> !x.archived && !x.lowPriority && !snoozed && !x.hidden && (Store.account(c.accountId)?.network?.let { n -> app.booper.data.Prefs.v.netMode(n) } ?: 0).let { v -> v == 0 || (v == 1 && !c.group) }
             space == "archive" -> x.archived && !x.lowPriority
             space == "lowp" -> x.lowPriority
@@ -187,7 +197,9 @@ fun filterChats(space: String, all: List<Chat>, meta: Map<String, ChatMeta>, now
             else -> true
         }
         base && (!unreadOnly || c.unread > 0 || x.markedUnread) &&
-            (q.isBlank() || c.title.contains(q, true) || x.nick.contains(q, true) || (!x.locked && c.preview.contains(q, true)))
+            (q.isBlank() || c.title.contains(q, true) || x.nick.contains(q, true) || (!x.locked && c.preview.contains(q, true)) ||
+                app.booper.engine.Contacts.name(c.title).contains(q, true) || c.id.contains(q, true) ||
+                (q.count { it.isDigit() } >= 4 && normDigits(q).let { nq -> nq.isNotEmpty() && (normDigits(c.title).contains(nq) || normDigits(c.id.substringBefore('@')).contains(nq)) }))
     }.toList().map { it to (if (it.time.isBlank() && it.order <= 0L) 0L else if (it.order > 1_000_000_000_000L) it.order else timeRank(it.time, it.order)) }
         .sortedWith(compareByDescending<Pair<Chat, Long>> { m(it.first).pinned }.thenByDescending { it.second }.thenBy { it.first.title }).map { it.first }
         .let { l ->
@@ -240,6 +252,7 @@ fun runAction(a: String, c: Chat) {
 
 @Composable
 fun InboxScreen() {
+    androidx.activity.compose.BackHandler(Ui.selected.isNotEmpty() || Ui.searching) { if (Ui.selected.isNotEmpty()) Ui.selected.clear() else { Ui.searching = false; Ui.query = "" } }
     val accounts by Store.accounts.collectAsState()
     val chatsMap by Store.chats.collectAsState()
     val meta by Store.meta.collectAsState()
@@ -301,10 +314,12 @@ fun InboxScreen() {
                 androidx.compose.material3.Button({ Nav.push(Screen.Accounts) }, colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
                     contentPadding = PaddingValues(horizontal = 32.dp, vertical = 16.dp)) { Text(L("Add account"), fontSize = 18.sp) }
             }
-        } else LazyColumn(Modifier.weight(1f).pointerInput(Ui.selected.isNotEmpty()) {
+        } else LazyColumn(Modifier.weight(1f).vScrollbar(Ui.listState).pointerInput(Ui.selected.isNotEmpty()) {
             if (Ui.selected.isEmpty()) return@pointerInput
+            val zone = 96.dp.toPx()
             awaitPointerEventScope { while (true) {
                 val down = awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                if (down.position.x > zone) { while (true) { val e = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial); if (e.changes.none { it.pressed }) break }; continue }
                 var moved = false
                 while (true) {
                     val ev = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
@@ -329,6 +344,17 @@ fun InboxScreen() {
                     } }
                 }
                 Spacer(Modifier.height(14.dp))
+            }
+            if (Ui.query.isNotBlank()) {
+                val nd = normDigits(Ui.query)
+                val wa = accounts.firstOrNull { it.network == Network.WHATSAPP && it.loggedIn }
+                if (wa != null && Ui.query.count { it.isDigit() } >= 8 && Ui.query.all { it.isDigit() || it in "+ ()-" } && list.none { normDigits(it.title) == nd || normDigits(it.id.substringBefore('@')) == nd }) item(key = "numrow") {
+                    NewRow(Icons.Outlined.Mail, L("Message") + " +$nd · WhatsApp") {
+                        val key = "${wa.id}|$nd@s.whatsapp.net"
+                        if (Store.chat(key) == null) Store.addChat(Chat(wa.id, "$nd@s.whatsapp.net", "+$nd", "", "", 0, null, false, false, System.currentTimeMillis()))
+                        Ui.searching = false; Ui.query = ""; Nav.openChat(key)
+                    }
+                }
             }
             items(rest, key = { it.key }) { c -> Box(Modifier.animateItem()) { SwipeRow(c, meta[c.key] ?: ChatMeta(), s) } }
             if (list.isEmpty()) item {
@@ -497,7 +523,7 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
                 val senders = Store.messages.value[c.key].orEmpty().asReversed().map { it.sender }.filter { it.isNotBlank() && !app.booper.engine.Contacts.isLid(it) }
                 GroupCollage(senders.ifEmpty { listOf(c.name()) }, av)
             } else Avatar(gsrc, c.name(), av, acc?.network, m.locked, s.netBadges, c.accountId)
-            if (c.key in Ui.selected) Icon(Icons.Outlined.CheckCircle, null, Modifier.align(Alignment.BottomStart).size(22.dp).clip(CircleShape).background(Color.Black), tint = Color(0xFF4CD964))
+            if (c.key in Ui.selected) Icon(Icons.Outlined.CheckCircle, null, Modifier.align(Alignment.BottomStart).size(22.dp).clip(CircleShape).background(Color.Black), tint = Color.White)
         }
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
@@ -821,7 +847,7 @@ fun NewChatScreen() {
     val all = chatsMap.values.flatten()
     val frequent = remember(msgs.size) { all.sortedByDescending { msgs[it.key]?.count { m -> m.out } ?: 0 }.take(5) }
     val list = all.filter { q.isBlank() || it.name().contains(q, true) }.sortedByDescending { if (it.order > 1_000_000_000_000L) it.order else timeRank(it.time, it.order) }
-    val digits = q.filter { it.isDigit() }
+    val digits = normDigits(q)
     val wa = accounts.firstOrNull { it.network == Network.WHATSAPP && it.loggedIn }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {

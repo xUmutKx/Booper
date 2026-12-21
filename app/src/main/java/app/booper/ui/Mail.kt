@@ -241,14 +241,24 @@ private fun MailSetup(done: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
+    var manual by remember { mutableStateOf(false) }
+    // any domain: known providers first, then the public Thunderbird autoconfig database, then imap./smtp.<domain>
+    LaunchedEffect(user) {
+        val d = user.substringAfter('@', "").trim().lowercase()
+        if (manual || !d.contains('.')) return@LaunchedEffect
+        kotlinx.coroutines.delay(500)
+        val r = withContext(kotlinx.coroutines.Dispatchers.IO) { mailAutoconfig(d) }
+        imap = r.first; smtp = r.second
+    }
     Column(Modifier.fillMaxSize().statusBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(20.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) { IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null) }; Text(L("Mail"), fontSize = 22.sp, fontWeight = FontWeight.Medium) }
         Text(L("Gmail works without Google services: turn on 2-step verification, then create an app password at myaccount.google.com/apppasswords and paste it here. Booper talks to the mail server directly."),
             Modifier.padding(vertical = 12.dp), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         OutlinedTextField(user, { user = it }, label = { Text(L("E-mail")) }, singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
         OutlinedTextField(pass, { pass = it }, label = { Text(L("App password")) }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), visualTransformation = PasswordVisualTransformation())
-        OutlinedTextField(imap, { imap = it }, label = { Text("IMAP") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
-        OutlinedTextField(smtp, { smtp = it }, label = { Text("SMTP") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+        Text(L("Servers are found from your address. Edit only if needed:"), Modifier.padding(top = 10.dp), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        OutlinedTextField(imap, { imap = it; manual = true }, label = { Text("IMAP") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+        OutlinedTextField(smtp, { smtp = it; manual = true }, label = { Text("SMTP") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
         if (err.isNotBlank()) Text(err, Modifier.padding(top = 10.dp), color = MaterialTheme.colorScheme.error)
         Box(Modifier.padding(top = 18.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color.White).clickable(enabled = !busy) {
             busy = true; err = ""
@@ -354,4 +364,29 @@ fun MailComposeScreen(to0: String, cc0: String, subject0: String, body0: String,
             if (err.isNotBlank()) Text(err, Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.error)
         }
     }
+}
+
+
+private val knownMail = mapOf(
+    "gmail.com" to ("imap.gmail.com" to "smtp.gmail.com"), "googlemail.com" to ("imap.gmail.com" to "smtp.gmail.com"),
+    "outlook.com" to ("outlook.office365.com" to "smtp-mail.outlook.com"), "hotmail.com" to ("outlook.office365.com" to "smtp-mail.outlook.com"),
+    "live.com" to ("outlook.office365.com" to "smtp-mail.outlook.com"), "msn.com" to ("outlook.office365.com" to "smtp-mail.outlook.com"),
+    "yahoo.com" to ("imap.mail.yahoo.com" to "smtp.mail.yahoo.com"), "icloud.com" to ("imap.mail.me.com" to "smtp.mail.me.com"),
+    "me.com" to ("imap.mail.me.com" to "smtp.mail.me.com"), "yandex.com" to ("imap.yandex.com" to "smtp.yandex.com"),
+    "proton.me" to ("127.0.0.1" to "127.0.0.1"), "gmx.com" to ("imap.gmx.com" to "mail.gmx.com"), "zoho.com" to ("imap.zoho.com" to "smtp.zoho.com"))
+
+/** IMAP and SMTP host for an e-mail domain (any domain: known provider, Thunderbird autoconfig, or imap./smtp. guess). */
+private fun mailAutoconfig(domain: String): Pair<String, String> {
+    knownMail[domain]?.let { return it }
+    runCatching {
+        val cn = java.net.URL("https://autoconfig.thunderbird.net/v1.1/$domain").openConnection() as java.net.HttpURLConnection
+        cn.connectTimeout = 6000; cn.readTimeout = 6000
+        if (cn.responseCode == 200) {
+            val xml = cn.inputStream.bufferedReader().readText()
+            fun host(kind: String, type: String): String? = Regex("<${kind}Server type=\"$type\">.*?<hostname>([^<]+)</hostname>", RegexOption.DOT_MATCHES_ALL).find(xml)?.groupValues?.get(1)?.trim()
+            val i = host("incoming", "imap"); val o = host("outgoing", "smtp")
+            if (i != null && o != null) return i to o
+        }
+    }
+    return "imap.$domain" to "smtp.$domain"
 }

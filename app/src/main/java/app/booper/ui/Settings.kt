@@ -547,7 +547,7 @@ fun AppearanceScreen() {
                     }
                 }
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(L("Vivid"), L("Pastel"), L("Neon"), L("Mono")).forEachIndexed { i, n ->
+                    listOf(L("Vivid"), L("Pastel"), L("Neon"), L("Mono"), L("Blue"), L("Violet"), L("Rose"), L("Amber"), L("Green"), L("Teal")).forEachIndexed { i, n ->
                         androidx.compose.material3.FilterChip(s.groupPalette == i, { set { it.copy(groupPalette = i) } }, { Text(n) })
                     }
                 }

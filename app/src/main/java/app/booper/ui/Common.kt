@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -247,8 +248,14 @@ fun BSlider(value: Float, onChange: (Float) -> Unit, range: ClosedFloatingPointR
 )
 
 
+private val hueOf = mapOf(4 to 215f, 5 to 265f, 6 to 335f, 7 to 35f, 8 to 145f, 9 to 175f)
+
 private fun groupColor(nm: String, pal: Int): Color {
     val base = nameColor(nm)
+    if (pal in hueOf) { // one hue, members differ only in lightness
+        val v = 0.62f + ((nm.hashCode() and 0x7fffffff) % 4) * 0.12f
+        return Color(android.graphics.Color.HSVToColor(floatArrayOf(hueOf.getValue(pal), 0.62f, v.coerceAtMost(1f))))
+    }
     return when (pal) {
         1 -> { val hsv = FloatArray(3); android.graphics.Color.colorToHSV(base.toArgb(), hsv); Color(android.graphics.Color.HSVToColor(floatArrayOf(hsv[0], 0.32f, 1f))) }
         2 -> { val hsv = FloatArray(3); android.graphics.Color.colorToHSV(base.toArgb(), hsv); Color(android.graphics.Color.HSVToColor(floatArrayOf(hsv[0], 1f, 1f))) }
@@ -313,6 +320,20 @@ fun GroupCollage(names: List<String>, size: Dp, style: Int = -1, palette: Int = 
                 }
             }
         }
+    }
+}
+
+/** Thin always-visible scroll bar on the right edge of a lazy list. */
+fun Modifier.vScrollbar(state: androidx.compose.foundation.lazy.LazyListState): Modifier = drawWithContent {
+    drawContent()
+    val info = state.layoutInfo
+    val total = info.totalItemsCount
+    val vis = info.visibleItemsInfo
+    if (total > 0 && vis.isNotEmpty() && vis.size < total) {
+        val h = size.height
+        val barH = (h * vis.size / total).coerceIn(48f, h)
+        val y = ((h - barH) * (state.firstVisibleItemIndex.toFloat() / (total - vis.size).coerceAtLeast(1))).coerceIn(0f, h - barH)
+        drawRoundRect(Color.White.copy(alpha = 0.35f), Offset(size.width - 6f, y), Size(4f, barH), CornerRadius(2f, 2f))
     }
 }
 
