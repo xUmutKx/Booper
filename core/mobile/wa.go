@@ -704,7 +704,10 @@ func (a *waAccount) sendMediaVO(chat, mime, name string, data []byte, caption st
 		_ = os.WriteFile(mediaPath(key+ext), data, 0o600)
 		m.Media = []jMedia{{Type: kind, Src: "bm:" + key + ext}}
 	} else {
-		m.Text = "📄 " + name
+		dext := strings.ToLower(filepath.Ext(name))
+		_ = os.WriteFile(mediaPath(key+dext), data, 0o600)
+		m.Text = caption
+		m.Media = []jMedia{{Type: "file", Src: "bm:" + key + dext, Dur: name + "|" + fileSize(int64(len(data)))}}
 	}
 	emit("message", a.id, map[string]any{"chat": chat, "msg": m})
 	return resp.ID, nil
