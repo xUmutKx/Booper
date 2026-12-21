@@ -1,6 +1,7 @@
 package app.booper.ui
 
 import android.os.Build
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.Offset
@@ -281,6 +282,25 @@ fun androidx.compose.ui.Modifier.bgAnimation(kind: Int): androidx.compose.ui.Mod
                 }
                 else -> drawCircle(Color.White.copy(alpha = 0.6f), 2.2f * sz * density,
                     Offset(((x0 + kotlin.math.sin(p * 6.28f) * 0.03f).mod(1f)) * size.width, p * size.height))
+            }
+        }
+    }
+}
+
+/** Instagram-style burst: the reacted emoji fountains upward and fades. */
+@androidx.compose.runtime.Composable
+fun EmojiBurst(emoji: String, onDone: () -> Unit) {
+    val prog = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(0f) }
+    androidx.compose.runtime.LaunchedEffect(emoji) { prog.animateTo(1f, androidx.compose.animation.core.tween(1400, easing = androidx.compose.animation.core.FastOutSlowInEasing)); onDone() }
+    val big = if (emoji == "🔥") 22 else 18
+    androidx.compose.ui.window.Popup(alignment = androidx.compose.ui.Alignment.BottomCenter) {
+        androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.size(320.dp, 520.dp)) {
+            repeat(if (emoji == "🔥") 22 else 18) { i ->
+                val dx = (((i * 53) % 100) - 50) / 50f
+                val rise = 0.45f + ((i * 37) % 55) / 100f
+                val p = (prog.value * (0.75f + (i % 5) * 0.06f)).coerceIn(0f, 1f)
+                androidx.compose.material3.Text(emoji, fontSize = (big + (i % 4) * 6).sp, modifier = androidx.compose.ui.Modifier.align(androidx.compose.ui.Alignment.BottomCenter)
+                    .graphicsLayer { translationX = dx * 150.dp.toPx() * p; translationY = -rise * 470.dp.toPx() * p; alpha = (1f - p).coerceIn(0f, 1f) * 1.2f; scaleX = 0.7f + 0.6f * (1f - p); scaleY = scaleX })
             }
         }
     }
