@@ -168,6 +168,7 @@ object Native : Listener {
         val r = runCatching { Mobile.createGroup(acc, a.network.id, name, members) }
         done(r.exceptionOrNull()?.message)
     }
+    fun igStories(acc: String): String = runCatching { Mobile.igStories(acc) }.getOrDefault("[]")
     fun communities(acc: String): String = runCatching { Mobile.communities(acc, Store.account(acc)?.network?.id ?: "") }.getOrDefault("[]")
     fun groupDetails(key: String): String = runCatching { Mobile.groupDetails(key.substringBefore('|'), net(key), chatId(key)) }.getOrDefault("{}")
     fun leave(key: String) = io.launch { runCatching { Mobile.leaveChat(key.substringBefore('|'), net(key), chatId(key)) } }

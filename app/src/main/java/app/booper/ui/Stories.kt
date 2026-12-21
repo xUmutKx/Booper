@@ -1,6 +1,8 @@
 package app.booper.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -55,7 +57,29 @@ import coil.compose.AsyncImage
 fun isStoryChat(id: String) = id == "status@broadcast" || id.endsWith("@status")
 
 /** One person's stories across networks. */
-data class StoryGroup(val who: String, val net: String, val items: List<Message>) { val last get() = items.maxOf { it.ts } }
+data class StoryGroup(val who: String, val net: String, val items: List<Message>, val pic: String? = null) {
+    val last get() = items.maxOf { it.ts }
+    val hidden get() = who in hiddenStories()
+}
+
+private fun storyPrefs() = app.booper.engine.Engine.appContext().getSharedPreferences("booper", 0)
+fun hiddenStories(): Set<String> = storyPrefs().getStringSet("hiddenStories", emptySet()) ?: emptySet()
+fun toggleHiddenStory(who: String) { val s = hiddenStories(); storyPrefs().edit().putStringSet("hiddenStories", if (who in s) s - who else s + who).apply() }
+
+/** Instagram story tray, fetched without sending "seen". */
+fun igStoryGroups(): List<StoryGroup> = Store.accounts.value.filter { it.enabled && it.network == app.booper.data.Network.INSTAGRAM }.flatMap { a ->
+    runCatching {
+        val arr = org.json.JSONArray(app.booper.engine.Native.igStories(a.id))
+        (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i); val its = o.getJSONArray("items"); val who = o.optString("user")
+            StoryGroup(who, "Instagram", (0 until its.length()).map { k ->
+                val it = its.getJSONObject(k); val ts = it.optLong("ts")
+                Message("ig_${who}_$k", false, "", java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(ts)), who,
+                    media = listOf(app.booper.data.Media(it.optString("type"), it.optString("url"))), ts = ts)
+            }, o.optString("pic").ifBlank { null })
+        }
+    }.getOrDefault(emptyList())
+}
 
 fun storyGroups(): List<StoryGroup> {
     val out = mutableListOf<StoryGroup>()
@@ -68,10 +92,16 @@ fun storyGroups(): List<StoryGroup> {
     return out.sortedByDescending { it.last }
 }
 
+fun sortStories(l: List<StoryGroup>) = l.sortedWith(compareBy<StoryGroup> { it.hidden }.thenByDescending { it.last })
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun StoriesScreen() {
     val msgs by Store.messages.collectAsState()
-    val groups = remember(msgs) { storyGroups() }
+    var ig by remember { mutableStateOf(listOf<StoryGroup>()) }
+    var hv by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) { ig = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { igStoryGroups() } }
+    val groups = remember(msgs, ig, hv) { sortStories(storyGroups() + ig) }
     var open by remember { mutableStateOf<Int?>(null) }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -82,12 +112,13 @@ fun StoriesScreen() {
         LazyColumn {
             items(groups.size) { i ->
                 val g = groups[i]
-                Row(Modifier.fillMaxWidth().clickable { open = i }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    StoryRing(g.who, 52)
+                Row(Modifier.fillMaxWidth().combinedClickable(onClick = { open = i }, onLongClick = { toggleHiddenStory(g.who); hv++ })
+                    .graphicsLayer { alpha = if (g.hidden) 0.4f else 1f }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    StoryRing(g.who, 52, g.pic, g.hidden)
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
                         Text(g.who, fontSize = 17.sp, fontWeight = FontWeight.Medium)
-                        Text("${g.net} · ${g.items.size} · ${g.items.last().time}", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("${g.net} · ${g.items.size} · ${g.items.last().time}" + if (g.hidden) " · " + L("hidden (long-press to show)") else "", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -97,10 +128,12 @@ fun StoriesScreen() {
 }
 
 @Composable
-fun StoryRing(name: String, size: Int) {
-    Box(Modifier.size(size.dp).clip(CircleShape).border(2.dp, Brush.sweepGradient(listOf(Color(0xFFFEDA75), Color(0xFFFA7E1E), Color(0xFFD62976), Color(0xFF962FBF), Color(0xFFFEDA75))), CircleShape)
+fun StoryRing(name: String, size: Int, pic: String? = null, muted: Boolean = false) {
+    val ring = if (muted) Brush.linearGradient(listOf(Color.Gray, Color.Gray)) else Brush.sweepGradient(listOf(Color(0xFFFEDA75), Color(0xFFFA7E1E), Color(0xFFD62976), Color(0xFF962FBF), Color(0xFFFEDA75)))
+    Box(Modifier.size(size.dp).clip(CircleShape).border(2.dp, ring, CircleShape)
         .padding(4.dp).clip(CircleShape).background(Color.Black), contentAlignment = Alignment.Center) {
         Text(name.trimStart('~', '+', ' ').take(1).uppercase().ifBlank { "?" }, color = Color.White, fontWeight = FontWeight.Bold, fontSize = (size / 2.6f).sp)
+        if (pic != null) AsyncImage(pic, null, Modifier.fillMaxSize().clip(CircleShape), contentScale = ContentScale.Crop)
     }
 }
 
@@ -129,7 +162,7 @@ fun StoryViewer(groups: List<StoryGroup>, start: Int, onClose: () -> Unit) {
                     g.items.indices.forEach { k -> Box(Modifier.weight(1f).height(3.dp).clip(RoundedCornerShape(2.dp)).background(if (k <= ii) Color.White else Color.White.copy(alpha = 0.3f))) }
                 }
                 Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    StoryRing(g.who, 34); Spacer(Modifier.width(10.dp))
+                    StoryRing(g.who, 34, g.pic); Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) { Text(g.who, color = Color.White, fontWeight = FontWeight.SemiBold); Text(m.time, color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp) }
                     IconButton(onClose) { Icon(Icons.Outlined.Close, null, tint = Color.White) }
                 }
@@ -142,13 +175,15 @@ fun StoryViewer(groups: List<StoryGroup>, start: Int, onClose: () -> Unit) {
 @Composable
 fun StoriesRow() {
     val msgs by Store.messages.collectAsState()
-    val groups = remember(msgs) { storyGroups() }
-    if (groups.isEmpty()) return
+    var ig by remember { mutableStateOf(listOf<StoryGroup>()) }
+    LaunchedEffect(Unit) { ig = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { igStoryGroups() } }
+    val groups = remember(msgs, ig) { sortStories(storyGroups() + ig) }
     var open by remember { mutableStateOf<Int?>(null) }
+    if (groups.isEmpty()) return
     androidx.compose.foundation.lazy.LazyRow(Modifier.fillMaxWidth().padding(vertical = 6.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         items(groups.size) { i ->
             Column(Modifier.width(64.dp).clickable { open = i }, horizontalAlignment = Alignment.CenterHorizontally) {
-                StoryRing(groups[i].who, 58)
+                StoryRing(groups[i].who, 58, groups[i].pic, groups[i].hidden)
                 Text(groups[i].who, fontSize = 11.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             }
         }

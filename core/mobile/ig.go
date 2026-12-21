@@ -758,3 +758,85 @@ func InstagramSession(acc, sessionID string) (string, error) {
 	go a.startPolling()
 	return "ok", nil
 }
+
+// IGStories returns the story tray without marking anything as seen:
+// [{"user":..,"pic":..,"items":[{"url":..,"type":"image|video","ts":ms}]}]
+func IGStories(acc string) (string, error) {
+	a := igEnsure(acc)
+	if a.s.Auth == "" {
+		return "[]", nil
+	}
+	res, _, err := a.do("GET", "feed/reels_tray/?supported_capabilities_new=[]&reason=pull_to_refresh", nil)
+	if err != nil {
+		return "[]", err
+	}
+	type reel struct {
+		User  string        `json:"user"`
+		Pic   string        `json:"pic"`
+		Items []igStoryItem `json:"items"`
+	}
+	tray := arr(res["tray"])
+	ids := []string{}
+	byID := map[string]*reel{}
+	order := []string{}
+	for _, t := range tray {
+		r := obj(t)
+		u := obj(r["user"])
+		id := str(r["id"])
+		if id == "" || u == nil {
+			continue
+		}
+		byID[id] = &reel{User: str(u["username"]), Pic: str(u["profile_pic_url"])}
+		order = append(order, id)
+		if len(arr(r["items"])) == 0 && len(ids) < 30 {
+			ids = append(ids, id)
+		} else {
+			r2 := byID[id]
+			r2.Items = igStoryItems(arr(r["items"]))
+		}
+	}
+	if len(ids) > 0 {
+		q := url.Values{}
+		for _, id := range ids {
+			q.Add("reel_ids", id)
+		}
+		if rm, _, err := a.do("GET", "feed/reels_media/?"+q.Encode(), nil); err == nil {
+			for id, rv := range obj(rm["reels"]) {
+				if r := byID[id]; r != nil {
+					r.Items = igStoryItems(arr(obj(rv)["items"]))
+				}
+			}
+		}
+	}
+	out := []reel{}
+	for _, id := range order {
+		if r := byID[id]; r != nil && len(r.Items) > 0 {
+			out = append(out, *r)
+		}
+	}
+	b, _ := json.Marshal(out)
+	return string(b), nil
+}
+
+type igStoryItem struct {
+	URL  string `json:"url"`
+	Type string `json:"type"`
+	TS   int64  `json:"ts"`
+}
+
+func igStoryItems(list []any) []igStoryItem {
+	var out []igStoryItem
+	for _, x := range list {
+		it := obj(x)
+		c := arr(obj(it["image_versions2"])["candidates"])
+		if len(c) == 0 {
+			continue
+		}
+		typ := "image"
+		if num(it["media_type"]) == 2 {
+			typ = "video"
+		}
+		out = append(out, igStoryItem{str(obj(c[0])["url"]), typ, num(it["taken_at"]) * 1000})
+	}
+	return out
+}

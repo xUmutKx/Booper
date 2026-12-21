@@ -42,6 +42,7 @@ import java.security.MessageDigest
  */
 object Engine {
     private lateinit var app: Context
+    fun appContext(): Context = app
     private val main = Handler(Looper.getMainLooper())
     private val sessions = HashMap<String, Session>()
     val mediaVersion = MutableStateFlow(0)
