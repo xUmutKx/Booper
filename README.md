@@ -9,7 +9,9 @@ No server, no Google Play Services, no account with us. Inspired by Beeper's UX 
 | **Web session (no open protocol exists)** | TikTok · Messenger · Reddit · Discord · X · Google Messages · Slack · LinkedIn |
 | **AI assistants (your API key)** | ChatGPT · Claude · Gemini |
 
-Download the latest signed APK from **[Releases](https://github.com/xUmutKx/Booper/releases/latest)** (arm64).
+<p align="center"><img src="docs/networks.png" alt="Booper networks" width="640"></p>
+
+Download the latest signed APK from **[Releases](https://github.com/xUmutKx/Booper/releases/latest)** (arm64). Latest CI build: **[Actions › Build](https://github.com/xUmutKx/Booper/actions/workflows/build.yml)** (download the `Booper` artifact).
 
 ---
 
