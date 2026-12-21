@@ -402,7 +402,11 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
             } else {
                 Row(Modifier.weight(1f).clickable { if (!quick) Nav.push(Screen.ChatInfo(key)) }, verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = if (quick) Arrangement.Center else Arrangement.Start) {
-                    Avatar(if (mv >= 0) chat?.avatarSrc() else null, chat?.name() ?: "", 38.dp, badge = false)
+                    Box {
+                        Avatar(if (mv >= 0) chat?.avatarSrc() else null, chat?.name() ?: "", 38.dp, badge = false)
+                        // which network this chat (or the one messages go to) is on
+                        acc?.network?.let { n -> Box(Modifier.align(Alignment.BottomEnd).offset(x = 3.dp, y = 3.dp)) { NetTile(n, 16.dp) } }
+                    }
                     Spacer(Modifier.width(12.dp))
                     Column {
                         Text(chat?.name()?.let { app.booper.engine.Contacts.name(it) } ?: L("Chat"), fontSize = 18.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1109,10 +1113,14 @@ fun ChatInfoScreen(key: String) {
             }
             Spacer(Modifier.height(14.dp))
             Text(c?.name() ?: "", fontSize = 22.sp, fontWeight = FontWeight.Medium, modifier = Modifier.clickable { dlg = "nick" })
-            val digits = c?.id?.substringBefore("@").orEmpty()
-            val sub = listOfNotNull(if (acc?.network == Network.WHATSAPP && digits.isNotEmpty() && digits.all(Char::isDigit) && c?.group != true) "+$digits" else null,
-                acc?.network?.title, acc?.name).joinToString(" · ")
-            Text(sub, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+            // the real phone number (WhatsApp's hidden LID ids are resolved), the network as its icon; no account name
+            val phone by androidx.compose.runtime.produceState(initialValue = "", key) {
+                value = if (acc?.network == Network.WHATSAPP && c?.group != true) withContext(Dispatchers.IO) { Native.phoneFor(key) } else ""
+            }
+            Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Store.linked(key).mapNotNull { k -> Store.account(k.substringBefore('|'))?.network }.distinct().forEach { n -> NetTile(n, 20.dp); Spacer(Modifier.width(6.dp)) }
+                if (phone.isNotBlank()) Text(phone, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             Row(Modifier.padding(vertical = 20.dp), horizontalArrangement = Arrangement.spacedBy(56.dp)) {
                 Column(Modifier.clickable { callDlg2 = true }, horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(Icons.Outlined.Call, null, Modifier.size(24.dp)); Spacer(Modifier.height(8.dp)); Text(L("Call"), fontSize = 13.sp)
