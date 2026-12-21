@@ -35,6 +35,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.ui.zIndex
 import androidx.compose.material3.RadioButton
 import androidx.compose.material.icons.automirrored.outlined.Label
@@ -337,11 +339,27 @@ fun InboxScreen() {
             } }
         }, state = Ui.listState, contentPadding = PaddingValues(bottom = 12.dp)) {
             if (pinned.isNotEmpty()) item {
-                LazyRow(contentPadding = PaddingValues(horizontal = 22.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    items(pinned, key = { it.key }) { c -> Favorite(c, meta[c.key] ?: ChatMeta(), s, pinned.indexOf(c)) { from, to ->
-                        val l = pinned.toMutableList(); val it2 = l.removeAt(from); l.add(to.coerceIn(0, l.size), it2)
-                        l.forEachIndexed { i, x -> Store.editMeta(x.key) { m -> m.copy(pinOrder = i + 1L) } }
-                    } }
+                val rows = if (s.favRows == 1 || pinned.size <= 4) 1 else 2
+                val onMoveFav: (Int, Int) -> Unit = { from, to ->
+                    val l = pinned.toMutableList(); val it2 = l.removeAt(from); l.add(to.coerceIn(0, l.size), it2)
+                    l.forEachIndexed { i, x -> Store.editMeta(x.key) { m -> m.copy(pinOrder = i + 1L) } }
+                }
+                // swiping the favorites up or down opens the locked chats (after unlocking)
+                Box(Modifier.pointerInput(Unit) {
+                    var tot = 0f
+                    detectVerticalDragGestures(
+                        onDragStart = { tot = 0f },
+                        onDragEnd = { if (Math.abs(tot) > 110f) Nav.auth(L("Locked chats")) { Ui.space = "locked" } },
+                        onDragCancel = { tot = 0f },
+                        onVerticalDrag = { ch, d -> ch.consume(); tot += d })
+                }) {
+                    if (rows == 1) LazyRow(contentPadding = PaddingValues(horizontal = 22.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        items(pinned, key = { it.key }) { c -> Favorite(c, meta[c.key] ?: ChatMeta(), s, pinned.indexOf(c), 1, onMoveFav) }
+                    } else androidx.compose.foundation.lazy.grid.LazyHorizontalGrid(androidx.compose.foundation.lazy.grid.GridCells.Fixed(2),
+                        Modifier.fillMaxWidth().height(262.dp), contentPadding = PaddingValues(horizontal = 22.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        gridItems(pinned, key = { it.key }) { c -> Favorite(c, meta[c.key] ?: ChatMeta(), s, pinned.indexOf(c), 2, onMoveFav) }
+                    }
                 }
                 Spacer(Modifier.height(14.dp))
             }
@@ -440,7 +458,7 @@ fun NewChatDialog(onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun Favorite(c: Chat, m: ChatMeta, s: Settings, index: Int, onMove: (Int, Int) -> Unit) {
+private fun Favorite(c: Chat, m: ChatMeta, s: Settings, index: Int, rows: Int, onMove: (Int, Int) -> Unit) {
     val acc = Store.account(c.accountId)
     var off by remember { mutableStateOf(0f) }
     var dragging by remember { mutableStateOf(false) }
@@ -455,7 +473,7 @@ private fun Favorite(c: Chat, m: ChatMeta, s: Settings, index: Int, onMove: (Int
                 onDragEnd = {
                     val moved = Math.round(off / stepPx)
                     dragging = false
-                    if (moved == 0 && Math.abs(off) < 20f) Ui.sheetFor = c.key else onMove(index, index + moved)
+                    if (moved == 0 && Math.abs(off) < 20f) Ui.sheetFor = c.key else onMove(index, index + moved * rows)
                     off = 0f
                 },
                 onDragCancel = { dragging = false; off = 0f })

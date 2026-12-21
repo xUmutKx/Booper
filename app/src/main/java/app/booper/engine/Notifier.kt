@@ -122,12 +122,12 @@ object Notifier {
         val readPi = PendingIntent.getBroadcast(app, id + 1, Intent(app, ActionReceiver::class.java).setAction(ActionReceiver.READ).putExtra("chat", c.key),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val hidden = m.locked
-        val chatTitle = if (hidden) acc.network.title else Store.meta(c.key).nick.ifBlank { Contacts.name(Store.chat(c.key)?.title?.takeIf { it.isNotBlank() } ?: c.title) }
+        val chatTitle = Store.meta(c.key).nick.ifBlank { Contacts.name(Store.chat(c.key)?.title?.takeIf { it.isNotBlank() } ?: c.title) }
         val senderName = Contacts.name(c.preview.substringBefore(": ", "")).takeIf { c.group && it.isNotBlank() && it.length < 40 } ?: chatTitle
         val text = Contacts.preview(body).let { b -> if (senderName != chatTitle && b.startsWith("$senderName: ")) b.removePrefix("$senderName: ") else b }
         // Chat photo when there is one, otherwise an AMOLED circle with the first letter.
-        val photo = if (hidden) null else avatarBitmap(Engine.avatarOverride(c.key) ?: c.avatar ?: Store.chat(c.key)?.avatar)
-        val avatar = withNetBadge(photo ?: initialsBitmap(if (hidden) acc.network.title else chatTitle), acc.network)
+        val photo = avatarBitmap(Engine.avatarOverride(c.key) ?: c.avatar ?: Store.chat(c.key)?.avatar)
+        val avatar = withNetBadge(photo ?: initialsBitmap(chatTitle), acc.network)
         // In groups the message author gets their own letter avatar; the group photo stays on the conversation.
         val senderIcon = if (c.group && senderName != chatTitle) initialsBitmap(senderName) else avatar
         val person = androidx.core.app.Person.Builder().setName(senderName).setKey(c.key + senderName).setImportant(true)
@@ -146,7 +146,7 @@ object Notifier {
             old?.messages?.takeLast(6)?.forEach { style.addMessage(it) }
         }
         style.addMessage(msg)
-        shortcut(c.key, chatTitle, avatar)
+        shortcut(c.key, chatTitle, bubbleBitmap(photo ?: initialsBitmap(chatTitle), acc.network))
         val nb = NotificationCompat.Builder(app, if (hit || (s.bypassDnd && s.showBypassDnd)) CH_KEY else CH_MSG)
             .setSmallIcon(acc.network.glyph.takeIf { it != 0 } ?: R.drawable.ic_notify)
             .setContentTitle(chatTitle)
@@ -159,8 +159,8 @@ object Notifier {
                 if (((Prefs.v.bubbles && m.bubble != 2) || m.bubble == 1) && Build.VERSION.SDK_INT >= 30) runCatching {
                     val bi = PendingIntent.getActivity(app, id + 2, Intent(app, BubbleActivity::class.java).putExtra("chat", c.key).putExtra("bubble", true)
                         .setData(android.net.Uri.parse("booper://bubble/" + android.net.Uri.encode(c.key))), PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-                    val icon = avatar?.let { androidx.core.graphics.drawable.IconCompat.createWithAdaptiveBitmap(it) }
-                        ?: androidx.core.graphics.drawable.IconCompat.createWithResource(app, R.drawable.ic_notify)
+                    // plain circular picture (an adaptive icon would shrink it and cut the corner badge); the badge sits inside the circle
+                    val icon = androidx.core.graphics.drawable.IconCompat.createWithBitmap(bubbleBitmap(photo ?: initialsBitmap(chatTitle), acc.network))
                     setBubbleMetadata(NotificationCompat.BubbleMetadata.Builder(bi, icon).setDesiredHeight(640).setAutoExpandBubble(false).setSuppressNotification(false).build())
                 }
             }
@@ -191,12 +191,30 @@ object Notifier {
         val tile = android.graphics.BitmapFactory.decodeResource(app.resources, res) ?: return base
         val out = base.copy(android.graphics.Bitmap.Config.ARGB_8888, true)
         val cv = android.graphics.Canvas(out)
-        val d = out.width * 0.42f; val x = 0f; val y = out.height - d
+        val d = out.width * 0.36f; val x = 0f; val y = out.height - d
         val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-        p.color = android.graphics.Color.BLACK; cv.drawCircle(x + d / 2, y + d / 2, d / 2 + 3f, p)
+        p.color = android.graphics.Color.BLACK; cv.drawCircle(x + d / 2, y + d / 2, d / 2 + 2f, p)
         val clip = android.graphics.Path().apply { addCircle(x + d / 2, y + d / 2, d / 2, android.graphics.Path.Direction.CW) }
         cv.save(); cv.clipPath(clip)
         cv.drawBitmap(tile, null, android.graphics.RectF(x, y, x + d, y + d), p)
+        cv.restore()
+        out
+    }.getOrDefault(base)
+
+    /** Bubble icon: the picture with the network logo tucked inside its lower-left edge. */
+    private fun bubbleBitmap(base: android.graphics.Bitmap, n: Network): android.graphics.Bitmap = runCatching {
+        val res = n.tile.takeIf { it != 0 } ?: return base
+        val tile = android.graphics.BitmapFactory.decodeResource(app.resources, res) ?: return base
+        val out = base.copy(android.graphics.Bitmap.Config.ARGB_8888, true)
+        val cv = android.graphics.Canvas(out)
+        val r = out.width / 2f; val d = out.width * 0.3f
+        val dist = r - d / 2 - 3f
+        val cx = r - dist * 0.707f; val cy = r + dist * 0.707f
+        val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        p.color = android.graphics.Color.BLACK; cv.drawCircle(cx, cy, d / 2 + 2f, p)
+        val clip = android.graphics.Path().apply { addCircle(cx, cy, d / 2, android.graphics.Path.Direction.CW) }
+        cv.save(); cv.clipPath(clip)
+        cv.drawBitmap(tile, null, android.graphics.RectF(cx - d / 2, cy - d / 2, cx + d / 2, cy + d / 2), p)
         cv.restore()
         out
     }.getOrDefault(base)

@@ -211,6 +211,7 @@ object Native : Listener {
         Store.editMessage(key, id) { it.copy(text = text) }
     }
     fun send(key: String, text: String, replyTo: String = "") = io.launch {
+        AutoArchive.onOutgoing(key)
         runCatching { Mobile.sendText(key.substringBefore('|'), net(key), chatId(key), text, replyTo) }
             .onFailure { Store.setStatus(key.substringBefore('|'), sendErr(key, it)) }
     }
@@ -222,6 +223,7 @@ object Native : Listener {
         Store.removeMessage(key, pid)
     }
     fun sendMedia(key: String, mime: String, name: String, data: ByteArray, caption: String) = io.launch {
+        AutoArchive.onOutgoing(key)
         val vo = app.booper.ui.Ui.viewOnce && (net(key) == "whatsapp" || net(key) == "telegram") && (mime.startsWith("image/") || mime.startsWith("video/"))
         app.booper.ui.Ui.viewOnce = false
         // Show the message right away with an "Uploading…" label; the real one replaces it when the server confirms.
