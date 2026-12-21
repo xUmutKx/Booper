@@ -1,6 +1,9 @@
 package app.booper.ui
 
 import android.os.Build
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -244,6 +247,40 @@ fun GroupCollage(names: List<String>, size: Dp) {
         n.forEachIndexed { i, nm ->
             Box(Modifier.align(if (n.size == 1) Alignment.Center else pos[i]).padding(size * 0.08f).size(d).clip(CircleShape).background(nameColor(nm).copy(alpha = 0.9f)), contentAlignment = Alignment.Center) {
                 Text(nm.trimStart('~', '+', ' ').take(1).uppercase().ifBlank { "?" }, color = Color.White, fontWeight = FontWeight.Bold, fontSize = (d.value * 0.45f).sp)
+            }
+        }
+    }
+}
+
+/** Soft animated particles behind the chat: 1 cherry blossoms, 2 supernova, 3 snow. */
+@androidx.compose.runtime.Composable
+fun androidx.compose.ui.Modifier.bgAnimation(kind: Int): androidx.compose.ui.Modifier {
+    if (kind == 0) return this
+    val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "bga")
+    val ph = t.animateFloat(0f, 1f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(if (kind == 2) 14000 else 9000, easing = androidx.compose.animation.core.LinearEasing)), label = "ph")
+    val seeds = androidx.compose.runtime.remember { List(34) { i -> floatArrayOf(((i * 37) % 100) / 100f, ((i * 53) % 100) / 100f, 0.5f + ((i * 29) % 50) / 100f, ((i * 71) % 100) / 100f) } }
+    return this.drawBehind {
+        val phase = ph.value
+        seeds.forEach { sd ->
+            val x0 = sd[0]; val y0 = sd[1]; val sz = sd[2]; val sp = sd[3]
+            val p = (phase * (0.6f + sp) + y0) % 1f
+            when (kind) {
+                1 -> {
+                    val x = ((x0 + kotlin.math.sin((p * 6.28f) + sp * 6f) * 0.06f).mod(1f)) * size.width
+                    val y = p * size.height
+                    rotate(p * 360f * (0.5f + sp), Offset(x, y)) {
+                        drawOval(Color(0xFFFFB7C5).copy(alpha = 0.55f), Offset(x, y), Size(14f * sz * density, 9f * sz * density))
+                    }
+                }
+                2 -> {
+                    val ang = (x0 * 6.283f) + sp
+                    val r = p * size.maxDimension * 0.6f
+                    val a = (1f - p).coerceIn(0f, 1f)
+                    drawCircle(Color(if (sp > 0.8f) 0xFFFFC27A else 0xFFFFFFFF).copy(alpha = a * 0.8f), 1.5f * sz * density + p * 2f * density,
+                        Offset(center.x + kotlin.math.cos(ang) * r, center.y + kotlin.math.sin(ang) * r))
+                }
+                else -> drawCircle(Color.White.copy(alpha = 0.6f), 2.2f * sz * density,
+                    Offset(((x0 + kotlin.math.sin(p * 6.28f) * 0.03f).mod(1f)) * size.width, p * size.height))
             }
         }
     }
