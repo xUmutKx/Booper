@@ -16,6 +16,7 @@ import (
 
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/proto/waHistorySync"
 	"go.mau.fi/whatsmeow/store/sqlstore"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
@@ -464,7 +465,8 @@ func (a *waAccount) historySync(e *events.HistorySync) {
 		chats = append(chats, c)
 		a.avatarLater(jid)
 	}
-	if len(chats) > 0 {
+	// older messages asked for while scrolling up must not rewrite the chat row with an old preview/time
+	if len(chats) > 0 && e.Data.GetSyncType() != waHistorySync.HistorySync_ON_DEMAND {
 		emit("chats", a.id, map[string]any{"chats": chats})
 		go a.fetchAvatarsSeq(chatIDs(chats))
 	}
