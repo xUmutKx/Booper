@@ -357,6 +357,9 @@ func SendViewOnce(acc, network, chat, mime, name string, data []byte, caption st
 	if network == "whatsapp" {
 		return waEnsure(acc).sendMediaVO(chat, mime, name, data, caption, true)
 	}
+	if network == "telegram" {
+		return tgEnsure(acc).sendMediaVO(chat, mime, name, data, caption, true)
+	}
 	return SendMedia(acc, network, chat, mime, name, data, caption)
 }
 

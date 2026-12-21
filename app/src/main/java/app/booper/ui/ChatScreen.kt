@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.outlined.Forward
 import app.booper.engine.Native
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Chat
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.Group
@@ -223,6 +224,8 @@ fun ChatView(key: String, quick: Boolean, bubble: Boolean = false, onClose: () -
     DisposableEffect(key) { onDispose { if (text.isNotBlank()) Ui.drafts[key] = text else Ui.drafts.remove(key) } }
     var attach by remember { mutableStateOf(false) }
     var burst by remember { mutableStateOf<String?>(null) }
+    var callDlg by remember { mutableStateOf(false) }
+    if (callDlg) CallDialog(key) { callDlg = false }
     burst?.let { EmojiBurst(it) { burst = null } }
     var emojis by remember { mutableStateOf(false) }
     var schedule by remember { mutableStateOf(false) }
@@ -354,7 +357,7 @@ fun ChatView(key: String, quick: Boolean, bubble: Boolean = false, onClose: () -
                 }
                 if (quick) IconButton(onClose) { Icon(Icons.Outlined.Close, null, Modifier.size(24.dp)) }
                 else {
-                    IconButton({ Toast.makeText(ctx, L("Calls open in the official app"), Toast.LENGTH_SHORT).show() }) { Icon(Icons.Outlined.Call, null, Modifier.size(22.dp)) }
+                    IconButton({ callDlg = true }) { Icon(Icons.Outlined.Call, null, Modifier.size(22.dp)) }
                     IconButton({ Nav.push(Screen.ChatInfo(key)) }) { Icon(Icons.Outlined.Info, null, Modifier.size(22.dp)) }
                 }
             }
@@ -698,6 +701,8 @@ fun ChatInfoScreen(key: String) {
             ctx.contentResolver.openOutputStream(u)?.use { it.write(txt.toByteArray()) }
         }
     }
+    var callDlg by remember { mutableStateOf(false) }
+    if (callDlg) CallDialog(key) { callDlg = false }
     var gDesc by remember { mutableStateOf("") }
     var gPeople by remember { mutableStateOf(listOf<Triple<String, String, Boolean>>()) }
     var showPeople by remember { mutableStateOf(false) }
@@ -732,7 +737,7 @@ fun ChatInfoScreen(key: String) {
             val sub = if (acc?.network == Network.WHATSAPP && digits.isNotEmpty() && digits.all(Char::isDigit)) "+$digits" else acc?.name ?: ""
             Text(sub, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
             Row(Modifier.padding(vertical = 20.dp), horizontalArrangement = Arrangement.spacedBy(56.dp)) {
-                Column(Modifier.clickable { Toast.makeText(ctx, L("Calls open in the official app"), Toast.LENGTH_SHORT).show() }, horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(Modifier.clickable { callDlg = true }, horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(Icons.Outlined.Call, null, Modifier.size(24.dp)); Spacer(Modifier.height(8.dp)); Text(L("Call"), fontSize = 13.sp)
                 }
                 Column(Modifier.clickable { dlg = "info" }, horizontalAlignment = Alignment.CenterHorizontally) {
@@ -1025,4 +1030,31 @@ internal fun displayName(ctx: android.content.Context, uri: Uri): String {
     if (seg.contains('.')) return seg
     val ext = android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(ctx.contentResolver.getType(uri))
     return if (ext != null) "$seg.$ext" else seg
+}
+
+/** Ask how to call: normal phone call or WhatsApp (opens the official app; the protocol library cannot place calls). */
+@Composable
+private fun CallDialog(key: String, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    val acc = Store.account(key.substringBefore('|'))
+    val digits = Store.chat(key)?.id?.substringBefore("@").orEmpty().filter { it.isDigit() }
+    val phone = digits.takeIf { acc?.network == Network.WHATSAPP && it.length in 7..15 }
+    AlertDialog(onDismissRequest = onDismiss, confirmButton = {}, title = { Text(L("Call")) }, text = {
+        Column {
+            if (phone != null) {
+                MenuRow(Icons.Outlined.Call, L("Phone call"), sub = "+$phone") {
+                    onDismiss(); runCatching { ctx.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:+$phone")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                }
+                MenuRow(Icons.Outlined.Chat, L("Call on WhatsApp"), sub = L("Opens the WhatsApp app")) {
+                    onDismiss()
+                    val i = Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$phone")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    val pkg = listOf("com.whatsapp", "com.whatsapp.w4b").firstOrNull { runCatching { ctx.packageManager.getPackageInfo(it, 0) }.isSuccess }
+                    if (pkg == null) Toast.makeText(ctx, L("WhatsApp is not installed"), Toast.LENGTH_SHORT).show()
+                    else runCatching { ctx.startActivity(i.setPackage(pkg)) }
+                }
+            } else if (acc?.network?.kind == Kind.WEB) {
+                MenuRow(Icons.Outlined.Call, L("Call"), sub = acc.network.title) { onDismiss(); Engine.call(key) }
+            } else Text(L("Calls open in the official app"))
+        }
+    })
 }
