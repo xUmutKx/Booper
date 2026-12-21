@@ -535,7 +535,7 @@ func (a *waAccount) toMsg(e *events.Message) (jMsg, bool) {
 		if th := v.GetJPEGThumbnail(); len(th) > 0 {
 			_ = os.WriteFile(mediaPath(key+".thumb.jpg"), th, 0o600)
 		}
-		if v.GetFileLength() < 25<<20 {
+		if v.GetFileLength() < 100<<20 {
 			a.fetch(key+".mp4", v, nil)
 		}
 	case msg.GetAudioMessage() != nil:
@@ -554,7 +554,7 @@ func (a *waAccount) toMsg(e *events.Message) (jMsg, bool) {
 		}
 		m.Text = d.GetCaption()
 		m.Media = []jMedia{{Type: "file", Src: "bm:" + key + ext, Dur: nm + "|" + fileSize(int64(d.GetFileLength()))}}
-		if d.GetFileLength() < 25<<20 {
+		if d.GetFileLength() < 100<<20 {
 			a.fetch(key+ext, d, nil)
 		}
 	case msg.GetLocationMessage() != nil:
@@ -605,7 +605,15 @@ func (a *waAccount) fetch(name string, dl whatsmeow.DownloadableMessage, thumb [
 		return
 	}
 	go func() {
-		data, err := a.client.Download(context.Background(), dl)
+		var data []byte
+		var err error
+		// Retry with backoff: right after a message arrives the media server or the connection is often not ready yet.
+		for i := 0; i < 4; i++ {
+			if data, err = a.client.Download(context.Background(), dl); err == nil {
+				break
+			}
+			time.Sleep(time.Duration(2<<i) * time.Second)
+		}
 		if err != nil {
 			return
 		}
