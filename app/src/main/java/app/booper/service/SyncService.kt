@@ -25,6 +25,25 @@ class SyncService : Service() {
     private var wake: PowerManager.WakeLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
+    private var notif: android.app.Notification? = null
+    private val h by lazy { android.os.Handler(mainLooper) }
+    private val retry = Runnable { goForeground() }
+
+    /** specialUse has no 6-hour cap (dataSync does on Android 15). If the system still refuses, keep running and retry every 5 minutes instead of stopping. */
+    private fun goForeground() {
+        h.removeCallbacks(retry)
+        val n = notif ?: return
+        val type = when { Build.VERSION.SDK_INT >= 34 -> ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE; Build.VERSION.SDK_INT >= 29 -> ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC; else -> 0 }
+        val ok = runCatching { ServiceCompat.startForeground(this, 42, n, type) }.isSuccess
+        if (!ok) h.postDelayed(retry, 5 * 60_000L)
+    }
+
+    // Android 15: the foreground time limit was reached -> drop and immediately start again
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
+        h.postDelayed({ goForeground() }, 1000)
+    }
+    override fun onTimeout(startId: Int) { onTimeout(startId, 0) }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
@@ -32,10 +51,8 @@ class SyncService : Service() {
             .setSmallIcon(R.drawable.ic_notify).setContentTitle(L("Booper is connected"))
             .setContentText(Store.accounts.value.count { it.enabled }.let { n -> "$n " + if (n == 1) L("account syncing on this device") else L("accounts syncing on this device") })
             .setOngoing(true).setSilent(true).setColor(0xFF000000.toInt()).setContentIntent(open).setPriority(NotificationCompat.PRIORITY_MIN).build()
-        // specialUse has no 6-hour cap (dataSync does on Android 15 and then refuses to start); never crash if the system still refuses
-        val type = when { Build.VERSION.SDK_INT >= 34 -> ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE; Build.VERSION.SDK_INT >= 29 -> ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC; else -> 0 }
-        val ok = runCatching { ServiceCompat.startForeground(this, 42, n, type) }.isSuccess
-        if (!ok) { Engine.startAll(); stopSelf(); return START_NOT_STICKY }
+        notif = n
+        goForeground()
         if (wake == null) wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "booper:sync")
         Engine.startAll()
         if (!Prefs.v.persistentSyncNotif) android.os.Handler(mainLooper).postDelayed({
@@ -45,7 +62,7 @@ class SyncService : Service() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) { MainActivity.sessionUnlocked = false; super.onTaskRemoved(rootIntent) }
-    override fun onDestroy() { wake?.let { if (it.isHeld) it.release() }; super.onDestroy() }
+    override fun onDestroy() { h.removeCallbacks(retry); wake?.let { if (it.isHeld) it.release() }; super.onDestroy() }
 
     companion object {
         fun start(c: Context) {
