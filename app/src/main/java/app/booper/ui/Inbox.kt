@@ -39,6 +39,7 @@ import androidx.compose.material.icons.outlined.AccessTime
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AddBox
 import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.Bedtime
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
@@ -158,6 +159,7 @@ fun filterChats(space: String, all: List<Chat>, meta: Map<String, ChatMeta>, now
     return all.asSequence().filter { c ->
         val x = m(c); val snoozed = x.snoozeUntil > now
         if (c.preview.isBlank() && (c.time.isBlank() || c.time.startsWith("01.01.1970")) && c.title.removePrefix("+").let { t -> t.length >= 5 && t.all { it.isDigit() } } && !x.pinned && space == "inbox") return@filter false
+        if (isStoryChat(c.id)) return@filter false
         val base = when {
             space == "inbox" -> !x.archived && !x.lowPriority && !snoozed && !x.hidden
             space == "archive" -> x.archived && !x.lowPriority
@@ -273,6 +275,7 @@ fun InboxScreen() {
                     contentPadding = PaddingValues(horizontal = 32.dp, vertical = 16.dp)) { Text(L("Add account"), fontSize = 18.sp) }
             }
         } else LazyColumn(Modifier.weight(1f), state = Ui.listState, contentPadding = PaddingValues(bottom = 12.dp)) {
+            if (Ui.space == "inbox" && !Ui.searching) item(key = "stories") { StoriesRow() }
             if (pinned.isNotEmpty()) item {
                 LazyRow(contentPadding = PaddingValues(horizontal = 22.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     items(pinned, key = { it.key }) { c -> Favorite(c, meta[c.key] ?: ChatMeta(), s, pinned.indexOf(c)) { from, to ->
@@ -657,6 +660,7 @@ fun SpacesScreen() {
             }
             item { MenuRow(Icons.Outlined.Inbox, L("Inbox"), selected = Ui.space == "inbox", trailing = { Count(unread { meta[it.key]?.archived != true }) }) { go("inbox") } }
             item { MenuRow(Icons.Outlined.Archive, L("Archive"), selected = Ui.space == "archive") { go("archive") } }
+            item { MenuRow(Icons.Outlined.AutoStories, L("Stories")) { Nav.replace(Screen.Stories) } }
             item { MenuRow(Icons.Outlined.AddBox, L("Create Label")) { Ui.labelDialog = true; Nav.pop() } }
             item { MenuRow(Icons.Outlined.AccessTime, L("Reminders"), selected = Ui.space == "reminders") { go("reminders") } }
             item { MenuRow(Icons.Outlined.Update, L("Send Later"), trailing = { Count(sched.size) }) { Nav.replace(Screen.SendLater) } }

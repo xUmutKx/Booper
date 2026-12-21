@@ -879,9 +879,23 @@ fun MediaViewer(src: String) {
     var scale by remember { mutableFloatStateOf(1f) }
     var off by remember { mutableStateOf(Offset.Zero) }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
+        var dragY by remember { mutableFloatStateOf(0f) }
+        val sc by animateFloatAsState(scale, tween(220), label = "zoom")
         AsyncImage(mediaModel(src), null, Modifier.fillMaxSize().pointerInput(Unit) {
-            detectTransformGestures { _, pan, zoom, _ -> scale = (scale * zoom).coerceIn(1f, 6f); off = if (scale == 1f) Offset.Zero else off + pan }
-        }.graphicsLayer(scaleX = scale, scaleY = scale, translationX = off.x, translationY = off.y), contentScale = ContentScale.Fit)
+            // spring back when the finger lifts without closing
+            awaitEachGesture {
+                androidx.compose.foundation.gestures.awaitFirstDown(requireUnconsumed = false)
+                do { val e = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Final) } while (e.changes.any { it.pressed })
+                dragY = 0f
+            }
+        }.pointerInput(Unit) {
+            androidx.compose.foundation.gestures.detectTapGestures(onDoubleTap = { if (scale > 1f) { scale = 1f; off = Offset.Zero } else scale = 2.5f })
+        }.pointerInput(Unit) {
+            detectTransformGestures { _, pan, zoom, _ ->
+                scale = (scale * zoom).coerceIn(1f, 6f)
+                if (scale == 1f) { off = Offset.Zero; dragY += pan.y; if (kotlin.math.abs(dragY) > 380f) { dragY = 0f; Nav.pop() } } else off += pan
+            }
+        }.graphicsLayer(scaleX = sc, scaleY = sc, translationX = off.x, translationY = off.y + dragY, alpha = 1f - (kotlin.math.abs(dragY) / 900f).coerceIn(0f, 0.6f)), contentScale = ContentScale.Fit)
         Row(Modifier.fillMaxWidth().statusBarsPadding().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null, tint = Color.White) }
             Spacer(Modifier.weight(1f))
