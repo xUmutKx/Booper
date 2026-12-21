@@ -538,7 +538,11 @@ func (a *tgAccount) toMsg(m *tg.Message, download bool) jMsg {
 		for _, r := range md.Results.Results {
 			votes[string(r.Option)] = r.Voters
 		}
-		for _, o := range md.Poll.Answers {
+		for _, ac := range md.Poll.Answers {
+			o, ok := ac.(*tg.PollAnswer)
+			if !ok {
+				continue
+			}
 			b.WriteString("\n○ " + o.Text.Text)
 			if n, ok := votes[string(o.Option)]; ok {
 				b.WriteString(fmt.Sprintf(" · %d", n))
