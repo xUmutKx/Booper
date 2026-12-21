@@ -321,7 +321,6 @@ fun InboxScreen() {
                 }
             }
         }, state = Ui.listState, contentPadding = PaddingValues(bottom = 12.dp)) {
-            if (Ui.space == "inbox" && !Ui.searching) item(key = "stories") { StoriesRow() }
             if (pinned.isNotEmpty()) item {
                 LazyRow(contentPadding = PaddingValues(horizontal = 22.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     items(pinned, key = { it.key }) { c -> Favorite(c, meta[c.key] ?: ChatMeta(), s, pinned.indexOf(c)) { from, to ->
