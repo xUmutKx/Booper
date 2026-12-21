@@ -247,7 +247,7 @@ fun GroupCollage(names: List<String>, size: Dp) {
         val d = size * (if (n.size == 1) 0.62f else 0.46f)
         val pos = listOf(Alignment.TopStart, Alignment.TopEnd, Alignment.BottomStart, Alignment.BottomEnd)
         n.forEachIndexed { i, nm ->
-            Box(Modifier.align(if (n.size == 1) Alignment.Center else pos[i]).padding(size * 0.08f).size(d).clip(CircleShape).background(nameColor(nm).copy(alpha = 0.9f)), contentAlignment = Alignment.Center) {
+            Box(Modifier.align(if (n.size == 1) Alignment.Center else pos[i]).padding(size * 0.08f).size(d).clip(CircleShape).background(Color.Black).border(1.dp, nameColor(nm).copy(alpha = 0.85f), CircleShape), contentAlignment = Alignment.Center) {
                 Text(nm.trimStart('~', '+', ' ').take(1).uppercase().ifBlank { "?" }, color = Color.White, fontWeight = FontWeight.Bold, fontSize = (d.value * 0.45f).sp)
             }
         }
@@ -303,6 +303,19 @@ fun EmojiBurst(emoji: String, onDone: () -> Unit) {
                 androidx.compose.material3.Text(emoji, fontSize = (big + (i % 4) * 6).sp, modifier = androidx.compose.ui.Modifier.align(androidx.compose.ui.Alignment.BottomCenter)
                     .graphicsLayer { translationX = dx * 150.dp.toPx() * p; translationY = -rise * 470.dp.toPx() * p; alpha = (1f - p).coerceIn(0f, 1f) * 1.2f; scaleX = 0.7f + 0.6f * (1f - p); scaleY = scaleX })
             }
+        }
+    }
+}
+
+/** Three bouncing dots, like the official apps' typing bubble. */
+@androidx.compose.runtime.Composable
+fun TypingDots(color: Color = Color.White, dot: Dp = 7.dp) {
+    val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "typing")
+    androidx.compose.foundation.layout.Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(dot * 0.6f), verticalAlignment = Alignment.CenterVertically) {
+        repeat(3) { i ->
+            val y by t.animateFloat(0f, 1f, androidx.compose.animation.core.infiniteRepeatable(
+                androidx.compose.animation.core.keyframes { durationMillis = 1100; 0f at (i * 150); 1f at (i * 150 + 220); 0f at (i * 150 + 440) }), label = "d$i")
+            Box(Modifier.graphicsLayer { translationY = -y * dot.toPx() * 0.8f; alpha = 0.45f + 0.55f * y }.size(dot).clip(CircleShape).background(color))
         }
     }
 }
