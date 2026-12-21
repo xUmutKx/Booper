@@ -359,7 +359,7 @@ fun ChatView(key: String, quick: Boolean, bubble: Boolean = false, onClose: () -
         }
         val shown = if (search.isNullOrBlank()) msgs else msgs.filter { it.text.contains(search!!, true) }
         val rev = shown.asReversed()
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, reverseLayout = true, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth().let { if (quick) it else it.bgAnimation(s.bgAnim) }, state = list, reverseLayout = true, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
             itemsIndexed(rev, key = { i, x -> x.id + "#" + i }) { i, msg ->
                 val older = rev.getOrNull(i + 1)
                 val grouped = older != null && older.out == msg.out && older.sender == msg.sender && (msg.ts - older.ts) < 5 * 60_000

@@ -74,7 +74,8 @@ data class Settings(
     val lockMode: Int = 0,
     val lockBubbles: Boolean = false,
     val bubbles: Boolean = true,
-    val inlineReply: Boolean = true   // system inline reply field (its colour follows the phone theme)
+    val inlineReply: Boolean = true,  // system inline reply field (its colour follows the phone theme)
+    val bgAnim: Int = 0               // chat background animation: 0 off, 1 cherry blossoms, 2 supernova, 3 snow
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("themeMode", themeMode); put("amoled", amoled); put("dyn", dynamicColor); put("accent", accent)
@@ -88,7 +89,7 @@ data class Settings(
         put("lang", lang); put("swr", swipeRight); put("swl", swipeLeft); put("avs", avatarSize); put("div", dividers); put("nb", netBadges)
         put("bt", bubbleTails); put("mfs", msgFontSize); put("cam", cameraButton); put("lp", linkPreviews); put("qr2", quickReply)
         put("sst", sendStyle); put("sd", senderDots); put("ts", timeSeparators); put("swrp", swipeReply); put("cll", collapseLines); put("laf", longAsFile); put("igua", igUserAgent); put("stg", saveToGallery); put("kmd", keepMediaDays)
-        put("adp", autoPhotos); put("adv", autoVideos); put("ada", autoAudio)
+        put("bga", bgAnim); put("adp", autoPhotos); put("adv", autoVideos); put("ada", autoAudio)
     }
 
     companion object {
@@ -106,7 +107,7 @@ data class Settings(
                 o.optInt("lang", 0), o.optString("swr", "archive"), o.optString("swl", "mute"), o.optInt("avs", 46).let { if (it == 60 || it == 52) 46 else it }, o.optBoolean("div", true), o.optBoolean("nb", true),
                 o.optBoolean("bt"), o.optInt("mfs", 16).let { if (it == 18) 16 else it }, o.optBoolean("cam", true), o.optBoolean("lp", true), o.optBoolean("qr2", false),
                 o.optInt("sst", 0), o.optBoolean("sd", true), o.optBoolean("ts", true), o.optBoolean("swrp", true), o.optInt("cll", 5), o.optBoolean("laf", true), o.optString("igua"),
-                o.optBoolean("stg"), o.optInt("kmd"), o.optBoolean("adp", true), o.optBoolean("adv", true), o.optBoolean("ada", true), o.optBoolean("psn"), o.optInt("lkm", 0), o.optBoolean("lkb"), o.optBoolean("bub", true), o.optBoolean("irp2", true)
+                o.optBoolean("stg"), o.optInt("kmd"), o.optBoolean("adp", true), o.optBoolean("adv", true), o.optBoolean("ada", true), o.optBoolean("psn"), o.optInt("lkm", 0), o.optBoolean("lkb"), o.optBoolean("bub", true), o.optBoolean("irp2", true), o.optInt("bga", 0)
             )
         }
     }
