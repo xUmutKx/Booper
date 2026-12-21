@@ -614,14 +614,14 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
             }
             if (recording != null) {
                 Text("● " + L("Recording… tap stop to send"), Modifier.weight(1f).padding(start = 12.dp), color = Color(0xFFFF5A5A), fontSize = 17.sp)
-            } else TextField(text, { text = it; Native.typing(key, it.isNotBlank()) }, Modifier.weight(1f).heightIn(max = 170.dp).focusRequester(focus),
+            } else PasteTarget(::queue, Modifier.weight(1f)) { TextField(text, { text = it; Native.typing(key, it.isNotBlank()) }, Modifier.fillMaxWidth().heightIn(max = 170.dp).focusRequester(focus),
                 placeholder = { Text(L("Send a %s message").format(acc?.network?.title ?: ""), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 15.sp) },
                 colors = TextFieldDefaults.colors(focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
                     focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
                 textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
                 maxLines = 6,
                 keyboardOptions = KeyboardOptions(imeAction = if (s.enterToSend) ImeAction.Send else ImeAction.Default),
-                keyboardActions = KeyboardActions(onSend = { send() }))
+                keyboardActions = KeyboardActions(onSend = { send() })) }
             if (text.isBlank() && pending.isEmpty()) {
                 if (s.cameraButton && recording == null) IconButton({ camera() }) { Icon(Icons.Outlined.PhotoCamera, null, Modifier.size(22.dp)) }
                 IconButton({ toggleRecord() }) { Icon(if (recording != null) Icons.Outlined.Stop else Icons.Outlined.Mic, null, Modifier.size(22.dp)) }

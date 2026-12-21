@@ -210,14 +210,19 @@ object Notifier {
                     setTextViewText(R.id.n_title, chatTitle)
                     setTextViewText(R.id.n_text, body2)
                     setOnClickPendingIntent(R.id.n_reply, quickPi)
+                    setOnClickPendingIntent(R.id.n_read, readPi)
                     if (count > 1) { setTextViewText(R.id.n_count, if (count > 99) "99+" else count.toString()); setViewVisibility(R.id.n_count, android.view.View.VISIBLE) }
                 }
                 val last = bold(if (hidden) body else lines.lastOrNull() ?: body, c.group)
-                val full = bold(if (hidden) body else lines.joinToString("\n").ifBlank { body }, c.group)
                 setStyle(NotificationCompat.DecoratedCustomViewStyle())
                 setCustomContentView(views(R.layout.notif_small, last).apply {
                     if (picture != null) { setImageViewBitmap(R.id.n_thumb, picture); setViewVisibility(R.id.n_thumb, android.view.View.VISIBLE) }
                 })
+                // the pop-up stays one small row: picture, name, start of the message; pulling it down opens the full view
+                setCustomHeadsUpContentView(views(R.layout.notif_small, last).apply {
+                    setViewVisibility(R.id.n_read, android.view.View.GONE); setViewVisibility(R.id.n_reply, android.view.View.GONE)
+                })
+                val full = bold(if (hidden) body else lines.joinToString("\n").ifBlank { body }, c.group)
                 setCustomBigContentView(views(R.layout.notif_big, full).apply {
                     if (picture != null) { setImageViewBitmap(R.id.n_picture, picture); setViewVisibility(R.id.n_picture, android.view.View.VISIBLE) }
                 })
@@ -228,14 +233,14 @@ object Notifier {
             .setAutoCancel(true)
             .setContentIntent(open)
             .setGroup(acc.id)
+        // the compact layout has its own buttons and stays small; only the system style gets the action row
+        if (!custom) nb
             .addAction(if (s.inlineReply) NotificationCompat.Action.Builder(0, L("Reply"), replyPi)
                 .addRemoteInput(RemoteInput.Builder("reply").setLabel(L("Message")).build()).setAllowGeneratedReplies(true)
                 .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY).build()
                 else NotificationCompat.Action.Builder(0, L("Reply"), quickPi).setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
                     .setShowsUserInterface(true).build())
             .addAction(0, L("Mark read"), readPi)
-            .addAction(0, L("Mute"), PendingIntent.getBroadcast(app, id + 4, Intent(app, ActionReceiver::class.java).setAction(ActionReceiver.MUTE).putExtra("chat", c.key),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
         synchronized(threads) { threads[c.key] = nb to style }
         val n = nb.build()
         runCatching { NotificationManagerCompat.from(app).notify(id, n) }
@@ -346,6 +351,7 @@ object Notifier {
         if (own != null && Prefs.v.customNotif && Store.meta(key).bubble != 1) {
             val group = Store.chat(key)?.group == true
             b.contentView?.setTextViewText(R.id.n_text, bold(own.substringAfterLast("\n"), group))
+            b.headsUpContentView?.setTextViewText(R.id.n_text, bold(own.substringAfterLast("\n"), group))
             b.bigContentView?.setTextViewText(R.id.n_text, bold(own, group))
         } else { st.addMessage(text, System.currentTimeMillis(), null as androidx.core.app.Person?); b.setStyle(st) }
         b.setOnlyAlertOnce(true)

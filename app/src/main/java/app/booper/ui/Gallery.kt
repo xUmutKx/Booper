@@ -1,5 +1,6 @@
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.ModeComment
 import android.content.ClipData
 import android.content.ContentValues
 import android.content.Context
@@ -138,6 +139,41 @@ private fun tiktokDirect(id: String): TT? = runCatching {
     if (url.isBlank()) null else TT(url, cookies, emptyList())
 }.getOrNull()
 
+/** Turns the video of a TikTok page into the whole screen and keeps it playing or paused. */
+private fun ttStage(playing: Boolean, speed: Float) = """(function(){var v=document.querySelector('video');if(!v)return;
+v.style.cssText='position:fixed;left:0;top:0;width:100vw;height:100vh;object-fit:contain;background:#000;z-index:2147483647';
+var p=v.parentElement;while(p){p.style.transform='none';p.style.filter='none';p.style.zIndex='2147483647';p=p.parentElement;}
+v.muted=false;v.loop=true;v.playbackRate=$speed;if($playing){v.play().catch(function(){})}else{v.pause()}})()"""
+
+/** The real video page in a hidden WebView: a browser gets the file where a plain request is refused. */
+@android.annotation.SuppressLint("SetJavaScriptEnabled")
+private suspend fun tiktokWeb(id: String): TT? = withContext(Dispatchers.Main) {
+    val w = android.webkit.WebView(app.booper.engine.Engine.appContext())
+    try {
+        w.settings.javaScriptEnabled = true; w.settings.domStorageEnabled = true; w.settings.userAgentString = TT_UA
+        w.webViewClient = android.webkit.WebViewClient()
+        w.loadUrl("https://www.tiktok.com/@_/video/$id")
+        var found: TT? = null
+        var tries = 0
+        while (found == null && tries++ < 30) {
+            delay(500)
+            val raw = kotlinx.coroutines.CompletableDeferred<String>()
+            w.evaluateJavascript("""(function(){try{var s=JSON.parse(document.getElementById('__UNIVERSAL_DATA_FOR_REHYDRATION__').textContent).__DEFAULT_SCOPE__;
+var d=s['webapp.reflow.video.detail']||s['webapp.video-detail'];var it=d.itemInfo.itemStruct;
+if(it.imagePost)return JSON.stringify({images:it.imagePost.images.map(function(i){return i.imageURL.urlList[0]})});}catch(e){}
+var v=document.querySelector('video');var u=v&&(v.currentSrc||v.src)||'';return /^https:/.test(u)?JSON.stringify({url:u}):''})()""") { raw.complete(it) }
+            val text = runCatching { org.json.JSONTokener(kotlinx.coroutines.withTimeout(3000) { raw.await() }).nextValue() as? String }.getOrNull().orEmpty()
+            if (text.isBlank()) continue
+            val o = org.json.JSONObject(text)
+            val url = o.optString("url")
+            val cookies = android.webkit.CookieManager.getInstance().let { c -> listOfNotNull(c.getCookie("https://www.tiktok.com"), url.takeIf { it.isNotBlank() }?.let { c.getCookie(it) }).distinct().joinToString("; ") }
+            val imgs = o.optJSONArray("images")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty()
+            found = TT(url, cookies, imgs)
+        }
+        found
+    } finally { w.destroy() }
+}
+
 class VideoState {
     var pos by mutableIntStateOf(0)
     var dur by mutableIntStateOf(0)
@@ -198,6 +234,7 @@ fun GalleryScreen(items: List<GalleryItem>, start: Int) {
     val scope = rememberCoroutineScope()
     val pager = rememberPagerState(start.coerceIn(0, items.size - 1)) { items.size }
     var controls by remember { mutableStateOf(true) }
+    var comments by remember { mutableStateOf(false) }
     var zoom by remember { mutableFloatStateOf(1f) }
     var off by remember { mutableStateOf(Offset.Zero) }
     var dragY by remember { mutableFloatStateOf(0f) }
@@ -271,6 +308,10 @@ fun GalleryScreen(items: List<GalleryItem>, start: Int) {
                 Spacer(Modifier.weight(1f))
                 if (items.size > 1) Text("${pager.currentPage + 1} / ${items.size}", color = Color.White, fontSize = 14.sp)
                 Spacer(Modifier.weight(1f))
+                if ("reddit.com/r/" in item.link) {
+                    IconButton({ comments = true }, round) { Icon(Icons.Outlined.ModeComment, L("Comments"), tint = Color.White) }
+                    Spacer(Modifier.size(8.dp))
+                }
                 IconButton({ sharing = true }, round) { Icon(Icons.Outlined.Share, L("Share"), tint = Color.White) }
                 Spacer(Modifier.size(8.dp))
                 IconButton({ scope.launch { downloadMedia(ctx, item) } }, round) { Icon(Icons.Outlined.Download, L("Download"), tint = Color.White) }
@@ -296,6 +337,7 @@ fun GalleryScreen(items: List<GalleryItem>, start: Int) {
         }
     }
     if (sharing) ShareMediaDialog(item) { sharing = false }
+    if (comments) RedditComments(item.link) { comments = false }
 }
 
 private fun androidx.compose.ui.input.pointer.PointerInputChange.positionChanged() = position != previousPosition
@@ -305,21 +347,23 @@ private fun androidx.compose.ui.input.pointer.PointerInputChange.positionChanged
 private fun TikTokPage(id: String, src: String, current: Boolean, playing: Boolean, speed: Float, video: VideoState, modifier: Modifier) {
     var direct by remember(id) { mutableStateOf<TT?>(null) }
     var failed by remember(id) { mutableStateOf(false) }
-    LaunchedEffect(id) { direct = withContext(Dispatchers.IO) { tiktokDirect(id) }; if (direct == null) failed = true }
+    LaunchedEffect(id) { direct = withContext(Dispatchers.IO) { tiktokDirect(id) } ?: tiktokWeb(id); if (direct == null) failed = true }
     val d = direct
     when {
         !current -> imageModel(src)?.let { AsyncImage(it, null, modifier, contentScale = ContentScale.Fit) }
         failed -> AndroidView(factory = { c ->
-            // TikTok's own embeddable player: works without signing in when the direct file is refused
+            // last resort: the video page itself, showing only its video (the embeddable player no longer plays)
             android.webkit.WebView(c).also { w ->
                 w.settings.javaScriptEnabled = true; w.settings.domStorageEnabled = true; w.settings.mediaPlaybackRequiresUserGesture = false
                 w.settings.userAgentString = TT_UA
                 w.setBackgroundColor(android.graphics.Color.BLACK)
                 w.webViewClient = android.webkit.WebViewClient()
                 w.webChromeClient = android.webkit.WebChromeClient()
-                w.loadUrl("https://www.tiktok.com/player/v1/$id?autoplay=1&rel=0&description=0&music_info=0")
+                w.loadUrl("https://www.tiktok.com/@_/video/$id")
+                val tick = object : Runnable { override fun run() { val t = w.tag as? String ?: return; w.evaluateJavascript(t, null); w.postDelayed(this, 700) } }
+                w.tag = ttStage(true, 1f); w.postDelayed(tick, 700)
             }
-        }, onRelease = { it.destroy() }, modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(top = 60.dp, bottom = 90.dp))
+        }, update = { it.tag = ttStage(playing, speed) }, onRelease = { it.tag = null; it.destroy() }, modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(top = 60.dp, bottom = 90.dp))
         d == null -> CircularProgressIndicator(color = Color.White)
         d.images.isNotEmpty() -> {
             val pg = rememberPagerState { d.images.size }
@@ -337,7 +381,7 @@ private suspend fun localCopy(src: String, video: Boolean): File? = withContext(
         val tt = tiktokId.find(src)?.groupValues?.get(1)
         if (url != null && url.startsWith("/")) return@runCatching File(url)
         if (!video) Engine.mediaFile(url!!)?.let { return@runCatching it }
-        val direct = tt?.let { tiktokDirect(it) }
+        val direct = tt?.let { tiktokDirect(it) ?: tiktokWeb(it) }
         val from = if (tt != null) (direct?.url?.takeIf { it.isNotBlank() } ?: direct?.images?.firstOrNull())!! else url!!
         val f = File(Engine.mediaDir(), Engine.hash(from) + if (video) ".mp4" else ".jpg")
         if (!f.exists()) {
