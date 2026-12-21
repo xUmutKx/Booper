@@ -34,6 +34,7 @@ object Native : Listener {
             java.util.TimeZone.getDefault().let { Mobile.setTimezone(it.id, (it.getOffset(System.currentTimeMillis()) / 1000).toLong()) }
             Mobile.init(File(c.filesDir, "core").absolutePath, Engine.mediaDir().absolutePath, this)
             ready = true
+            runCatching { Mobile.instagramLocale(java.util.Locale.getDefault().toString()) }
             applyAutoDownload(); watchNetwork()
         }.onFailure { android.util.Log.e("Booper", "core init", it) }
     }

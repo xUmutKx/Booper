@@ -146,8 +146,27 @@ object Store {
     fun unmerge(key: String) {
         val l = meta(key).link; if (l.isBlank()) return
         val rest = meta.value.filter { (k, v) -> v.link == l && k != key }.keys
-        meta.value = meta.value + (key to meta(key).copy(link = "")) +
-            (if (rest.size == 1) rest.associateWith { meta(it).copy(link = "") } else emptyMap()); save()
+        meta.value = meta.value + (key to meta(key).copy(link = "", noMerge = true)) +
+            (if (rest.size == 1) rest.associateWith { meta(it).copy(link = "", noMerge = true) } else emptyMap()); save()
+    }
+
+    /** Same person on several networks (identical saved name, direct chats): link them automatically. */
+    private fun autoMerge() {
+        val byName = HashMap<String, MutableList<Chat>>()
+        chats.value.values.forEach { l -> l.forEach { c ->
+            val n = (meta(c.key).nick.ifBlank { c.title }).trim().lowercase()
+            if (!c.group && n.length >= 3 && !n.all { it.isDigit() || it == '+' || it == ' ' } && !c.id.endsWith("@status") && c.id != "status@broadcast" && !meta(c.key).noMerge)
+                byName.getOrPut(n) { mutableListOf() }.add(c)
+        } }
+        var m = meta.value
+        for ((_, l) in byName) {
+            if (l.map { it.accountId }.distinct().size < 2) continue
+            val one = l.distinctBy { it.accountId }
+            if (one.size < 2) continue
+            val id = one.firstNotNullOfOrNull { m[it.key]?.link?.ifBlank { null } } ?: UUID.randomUUID().toString().take(8)
+            one.forEach { c -> val x = m[c.key] ?: ChatMeta(); if (x.link != id) m = m + (c.key to x.copy(link = id)) }
+        }
+        if (m !== meta.value) meta.value = m
     }
 
     fun addLabel(name: String, color: Long): Label {
@@ -168,6 +187,7 @@ object Store {
         saveJob?.cancel()
         saveJob = io.launch {
             delay(1500)
+            runCatching { autoMerge() }
             write("accounts", JSONArray(accounts.value.map { it.toJson() }))
             write("meta", JSONObject().apply { meta.value.forEach { (k, v) -> put(k, v.toJson()) } })
             write("labels", JSONArray(labels.value.map { JSONObject().put("id", it.id).put("n", it.name).put("c", it.color) }))

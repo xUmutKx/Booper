@@ -29,11 +29,24 @@ import (
 )
 
 var igUA = igUADefault
+var igLocale = "en_US"
+
+// InstagramLocale matches the app's locale to the phone's (e.g. "tr_TR"): a real device never mixes locales.
+func InstagramLocale(loc string) {
+	loc = strings.ReplaceAll(strings.TrimSpace(loc), "-", "_")
+	if len(loc) < 2 {
+		return
+	}
+	igLocale = loc
+	if igUA == igUADefault {
+		igUA = strings.Replace(igUADefault, "en_US", loc, 1)
+	}
+}
 
 const (
 	igAPI       = "https://i.instagram.com/api/v1/"
 	igAppID     = "567067343352427"
-	igUADefault = "Instagram 458.0.0.0.137 Android (35/15; 450dpi; 1080x2340; samsung; SM-S928B; e3q; qcom; en_US; 386404561)"
+	igUADefault = "Instagram 458.0.0.0.137 Android (34/14; 425dpi; 1080x2340; samsung; SM-S911B; dm1q; qcom; en_US; 386404561)"
 )
 
 type igSession struct {
@@ -73,7 +86,7 @@ func igEnsure(acc string) *igAccount {
 	if a, ok := igs[acc]; ok {
 		return a
 	}
-	a := &igAccount{id: acc, http: &http.Client{Timeout: 30 * time.Second}, lastIDs: map[string]string{}, every: 6 * time.Second}
+	a := &igAccount{id: acc, http: &http.Client{Timeout: 30 * time.Second}, lastIDs: map[string]string{}, every: 25 * time.Second}
 	a.load()
 	igs[acc] = a
 	return a
@@ -140,11 +153,11 @@ func (a *igAccount) do(method, path string, form url.Values) (map[string]any, in
 	h.Set("X-IG-Android-ID", a.s.AndroidID)
 	h.Set("X-IG-Connection-Type", "WIFI")
 	h.Set("X-IG-Capabilities", "3brTv10=")
-	h.Set("X-IG-App-Locale", "en_US")
-	h.Set("X-IG-Device-Locale", "en_US")
+	h.Set("X-IG-App-Locale", igLocale)
+	h.Set("X-IG-Device-Locale", igLocale)
 	h.Set("X-IG-Timezone-Offset", strconv.Itoa(func() int { _, o := time.Now().Zone(); return o }()))
 	h.Set("X-FB-HTTP-Engine", "Liger")
-	h.Set("Accept-Language", "en-US")
+	h.Set("Accept-Language", strings.ReplaceAll(igLocale, "_", "-"))
 	if a.s.MID != "" {
 		h.Set("X-MID", a.s.MID)
 	}
@@ -358,7 +371,7 @@ func InstagramChallenge(acc, code string) (string, error) {
 // InstagramUserAgent overrides the app User-Agent (fixes "Your version of Instagram is out of date"). Empty = default.
 func InstagramUserAgent(ua string) {
 	if strings.TrimSpace(ua) == "" {
-		igUA = igUADefault
+		igUA = strings.Replace(igUADefault, "en_US", igLocale, 1)
 	} else {
 		igUA = strings.TrimSpace(ua)
 	}
@@ -366,8 +379,8 @@ func InstagramUserAgent(ua string) {
 
 // IGSetInterval changes the polling interval (seconds) – lower in foreground, higher in background.
 func InstagramInterval(acc string, seconds int) {
-	if seconds < 2 {
-		seconds = 2
+	if seconds < 20 { // hammering the inbox is what triggers "suspected automated behavior"
+		seconds = 20
 	}
 	igEnsure(acc).every = time.Duration(seconds) * time.Second
 }
@@ -773,6 +786,7 @@ func IGStories(acc string) (string, error) {
 	type reel struct {
 		User  string        `json:"user"`
 		Pic   string        `json:"pic"`
+		Close bool          `json:"close"`
 		Items []igStoryItem `json:"items"`
 	}
 	tray := arr(res["tray"])
@@ -786,7 +800,7 @@ func IGStories(acc string) (string, error) {
 		if id == "" || u == nil {
 			continue
 		}
-		byID[id] = &reel{User: str(u["username"]), Pic: str(u["profile_pic_url"])}
+		byID[id] = &reel{User: str(u["username"]), Pic: str(u["profile_pic_url"]), Close: str(r["has_besties_media"]) == "true"}
 		order = append(order, id)
 		if len(arr(r["items"])) == 0 && len(ids) < 30 {
 			ids = append(ids, id)

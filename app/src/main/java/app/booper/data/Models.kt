@@ -109,19 +109,20 @@ data class ChatMeta(
     val nick: String = "",
     val pinOrder: Long = 0,
     val bubble: Int = 0,             // 0 follow global setting, 1 always, 2 never
-    val link: String = ""            // merged-chat group id (same person on several networks)
+    val link: String = "",           // merged-chat group id (same person on several networks)
+    val noMerge: Boolean = false     // user split this chat: never auto-merge it again
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("p", pinned).put("a", archived).put("lp", lowPriority).put("m", muted).put("s", snoozeUntil)
         .put("l", locked).put("o", obscure).put("h", hidden).put("lb", JSONArray(labels.toList()))
         .put("bc", bubbleColor).put("r", reminderAt).put("mu", markedUnread).put("bm", JSONArray(bookmarks.toList()))
-        .put("ls", lastSeenMsg).put("nk", nick).put("po", pinOrder).put("bu", bubble).put("lk", link)
+        .put("ls", lastSeenMsg).put("nk", nick).put("po", pinOrder).put("bu", bubble).put("lk", link).put("nm", noMerge)
 
     companion object {
         fun from(o: JSONObject) = ChatMeta(
             o.optBoolean("p"), o.optBoolean("a"), o.optBoolean("lp"), o.optBoolean("m"), o.optLong("s"),
             o.optBoolean("l"), o.optBoolean("o"), o.optBoolean("h"), o.optJSONArray("lb").strings().toSet(),
-            o.optLong("bc"), o.optLong("r"), o.optBoolean("mu"), o.optJSONArray("bm").strings().toSet(), o.optString("ls"), o.optString("nk"), o.optLong("po"), o.optInt("bu"), o.optString("lk")
+            o.optLong("bc"), o.optLong("r"), o.optBoolean("mu"), o.optJSONArray("bm").strings().toSet(), o.optString("ls"), o.optString("nk"), o.optLong("po"), o.optInt("bu"), o.optString("lk"), o.optBoolean("nm")
         )
     }
 }
@@ -142,4 +143,24 @@ val Network.glyph: Int get() = when (this) {
     Network.INSTAGRAM -> app.booper.R.drawable.ic_net_instagram
     Network.TIKTOK -> app.booper.R.drawable.ic_net_tiktok
     else -> 0
+}
+
+/** Full network tile (black squircle with a white line logo); 0 = none. */
+val Network.tile: Int get() = when (this) {
+    Network.WHATSAPP -> app.booper.R.drawable.net_whatsapp
+    Network.TELEGRAM -> app.booper.R.drawable.net_telegram
+    Network.INSTAGRAM -> app.booper.R.drawable.net_instagram
+    Network.TIKTOK -> app.booper.R.drawable.net_tiktok
+    Network.MESSENGER -> app.booper.R.drawable.net_messenger
+    Network.REDDIT -> app.booper.R.drawable.net_reddit
+    Network.DISCORD -> app.booper.R.drawable.net_discord
+    Network.TWITTER -> app.booper.R.drawable.net_twitter
+    Network.GMESSAGES -> app.booper.R.drawable.net_gmessages
+    Network.SLACK -> app.booper.R.drawable.net_slack
+    Network.LINKEDIN -> app.booper.R.drawable.net_linkedin
+    Network.CHATGPT_WEB -> app.booper.R.drawable.net_chatgptweb
+    Network.CLAUDE_WEB -> app.booper.R.drawable.net_claudeweb
+    Network.CHATGPT -> app.booper.R.drawable.net_chatgpt
+    Network.CLAUDE -> app.booper.R.drawable.net_claude
+    Network.GEMINI -> app.booper.R.drawable.net_gemini
 }

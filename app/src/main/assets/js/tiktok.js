@@ -21,7 +21,7 @@ Object.assign(B.A, {
     const list = base.call(B.A);
     if (!list.length && !/^\/messages/.test(location.pathname) && Date.now() - (B.ttGo || 0) > 15000) {
       B.ttGo = Date.now();
-      const n = B.$('[data-e2e="nav-messages"], [data-e2e="top-dm-icon"]');
+      const n = B.$('[data-e2e="nav-messages"], [data-e2e="top-dm-icon"], [data-e2e="dm-icon"]');
       if (n) B.fire(n.closest('a,button,[role="button"]') || n);
       setTimeout(() => { if (!/^\/messages/.test(location.pathname)) location.href = 'https://www.tiktok.com/messages'; }, 2500);
     }

@@ -208,7 +208,7 @@ fun SettingsScreen() {
             if (hits.isEmpty()) item { Hint(L("No results")) }
             return@SubPage
         }
-        item { MenuRow(Icons.Outlined.Person, L("Accounts"), sub = "${Store.accounts.value.size} · " + L("unlimited per network")) { Nav.push(Screen.Accounts) } }
+        item { MenuRow(Icons.Outlined.Person, L("Accounts"), sub = "${Store.accounts.value.size}") { Nav.push(Screen.Accounts) } }
         item { MenuRow(Icons.Outlined.Palette, L("Appearance"), sub = L("Theme, AMOLED, accent color, bubbles")) { Nav.push(Screen.Appearance) } }
         item { MenuRow(Icons.Outlined.Tune, L("Customize"), sub = L("Swipe actions, inbox layout, composer")) { Nav.push(Screen.Customize) } }
         item { MenuRow(Icons.Outlined.Apps, L("App icon")) { Nav.push(Screen.AppIcon) } }
@@ -295,7 +295,7 @@ fun AccountsScreen() {
                 if (n.kind == Kind.WEB) Engine.ensure(a)
                 SyncService.start(ctx); Nav.push(Screen.Login(a.id, fresh = true))
             }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                NetTile(n, 32.dp); Spacer(Modifier.width(14.dp))
+                NetTile(n, 26.dp); Spacer(Modifier.width(14.dp))
                 Text(n.title, fontSize = 17.sp, color = if (blocked) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
             }
         }
@@ -484,6 +484,8 @@ fun WebScreen(accId: String) {
     val ctx = LocalContext.current
     val loggedIn = accounts.firstOrNull { it.id == accId }?.loggedIn == true
     DisposableEffect(accId) { onDispose { Engine.detach(accId) } }
+    // logged in on the touch login page: switch to the desktop client right away (inbox/DMs only exist there)
+    LaunchedEffect(loggedIn) { if (loggedIn && Engine.isMobile(accId)) { kotlinx.coroutines.delay(1500); Engine.toggleMobile(accId) } }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null) }

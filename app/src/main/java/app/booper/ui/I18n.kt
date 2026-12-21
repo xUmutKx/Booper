@@ -10,6 +10,8 @@ private val TR: Map<String, String> = hashMapOf(
     "Unmerge" to "Birleştirmeyi kaldır",
     "Send to" to "Gönder:",
     "Blast" to "Toplu gönder",
+    "Mute stories" to "Hikayeleri sessize al",
+    "Unmute stories" to "Hikaye sesini aç",
     "Booper stopped responding" to "Booper yanıt vermedi",
     "Booper crashed" to "Booper çöktü",
     "Do you want to report this as an issue? It opens GitHub with the error filled in; you can check it before sending." to "Bunu sorun (issue) olarak bildirmek ister misin? GitHub hata doldurulmuş şekilde açılır; göndermeden önce kontrol edebilirsin.",

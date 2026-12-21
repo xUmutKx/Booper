@@ -25,6 +25,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -57,7 +59,8 @@ import coil.compose.AsyncImage
 fun isStoryChat(id: String) = id == "status@broadcast" || id.endsWith("@status")
 
 /** One person's stories across networks. */
-data class StoryGroup(val who: String, val net: String, val items: List<Message>, val pic: String? = null) {
+data class StoryGroup(val who: String, val net: String, val items: List<Message>, val pic: String? = null, val close: Boolean = false) {
+    val network get() = app.booper.data.Network.entries.firstOrNull { it.title == net }
     val last get() = items.maxOf { it.ts }
     val hidden get() = who in hiddenStories()
 }
@@ -76,7 +79,7 @@ fun igStoryGroups(): List<StoryGroup> = Store.accounts.value.filter { it.enabled
                 val it = its.getJSONObject(k); val ts = it.optLong("ts")
                 Message("ig_${who}_$k", false, "", java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(ts)), who,
                     media = listOf(app.booper.data.Media(it.optString("type"), it.optString("url"))), ts = ts)
-            }, o.optString("pic").ifBlank { null })
+            }, o.optString("pic").ifBlank { null }, o.optBoolean("close"))
         }
     }.getOrDefault(emptyList())
 }
@@ -114,7 +117,7 @@ fun StoriesScreen() {
                 val g = groups[i]
                 Row(Modifier.fillMaxWidth().combinedClickable(onClick = { open = i }, onLongClick = { toggleHiddenStory(g.who); hv++ })
                     .graphicsLayer { alpha = if (g.hidden) 0.4f else 1f }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    StoryRing(g.who, 52, g.pic, g.hidden)
+                    StoryRing(g.who, 52, g.pic, g.hidden, g.network, g.close)
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
                         Text(g.who, fontSize = 17.sp, fontWeight = FontWeight.Medium)
@@ -128,12 +131,17 @@ fun StoriesScreen() {
 }
 
 @Composable
-fun StoryRing(name: String, size: Int, pic: String? = null, muted: Boolean = false) {
-    val ring = if (muted) Brush.linearGradient(listOf(Color.Gray, Color.Gray)) else Brush.sweepGradient(listOf(Color(0xFFFEDA75), Color(0xFFFA7E1E), Color(0xFFD62976), Color(0xFF962FBF), Color(0xFFFEDA75)))
-    Box(Modifier.size(size.dp).clip(CircleShape).border(2.dp, ring, CircleShape)
-        .padding(4.dp).clip(CircleShape).background(Color.Black), contentAlignment = Alignment.Center) {
-        Text(name.trimStart('~', '+', ' ').take(1).uppercase().ifBlank { "?" }, color = Color.White, fontWeight = FontWeight.Bold, fontSize = (size / 2.6f).sp)
-        if (pic != null) AsyncImage(pic, null, Modifier.fillMaxSize().clip(CircleShape), contentScale = ContentScale.Crop)
+fun StoryRing(name: String, size: Int, pic: String? = null, muted: Boolean = false, net: app.booper.data.Network? = null, close: Boolean = false) {
+    val green = Brush.linearGradient(listOf(Color(0xFF25D366), Color(0xFF16A34A)))
+    // WhatsApp statuses and Instagram close-friends stories are green; other Instagram stories keep the rainbow ring
+    val ring = if (muted) Brush.linearGradient(listOf(Color.Gray, Color.Gray)) else if (close || net == app.booper.data.Network.WHATSAPP) green else Brush.sweepGradient(listOf(Color(0xFFFEDA75), Color(0xFFFA7E1E), Color(0xFFD62976), Color(0xFF962FBF), Color(0xFFFEDA75)))
+    Box(Modifier.size(size.dp)) {
+        Box(Modifier.fillMaxSize().clip(CircleShape).border(2.dp, ring, CircleShape)
+            .padding(4.dp).clip(CircleShape).background(Color.Black), contentAlignment = Alignment.Center) {
+            Text(name.trimStart('~', '+', ' ').take(1).uppercase().ifBlank { "?" }, color = Color.White, fontWeight = FontWeight.Bold, fontSize = (size / 2.6f).sp)
+            if (pic != null) AsyncImage(pic, null, Modifier.fillMaxSize().clip(CircleShape), contentScale = ContentScale.Crop)
+        }
+        if (net != null) NetBadge(net, Modifier.align(Alignment.BottomEnd), (size * 0.34f).dp.coerceAtLeast(16.dp))
     }
 }
 
@@ -162,7 +170,7 @@ fun StoryViewer(groups: List<StoryGroup>, start: Int, onClose: () -> Unit) {
                     g.items.indices.forEach { k -> Box(Modifier.weight(1f).height(3.dp).clip(RoundedCornerShape(2.dp)).background(if (k <= ii) Color.White else Color.White.copy(alpha = 0.3f))) }
                 }
                 Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    StoryRing(g.who, 34, g.pic); Spacer(Modifier.width(10.dp))
+                    StoryRing(g.who, 34, g.pic, false, g.network, g.close); Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) { Text(g.who, color = Color.White, fontWeight = FontWeight.SemiBold); Text(m.time, color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp) }
                     IconButton(onClose) { Icon(Icons.Outlined.Close, null, tint = Color.White) }
                 }
@@ -172,21 +180,30 @@ fun StoryViewer(groups: List<StoryGroup>, start: Int, onClose: () -> Unit) {
 }
 
 /** Horizontal row of story rings shown above the inbox list. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun StoriesRow() {
     val msgs by Store.messages.collectAsState()
     var ig by remember { mutableStateOf(listOf<StoryGroup>()) }
     LaunchedEffect(Unit) { ig = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { igStoryGroups() } }
-    val groups = remember(msgs, ig) { sortStories(storyGroups() + ig) }
+    var hv by remember { mutableIntStateOf(0) }
+    val groups = remember(msgs, ig, hv) { sortStories(storyGroups() + ig) }
     var open by remember { mutableStateOf<Int?>(null) }
+    var menu by remember { mutableStateOf<StoryGroup?>(null) }
     if (groups.isEmpty()) return
     androidx.compose.foundation.lazy.LazyRow(Modifier.fillMaxWidth().padding(vertical = 6.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         items(groups.size) { i ->
-            Column(Modifier.width(64.dp).clickable { open = i }, horizontalAlignment = Alignment.CenterHorizontally) {
-                StoryRing(groups[i].who, 58, groups[i].pic, groups[i].hidden)
+            Column(Modifier.width(64.dp).combinedClickable(onClick = { open = i }, onLongClick = { menu = groups[i] }), horizontalAlignment = Alignment.CenterHorizontally) {
+                StoryRing(groups[i].who, 58, groups[i].pic, groups[i].hidden, groups[i].network, groups[i].close)
                 Text(groups[i].who, fontSize = 11.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             }
         }
     }
     open?.let { i -> StoryViewer(groups, i) { open = null } }
+    menu?.let { g ->
+        androidx.compose.material3.AlertDialog(onDismissRequest = { menu = null }, confirmButton = { androidx.compose.material3.TextButton({ menu = null }) { Text(L("Close")) } },
+            title = { Text(g.who) }, text = {
+                MenuRow(if (g.hidden) Icons.Outlined.Notifications else Icons.Outlined.NotificationsOff, if (g.hidden) L("Unmute stories") else L("Mute stories")) { toggleHiddenStory(g.who); hv++; menu = null }
+            })
+    }
 }

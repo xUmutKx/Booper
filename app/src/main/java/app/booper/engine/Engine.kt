@@ -301,7 +301,7 @@ object Engine {
                 if (eff || !li) Store.setStatus(accId, if (eff) L("Connected") else L(o.optString("text", "Login required")))
                 o.optString("self").takeIf { it.isNotBlank() && it != acc.name && li }?.let { Store.updateAccount(Store.account(accId)!!.copy(name = it)) }
             }
-            "diag" -> Store.setStatus(accId, "Adapter: " + json.take(400))
+            "diag" -> android.util.Log.d("Booper", "adapter diag $accId: ${json.take(400)}")
             "chats" -> {
                 val a = JSONArray(json)
                 val now = System.currentTimeMillis()
