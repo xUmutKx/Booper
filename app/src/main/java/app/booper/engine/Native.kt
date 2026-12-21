@@ -183,7 +183,7 @@ object Native : Listener {
     fun createGroup(acc: String, name: String, members: String, done: (String?) -> Unit) = io.launch {
         val a = Store.account(acc) ?: return@launch
         val r = runCatching { Mobile.createGroup(acc, a.network.id, name, members) }
-        done(r.exceptionOrNull()?.message)
+        kotlinx.coroutines.withContext(Dispatchers.Main) { done(r.exceptionOrNull()?.message) }
     }
     fun igStories(acc: String): String = runCatching { Mobile.igStories(acc) }.getOrDefault("[]")
     fun communities(acc: String): String = runCatching { Mobile.communities(acc, Store.account(acc)?.network?.id ?: "") }.getOrDefault("[]")
@@ -226,11 +226,15 @@ object Native : Listener {
         runCatching { Mobile.sendSticker(key.substringBefore('|'), net(key), chatId(key), webp) }
             .onFailure { Store.setStatus(key.substringBefore('|'), L("Send failed") + ": " + it.message) }
     }
-    fun join(acc: String, link: String, done: (String?) -> Unit) = io.launch {
+    fun join(acc: String, link: String, done: (String?) -> Unit) = joinThen(acc, link) { e, _ -> done(e) }
+    /** Joins; [done] gets (error, chat id or ""). */
+    fun joinThen(acc: String, link: String, done: (String?, String) -> Unit) = io.launch {
         val a = Store.account(acc) ?: return@launch
         val r = runCatching { Mobile.joinLink(acc, a.network.id, link) }
-        kotlinx.coroutines.withContext(Dispatchers.Main) { done(r.exceptionOrNull()?.message) }
+        kotlinx.coroutines.withContext(Dispatchers.Main) { done(r.exceptionOrNull()?.message, r.getOrNull().orEmpty()) }
     }
+    /** {name, description, members, photo, channel, joined} — throws when the link is invalid/expired. */
+    fun invitePreview(acc: String, link: String): String = Mobile.invitePreview(acc, Store.account(acc)?.network?.id ?: "", link)
     fun instagramUA(ua: String) = runCatching { Mobile.instagramUserAgent(ua) }
     fun logout(acc: String) = io.launch { Store.account(acc)?.let { runCatching { Mobile.logout(acc, it.network.id) } } }
     fun interval(acc: String, sec: Int) = runCatching { Mobile.instagramInterval(acc, sec.toLong()) }

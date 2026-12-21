@@ -660,7 +660,7 @@ fun linkified(t: String): androidx.compose.ui.text.AnnotatedString {
                 val raw = mt.value.trimEnd('.', ',', ')', '!', '?', ';', ':')
                 val url = if (raw.startsWith("http")) raw else "https://$raw"
                 withLink(androidx.compose.ui.text.LinkAnnotation.Clickable(url, androidx.compose.ui.text.TextLinkStyles(androidx.compose.ui.text.SpanStyle(color = col, textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline))) {
-                    if ("chat.whatsapp.com" in url || "t.me/" in url || "telegram.me" in url) { Nav.home(); Ui.joinLink = url }
+                    if (inviteNetwork(url) != null) Ui.joinLink = url
                     else runCatching { Engine.appContext().startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                 }) { append(raw) }
                 append(mt.value.substring(raw.length))
