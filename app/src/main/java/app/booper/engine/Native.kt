@@ -188,6 +188,8 @@ object Native : Listener {
     fun igStories(acc: String): String = runCatching { Mobile.igStories(acc) }.getOrDefault("[]")
     fun communities(acc: String): String = runCatching { Mobile.communities(acc, Store.account(acc)?.network?.id ?: "") }.getOrDefault("[]")
     fun groupDetails(key: String): String = runCatching { Mobile.groupDetails(key.substringBefore('|'), net(key), chatId(key)) }.getOrDefault("{}")
+    /** Group management; returns "ok"/invite link, or throws with the network's error. */
+    fun groupAction(key: String, action: String, arg: String = ""): String = Mobile.groupAction(key.substringBefore('|'), net(key), chatId(key), action, arg)
     fun leave(key: String) = io.launch { runCatching { Mobile.leaveChat(key.substringBefore('|'), net(key), chatId(key)) } }
     fun deleteMsg(key: String, id: String, remote: Boolean) = io.launch {
         if (remote) runCatching { Mobile.deleteMessage(key.substringBefore('|'), net(key), chatId(key), id) }

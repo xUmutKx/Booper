@@ -365,10 +365,25 @@ func SendViewOnce(acc, network, chat, mime, name string, data []byte, caption st
 
 // GroupDetails returns {"description":...,"people":[{name,phone,admin}]} for a WhatsApp group.
 func GroupDetails(acc, network, chat string) string {
-	if network == "whatsapp" {
-		return waEnsure(acc).groupDetails(chat)
+	switch network {
+	case "whatsapp":
+		return waEnsure(acc).groupInfoFull(chat)
+	case "telegram":
+		return tgEnsure(acc).groupInfoFull(chat)
 	}
 	return "{}"
+}
+
+// GroupAction manages a group: action is name, topic, add, remove, promote, demote, invite, revoke, announce, locked.
+// For member actions arg is a phone number / JID (WhatsApp) or @username / u<id> (Telegram). Returns "ok" or the invite link.
+func GroupAction(acc, network, chat, action, arg string) (string, error) {
+	switch network {
+	case "whatsapp":
+		return waEnsure(acc).groupAction(chat, action, arg)
+	case "telegram":
+		return tgEnsure(acc).groupAction(chat, action, arg)
+	}
+	return "", fmt.Errorf("not supported on %s", network)
 }
 
 // SendSticker sends a webp sticker (WhatsApp: real sticker; others: as an image).
