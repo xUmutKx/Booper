@@ -393,7 +393,30 @@ private val TR: Map<String, String> = hashMapOf(
     "comma separated" to "virgülle ayır",
     "libgojni.so bundles ~20 Go bridges (WhatsApp, Telegram, Signal, Meta, Google Messages, Discord, Slack, X, LinkedIn, WeChat, Viber, KakaoTalk…). The rest is ffmpeg/HEIF codecs, ML Kit barcode, emoji font and Sentry." to "libgojni.so ~20 Go köprüsü içeriyor (WhatsApp, Telegram, Signal, Meta, Google Mesajlar, Discord, Slack, X, LinkedIn, WeChat, Viber, KakaoTalk…). Kalanı ffmpeg/HEIF codec'leri, ML Kit barkod, emoji fontu ve Sentry.",
     "new message" to "yeni mesaj",
-    "unlimited per network" to "ağ başına sınırsız"
+    "unlimited per network" to "ağ başına sınırsız",
+    "Sending…" to "Gönderiliyor…",
+    "Not sent" to "Gönderilemedi",
+    "Tap to retry" to "tekrar denemek için dokun",
+    "Watch" to "İzle",
+    "Media auto-download" to "Medya otomatik indirme",
+    "Follow settings" to "Ayarlara göre",
+    "Always" to "Her zaman",
+    "Never (preview only)" to "Asla (sadece önizleme)",
+    "Send messages via" to "Mesajlar şuradan gitsin",
+    "Most recent" to "En son kullanılan",
+    "Show network switcher" to "Ağ seçiciyi göster",
+    "Make sticker" to "Çıkartma yap",
+    "Make video sticker" to "Video çıkartma yap",
+    "Save to stickers" to "Çıkartmalara kaydet",
+    "Sticker saved" to "Çıkartma kaydedildi",
+    "Open" to "Aç",
+    "Photo" to "Fotoğraf",
+    "Video" to "Video",
+    "Sticker" to "Çıkartma",
+    "Voice message" to "Sesli mesaj",
+    "Saved posts (offline)" to "Kayıtlı gönderiler (çevrimdışı)",
+    "Tap to send · long-press to remove · + makes a sticker from a photo or a video" to "Göndermek için dokun · silmek için basılı tut · + fotoğraf ya da videodan çıkartma yapar",
+    "No posts here" to "Burada gönderi yok"
 )
 
 fun isTurkish(): Boolean = when (Prefs.v.lang) { 1 -> false; 2 -> true; else -> Locale.getDefault().language == "tr" }

@@ -248,6 +248,10 @@ fun InboxScreen() {
     val list = filterChats(Ui.space, all, meta, now, Ui.filter == "unread" || Ui.filter == "unanswered", Ui.query).let { l ->
         when (Ui.filter) { "drafts" -> l.filter { Ui.drafts[it.key]?.isNotBlank() == true }; "groups" -> l.filter { it.group }; "dms" -> l.filter { !it.group }; else -> l }
     }
+    // back closes the search / leaves a space first instead of leaving the app
+    androidx.activity.compose.BackHandler(Ui.searching || Ui.space != "inbox") {
+        if (Ui.searching) { Ui.searching = false; Ui.query = "" } else Ui.space = "inbox"
+    }
     val pinned = if (s.showFavorites && Ui.space == "inbox" && !Ui.searching) list.filter { meta[it.key]?.pinned == true }.sortedBy { meta[it.key]?.pinOrder ?: 0L } else emptyList()
     val rest = list - pinned.toSet()
 
@@ -528,8 +532,8 @@ private fun BottomBar(unreadOnly: Boolean, compact: Boolean) {
                 }
             }
         }
-        BarBtn(Icons.Outlined.Inbox, Ui.space == "inbox") { Ui.space = "inbox" }
-        BarBtn(Icons.Outlined.Archive, Ui.space == "archive") { Ui.space = "archive" }
+        BarBtn(Icons.Outlined.Inbox, Ui.space == "inbox" && !Ui.searching) { Ui.space = "inbox"; Ui.searching = false; Ui.query = "" }
+        BarBtn(Icons.Outlined.Archive, Ui.space == "archive") { Ui.space = "archive"; Ui.searching = false; Ui.query = "" }
         BarBtn(Icons.Outlined.AddBox, false, dashed = true) { Ui.labelDialog = true }
         BarBtn(Icons.Outlined.DynamicFeed, false) { Nav.push(Screen.Feed) }
         BarBtn(Icons.Outlined.Search, Ui.searching) { Ui.searching = !Ui.searching; if (!Ui.searching) Ui.query = "" }

@@ -64,18 +64,21 @@ object Notifier {
     /** Native core: one notification per incoming message. */
     fun native(acc: Account, key: String, m: Message) {
         val c = Store.chat(key) ?: Chat(acc.id, key.substringAfter('|'), m.sender.ifBlank { acc.network.title })
-        val body = m.text.ifBlank { if (m.media.isNotEmpty()) when (m.media[0].type) { "audio" -> "🎤"; "video" -> "🎬"; else -> "📷" } else "" }
+        val kind = if (m.media.isNotEmpty()) when (m.media[0].type) { "audio" -> "🎤 " + L("Voice message"); "video" -> "🎬 " + L("Video"); "sticker" -> "🏷 " + L("Sticker"); "file" -> "📄 " + m.media[0].dur.substringBefore('|'); else -> "📷 " + L("Photo") } else ""
+        val body = if (m.text.isBlank()) kind else if (kind.isNotBlank() && m.media[0].type != "file") kind.substringBefore(' ') + " " + m.text else m.text
+        if (m.sender.isNotBlank()) synchronized(lastSender) { lastSender[key] = m.sender }
         val md = m.media.firstOrNull { it.type == "image" || it.type == "video" || it.type == "sticker" }
         val preview = c.copy(preview = if (m.sender.isNotBlank()) "${m.sender}: $body" else body)
         if (md == null || !Prefs.v.notifPreview) { message(acc, preview); return }
         // wait briefly for the media download so the notification can show the picture
         Thread {
             var f: java.io.File? = null
-            repeat(16) { if (f == null) { f = Engine.mediaFile(md.src)?.takeIf { it.length() > 0 }; if (f == null) Thread.sleep(250) } }
+            repeat(24) { if (f == null) { f = Engine.mediaFile(md.src)?.takeIf { it.length() > 0 && !md.src.endsWith(".webm") }; if (f == null) Thread.sleep(250) } }
             message(acc, preview, f)
         }.start()
     }
 
+    private val lastSender = HashMap<String, String>()
     private val recentWeb = HashMap<String, Long>()
     fun fromWeb(acc: Account, title: String, body: String, tag: String) {
         // Web notifications are used only when the list diff can't see the chat (e.g. list not rendered).
@@ -123,13 +126,14 @@ object Notifier {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val hidden = m.locked
         val chatTitle = if (hidden) acc.network.title else Store.meta(c.key).nick.ifBlank { Contacts.name(Store.chat(c.key)?.title?.takeIf { it.isNotBlank() } ?: c.title) }
-        val senderName = Contacts.name(c.preview.substringBefore(": ", "")).takeIf { c.group && it.isNotBlank() && it.length < 40 } ?: chatTitle
+        val known = synchronized(lastSender) { lastSender[c.key] }?.takeIf { c.group && c.preview.startsWith("$it: ") }
+        val senderName = Contacts.name(known ?: c.preview.substringBefore(": ", "")).takeIf { c.group && it.isNotBlank() && it.length < 60 } ?: chatTitle
         val text = Contacts.preview(body).let { b -> if (senderName != chatTitle && b.startsWith("$senderName: ")) b.removePrefix("$senderName: ") else b }
         // Chat photo when there is one, otherwise an AMOLED circle with the first letter.
         val photo = if (hidden) null else avatarBitmap(Engine.avatarOverride(c.key) ?: c.avatar ?: Store.chat(c.key)?.avatar)
         val avatar = withNetBadge(photo ?: initialsBitmap(if (hidden) acc.network.title else chatTitle), acc.network)
         // In groups the message author gets their own letter avatar; the group photo stays on the conversation.
-        val senderIcon = if (c.group && senderName != chatTitle) initialsBitmap(senderName) else avatar
+        val senderIcon = if (c.group && senderName != chatTitle) (Native.senderAvatars[senderName]?.let { avatarBitmap(it) } ?: initialsBitmap(senderName)) else avatar
         val person = androidx.core.app.Person.Builder().setName(senderName).setKey(c.key + senderName).setImportant(true)
             .setIcon(androidx.core.graphics.drawable.IconCompat.createWithBitmap(senderIcon)).build()
         val me = androidx.core.app.Person.Builder().setName(acc.name).build()
@@ -224,7 +228,9 @@ object Notifier {
         p.color = android.graphics.Color.BLACK; cv.drawCircle(size / 2f, size / 2f, size / 2f, p)
         p.style = android.graphics.Paint.Style.STROKE; p.strokeWidth = 3f; p.color = 0x55FFFFFF; cv.drawCircle(size / 2f, size / 2f, size / 2f - 2f, p)
         val cp = title.codePoints().toArray().firstOrNull { Character.isLetterOrDigit(it) }
-        val ini = cp?.let { String(Character.toChars(it)).uppercase(Locale.getDefault()) } ?: "?"
+        // names made only of emoji show their first emoji instead of a question mark
+        val firstGlyph = run { val bi = java.text.BreakIterator.getCharacterInstance(); bi.setText(title.trim()); val e = bi.next(); if (e > 0) title.trim().substring(0, e) else "" }
+        val ini = cp?.let { String(Character.toChars(it)).uppercase(Locale.getDefault()) } ?: firstGlyph.ifBlank { "?" }
         p.style = android.graphics.Paint.Style.FILL; p.color = android.graphics.Color.WHITE; p.textAlign = android.graphics.Paint.Align.CENTER
         p.textSize = size * 0.46f; p.typeface = android.graphics.Typeface.DEFAULT_BOLD
         cv.drawText(ini, size / 2f, size / 2f - (p.ascent() + p.descent()) / 2f, p)

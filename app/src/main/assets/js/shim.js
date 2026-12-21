@@ -29,6 +29,11 @@
       ServiceWorkerRegistration.prototype.showNotification = function (t, o) { new N(t, o); return Promise.resolve(); };
     }
   } catch (e) {}
+  // Background sessions: block autoplaying media (TikTok's For You feed would keep playing reels unseen)
+  try {
+    const play = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function () { if (!window.__booperVisible && !this.__booperKeep) { this.muted = true; return Promise.resolve(); } return play.apply(this, arguments); };
+  } catch (e) {}
   // Hide "get the app" interstitials
   try { Object.defineProperty(navigator, 'standalone', { get: () => false }); } catch (e) {}
 })();

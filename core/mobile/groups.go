@@ -46,6 +46,9 @@ func (a *waAccount) groupInfoFull(chat string) string {
 		return "{}"
 	}
 	out := groupInfo{Name: gi.Name, Description: gi.Topic, Announce: gi.IsAnnounce, Locked: gi.IsLocked}
+	if out.Description == "" {
+		out.Description = a.topicFallback(jid, gi)
+	}
 	var me, meLID string
 	if a.client.Store.ID != nil {
 		me = a.client.Store.ID.User
@@ -321,4 +324,37 @@ func (a *tgAccount) groupAction(chat, action, arg string) (string, error) {
 		return "", fmt.Errorf("unsupported")
 	}
 	return "ok", err
+}
+
+// topicFallback finds a group's description when the group query came back without one
+// (community sub-groups often do): group events seen earlier, the joined-group list, then the community itself.
+func (a *waAccount) topicFallback(jid types.JID, gi *types.GroupInfo) string {
+	a.mu.Lock()
+	t := a.topics[jid.User]
+	a.mu.Unlock()
+	if t != "" {
+		return t
+	}
+	ctx := context.Background()
+	if gs, err := a.client.GetJoinedGroups(ctx); err == nil {
+		for _, g := range gs {
+			if g.Topic != "" {
+				a.mu.Lock()
+				a.topics[g.JID.User] = g.Topic
+				a.mu.Unlock()
+			}
+			if g.JID.User == jid.User && g.Topic != "" {
+				t = g.Topic
+			}
+		}
+	}
+	if t != "" {
+		return t
+	}
+	if gi != nil && !gi.LinkedParentJID.IsEmpty() {
+		if p, err := a.client.GetGroupInfo(ctx, gi.LinkedParentJID); err == nil && p.Topic != "" {
+			return p.Topic
+		}
+	}
+	return ""
 }

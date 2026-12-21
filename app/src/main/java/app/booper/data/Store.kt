@@ -8,6 +8,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -84,7 +85,7 @@ object Store {
         // merge: keep older history we already have, append/replace newer
         if (list.isEmpty()) return
         val idx = old.indexOfFirst { it.id == list.first().id }
-        val merged = (if (idx >= 0) old.take(idx) + list else list).takeLast(1500)
+        val merged = (if (idx >= 0) old.take(idx) + list else list).takeLast(6000)
         if (merged == old) return
         messages.value = messages.value + (key to merged); save()
     }
@@ -92,7 +93,7 @@ object Store {
     fun mergeMessages(key: String, list: List<Message>) {
         val old = messages.value[key].orEmpty()
         val ids = list.map { it.id }.toHashSet()
-        val merged = (old.filterNot { it.id in ids } + list).sortedBy { it.ts }.takeLast(3000)
+        val merged = (old.filterNot { it.id in ids } + list).sortedBy { it.ts }.takeLast(6000)
         messages.value = messages.value + (key to merged); save()
     }
     fun removeMessage(key: String, id: String) {
@@ -158,15 +159,35 @@ object Store {
             if (!c.group && n.length >= 3 && !n.all { it.isDigit() || it == '+' || it == ' ' } && !c.id.endsWith("@status") && c.id != "status@broadcast" && !meta(c.key).noMerge)
                 byName.getOrPut(n) { mutableListOf() }.add(c)
         } }
-        var m = meta.value
+        // only the link ids change here, applied atomically onto the newest meta: writing back a whole
+        // snapshot from this background job used to undo pins/unpins made meanwhile
+        val snap = meta.value
+        val links = HashMap<String, String>()
         for ((_, l) in byName) {
             if (l.map { it.accountId }.distinct().size < 2) continue
-            val one = l.distinctBy { it.accountId }
+            val one = l.sortedByDescending { it.order }.distinctBy { it.accountId }
             if (one.size < 2) continue
-            val id = one.firstNotNullOfOrNull { m[it.key]?.link?.ifBlank { null } } ?: UUID.randomUUID().toString().take(8)
-            one.forEach { c -> val x = m[c.key] ?: ChatMeta(); if (x.link != id) m = m + (c.key to x.copy(link = id)) }
+            val id = one.firstNotNullOfOrNull { (links[it.key] ?: snap[it.key]?.link)?.ifBlank { null } } ?: UUID.randomUUID().toString().take(8)
+            one.forEach { c -> if ((snap[c.key]?.link ?: "") != id) links[c.key] = id }
         }
-        if (m !== meta.value) meta.value = m
+        if (links.isEmpty()) return
+        meta.update { cur -> cur + links.mapValues { (k, id) -> (cur[k] ?: ChatMeta()).let { if (it.noMerge) it else it.copy(link = id) } } }
+    }
+
+    /** WhatsApp showed a contact under its hidden LID: fold that chat into the phone-number chat. */
+    fun foldChat(from: String, into: String) {
+        if (from == into) return
+        val acc = from.substringBefore('|')
+        val src = chat(from) ?: run { messages.value[from]?.let { mergeMessages(into, it); messages.value = messages.value - from }; return }
+        val dst = chat(into)
+        val l = chats.value[acc].orEmpty().filterNot { it.key == from }
+        chats.value = chats.value + (acc to if (dst == null) l + src.copy(id = into.substringAfter('|')) else l.map {
+            if (it.key == into) it.copy(unread = it.unread + src.unread.coerceAtLeast(0), avatar = it.avatar ?: src.avatar,
+                order = maxOf(it.order, src.order), preview = if (src.order > it.order) src.preview else it.preview, time = if (src.order > it.order) src.time else it.time) else it })
+        messages.value[from]?.let { ms -> val old = messages.value[into].orEmpty(); val ids = ms.map { it.id }.toHashSet()
+            messages.value = messages.value - from + (into to (old.filterNot { it.id in ids } + ms).sortedBy { it.ts }) }
+        meta.value[from]?.let { fm -> meta.update { cur -> cur - from + (into to (cur[into] ?: fm).let { d -> d.copy(pinned = d.pinned || fm.pinned, archived = d.archived && fm.archived, nick = d.nick.ifBlank { fm.nick }) }) } }
+        save()
     }
 
     fun addLabel(name: String, color: Long): Label {
@@ -193,7 +214,7 @@ object Store {
             write("labels", JSONArray(labels.value.map { JSONObject().put("id", it.id).put("n", it.name).put("c", it.color) }))
             write("scheduled", JSONArray(scheduled.value.map { it.toJson() }))
             write("chats", JSONObject().apply { chats.value.forEach { (k, v) -> put(k, JSONArray(v.map(::chatJson))) } })
-            write("messages", JSONObject().apply { messages.value.forEach { (k, v) -> put(k, JSONArray(v.takeLast(300).map(::msgJson))) } })
+            write("messages", JSONObject().apply { messages.value.forEach { (k, v) -> put(k, JSONArray(v.takeLast(1500).map(::msgJson))) } })
         }
     }
 
@@ -213,16 +234,18 @@ object Store {
 
     fun msgJson(m: Message) = JSONObject().put("id", m.id).put("out", m.out).put("text", m.text).put("time", m.time)
         .put("sender", m.sender).put("react", m.reactions).put("quote", m.quoted).put("date", m.date).put("ts", m.ts).put("seen", m.seen).put("dl", m.delivered)
-        .put("media", JSONArray(m.media.map { JSONObject().put("type", it.type).put("src", it.src).put("local", it.local ?: "").put("w", it.w).put("h", it.h).put("dur", it.dur) }))
+        .put("qf", m.quoteFrom).put("qi", m.quoteId).put("fl", m.failed)
+        .put("media", JSONArray(m.media.map { JSONObject().put("type", it.type).put("src", it.src).put("local", it.local ?: "").put("w", it.w).put("h", it.h).put("dur", it.dur).put("url", it.url) }))
     fun msgsFrom(a: JSONArray): List<Message> = (0 until a.length()).map { i ->
         val o = a.getJSONObject(i)
         val med = o.optJSONArray("media")
         Message(
             o.optString("id"), o.optBoolean("out"), o.optString("text"), o.optString("time"), o.optString("sender"),
             if (med == null) emptyList() else (0 until med.length()).map { j ->
-                val m = med.getJSONObject(j); Media(m.optString("type", "image"), m.optString("src"), m.optString("local").ifBlank { null }, m.optInt("w"), m.optInt("h"), m.optString("dur"))
+                val m = med.getJSONObject(j); Media(m.optString("type", "image"), m.optString("src"), m.optString("local").ifBlank { null }, m.optInt("w"), m.optInt("h"), m.optString("dur"), m.optString("url"))
             },
-            o.optString("react"), o.optString("quote"), o.optString("date"), o.optLong("ts"), o.optBoolean("seen"), o.optBoolean("dl")
+            o.optString("react"), o.optString("quote"), o.optString("date"), o.optLong("ts"), o.optBoolean("seen"), o.optBoolean("dl"),
+            o.optString("qf"), o.optString("qi"), o.optString("fl").let { if (it == "sending") "" else it }
         )
     }
 }

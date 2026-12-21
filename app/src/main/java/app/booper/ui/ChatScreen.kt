@@ -31,6 +31,7 @@ import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Chat
 import androidx.compose.material.icons.outlined.StickyNote2
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.ExpandLess
@@ -52,6 +53,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -231,7 +233,7 @@ fun ChatScreen(key: String) = ChatView(key, quick = false)
 @Composable
 fun ChatView(key: String, quick: Boolean, bubble: Boolean = false, onClose: () -> Unit = { Nav.pop() }) {
     // merged chats: one timeline, the composer sends through the chosen network ("via")
-    var via by remember(key) { mutableStateOf(key) }
+    var via by remember(key) { mutableStateOf(Store.meta(key).sendVia.takeIf { it.isNotBlank() && it in Store.linked(key) } ?: key) }
     ChatViewInner(via, key, quick, bubble, onClose) { via = it }
 }
 
@@ -424,7 +426,26 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                 at
             }
         }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth().let { if (quick) it else it.bgAnimation(s.bgAnim) }, state = list, reverseLayout = true, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
+        // drag the conversation to the left: my bubbles slide over and every message shows its exact time (seconds)
+        val shiftAnim = remember { androidx.compose.animation.core.Animatable(0f) }
+        val maxShift = with(androidx.compose.ui.platform.LocalDensity.current) { 74.dp.toPx() }
+        androidx.compose.runtime.CompositionLocalProvider(LocalTimeShift provides { shiftAnim.value }) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth().let { if (quick) it else it.bgAnimation(s.bgAnim) }
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    var dx = 0f; var dy = 0f; var horizontal: Boolean? = null
+                    while (true) {
+                        val ev = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                        val ch = ev.changes.firstOrNull() ?: break
+                        if (!ch.pressed) break
+                        dx += ch.position.x - ch.previousPosition.x; dy += ch.position.y - ch.previousPosition.y
+                        if (horizontal == null && (kotlin.math.abs(dx) > 24f || kotlin.math.abs(dy) > 24f)) horizontal = kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.4f && dx < 0
+                        if (horizontal == true) scope.launch { shiftAnim.snapTo((dx * 0.6f).coerceIn(-maxShift, 0f)) }
+                    }
+                    if (horizontal == true) scope.launch { shiftAnim.animateTo(0f, tween(260)) }
+                }
+            }, state = list, reverseLayout = true, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
             if (Native.typingNow.containsKey(key)) item(key = "typing") {
                 Box(Modifier.padding(top = 8.dp).clip(RoundedCornerShape(18.dp)).background(s.bubbleIn.color()).padding(horizontal = 16.dp, vertical = 13.dp)) { TypingDots(s.bubbleInText.color().copy(alpha = 0.8f)) }
             }
@@ -442,6 +463,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                 Text(if (acc?.loggedIn == true || acc?.network?.kind == Kind.AI) L("No messages yet") else L("Account not connected"),
                     Modifier.fillMaxWidth().padding(40.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+        }
         }
         if (pending.isNotEmpty()) LazyRow(Modifier.fillMaxWidth().padding(top = 6.dp), contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(pending.size) { i ->
@@ -479,7 +501,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                 }
             }
         }
-        if (links.size > 1) {
+        if (links.size > 1 && Store.meta(home).showVia) {
             var viaMenu by remember { mutableStateOf(false) }
             Box(Modifier.padding(start = 16.dp, top = 4.dp)) {
                 Row(Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0xFF1C1C1E)).clickable { viaMenu = true }.padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -599,6 +621,20 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                                 Store.editMeta(key) { if (msg.id in it.bookmarks) it.copy(bookmarks = it.bookmarks - msg.id) else it.copy(bookmarks = it.bookmarks + msg.id) }; close()
                             }
                             if (msg.out) PopRow(Icons.Outlined.Info, L("Info")) { infoMsg = msg; close() }
+                            msg.media.firstOrNull { it.type == "image" || it.type == "video" || it.type == "sticker" }?.let { md ->
+                                PopRow(Icons.Outlined.StickyNote2, if (md.type == "video") L("Make video sticker") else L("Make sticker")) {
+                                    close()
+                                    scope.launch {
+                                        val f = Engine.mediaFile(if (md.type == "video") md.src.replace(".thumb.jpg", ".mp4") else md.src)
+                                        val b = if (f == null || Engine.isPreviewOnly(md.src)) null else withContext(Dispatchers.IO) {
+                                            if (md.type == "sticker") f.readBytes().also { StickerMaker.save(it) }
+                                            else (if (md.type == "video") AnimatedStickerMaker.make(ctx, Uri.fromFile(f), true) else StickerMaker.make(ctx, Uri.fromFile(f), true, StickerMaker.AUTO))?.also { StickerMaker.save(it) }
+                                        }
+                                        if (f == null || Engine.isPreviewOnly(md.src)) Native.downloadMedia(sk(msg), md.src)
+                                        Toast.makeText(ctx, if (b != null) L("Sticker saved") else if (f == null || Engine.isPreviewOnly(md.src)) L("Downloading…") else L("Could not make sticker"), Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            }
                             PopRow(Icons.Outlined.Share, L("Share")) { ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, msg.text), null)); close() }
                         }
                     }
@@ -695,7 +731,11 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
     val gIn = group && !msg.out
     Box(Modifier.fillMaxWidth()) {
     val p = (kotlin.math.abs(drag) / 300f).coerceIn(0f, 1f)
-    if (p > 0.05f) Icon(Icons.AutoMirrored.Outlined.Reply, null, Modifier.align(if (msg.out) Alignment.CenterEnd else Alignment.CenterStart).padding(horizontal = 14.dp)
+    val shiftOf = LocalTimeShift.current
+    // seconds-precise time, revealed by dragging the conversation to the left
+    Text(fullTime(msg), Modifier.align(Alignment.CenterEnd).padding(end = 2.dp).graphicsLayer { alpha = (-shiftOf() / 160f).coerceIn(0f, 1f) },
+        fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (p > 0.05f) Icon(Icons.AutoMirrored.Outlined.Reply, null, Modifier.align(Alignment.CenterStart).padding(horizontal = 14.dp)
         .size((14 + 12 * p).dp).graphicsLayer { alpha = p; scaleX = 0.6f + 0.4f * p; scaleY = 0.6f + 0.4f * p }, tint = if (p >= 1f) Color.White else Color.Gray)
     if (gIn && !grouped) {
         val nm = msg.sender.takeIf { it.isNotBlank() && !app.booper.engine.Contacts.isLid(it) } ?: "?"
@@ -705,26 +745,30 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
         }
     }
     Column(Modifier.fillMaxWidth().padding(start = if (gIn) 40.dp else 0.dp).padding(top = if (grouped) 2.dp else 6.dp)
-        .offset { IntOffset(drag.roundToInt(), 0) }
+        .offset { IntOffset((drag + if (msg.out) shiftOf() else 0f).roundToInt(), 0) }
         .let { mod ->
             if (s.swipeReply) mod.pointerInput(msg.id) {
                 detectHorizontalDragGestures(onDragEnd = { if (kotlin.math.abs(drag) > 300f) { if (s.haptics) hap.performHapticFeedback(HapticFeedbackType.LongPress); onReply() }; drag = 0f },
-                    onDragCancel = { drag = 0f }) { _, d -> drag = (drag + d * 0.5f).coerceIn(if (msg.out) -320f else 0f, if (msg.out) 0f else 320f) }
+                    onDragCancel = { drag = 0f }) { _, d -> drag = (drag + d * 0.5f).coerceIn(0f, 320f) }
             } else mod
         },
         horizontalAlignment = if (msg.out) Alignment.End else Alignment.Start) {
         if (group && !msg.out && !grouped && msg.sender.isNotBlank() && !app.booper.engine.Contacts.isLid(msg.sender))
             Text(msg.sender, fontSize = 14.sp, color = nameColor(msg.sender), modifier = Modifier.padding(start = 16.dp, bottom = 3.dp), fontWeight = FontWeight.SemiBold)
-        if (msg.quoted.isNotBlank()) Text(msg.quoted, fontSize = 14.sp, maxLines = 2, color = Color.White,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp).widthIn(max = 300.dp).clip(RoundedCornerShape(12.dp)).background(Color.Black).border(1.dp, Color.White.copy(alpha = 0.7f), RoundedCornerShape(12.dp)).padding(10.dp))
+        // a reply shows the quoted message inside the bubble (WhatsApp style); media-only replies get it on top
+        if (msg.quoted.isNotBlank() && msg.text.isBlank()) Box(Modifier.widthIn(max = 300.dp).clip(shape).background(bg).padding(4.dp)) { QuoteBlock(msg, fg) }
         msg.media.forEach { md ->
             if (md.type == "audio") VoiceBubble(msg.id, md.src, md.dur, bg, fg, shape, onLong)
             else if (md.type == "file") FileCard(md, bg, fg, shape, onLong)
+            else if (md.type == "shared") SharedVideoCard(md, bg, fg, shape, onLong, onReply)
+            else if (md.type == "sticker" && md.src.endsWith(".webm")) VideoSticker(md.src, onLong)
             else {
+                val previewOnly = Engine.isPreviewOnly(md.src)
                 val model = mediaModel(md.src)
                 Box(Modifier.padding(vertical = 2.dp).widthIn(max = 300.dp).clip(RoundedCornerShape(s.bubbleRadius.dp))
                     .combinedClickable(onClick = {
                         if (obscure && !reveal) { reveal = true }
+                        else if (previewOnly) { Native.downloadMedia(Ui.chatKey, md.src); Toast.makeText(ctx, L("Downloading…"), Toast.LENGTH_SHORT).show() }
                         else if (md.type == "video") { openVideo(ctx, md.src.replace(".thumb.jpg", ".mp4")) }
                         else { Nav.push(Screen.MediaView(md.src)) }
                     }, onLongClick = onLong)) {
@@ -735,8 +779,8 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
                     }, contentAlignment = Alignment.Center) {
                         Icon(Icons.Outlined.Download, null, Modifier.size(44.dp))
                     }
-                    if (md.type == "video") Box(Modifier.align(Alignment.Center).size(56.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Outlined.PlayArrow, null, tint = Color.White, modifier = Modifier.size(36.dp))
+                    if (md.type == "video" || (previewOnly && md.type != "sticker")) Box(Modifier.align(Alignment.Center).size(56.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
+                        Icon(if (previewOnly && md.type != "video") Icons.Outlined.Download else Icons.Outlined.PlayArrow, null, tint = Color.White, modifier = Modifier.size(if (previewOnly && md.type != "video") 30.dp else 36.dp))
                     }
                 }
             }
@@ -746,6 +790,7 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.widthIn(max = 330.dp).clip(shape).background(bg).let { if (s.bubbleBorder) it.border(0.8.dp, Color.White.copy(alpha = 0.28f), shape) else it }
                     .combinedClickable(onClick = { if (obscure) reveal = !reveal }, onLongClick = { if (s.haptics) hap.performHapticFeedback(HapticFeedbackType.LongPress); onLong() })) {
+                    if (msg.quoted.isNotBlank()) Box(Modifier.padding(start = 5.dp, end = 5.dp, top = 5.dp)) { QuoteBlock(msg, fg) }
                     if (url != null) LinkCard(url)
                     var expanded by remember(msg.id) { mutableStateOf(false) }
                     var overflow by remember(msg.id) { mutableStateOf(false) }
@@ -760,6 +805,9 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
                 if (quick && !msg.out) IconButton(onReply) { Icon(Icons.AutoMirrored.Outlined.Reply, null) }
             }
         }
+        if (msg.failed.isNotBlank()) Text(if (msg.failed == "sending") "🕓 " + L("Sending…") else "⚠ " + L("Not sent") + " · " + L("Tap to retry"),
+            Modifier.padding(horizontal = 10.dp, vertical = 2.dp).let { if (msg.failed != "sending") it.clickable { Native.retry(Ui.chatKey, msg) } else it },
+            fontSize = 12.sp, color = if (msg.failed == "sending") MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
         if (msg.reactions.isNotBlank() || bookmarked || (msg.time.isNotBlank() && lastOfRun)) Row(Modifier.padding(horizontal = 10.dp, vertical = 1.dp), verticalAlignment = Alignment.CenterVertically) {
             if (bookmarked) Icon(Icons.Outlined.Bookmark, null, Modifier.size(13.dp), tint = MaterialTheme.colorScheme.primary)
             if (msg.reactions.isNotBlank()) Text(msg.reactions, fontSize = 15.sp, modifier = Modifier.padding(end = 6.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 6.dp))
@@ -769,6 +817,89 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
             }
         }
     }
+    }
+}
+
+/** How far the chat is dragged to the left (px, <= 0): bubbles slide over and the exact times show. */
+val LocalTimeShift = androidx.compose.runtime.staticCompositionLocalOf<() -> Float> { { 0f } }
+
+private fun fullTime(m: Message): String =
+    if (m.ts > 0) java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date(m.ts)) else m.time
+
+/** Quoted message inside a reply bubble: coloured bar, who wrote it, one or two lines of it. */
+@Composable
+private fun QuoteBlock(msg: Message, fg: Color) {
+    val who = when { msg.quoteFrom == "me" -> L("You"); msg.quoteFrom.isNotBlank() && !app.booper.engine.Contacts.isLid(msg.quoteFrom) -> msg.quoteFrom; else -> "" }
+    val bar = if (msg.quoteFrom == "me") MaterialTheme.colorScheme.primary else nameColor(who.ifBlank { "?" })
+    Row(Modifier.widthIn(min = 120.dp, max = 300.dp).clip(RoundedCornerShape(10.dp)).background(fg.copy(alpha = 0.10f)).height(androidx.compose.foundation.layout.IntrinsicSize.Min)) {
+        Box(Modifier.width(4.dp).fillMaxHeight().background(bar))
+        Column(Modifier.padding(horizontal = 9.dp, vertical = 6.dp)) {
+            if (who.isNotBlank()) Text(who, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = bar, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(msg.quoted, fontSize = 14.sp, color = fg.copy(alpha = 0.8f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** A TikTok video someone shared in the DM: cover, play, reply. Plays in TikTok's own embedded player. */
+@Composable
+private fun SharedVideoCard(md: app.booper.data.Media, bg: Color, fg: Color, shape: Shape, onLong: () -> Unit, onReply: () -> Unit) {
+    var play by remember { mutableStateOf(false) }
+    val ctx = LocalContext.current
+    val vid = remember(md.url) { Regex("/video/(\\d{8,})").find(md.url)?.groupValues?.get(1) ?: Regex("(\\d{15,})").find(md.url)?.groupValues?.get(1).orEmpty() }
+    Column(Modifier.padding(vertical = 2.dp).width(230.dp).clip(shape).background(bg)) {
+        Box(Modifier.fillMaxWidth().height(320.dp).background(Color(0xFF111111)).combinedClickable(onClick = {
+            if (vid.isNotBlank()) play = true else if (md.url.isNotBlank()) runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(md.url))) }
+        }, onLongClick = onLong), contentAlignment = Alignment.Center) {
+            val model = mediaModel(md.src)
+            if (model != null) AsyncImage(model, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            Box(Modifier.size(58.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
+                Icon(Icons.Outlined.PlayArrow, null, tint = Color.White, modifier = Modifier.size(38.dp))
+            }
+            if (md.dur.isNotBlank()) Text(md.dur, Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Color.Black.copy(alpha = 0.45f)).padding(8.dp),
+                color = Color.White, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onReply) { Icon(Icons.AutoMirrored.Outlined.Reply, null, Modifier.size(18.dp), tint = fg); Spacer(Modifier.width(6.dp)); Text(L("Reply"), color = fg) }
+            Spacer(Modifier.weight(1f))
+            TextButton({ if (vid.isNotBlank()) play = true }) { Icon(Icons.Outlined.PlayArrow, null, Modifier.size(18.dp), tint = fg); Spacer(Modifier.width(6.dp)); Text(L("Watch"), color = fg) }
+        }
+    }
+    if (play) androidx.compose.ui.window.Dialog({ play = false }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+            androidx.compose.ui.viewinterop.AndroidView({ c ->
+                android.webkit.WebView(c).apply {
+                    settings.javaScriptEnabled = true; settings.domStorageEnabled = true; settings.mediaPlaybackRequiresUserGesture = false
+                    setBackgroundColor(android.graphics.Color.BLACK)
+                    // TikTok's official embed player: progress bar, play/pause, sound, captions
+                    loadUrl("https://www.tiktok.com/player/v1/$vid?autoplay=1&progress_bar=1&play_button=1&volume_control=1&fullscreen_button=0&timestamp=1&loop=1&music_info=1&description=1&rel=0&native_context_menu=0")
+                }
+            }, Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(), onRelease = { it.destroy() })
+            IconButton({ play = false }, Modifier.align(Alignment.TopStart).statusBarsPadding()) { Icon(Icons.Outlined.Close, null, tint = Color.White) }
+            if (md.url.isNotBlank()) TextButton({ runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(md.url))) } }, Modifier.align(Alignment.TopEnd).statusBarsPadding()) { Text("TikTok", color = Color.White) }
+        }
+    }
+}
+
+/** Animated video sticker (WebM): looped and muted, like Telegram/WhatsApp. */
+@Composable
+fun VideoSticker(src: String, onLong: () -> Unit = {}, size: androidx.compose.ui.unit.Dp = 170.dp) {
+    val f = Engine.mediaFile(src)
+    Box(Modifier.padding(vertical = 2.dp).size(size).combinedClickable(onClick = {}, onLongClick = onLong), contentAlignment = Alignment.Center) {
+        if (f == null) Text("🏷", fontSize = 48.sp)
+        else androidx.compose.ui.viewinterop.AndroidView({ c ->
+            android.view.TextureView(c).apply {
+                isOpaque = false
+                surfaceTextureListener = object : android.view.TextureView.SurfaceTextureListener {
+                    var mp: MediaPlayer? = null
+                    override fun onSurfaceTextureAvailable(st: android.graphics.SurfaceTexture, w: Int, h: Int) {
+                        runCatching { mp = MediaPlayer().apply { setDataSource(f.absolutePath); setSurface(android.view.Surface(st)); isLooping = true; setVolume(0f, 0f); prepare(); start() } }
+                    }
+                    override fun onSurfaceTextureSizeChanged(st: android.graphics.SurfaceTexture, w: Int, h: Int) {}
+                    override fun onSurfaceTextureDestroyed(st: android.graphics.SurfaceTexture): Boolean { runCatching { mp?.release() }; mp = null; return true }
+                    override fun onSurfaceTextureUpdated(st: android.graphics.SurfaceTexture) {}
+                }
+            }
+        }, Modifier.fillMaxSize())
     }
 }
 
@@ -1055,6 +1186,27 @@ fun ChatInfoScreen(key: String) {
         item { MenuRow(Icons.Outlined.ChatBubbleOutline, L("Bubble"), sub = listOf(L("Default"), L("Always"), L("Never"))[m.bubble.coerceIn(0, 2)]) {
             Store.editMeta(key) { it.copy(bubble = (it.bubble + 1) % 3) }
         } }
+        if (acc?.network?.kind == Kind.NATIVE) item {
+            MenuRow(Icons.Outlined.Download, L("Media auto-download"), sub = listOf(L("Follow settings"), L("Always"), L("Never (preview only)"))[m.autoDl.coerceIn(0, 2)]) {
+                Native.setChatAuto(key, (m.autoDl + 1) % 3)
+            }
+        }
+        if (Store.linked(key).size > 1) {
+            item {
+                val ks = Store.linked(key)
+                val cur = m.sendVia.takeIf { it in ks }
+                val label = cur?.let { k -> Store.account(k.substringBefore('|'))?.let { a -> a.network.title + " (" + a.name + ")" } } ?: L("Most recent")
+                MenuRow(Icons.AutoMirrored.Outlined.Forward, L("Send messages via"), sub = label) {
+                    // cycles: most recent -> each network of the merged chat
+                    val opts = listOf("") + ks
+                    val next = opts[(opts.indexOf(cur ?: "") + 1) % opts.size]
+                    ks.forEach { k -> Store.editMeta(k) { it.copy(sendVia = next) } }
+                }
+            }
+            item { MenuRow(Icons.Outlined.ExpandMore, L("Show network switcher"), trailing = { BSwitch(m.showVia) { v -> Store.linked(key).forEach { k -> Store.editMeta(k) { it.copy(showVia = v) } } } }) {
+                val v = !m.showVia; Store.linked(key).forEach { k -> Store.editMeta(k) { it.copy(showVia = v) } }
+            } }
+        }
         if (c?.group != true) item {
             val others = Store.linked(key).drop(1)
             MenuRow(Icons.AutoMirrored.Outlined.CallMerge, L("Merge with…"), sub = others.mapNotNull { k -> Store.account(k.substringBefore('|'))?.network?.title }.joinToString(", ").ifBlank { null }) { dlg = "merge" }
@@ -1188,6 +1340,31 @@ fun MediaViewer(src: String) {
             IconButton({ scope.launch { localCopy(src)?.let { share(ctx, it) } } }) { Icon(Icons.Outlined.Share, null, tint = Color.White) }
             IconButton({ scope.launch { val f = localCopy(src); val ok = f != null && saveToGallery(ctx, f); Toast.makeText(ctx, if (ok) L("Saved to gallery") else L("Could not save"), Toast.LENGTH_SHORT).show() } }) {
                 Icon(Icons.Outlined.Download, null, tint = Color.White)
+            }
+            // ⋮ menu: make a sticker from what is on screen (like WhatsApp), saved to the sticker drawer
+            var menu by remember { mutableStateOf(false) }
+            Box {
+                IconButton({ menu = true }) { Icon(Icons.Outlined.MoreVert, null, tint = Color.White) }
+                DropdownMenu(menu, { menu = false }, containerColor = Color(0xFF1C1C1E)) {
+                    val isVideo = src.substringBefore('?').let { it.endsWith(".mp4") || it.endsWith(".webm") || it.endsWith(".thumb.jpg") }
+                    fun makeSticker(animated: Boolean) {
+                        menu = false
+                        scope.launch {
+                            val f = localCopy(if (animated) src.replace(".thumb.jpg", ".mp4") else src)
+                            val b = if (f == null) null else withContext(Dispatchers.IO) {
+                                val u = Uri.fromFile(f)
+                                (if (animated) AnimatedStickerMaker.make(ctx, u, true) else StickerMaker.make(ctx, u, true, StickerMaker.AUTO))?.also { StickerMaker.save(it) }
+                            }
+                            Toast.makeText(ctx, if (b != null) L("Sticker saved") else L("Could not make sticker"), Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    if (!isVideo) DropdownMenuItem(text = { Text(L("Make sticker"), color = Color.White) }, onClick = { makeSticker(false) },
+                        leadingIcon = { Icon(Icons.Outlined.StickyNote2, null, tint = Color.White) })
+                    if (isVideo) DropdownMenuItem(text = { Text(L("Make video sticker"), color = Color.White) }, onClick = { makeSticker(true) },
+                        leadingIcon = { Icon(Icons.Outlined.PlayArrow, null, tint = Color.White) })
+                    DropdownMenuItem(text = { Text(L("Share"), color = Color.White) }, onClick = { menu = false; scope.launch { localCopy(src)?.let { share(ctx, it) } } },
+                        leadingIcon = { Icon(Icons.Outlined.Share, null, tint = Color.White) })
+                }
             }
         }
     }

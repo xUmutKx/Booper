@@ -7,7 +7,12 @@ import app.booper.engine.Engine
 import app.booper.engine.Notifier
 import app.booper.service.SyncService
 
-class BooperApp : Application() {
+class BooperApp : Application(), coil.ImageLoaderFactory {
+    /** Animated WebP / GIF stickers play in the chat (Android 9+ decoder). */
+    override fun newImageLoader(): coil.ImageLoader = coil.ImageLoader.Builder(this)
+        .components { if (android.os.Build.VERSION.SDK_INT >= 28) add(coil.decode.ImageDecoderDecoder.Factory()) else add(coil.decode.GifDecoder.Factory()) }
+        .crossfade(true).build()
+
     override fun onCreate() {
         super.onCreate()
         app.booper.engine.Backup.installCrashLogger(this)

@@ -528,6 +528,10 @@ func (a *tgAccount) toMsg(m *tg.Message, download bool) jMsg {
 					if download {
 						a.fetch(key+".webp", loc)
 					}
+				} else if strings.Contains(doc.MimeType, "webm") {
+					// video sticker (VP9 WebM): played looped and muted in the chat
+					jm.Media = []jMedia{{Type: "sticker", Src: "bm:" + key + ".webm"}}
+					a.fetch(key+".webm", loc)
 				} else if jm.Text == "" {
 					jm.Text = "Sticker"
 				}

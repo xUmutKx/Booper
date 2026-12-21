@@ -24,6 +24,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Explicit
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -56,21 +58,41 @@ import org.json.JSONObject
 private data class FeedMedia(val url: String, val video: Boolean)
 private data class FeedPost(val id: String, val user: String, val pic: String, val caption: String, val likes: Long, val ts: Long, val media: List<FeedMedia>, val net: Network = Network.INSTAGRAM, val extra: String = "", val link: String = "", val nsfw: Boolean = false)
 
-/** Social tab: posts of the people you follow (Instagram), loaded on demand, nothing is marked as seen. */
-private fun redditCookie() = runCatching { android.webkit.CookieManager.getInstance().getCookie("https://www.reddit.com") }.getOrNull().orEmpty()
+/** Reddit cookies live in the account's own WebView profile (not the default cookie jar). Must run on the main thread. */
+private fun redditCookieOf(accId: String): String = runCatching {
+    val cm = if (app.booper.engine.Engine.multiProfile) runCatching { androidx.webkit.ProfileStore.getInstance().getOrCreateProfile("acc_$accId").cookieManager }.getOrNull() else null
+    (cm ?: android.webkit.CookieManager.getInstance()).getCookie("https://www.reddit.com")
+}.getOrNull().orEmpty()
+
+private fun FeedPost.toJson() = JSONObject().put("id", id).put("user", user).put("pic", pic).put("caption", caption).put("likes", likes).put("ts", ts)
+    .put("net", net.id).put("extra", extra).put("link", link).put("nsfw", nsfw)
+    .put("media", org.json.JSONArray(media.map { JSONObject().put("url", it.url).put("video", it.video) }))
+private fun feedPostFrom(o: JSONObject): FeedPost {
+    val m = o.optJSONArray("media") ?: org.json.JSONArray()
+    return FeedPost(o.optString("id"), o.optString("user"), o.optString("pic"), o.optString("caption"), o.optLong("likes"), o.optLong("ts"),
+        (0 until m.length()).map { FeedMedia(m.getJSONObject(it).optString("url"), m.getJSONObject(it).optBoolean("video")) },
+        Network.of(o.optString("net", "instagram")), o.optString("extra"), o.optString("link"), o.optBoolean("nsfw"))
+}
+/** Last loaded posts on disk: the feed opens instantly and still shows when there is no connection. */
+private fun feedCache() = java.io.File(app.booper.engine.Engine.appContext().filesDir, "feed_cache.json")
+private fun loadFeedCache(): List<FeedPost> = runCatching {
+    val a = org.json.JSONArray(feedCache().readText()); (0 until a.length()).map { feedPostFrom(a.getJSONObject(it)) }
+}.getOrDefault(emptyList())
+private fun saveFeedCache(l: List<FeedPost>) = runCatching { feedCache().writeText(org.json.JSONArray(l.take(150).map { it.toJson() }).toString()) }
 
 private fun unesc(u: String) = u.replace("&amp;", "&")
 
 /** Home feed of the signed-in Reddit web session (newest first), read with the WebView's cookies. */
-private fun redditPage(after: String): Pair<List<FeedPost>, String> {
-    val c = redditCookie(); if (c.isBlank()) return emptyList<FeedPost>() to ""
-    val u = java.net.URL("https://old.reddit.com/new.json?limit=30&raw_json=1" + if (after.isNotBlank()) "&after=$after" else "")
-    val cn = (u.openConnection() as java.net.HttpURLConnection).apply {
-        connectTimeout = 12000; readTimeout = 15000
+private fun redditPage(c: String, after: String): Pair<List<FeedPost>, String> {
+    if (c.isBlank()) error("Reddit: " + L("Login required"))
+    fun get(host: String): java.net.HttpURLConnection = (java.net.URL("https://$host/new.json?limit=30&raw_json=1" + if (after.isNotBlank()) "&after=$after" else "").openConnection() as java.net.HttpURLConnection).apply {
+        connectTimeout = 12000; readTimeout = 15000; instanceFollowRedirects = true
         setRequestProperty("Cookie", c)
-        setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14; SM-S911B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36")
+        setRequestProperty("User-Agent", app.booper.engine.Engine.MOBILE_UA)
         setRequestProperty("Accept", "application/json")
     }
+    var cn = get("old.reddit.com")
+    if (cn.responseCode != 200) cn = get("www.reddit.com")
     if (cn.responseCode != 200) error("Reddit " + cn.responseCode)
     val root = JSONObject(cn.inputStream.bufferedReader().readText()).getJSONObject("data")
     val ch = root.getJSONArray("children"); val out = ArrayList<FeedPost>()
@@ -101,7 +123,7 @@ private fun redditPage(after: String): Pair<List<FeedPost>, String> {
 fun FeedScreen() {
     val ig = Store.accounts.value.firstOrNull { it.enabled && it.network == Network.INSTAGRAM }
     val rd = Store.accounts.value.firstOrNull { it.enabled && it.network == Network.REDDIT }
-    val posts = remember { mutableStateListOf<FeedPost>() }
+    val posts = remember { mutableStateListOf<FeedPost>().apply { addAll(loadFeedCache()) } }
     var igNext by remember { mutableStateOf("") }
     var rdNext by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
@@ -121,16 +143,19 @@ fun FeedScreen() {
             if (a != null) for (i in 0 until a.length()) {
                 val p = a.getJSONObject(i); val m = p.getJSONArray("media")
                 fresh.add(FeedPost(p.optString("id"), p.optString("user"), p.optString("pic"), p.optString("caption"), p.optLong("likes"), p.optLong("ts"),
-                    (0 until m.length()).map { FeedMedia(m.getJSONObject(it).optString("url"), m.getJSONObject(it).optString("type") == "video") }))
+                    (0 until m.length()).map { FeedMedia(m.getJSONObject(it).optString("url"), m.getJSONObject(it).optString("type") == "video") }, link = p.optString("link")))
             }
             igNext = o.optString("next"); igMore = igNext.isNotBlank()
         }.onFailure { errs.add("Instagram: " + (it.message ?: "")) }
-        if (rd != null && (reset || rdMore)) withContext(Dispatchers.IO) { runCatching { redditPage(if (reset) "" else rdNext) } }.onSuccess { (l, n) ->
+        val rc = if (rd != null) redditCookieOf(rd.id) else ""
+        if (rd != null && (reset || rdMore)) withContext(Dispatchers.IO) { runCatching { redditPage(rc, if (reset) "" else rdNext) } }.onSuccess { (l, n) ->
             fresh.addAll(l); rdNext = n; rdMore = n.isNotBlank()
         }.onFailure { errs.add(it.message ?: "Reddit") }
-        if (reset) posts.clear()
+        // keep what we had (cache) when nothing new could be loaded, e.g. offline
+        if (reset && fresh.isNotEmpty()) posts.clear()
         fresh.filter { f -> posts.none { it.id == f.id } }.let { posts.addAll(it) }
         val sorted = posts.sortedByDescending { it.ts }; posts.clear(); posts.addAll(sorted)
+        if (fresh.isNotEmpty()) withContext(Dispatchers.IO) { saveFeedCache(sorted) }
         err = errs.joinToString("\n")
         loading = false
     }
@@ -143,6 +168,10 @@ fun FeedScreen() {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null) }
             Text(L("Social"), Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.Medium)
+            // NSFW filter as an icon toggle
+            IconButton({ nsfw = !nsfw; sp.edit().putBoolean("feedNsfw", nsfw).apply() }) {
+                Icon(if (nsfw) Icons.Outlined.Explicit else Icons.Outlined.VisibilityOff, "NSFW", tint = if (nsfw) Color(0xFFFF4500) else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
         if (ig == null && rd == null) Text(L("Add an Instagram or Reddit account to see posts here."), Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (err.isNotBlank()) Text(err, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
@@ -150,12 +179,12 @@ fun FeedScreen() {
             val subs = posts.filter { it.net == Network.REDDIT && (nsfw || !it.nsfw) }.groupingBy { it.user }.eachCount().entries.sortedByDescending { it.value }.take(8).map { it.key }
             val chips = buildList { add("all" to L("All")); if (ig != null) add("ig" to "Instagram"); if (rd != null) add("rd" to "Reddit"); subs.forEach { add("sub:$it" to it) } }
             chips.forEach { (k, name) -> FilterChip(src == k, { src = k }, { Text(name) }) }
-            FilterChip(nsfw, { nsfw = !nsfw; sp.edit().putBoolean("feedNsfw", nsfw).apply() }, { Text("NSFW") })
         }
         val shown = posts.filter { p -> (nsfw || !p.nsfw) && when { src == "all" -> true; src == "ig" -> p.net == Network.INSTAGRAM; src == "rd" -> p.net == Network.REDDIT; else -> p.user == src.removePrefix("sub:") } }
         LazyColumn(Modifier.weight(1f), state = state) {
-            itemsIndexed(shown, key = { _, p -> p.id }) { _, p -> PostCard(p) }
+            itemsIndexed(shown, key = { _, p -> p.net.id + p.id }) { _, p -> PostCard(p) }
             if (loading) item { Text("…", Modifier.fillMaxWidth().padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            if (!loading && shown.isEmpty() && posts.isNotEmpty()) item { Text(L("No posts here"), Modifier.fillMaxWidth().padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
     }
 }
@@ -163,8 +192,10 @@ fun FeedScreen() {
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun PostCard(p: FeedPost) {
+    val ctx0 = androidx.compose.ui.platform.LocalContext.current
+    val open = { if (p.link.isNotBlank()) runCatching { ctx0.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(p.link))) } }
     Column(Modifier.fillMaxWidth().padding(bottom = 14.dp)) {
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.clickable { open() }.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (p.pic.isNotBlank()) AsyncImage(p.pic, null, Modifier.size(34.dp).clip(CircleShape), contentScale = ContentScale.Crop)
             else NetTile(p.net, 34.dp)
             Column(Modifier.padding(start = 10.dp).weight(1f)) {
@@ -176,7 +207,7 @@ private fun PostCard(p: FeedPost) {
         val pager = rememberPagerState { p.media.size }
         if (p.media.isNotEmpty()) HorizontalPager(pager, Modifier.fillMaxWidth().aspectRatio(1f).background(Color.Black)) { i ->
             val m = p.media[i]
-            Box(Modifier.fillMaxSize().clickable { Nav.push(Screen.MediaView(m.url)) }, contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxSize().clickable { if (m.video && p.link.isNotBlank()) open() else Nav.push(Screen.MediaView(m.url)) }, contentAlignment = Alignment.Center) {
                 AsyncImage(m.url, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
                 if (m.video) Box(Modifier.size(54.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
                     Icon(Icons.Outlined.PlayArrow, null, tint = Color.White, modifier = Modifier.size(34.dp))
@@ -189,6 +220,6 @@ private fun PostCard(p: FeedPost) {
             if (p.likes != 0L) Text((if (p.net == Network.REDDIT) "▲ " else "♥ ") + p.likes, Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold) else Box(Modifier.weight(1f))
             if (p.link.isNotBlank()) Text(L("Share"), Modifier.clickable { ctx.startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, p.link), null)) }.padding(8.dp), fontSize = 14.sp, color = MaterialTheme.colorScheme.primary)
         }
-        if (p.caption.isNotBlank()) Text(p.caption, Modifier.padding(horizontal = 12.dp), fontSize = 14.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
+        if (p.caption.isNotBlank()) Text(p.caption, Modifier.clickable { open() }.padding(horizontal = 12.dp), fontSize = 14.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
     }
 }

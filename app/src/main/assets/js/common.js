@@ -7,6 +7,13 @@ window.__booper = (function () {
   B.$$ = (s, r) => { try { return Array.from((r || document).querySelectorAll(s)); } catch (e) { return []; } };
   B.txt = e => e ? String(e.innerText || e.textContent || '').trim() : '';
   B.lines = e => B.txt(e).split('\n').map(s => s.trim()).filter(Boolean);
+  // like txt, but emoji drawn as <img alt="😀"> keep their character
+  B.rich = e => {
+    if (!e) return '';
+    try { const c = e.cloneNode(true); c.querySelectorAll('img[alt]').forEach(im => { const a = im.getAttribute('alt') || ''; if (a && a.length <= 16) im.replaceWith(document.createTextNode(a)); }); return String(c.innerText || c.textContent || '').trim(); } catch (x) { return B.txt(e); }
+  };
+  // hidden sessions never play video/audio (a feed left open would autoplay reels in the background)
+  B.hush = () => { try { document.querySelectorAll('video,audio').forEach(v => { if (!v.__booperKeep) { v.muted = true; if (!v.paused) v.pause(); } }); } catch (x) {} };
   const timeRe = /^(\d{1,2}[:.]\d{2}(\s?[AaPp][Mm])?|dün|yesterday|bugün|today|now|şimdi|\d{1,2}[\/.]\d{1,2}([\/.]\d{2,4})?|pzt|sal|çar|per|cum|cmt|paz|pazartesi|salı|çarşamba|perşembe|cuma|cumartesi|pazar|mon|tue|wed|thu|fri|sat|sun|monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d+\s?(s|m|h|d|w|y|dk|sa|g|hf|min|sn|hafta|gün|saat|dakika)\.?( ago| önce)?)$/i;
   B.isTime = s => timeRe.test(String(s).trim());
   B.hash = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(16); };
@@ -154,6 +161,7 @@ window.__booper = (function () {
 
   B.tick = (force) => {
     try {
+      if (!window.__booperVisible) B.hush();
       const st = A.state();
       const sj = JSON.stringify(st);
       if (sj !== B.lastState || force) { B.lastState = sj; post('state', st); }
@@ -162,7 +170,7 @@ window.__booper = (function () {
       const cj = JSON.stringify(chats);
       if (cj !== B.lastChats || force) { B.lastChats = cj; if (chats.length) post('chats', chats); else if (force) { post('unknownChats', {}); try { const e2e = [...new Set([...document.querySelectorAll('[data-e2e]')].map(x => x.getAttribute('data-e2e')))].slice(0, 30).join(','); const cls = [...new Set([...document.querySelectorAll('[class]')].map(x => String(x.className).split(' ').find(c => /chat|conversation|inbox/i.test(c))).filter(Boolean))].slice(0, 15).join(','); post('diag', { url: location.pathname, e2e, cls }); } catch (e) {} } }
       if (B.active) {
-        const msgs = A.messages().slice(-250).map(m => { m.media = (m.media || []).map(x => ({ type: x.type || 'image', src: B.local(x.src), w: x.w || 0, h: x.h || 0, dur: x.dur || '' })); return m; });
+        const msgs = A.messages().slice(-250).map(m => { m.media = (m.media || []).map(x => ({ type: x.type || 'image', src: B.local(x.src), w: x.w || 0, h: x.h || 0, dur: x.dur || '', url: x.url || '' })); return m; });
         const mj = JSON.stringify(msgs);
         if (mj !== B.lastMsgs || force) { B.lastMsgs = mj; post('messages', { chat: B.active, msgs }); }
       }

@@ -73,7 +73,9 @@ data class Chat(
     val key get() = "$accountId|$id"
 }
 
-data class Media(val type: String, val src: String, val local: String? = null, val w: Int = 0, val h: Int = 0, val dur: String = "")
+data class Media(val type: String, val src: String, val local: String? = null, val w: Int = 0, val h: Int = 0, val dur: String = "",
+                 /** Web link behind the media (e.g. a shared TikTok video). */
+                 val url: String = "")
 
 data class Message(
     val id: String,
@@ -87,7 +89,12 @@ data class Message(
     val date: String = "",
     val ts: Long = 0,
     val seen: Boolean = false,
-    val delivered: Boolean = false
+    val delivered: Boolean = false,
+    /** Who wrote the quoted message: "me", a name, or "" when unknown. */
+    val quoteFrom: String = "",
+    val quoteId: String = "",
+    /** Local send state: "" sent/received, "sending", or the error text when it failed. */
+    val failed: String = ""
 )
 
 /** Local-only per-chat state (pin, archive, labels, snooze…). */
@@ -110,19 +117,24 @@ data class ChatMeta(
     val pinOrder: Long = 0,
     val bubble: Int = 0,             // 0 follow global setting, 1 always, 2 never
     val link: String = "",           // merged-chat group id (same person on several networks)
-    val noMerge: Boolean = false     // user split this chat: never auto-merge it again
+    val noMerge: Boolean = false,    // user split this chat: never auto-merge it again
+    val autoDl: Int = 0,             // media auto-download: 0 follow settings, 1 always, 2 never (preview only)
+    val sendVia: String = "",        // merged chats: chat key new messages go to ("" = most recent network)
+    val showVia: Boolean = false     // merged chats: show the "Send to …" switcher above the composer
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("p", pinned).put("a", archived).put("lp", lowPriority).put("m", muted).put("s", snoozeUntil)
         .put("l", locked).put("o", obscure).put("h", hidden).put("lb", JSONArray(labels.toList()))
         .put("bc", bubbleColor).put("r", reminderAt).put("mu", markedUnread).put("bm", JSONArray(bookmarks.toList()))
         .put("ls", lastSeenMsg).put("nk", nick).put("po", pinOrder).put("bu", bubble).put("lk", link).put("nm", noMerge)
+        .put("ad", autoDl).put("sv", sendVia).put("shv", showVia)
 
     companion object {
         fun from(o: JSONObject) = ChatMeta(
             o.optBoolean("p"), o.optBoolean("a"), o.optBoolean("lp"), o.optBoolean("m"), o.optLong("s"),
             o.optBoolean("l"), o.optBoolean("o"), o.optBoolean("h"), o.optJSONArray("lb").strings().toSet(),
-            o.optLong("bc"), o.optLong("r"), o.optBoolean("mu"), o.optJSONArray("bm").strings().toSet(), o.optString("ls"), o.optString("nk"), o.optLong("po"), o.optInt("bu"), o.optString("lk"), o.optBoolean("nm")
+            o.optLong("bc"), o.optLong("r"), o.optBoolean("mu"), o.optJSONArray("bm").strings().toSet(), o.optString("ls"), o.optString("nk"), o.optLong("po"), o.optInt("bu"), o.optString("lk"), o.optBoolean("nm"),
+            o.optInt("ad"), o.optString("sv"), o.optBoolean("shv")
         )
     }
 }
