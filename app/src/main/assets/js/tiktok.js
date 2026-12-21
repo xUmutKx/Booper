@@ -13,8 +13,17 @@ Object.assign(B.A, {
   msgText(el) {
     const t = el.querySelector('[data-e2e="dm-new-message-text"]');
     if (t) return B.txt(t);
-    if (el.querySelector('[data-e2e="dm-new-shared-video"]')) return '🎬 Shared video';
+    const sv = el.querySelector('[data-e2e="dm-new-shared-video"]');
+    if (sv) { const n = sv.querySelector('[class*="PNickname"]'); const a = el.querySelector('a[href*="/video/"]'); return '🎬 ' + (n ? '@' + B.txt(n) : 'Shared video') + (a ? ' ' + a.href : ''); }
     return '';
+  },
+  msgMedia(el) {
+    const v = el.querySelector('[data-e2e="dm-new-shared-video"]'); if (!v) return [];
+    const m = /url\(["']?([^"')]+)["']?\)/.exec(v.style.backgroundImage || '');
+    const out = [];
+    if (m && m[1]) out.push({ type: 'image', src: m[1].replace(/&amp;/g, '&') });
+    const vid = v.querySelector('video'); if (vid && (vid.currentSrc || vid.src)) out.push({ type: 'video', src: (m ? m[1] + '#v=' : '#v=') + (vid.currentSrc || vid.src) });
+    return out;
   },
   bubble(el) { return el.querySelector('[data-e2e="dm-new-message-text"], [data-e2e="dm-new-shared-video"]') || el; },
   handleOf(l) { const m = l && /\/@([^/?#]+)/.exec(l.getAttribute('href') || ''); return m ? m[1] : ''; },

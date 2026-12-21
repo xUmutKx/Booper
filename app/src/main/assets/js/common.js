@@ -102,6 +102,7 @@ window.__booper = (function () {
       const media = B.$$('img', el).filter(im => (im.naturalWidth || im.width) > 90 && !/emoji|avatar|profile/i.test(im.className + im.alt))
         .map(im => ({ type: 'image', src: im.currentSrc || im.src, w: im.naturalWidth, h: im.naturalHeight }));
       B.$$('video', el).forEach(v => media.push({ type: 'video', src: v.poster || v.currentSrc || v.src }));
+      if (A.msgMedia) { try { A.msgMedia(el).forEach(x => media.push(x)); } catch (e) {} }
       const out = A.msgOut ? A.msgOut(el) : B.isOut(A.bubble ? (A.bubble(el) || el) : el);
       const id = A.msgId ? A.msgId(el) : (el.id || el.getAttribute('data-id') || el.getAttribute('data-mid') || ('h' + B.hash((sender || '') + '|' + text + '|' + i)));
       return { id, out, text: text || '', sender, time: A.msgTime ? A.msgTime(el) : '', media };

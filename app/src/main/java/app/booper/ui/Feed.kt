@@ -25,6 +25,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.Icon
+import kotlinx.coroutines.launch
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -62,16 +64,43 @@ private fun redditCookie() = runCatching { android.webkit.CookieManager.getInsta
 private fun unesc(u: String) = u.replace("&amp;", "&")
 
 /** Home feed of the signed-in Reddit web session (newest first), read with the WebView's cookies. */
+private fun rsp() = app.booper.engine.Engine.appContext().getSharedPreferences("booper", 0)
+private var rToken = "" ; private var rTokenUntil = 0L
+
+/** Own Reddit "script" app (id, secret, your username and password): the official API instead of the web session. */
+private fun redditToken(): String? {
+    val p = rsp(); val id = p.getString("redditId", "").orEmpty(); val sec = p.getString("redditSecret", "").orEmpty()
+    val u = p.getString("redditUser", "").orEmpty(); val pw = p.getString("redditPass", "").orEmpty()
+    if (id.isBlank() || u.isBlank() || pw.isBlank()) return null
+    if (rToken.isNotBlank() && System.currentTimeMillis() < rTokenUntil) return rToken
+    val cn = (java.net.URL("https://www.reddit.com/api/v1/access_token").openConnection() as java.net.HttpURLConnection).apply {
+        requestMethod = "POST"; doOutput = true; connectTimeout = 12000; readTimeout = 15000
+        setRequestProperty("Authorization", "Basic " + android.util.Base64.encodeToString("$id:$sec".toByteArray(), android.util.Base64.NO_WRAP))
+        setRequestProperty("User-Agent", "android:app.booper:1.0 (by /u/$u)")
+        setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+    }
+    cn.outputStream.use { it.write("grant_type=password&username=${java.net.URLEncoder.encode(u, "UTF-8")}&password=${java.net.URLEncoder.encode(pw, "UTF-8")}".toByteArray()) }
+    val txt = (if (cn.responseCode == 200) cn.inputStream else cn.errorStream).bufferedReader().readText()
+    val o = JSONObject(txt)
+    val t = o.optString("access_token")
+    if (t.isBlank()) error("Reddit: " + o.optString("error", "login failed"))
+    rToken = t; rTokenUntil = System.currentTimeMillis() + (o.optLong("expires_in", 3600) - 120) * 1000
+    return t
+}
+
+/** Home feed (newest first): official API when an app key is set, otherwise the signed-in web session's cookies. */
 private fun redditPage(after: String): Pair<List<FeedPost>, String> {
-    val c = redditCookie(); if (c.isBlank()) return emptyList<FeedPost>() to ""
-    val u = java.net.URL("https://old.reddit.com/new.json?limit=30&raw_json=1" + if (after.isNotBlank()) "&after=$after" else "")
+    val tok = redditToken()
+    val c = redditCookie(); if (tok == null && c.isBlank()) return emptyList<FeedPost>() to ""
+    val q = "new.json?limit=30&raw_json=1" + if (after.isNotBlank()) "&after=$after" else ""
+    val u = java.net.URL(if (tok != null) "https://oauth.reddit.com/" + q.replace("new.json", "new") else "https://old.reddit.com/$q")
     val cn = (u.openConnection() as java.net.HttpURLConnection).apply {
         connectTimeout = 12000; readTimeout = 15000
-        setRequestProperty("Cookie", c)
-        setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14; SM-S911B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36")
+        if (tok != null) { setRequestProperty("Authorization", "bearer $tok"); setRequestProperty("User-Agent", "android:app.booper:1.0") }
+        else { setRequestProperty("Cookie", c); setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14; SM-S911B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36") }
         setRequestProperty("Accept", "application/json")
     }
-    if (cn.responseCode != 200) error("Reddit " + cn.responseCode)
+    if (cn.responseCode != 200) error("Reddit " + cn.responseCode + if (tok == null) " – " + L("set a Reddit API key (gear icon)") else "")
     val root = JSONObject(cn.inputStream.bufferedReader().readText()).getJSONObject("data")
     val ch = root.getJSONArray("children"); val out = ArrayList<FeedPost>()
     for (i in 0 until ch.length()) {
@@ -107,6 +136,8 @@ fun FeedScreen() {
     var loading by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf("") }
     var src by remember { mutableStateOf("all") }
+    var redditDlg by remember { mutableStateOf(false) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     val sp = remember { app.booper.engine.Engine.appContext().getSharedPreferences("booper", 0) }
     var nsfw by remember { mutableStateOf(sp.getBoolean("feedNsfw", false)) }
     var igMore by remember { mutableStateOf(ig != null) }
@@ -143,7 +174,9 @@ fun FeedScreen() {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null) }
             Text(L("Social"), Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.Medium)
+            IconButton({ redditDlg = true }) { Icon(Icons.Outlined.Settings, null) }
         }
+        if (redditDlg) RedditKeyDialog { redditDlg = false; if (it) { rToken = ""; scope.launch { load(true) } } }
         if (ig == null && rd == null) Text(L("Add an Instagram or Reddit account to see posts here."), Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (err.isNotBlank()) Text(err, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -192,4 +225,25 @@ private fun PostCard(p: FeedPost) {
         }
         if (p.caption.isNotBlank()) Text(p.caption, Modifier.padding(horizontal = 12.dp), fontSize = 14.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
     }
+}
+
+@Composable
+private fun RedditKeyDialog(done: (Boolean) -> Unit) {
+    val p = rsp()
+    var id by remember { mutableStateOf(p.getString("redditId", "").orEmpty()) }
+    var sec by remember { mutableStateOf(p.getString("redditSecret", "").orEmpty()) }
+    var user by remember { mutableStateOf(p.getString("redditUser", "").orEmpty()) }
+    var pw by remember { mutableStateOf(p.getString("redditPass", "").orEmpty()) }
+    androidx.compose.material3.AlertDialog(onDismissRequest = { done(false) }, title = { Text("Reddit API") },
+        text = {
+            Column {
+                Text(L("reddit.com/prefs/apps › create app › type \"script\" (redirect uri: http://localhost). The client id is under the app name."), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                androidx.compose.material3.OutlinedTextField(id, { id = it }, label = { Text("Client ID") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+                androidx.compose.material3.OutlinedTextField(sec, { sec = it }, label = { Text("Secret") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
+                androidx.compose.material3.OutlinedTextField(user, { user = it }, label = { Text(L("Reddit username")) }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
+                androidx.compose.material3.OutlinedTextField(pw, { pw = it }, label = { Text(L("Reddit password")) }, singleLine = true, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
+            }
+        },
+        confirmButton = { androidx.compose.material3.TextButton({ p.edit().putString("redditId", id.trim()).putString("redditSecret", sec.trim()).putString("redditUser", user.trim()).putString("redditPass", pw).apply(); done(true) }) { Text(L("Save")) } },
+        dismissButton = { androidx.compose.material3.TextButton({ done(false) }) { Text(L("Cancel")) } })
 }

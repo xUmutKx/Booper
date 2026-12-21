@@ -76,7 +76,9 @@ type igAccount struct {
 	lastIDs map[string]string
 	viewer  string
 	every   time.Duration
-	backoff time.Duration // extra wait after Instagram throttles us
+	backoff time.Duration     // extra wait after Instagram throttles us
+	hdPic   map[string]string // pk -> high-res profile picture
+	hdSeen  map[string]bool
 }
 
 var igs = map[string]*igAccount{}
@@ -453,10 +455,14 @@ func (a *igAccount) poll(first bool) error {
 	}
 	inbox := obj(res["inbox"])
 	var chats []jChat
+	var hdJobs [][3]string
 	for _, t := range arr(inbox["threads"]) {
 		th := obj(t)
 		c, msgs, changed := a.thread(th)
 		chats = append(chats, c)
+		if us := arr(th["users"]); first && th["is_group"] != true && len(us) == 1 {
+			hdJobs = append(hdJobs, [3]string{str(obj(us[0])["pk"]), c.ID, ""})
+		}
 		if changed && !first {
 			for _, m := range msgs {
 				if m.TS > 0 {
@@ -471,6 +477,11 @@ func (a *igAccount) poll(first bool) error {
 	}
 	if first {
 		emit("chats", a.id, map[string]any{"chats": chats})
+		byID := map[string]jChat{}
+		for _, c := range chats {
+			byID[c.ID] = c
+		}
+		go a.fetchHD(hdJobs, byID)
 	}
 	// message requests (pending inbox)
 	if first {
@@ -507,6 +518,13 @@ func (a *igAccount) thread(th map[string]any) (jChat, []jMsg, bool) {
 	}
 	title := str(th["thread_title"])
 	group := th["is_group"] == true
+	if !group && len(users) == 1 {
+		a.mu.Lock()
+		if hd := a.hdPic[str(obj(users[0])["pk"])]; hd != "" {
+			avatar = hd
+		}
+		a.mu.Unlock()
+	}
 	c := jChat{ID: id, Title: title, Group: group, Muted: th["muted"] == true, Avatar: avatar}
 	items := arr(th["items"])
 	var msgs []jMsg
@@ -1021,4 +1039,41 @@ func igSharedMedia(md map[string]any) *jMedia {
 		return nil
 	}
 	return &jMedia{Type: "image", Src: thumb}
+}
+
+// fetchHD swaps the 150px thumbnails for the full-size profile pictures, slowly (one lookup every ~1.5s, 30 at most).
+func (a *igAccount) fetchHD(jobs [][3]string, chats map[string]jChat) {
+	n := 0
+	for _, j := range jobs {
+		if n >= 30 {
+			return
+		}
+		pk, cid := j[0], j[1]
+		a.mu.Lock()
+		if a.hdSeen == nil {
+			a.hdSeen = map[string]bool{}
+			a.hdPic = map[string]string{}
+		}
+		seen := a.hdSeen[pk]
+		a.hdSeen[pk] = true
+		a.mu.Unlock()
+		if seen || pk == "" {
+			continue
+		}
+		n++
+		time.Sleep(1500 * time.Millisecond)
+		res, code, err := a.do("GET", "users/"+pk+"/info/", nil)
+		if err != nil || code >= 400 {
+			continue
+		}
+		u := obj(obj(res["user"])["hd_profile_pic_url_info"])
+		if url := str(u["url"]); url != "" {
+			a.mu.Lock()
+			a.hdPic[pk] = url
+			a.mu.Unlock()
+			c := chats[cid]
+			c.Avatar = url
+			emit("chat", a.id, map[string]any{"chat": c})
+		}
+	}
 }
