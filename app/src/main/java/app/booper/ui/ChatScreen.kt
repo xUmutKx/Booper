@@ -22,6 +22,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.material.icons.automirrored.outlined.ExitToApp
+import androidx.compose.material.icons.automirrored.outlined.CallMerge
+import androidx.compose.material.icons.automirrored.outlined.CallSplit
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.automirrored.outlined.Forward
 import app.booper.engine.Native
@@ -92,6 +94,7 @@ import androidx.compose.material.icons.outlined.EmojiEmotions
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FormatPaint
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardDoubleArrowDown
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Lock
@@ -109,6 +112,8 @@ import androidx.compose.material.icons.outlined.Update
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -214,14 +219,24 @@ fun ChatScreen(key: String) = ChatView(key, quick = false)
 
 @Composable
 fun ChatView(key: String, quick: Boolean, bubble: Boolean = false, onClose: () -> Unit = { Nav.pop() }) {
-    val chat = Store.chat(key)
+    // merged chats: one timeline, the composer sends through the chosen network ("via")
+    var via by remember(key) { mutableStateOf(key) }
+    ChatViewInner(via, key, quick, bubble, onClose) { via = it }
+}
+
+@Composable
+private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boolean, onClose: () -> Unit, onVia: (String) -> Unit) {
+    val chat = Store.chat(home) ?: Store.chat(key)
     val acc = Store.account(key.substringBefore('|'))
     val msgsAll by Store.messages.collectAsState()
     val metaAll by Store.meta.collectAsState()
     val s by Prefs.s.collectAsState()
     val mv by Engine.mediaVersion.collectAsState()
     val m = metaAll[key] ?: ChatMeta()
-    val msgs = msgsAll[key].orEmpty()
+    val links = remember(metaAll, home) { Store.linked(home) }
+    val srcOf = remember { HashMap<String, String>() }
+    val msgs = if (links.size < 2) msgsAll[key].orEmpty() else links.flatMap { k -> msgsAll[k].orEmpty().onEach { srcOf[it.id] = k } }.sortedBy { it.ts }
+    fun sk(x: Message) = srcOf[x.id] ?: key
     var text by remember { mutableStateOf(Ui.drafts[key] ?: "") }
     SideEffect { Ui.chatKey = key }
     DisposableEffect(key) { onDispose { if (text.isNotBlank()) Ui.drafts[key] = text else Ui.drafts.remove(key) } }
@@ -264,8 +279,11 @@ fun ChatView(key: String, quick: Boolean, bubble: Boolean = false, onClose: () -
         Engine.visibleChat = key
         Engine.openChat(key)
         if (!bubble) Notifier.cancel(key)
-        Store.editMeta(key) { it.copy(markedUnread = false) }
-        Store.setChatField(key) { it.copy(unread = 0) }
+        Store.linked(key).forEach { k ->
+            if (k != key) { Engine.openChat(k); Engine.closeChat(k) }
+            Store.editMeta(k) { it.copy(markedUnread = false) }
+            Store.setChatField(k) { it.copy(unread = 0) }
+        }
         onDispose {
             Engine.visibleChat = null
             Voice.stop()
@@ -332,7 +350,7 @@ fun ChatView(key: String, quick: Boolean, bubble: Boolean = false, onClose: () -
 
     fun send() {
         val t = text.trim()
-        editing?.let { em -> if (t.isNotEmpty()) Native.editMsg(key, em.id, t); editing = null; text = ""; return }
+        editing?.let { em -> if (t.isNotEmpty()) Native.editMsg(sk(em), em.id, t); editing = null; text = ""; return }
         if (pending.isNotEmpty()) {
             pending.forEachIndexed { i, (u, m) -> sendBytes(u, m, if (i == 0) t else "") }
             pending = emptyList(); text = ""; reply = null; return
@@ -346,7 +364,7 @@ fun ChatView(key: String, quick: Boolean, bubble: Boolean = false, onClose: () -
             } else t.chunked(limit).forEach { Engine.send(key, it) }
             text = ""; reply = null; return
         }
-        Engine.send(key, t, reply?.id ?: "")
+        Engine.send(key, t, reply?.takeIf { sk(it) == key }?.id ?: "")
         text = ""; reply = null; Ui.drafts.remove(key)
     }
 
@@ -392,6 +410,9 @@ fun ChatView(key: String, quick: Boolean, bubble: Boolean = false, onClose: () -
                 Box(Modifier.animateItem(fadeInSpec = tween(320), fadeOutSpec = tween(180), placementSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow))) { Bubble(msg, m, s, grouped, rev.getOrNull(i - 1).let { nw -> nw == null || nw.out != msg.out || nw.sender != msg.sender || (nw.ts - msg.ts) >= 5 * 60_000 }, chat?.group == true, msg.id in m.bookmarks, quick, mv, onLong = { selected = msg }, onReply = { reply = msg }) }
                 if (i == firstUnread - 1 && firstUnread > 0) NewDivider()
                 if (s.timeSeparators && msg.date.isNotBlank() && (older == null || older.date != msg.date)) DateHeader(dateLabel(msg.date))
+                if (links.size > 1 && (older == null || sk(older) != sk(msg))) Store.account(sk(msg).substringBefore('|'))?.let { a ->
+                    Text(a.network.title + " · " + a.name, Modifier.fillMaxWidth().padding(vertical = 6.dp), fontSize = 11.sp, color = Color.Gray, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                }
             }
             if (msgs.isEmpty()) item {
                 Text(if (acc?.loggedIn == true || acc?.network?.kind == Kind.AI) L("No messages yet") else L("Account not connected"),
@@ -430,6 +451,22 @@ fun ChatView(key: String, quick: Boolean, bubble: Boolean = false, onClose: () -
                         IconButton({ previewAt = null }) { Icon(Icons.Outlined.Close, null, tint = Color.White) }
                         Text("${pager.currentPage + 1} / ${pending.size}", color = Color.White, modifier = Modifier.weight(1f))
                         IconButton({ val k = pager.currentPage; pending = pending.filterIndexed { j, _ -> j != k }; if (pending.isEmpty()) previewAt = null }) { Icon(Icons.Outlined.Delete, null, tint = Color.White) }
+                    }
+                }
+            }
+        }
+        if (links.size > 1) {
+            var viaMenu by remember { mutableStateOf(false) }
+            Box(Modifier.padding(start = 16.dp, top = 4.dp)) {
+                Row(Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0xFF1C1C1E)).clickable { viaMenu = true }.padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(L("Send to") + " " + (chat?.name() ?: "") + " · " + (acc?.network?.title ?: ""), fontSize = 12.sp, color = Color.White)
+                    Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.size(16.dp), tint = Color.White)
+                }
+                DropdownMenu(viaMenu, { viaMenu = false }) {
+                    links.forEach { k ->
+                        val a = Store.account(k.substringBefore('|'))
+                        DropdownMenuItem(text = { Text((Store.chat(k)?.name() ?: "") + " · " + (a?.network?.title ?: "") + " (" + (a?.name ?: "") + ")", fontWeight = if (k == key) FontWeight.Bold else FontWeight.Normal) },
+                            onClick = { viaMenu = false; onVia(k) })
                     }
                 }
             }
@@ -494,7 +531,7 @@ fun ChatView(key: String, quick: Boolean, bubble: Boolean = false, onClose: () -
                 Column(Modifier.padding(horizontal = 28.dp).widthIn(max = 340.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Row(Modifier.clip(RoundedCornerShape(30.dp)).background(Color.Black).border(1.dp, Color(0xFF2A2A2A), RoundedCornerShape(30.dp)).padding(horizontal = 10.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                         listOf("❤️", "😂", "👍", "😮", "😢", "🙏").forEach { e ->
-                            Text(e, fontSize = 28.sp, modifier = Modifier.clip(CircleShape).clickable { Engine.react(key, msg.id, e); burst = e; selected = null }.padding(5.dp))
+                            Text(e, fontSize = 28.sp, modifier = Modifier.clip(CircleShape).clickable { Engine.react(sk(msg), msg.id, e); burst = e; selected = null }.padding(5.dp))
                         }
                     }
                     Spacer(Modifier.height(10.dp))
@@ -514,8 +551,8 @@ fun ChatView(key: String, quick: Boolean, bubble: Boolean = false, onClose: () -
                         if (msg.out && native && acc?.network != Network.INSTAGRAM && msg.text.isNotBlank()) MenuRow(Icons.Outlined.Edit, L("Edit")) { editing = msg; text = msg.text; selected = null }
                         if (msg.out) MenuRow(Icons.Outlined.Info, L("Info")) { infoMsg = msg; selected = null }
                         MenuRow(Icons.AutoMirrored.Outlined.Forward, L("Forward")) { Ui.share = ShareData(msg.text, emptyList()); selected = null; onClose() }
-                        if (native && (msg.out && acc?.network != Network.INSTAGRAM)) MenuRow(Icons.Outlined.Delete, L("Delete for everyone")) { Native.deleteMsg(key, msg.id, true); selected = null }
-                        MenuRow(Icons.Outlined.DeleteOutline, L("Delete for me")) { Native.deleteMsg(key, msg.id, false); selected = null }
+                        if (native && (msg.out && acc?.network != Network.INSTAGRAM)) MenuRow(Icons.Outlined.Delete, L("Delete for everyone")) { Native.deleteMsg(sk(msg), msg.id, true); selected = null }
+                        MenuRow(Icons.Outlined.DeleteOutline, L("Delete for me")) { Native.deleteMsg(sk(msg), msg.id, false); selected = null }
                         MenuRow(Icons.Outlined.Share, L("Share")) { ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, msg.text), null)); selected = null }
                     }
                 }
@@ -843,6 +880,11 @@ fun ChatInfoScreen(key: String) {
         item { MenuRow(Icons.Outlined.ChatBubbleOutline, L("Bubble"), sub = listOf(L("Default"), L("Always"), L("Never"))[m.bubble.coerceIn(0, 2)]) {
             Store.editMeta(key) { it.copy(bubble = (it.bubble + 1) % 3) }
         } }
+        if (c?.group != true) item {
+            val others = Store.linked(key).drop(1)
+            MenuRow(Icons.AutoMirrored.Outlined.CallMerge, L("Merge with…"), sub = others.mapNotNull { k -> Store.account(k.substringBefore('|'))?.network?.title }.joinToString(", ").ifBlank { null }) { dlg = "merge" }
+        }
+        if (m.link.isNotBlank()) item { MenuRow(Icons.AutoMirrored.Outlined.CallSplit, L("Unmerge")) { Store.linked(key).forEach { Store.unmerge(it) } } }
         item { Spacer(Modifier.height(18.dp)) }
         if (c?.group == true && acc?.network?.kind == Kind.NATIVE && acc.network != Network.INSTAGRAM) item {
             MenuRow(Icons.AutoMirrored.Outlined.ExitToApp, L("Leave group / channel")) { Native.leave(key); Store.editMeta(key) { it.copy(archived = true) }; Nav.pop() }
@@ -866,6 +908,7 @@ fun ChatInfoScreen(key: String) {
         "snooze" -> TimePickDialog(L("Snooze"), { dlg = "" }) { t -> Store.editMeta(key) { it.copy(snoozeUntil = t) } }
         "remind" -> TimePickDialog(L("Remind me"), { dlg = "" }) { t -> Store.editMeta(key) { it.copy(reminderAt = t) }; Notifier.alarm(t, ActionReceiver.REMIND, key, key.hashCode() + 11) }
         "labels" -> LabelPicker(key) { dlg = "" }
+        "merge" -> MergePicker(key) { dlg = "" }
         "color" -> ColorPickDialog(L("Bubble color for this chat"), m.bubbleColor, { dlg = "" }) { col -> Store.editMeta(key) { it.copy(bubbleColor = col) } }
         "nick" -> NickDialog(m.nick, c?.title ?: "", { dlg = "" }) { n -> Store.editMeta(key) { it.copy(nick = n) } }
         "info" -> AlertDialog(onDismissRequest = { dlg = "" }, confirmButton = { TextButton({ dlg = "" }) { Text(L("Close")) } }, title = { Text(c?.title ?: "") }, text = {
