@@ -416,7 +416,22 @@ private val TR: Map<String, String> = hashMapOf(
     "Voice message" to "Sesli mesaj",
     "Saved posts (offline)" to "Kayıtlı gönderiler (çevrimdışı)",
     "Tap to send · long-press to remove · + makes a sticker from a photo or a video" to "Göndermek için dokun · silmek için basılı tut · + fotoğraf ya da videodan çıkartma yapar",
-    "No posts here" to "Burada gönderi yok"
+    "No posts here" to "Burada gönderi yok",
+    "Download the latest build (APK)" to "Son derlemeyi indir (APK)",
+    "Build status (GitHub Actions)" to "Derleme durumu (GitHub Actions)",
+    "Search Reddit" to "Reddit'te ara",
+    "Saved" to "Kaydedilenler",
+    "Add subreddit" to "Subreddit ekle",
+    "A subreddit (pics), a multireddit (pics+aww+earthporn) or a custom feed (user/name/m/feed)." to "Bir subreddit (pics), multireddit (pics+aww+earthporn) ya da özel akış (user/isim/m/akış).",
+    "Hide posts from" to "Gönderilerini gizle:",
+    "Show posts from" to "Gönderilerini göster:",
+    "Remove this feed" to "Bu akışı kaldır",
+    "Show stories in the inbox too" to "Hikâyeleri gelen kutusunda da göster",
+    "Add" to "Ekle",
+    "Off" to "Kapalı",
+    "Daily" to "Her gün",
+    "Keep streak" to "Seriyi koru",
+    "If you haven't written to this person by noon, Booper sends this once a day so the streak continues." to "Öğlene kadar bu kişiye yazmadıysan Booper seri bozulmasın diye bunu günde bir kez gönderir."
 )
 
 fun isTurkish(): Boolean = when (Prefs.v.lang) { 1 -> false; 2 -> true; else -> Locale.getDefault().language == "tr" }

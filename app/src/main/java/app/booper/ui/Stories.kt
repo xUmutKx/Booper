@@ -134,7 +134,9 @@ fun StoriesScreen() {
 fun StoryRing(name: String, size: Int, pic: String? = null, muted: Boolean = false, net: app.booper.data.Network? = null, close: Boolean = false) {
     val green = Brush.linearGradient(listOf(Color(0xFF25D366), Color(0xFF16A34A)))
     // WhatsApp statuses and Instagram close-friends stories are green; other Instagram stories keep the rainbow ring
-    val ring = if (muted) Brush.linearGradient(listOf(Color.Gray, Color.Gray)) else if (close || net == app.booper.data.Network.WHATSAPP) green else Brush.sweepGradient(listOf(Color(0xFFFEDA75), Color(0xFFFA7E1E), Color(0xFFD62976), Color(0xFF962FBF), Color(0xFFFEDA75)))
+    val ring = if (muted) Brush.linearGradient(listOf(Color.Gray, Color.Gray)) else if (close || net == app.booper.data.Network.WHATSAPP) green
+        else if (net == app.booper.data.Network.TIKTOK) Brush.sweepGradient(listOf(Color(0xFFFE2C55), Color(0xFF25F4EE), Color(0xFFFE2C55)))
+        else Brush.sweepGradient(listOf(Color(0xFFFEDA75), Color(0xFFFA7E1E), Color(0xFFD62976), Color(0xFF962FBF), Color(0xFFFEDA75)))
     Box(Modifier.size(size.dp)) {
         Box(Modifier.fillMaxSize().clip(CircleShape).border(2.dp, ring, CircleShape)
             .padding(4.dp).clip(CircleShape).background(Color.Black), contentAlignment = Alignment.Center) {
@@ -182,7 +184,11 @@ fun StoryViewer(groups: List<StoryGroup>, start: Int, onClose: () -> Unit) {
 /** Horizontal row of story rings shown above the inbox list. */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-fun StoriesRow() {
+fun StoriesRow(inSocial: Boolean = false) {
+    // stories (Instagram + WhatsApp statuses) live on the Social screen; the inbox shows them only when asked to
+    val sp = remember { storyPrefs() }
+    var inInbox by remember { mutableStateOf(sp.getBoolean("storiesInInbox", false)) }
+    if (!inSocial && !inInbox) return
     val msgs by Store.messages.collectAsState()
     var ig by remember { mutableStateOf(listOf<StoryGroup>()) }
     LaunchedEffect(Unit) { ig = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { igStoryGroups() } }
@@ -203,7 +209,12 @@ fun StoriesRow() {
     menu?.let { g ->
         androidx.compose.material3.AlertDialog(onDismissRequest = { menu = null }, confirmButton = { androidx.compose.material3.TextButton({ menu = null }) { Text(L("Close")) } },
             title = { Text(g.who) }, text = {
-                MenuRow(if (g.hidden) Icons.Outlined.Notifications else Icons.Outlined.NotificationsOff, if (g.hidden) L("Unmute stories") else L("Mute stories")) { toggleHiddenStory(g.who); hv++; menu = null }
+                Column {
+                    MenuRow(if (g.hidden) Icons.Outlined.Notifications else Icons.Outlined.NotificationsOff, if (g.hidden) L("Unmute stories") else L("Mute stories")) { toggleHiddenStory(g.who); hv++; menu = null }
+                    MenuRow(Icons.Outlined.Notifications, L("Show stories in the inbox too"), trailing = { BSwitch(inInbox) { v -> inInbox = v; sp.edit().putBoolean("storiesInInbox", v).apply() } }) {
+                        inInbox = !inInbox; sp.edit().putBoolean("storiesInInbox", inInbox).apply()
+                    }
+                }
             })
     }
 }

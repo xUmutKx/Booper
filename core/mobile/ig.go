@@ -942,14 +942,17 @@ func IGFeed(acc, maxID string) (string, error) {
 		Type string `json:"type"`
 	}
 	type post struct {
-		ID      string  `json:"id"`
-		User    string  `json:"user"`
-		Pic     string  `json:"pic"`
-		Caption string  `json:"caption"`
-		Likes   int64   `json:"likes"`
-		TS      int64   `json:"ts"`
-		Media   []media `json:"media"`
-		Link    string  `json:"link"`
+		ID       string  `json:"id"`
+		User     string  `json:"user"`
+		Pic      string  `json:"pic"`
+		Caption  string  `json:"caption"`
+		Likes    int64   `json:"likes"`
+		TS       int64   `json:"ts"`
+		Media    []media `json:"media"`
+		Link     string  `json:"link"`
+		Liker    string  `json:"liker"`
+		LikerPic string  `json:"likerPic"`
+		Comments int64   `json:"comments"`
 	}
 	one := func(m map[string]any) *media {
 		if v := arr(m["video_versions"]); len(v) > 0 {
@@ -972,6 +975,12 @@ func IGFeed(acc, maxID string) (string, error) {
 			p.ID = str(m["id"])
 		}
 		p.Caption = str(obj(m["caption"])["text"])
+		p.Comments = num(m["comment_count"])
+		if fl := arr(m["facepile_top_likers"]); len(fl) > 0 {
+			p.Liker, p.LikerPic = str(obj(fl[0])["username"]), str(obj(fl[0])["profile_pic_url"])
+		} else if tl := arr(m["top_likers"]); len(tl) > 0 {
+			p.Liker = str(tl[0])
+		}
 		if code := str(m["code"]); code != "" {
 			p.Link = "https://www.instagram.com/p/" + code + "/"
 		}
