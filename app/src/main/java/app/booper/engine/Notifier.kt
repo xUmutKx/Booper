@@ -57,7 +57,7 @@ object Notifier {
             val p = prev[c.id]
             val newer = (p == null && c.unread > 0) || (p != null && c.unread > p.unread) ||
                 (p != null && c.unread > 0 && c.preview != p.preview)
-            if (newer) { AutoArchive.onIncoming(c.key); message(acc, c) }
+            if (newer) { if (p != null) AutoArchive.onIncoming(c.key); message(acc, c) }
         }
     }
 
