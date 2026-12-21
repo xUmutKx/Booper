@@ -751,11 +751,11 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
                     var overflow by remember(msg.id) { mutableStateOf(false) }
                     val maxL = if (expanded || s.collapseLines <= 0) Int.MAX_VALUE else s.collapseLines
                     Text(if (obscure && !reveal) androidx.compose.ui.text.AnnotatedString(msg.text) else linkified(msg.text), color = fg, fontSize = s.msgFontSize.sp, lineHeight = (s.msgFontSize * 1.25f).sp, maxLines = maxL, overflow = TextOverflow.Ellipsis,
-                        onTextLayout = { if (!expanded) overflow = it.hasVisualOverflow },
+                        onTextLayout = { if (!expanded) overflow = it.hasVisualOverflow || (it.lineCount >= maxL && maxL != Int.MAX_VALUE && it.didOverflowHeight) },
                         modifier = Modifier.padding(start = 13.dp, end = 13.dp, top = 7.dp, bottom = if (overflow || expanded) 2.dp else 7.dp)
                             .let { if (obscure && !reveal && Build.VERSION.SDK_INT >= 31) it.blur(8.dp) else it })
-                    if (overflow || expanded) Text(if (expanded) L("Show less") else L("Show more"), color = fg.copy(alpha = 0.7f), fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.clickable { expanded = !expanded }.padding(start = 13.dp, end = 13.dp, bottom = 7.dp, top = 2.dp))
+                    if (overflow || expanded) Text(if (expanded) L("Show less") else L("Show more"), color = fg, fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(start = 13.dp, end = 13.dp, bottom = 8.dp, top = 4.dp))
                 }
                 if (quick && !msg.out) IconButton(onReply) { Icon(Icons.AutoMirrored.Outlined.Reply, null) }
             }
