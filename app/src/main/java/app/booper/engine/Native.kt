@@ -318,6 +318,7 @@ object Native : Listener {
             "media" -> { Engine.mediaVersion.value++; io.launch { toGallery(o.optString("key")) } }
             "senderAvatar" -> { val n = o.optString("name"); val u = o.optString("url"); if (n.isNotBlank() && u.isNotBlank()) { senderAvatars[Contacts.name(n)] = u; senderAvatars[n] = u } }
             "avatar" -> Store.setChatField("$acc|${o.getString("chat")}") { it.copy(avatar = o.getString("url")) }
+            "alias" -> Store.addAlias("$acc|${o.getString("lid")}", "$acc|${o.getString("pn")}")
             "names" -> {
                 val n = o.getJSONObject("names")
                 Store.chats.value[acc]?.let { l ->
