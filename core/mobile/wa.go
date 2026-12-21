@@ -684,7 +684,10 @@ func (a *waAccount) sendMediaVO(chat, mime, name string, data []byte, caption st
 	ctx := context.Background()
 	var msg *waE2E.Message
 	kind := "document"
+	forceDoc := strings.HasPrefix(mime, "doc:")
+	mime = strings.TrimPrefix(mime, "doc:")
 	switch {
+	case forceDoc:
 	case strings.HasPrefix(mime, "image/"):
 		kind = "image"
 	case strings.HasPrefix(mime, "video/"):

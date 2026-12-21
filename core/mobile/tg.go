@@ -752,7 +752,9 @@ func (a *tgAccount) sendMediaVO(chat, mime, name string, data []byte, caption st
 		return "", err
 	}
 	var media tg.InputMediaClass
-	if strings.HasPrefix(mime, "image/") && !strings.Contains(mime, "gif") {
+	forceDoc := strings.HasPrefix(mime, "doc:")
+	mime = strings.TrimPrefix(mime, "doc:")
+	if !forceDoc && strings.HasPrefix(mime, "image/") && !strings.Contains(mime, "gif") {
 		up := &tg.InputMediaUploadedPhoto{File: f}
 		if viewOnce {
 			up.TTLSeconds = 0x7FFFFFFF
@@ -763,7 +765,7 @@ func (a *tgAccount) sendMediaVO(chat, mime, name string, data []byte, caption st
 		if strings.HasPrefix(mime, "audio/") {
 			attrs = append(attrs, &tg.DocumentAttributeAudio{Voice: strings.Contains(mime, "ogg")})
 		}
-		ud := &tg.InputMediaUploadedDocument{File: f, MimeType: mime, Attributes: attrs}
+		ud := &tg.InputMediaUploadedDocument{File: f, MimeType: mime, Attributes: attrs, ForceFile: forceDoc}
 		if viewOnce {
 			ud.TTLSeconds = 0x7FFFFFFF
 		}

@@ -232,6 +232,7 @@ fun Root() {
             Screen.Stories -> StoriesScreen()
             Screen.Blast -> BlastScreen()
             Screen.Feed -> FeedScreen()
+            is Screen.Video -> VideoScreen(s.src)
             Screen.Accounts -> AccountsScreen()
             Screen.Appearance -> AppearanceScreen()
             Screen.Notifications -> NotificationsScreen()

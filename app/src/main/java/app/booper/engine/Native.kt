@@ -211,7 +211,7 @@ object Native : Listener {
         // Show the message right away with an "Uploading…" label; the real one replaces it when the server confirms.
         val pid = "pending_" + System.currentTimeMillis()
         val ext = name.substringAfterLast('.', "bin").lowercase().take(5)
-        val type = when { mime.startsWith("image/") -> "image"; mime.startsWith("video/") -> "file"; mime.startsWith("audio/") -> "audio"; else -> "file" }
+        val type = when { mime.startsWith("doc:") -> "file"; mime.startsWith("image/") -> "image"; mime.startsWith("video/") -> "file"; mime.startsWith("audio/") -> "audio"; else -> "file" }
         runCatching { File(Engine.mediaDir(), "$pid.$ext").writeBytes(data) }
         val sz = if (data.size > 1 shl 20) "%.1f MB".format(data.size / 1048576f) else "${data.size / 1024} KB"
         Store.mergeMessages(key, listOf(app.booper.data.Message(pid, true, (if (caption.isNotBlank()) "$caption\n" else "") + "⏳ " + L("Uploading…"),

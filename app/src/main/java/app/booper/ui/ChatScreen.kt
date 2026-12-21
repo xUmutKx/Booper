@@ -147,6 +147,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -200,7 +203,7 @@ import java.net.URL
 import java.util.UUID
 import kotlin.math.roundToInt
 
-private fun mediaModel(src: String): Any? = Engine.mediaFile(src) ?: src.takeIf { it.startsWith("http") }
+private fun mediaModel(src0: String): Any? { val src = src0.substringBefore("#v="); return Engine.mediaFile(src) ?: src.takeIf { it.startsWith("http") } }
 
 private val emojiSet: List<String> = run {
     val s = "😀😂🥹😍🥰😘😎🤔😴😭😡👍👎🙏👏🔥❤️💔✨🎉🤝💯😅😇🤗😬🙄😱🤯🥳😏😉🤩😋😜🤤😷🤒🤧💪👀🙌👌✌️🤞👋🌹🌸⭐🌙☀️⚡❄️🍕🍔☕🍺🎂⚽🎮🎵📷💻📱🚗✈️🏠💰🎁"
@@ -210,19 +213,40 @@ private val emojiSet: List<String> = run {
     out
 }
 
-/** Shared player for voice messages. */
+/** Shared player for voice messages: seek, speed, progress. */
 object Voice {
     private var mp: MediaPlayer? = null
     var playing by mutableStateOf<String?>(null)
-    fun toggle(id: String, f: File) {
-        if (playing == id) { stop(); return }
+    var current by mutableStateOf<String?>(null)
+    var speed by mutableStateOf(1f)
+    var paused by mutableStateOf(false)
+    private var file: File? = null
+    private var lastPos = 0
+    fun start(id: String, f: File) {
         stop()
         runCatching {
-            mp = MediaPlayer().apply { setDataSource(f.absolutePath); setOnCompletionListener { stop() }; prepare(); start() }
-            playing = id
+            mp = MediaPlayer().apply { setDataSource(f.absolutePath); setOnCompletionListener { lastPos = 0; paused = true; playing = null }; prepare(); applySpeed(this); start() }
+            file = f; playing = id; current = id; paused = false
         }
     }
-    fun stop() { runCatching { mp?.stop(); mp?.release() }; mp = null; playing = null }
+    private fun applySpeed(p: MediaPlayer) { runCatching { p.playbackParams = p.playbackParams.setSpeed(speed) } }
+    fun toggle(id: String, f: File) {
+        if (current == id && mp != null) {
+            val p = mp!!
+            if (playing == id) { p.pause(); playing = null; paused = true } else { applySpeed(p); p.start(); playing = id; paused = false }
+            return
+        }
+        start(id, f)
+    }
+    fun cycleSpeed() { speed = when (speed) { 1f -> 1.5f; 1.5f -> 2f; else -> 1f }; mp?.let { p -> if (playing != null) applySpeed(p) } }
+    fun position(id: String): Float { val p = mp ?: return 0f; if (current != id) return 0f; return runCatching { p.currentPosition.toFloat() / p.duration.coerceAtLeast(1) }.getOrDefault(0f) }
+    fun millis(id: String): Int = if (current == id) runCatching { mp?.currentPosition ?: 0 }.getOrDefault(0) else 0
+    fun total(id: String): Int = if (current == id) runCatching { mp?.duration ?: 0 }.getOrDefault(0) else 0
+    fun seek(id: String, f: File, frac: Float) {
+        if (current != id || mp == null) { start(id, f) }
+        mp?.let { p -> runCatching { p.seekTo((p.duration * frac.coerceIn(0f, 1f)).toInt()) } }
+    }
+    fun stop() { runCatching { mp?.stop(); mp?.release() }; mp = null; playing = null; current = null; paused = false }
 }
 
 @Composable
@@ -277,6 +301,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     var reply by remember { mutableStateOf<Message?>(null) }
     var editing by remember { mutableStateOf<Message?>(null) }
     var pending by remember { mutableStateOf(listOf<Pair<Uri, String?>>()) }
+    var hd by remember { mutableStateOf(true) }
     var search by remember { mutableStateOf<String?>(null) }
     var recording by remember { mutableStateOf<MediaRecorder?>(null) }
     val ctx = LocalContext.current
@@ -311,10 +336,26 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     fun sendBytes(uri: Uri, forcedMime: String? = null, caption: String = text.trim()) = scope.launch {
         val cr = ctx.contentResolver
         val mime = forcedMime ?: cr.getType(uri) ?: "application/octet-stream"
-        val bytes = withContext(Dispatchers.IO) { cr.openInputStream(uri)?.use { it.readBytes() } } ?: return@launch
+        var bytes = withContext(Dispatchers.IO) { cr.openInputStream(uri)?.use { it.readBytes() } } ?: return@launch
+        var outMime = mime
+        if (!hd && mime.startsWith("image/") && !mime.contains("gif")) {
+            // SD: shrink to 1280px JPEG
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
+                    var ss = 1; while (maxOf(o.outWidth, o.outHeight) / (ss * 2) >= 1280) ss *= 2
+                    val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, android.graphics.BitmapFactory.Options().apply { inSampleSize = ss })
+                    val k = 1280f / maxOf(bmp.width, bmp.height)
+                    val sm = if (k < 1f) android.graphics.Bitmap.createScaledBitmap(bmp, (bmp.width * k).toInt(), (bmp.height * k).toInt(), true) else bmp
+                    val os = java.io.ByteArrayOutputStream(); sm.compress(android.graphics.Bitmap.CompressFormat.JPEG, 78, os)
+                    if (os.size() < bytes.size) { bytes = os.toByteArray(); outMime = "image/jpeg" }
+                }
+            }
+        }
         if (bytes.size > 90 * 1024 * 1024) { Toast.makeText(ctx, L("File too large"), Toast.LENGTH_SHORT).show(); return@launch }
         val name = displayName(ctx, uri)
-        Engine.sendFile(key, name, mime, bytes, caption); replied = true
+        Engine.sendFile(key, name, outMime, bytes, caption); replied = true
     }
     LaunchedEffect(key) {
         // content shared into Booper from another app
@@ -333,8 +374,8 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     if (locSheet) AlertDialog(onDismissRequest = { locSheet = false }, title = { Text(L("Location")) }, text = { Text(L("Share your location")) },
         confirmButton = { TextButton({ locSheet = false; pendingLive = true; locPerm.launch(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION)) }) { Text(L("Live (15 min)")) } },
         dismissButton = { TextButton({ locSheet = false; pendingLive = false; locPerm.launch(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION)) }) { Text(L("Current location")) } })
-    val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { u -> if (u != null) queue(u) }
-    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> if (u != null) queue(u) }
+    val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(30)) { l -> if (l.isNotEmpty()) { l.forEach { queue(it) }; previewAt = 0 } }
+    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { l -> l.forEach { u -> queue(u, "doc:" + (ctx.contentResolver.getType(u) ?: "application/octet-stream")) } }
     val camUri = remember { FileProvider.getUriForFile(ctx, "app.booper.files", camFile) }
     val takePic = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok -> if (ok) queue(camUri, "image/jpeg") }
     val camPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) takePic.launch(camUri) }
@@ -460,21 +501,44 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
         }
         previewAt?.let { start ->
             if (pending.isEmpty()) previewAt = null
-            else androidx.compose.ui.window.Dialog({ previewAt = null }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+            else androidx.compose.ui.window.Dialog({ previewAt = null }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
                 val pager = androidx.compose.foundation.pager.rememberPagerState(start.coerceIn(0, pending.size - 1)) { pending.size }
-                Box(Modifier.fillMaxSize().background(Color.Black)) {
-                    androidx.compose.foundation.pager.HorizontalPager(pager, Modifier.fillMaxSize()) { p ->
-                        val (u, mm) = pending.getOrNull(p) ?: return@HorizontalPager
-                        val pm = mm ?: ctx.contentResolver.getType(u) ?: ""
-                        if (pm.startsWith("image/") || pm.startsWith("video/")) AsyncImage(u, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-                        else Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(Icons.Outlined.Description, null, Modifier.size(64.dp), tint = Color.White); Text(displayName(ctx, u), color = Color.White)
-                        }
-                    }
+                Column(Modifier.fillMaxSize().background(Color.Black)) {
                     Row(Modifier.fillMaxWidth().statusBarsPadding().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         IconButton({ previewAt = null }) { Icon(Icons.Outlined.Close, null, tint = Color.White) }
-                        Text("${pager.currentPage + 1} / ${pending.size}", color = Color.White, modifier = Modifier.weight(1f))
+                        Text("${pager.currentPage + 1} / ${pending.size}", color = Color.White, modifier = Modifier.weight(1f).padding(start = 6.dp), fontSize = 18.sp)
                         IconButton({ val k = pager.currentPage; pending = pending.filterIndexed { j, _ -> j != k }; if (pending.isEmpty()) previewAt = null }) { Icon(Icons.Outlined.Delete, null, tint = Color.White) }
+                    }
+                    androidx.compose.foundation.pager.HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth()) { p ->
+                        val (u, mm) = pending.getOrNull(p) ?: return@HorizontalPager
+                        val pm = mm ?: ctx.contentResolver.getType(u) ?: ""
+                        if (!pm.startsWith("doc:") && (pm.startsWith("image/") || pm.startsWith("video/"))) AsyncImage(u, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                        else Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(Icons.Outlined.Description, null, Modifier.size(64.dp), tint = Color.White); Text(displayName(ctx, u), color = Color.White, modifier = Modifier.padding(12.dp))
+                            if (pm.startsWith("doc:")) Text(L("Sent as file"), color = Color(0xFFAAAAAA), fontSize = 13.sp)
+                        }
+                    }
+                    if (pending.size > 1) LazyRow(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(pending.size) { i ->
+                            Box(Modifier.size(52.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF1C1C1E)).border(if (i == pager.currentPage) 2.dp else 0.dp, Color.White, RoundedCornerShape(10.dp))
+                                .clickable { scope.launch { pager.animateScrollToPage(i) } }) {
+                                val pm = pending[i].second ?: ctx.contentResolver.getType(pending[i].first) ?: ""
+                                if (!pm.startsWith("doc:") && (pm.startsWith("image/") || pm.startsWith("video/"))) AsyncImage(pending[i].first, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                                else Icon(Icons.Outlined.Description, null, Modifier.align(Alignment.Center), tint = Color.White)
+                            }
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 10.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (hd) "HD" else "SD", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp,
+                            modifier = Modifier.clip(RoundedCornerShape(16.dp)).background(Color(0xFF2A2A2A)).clickable { hd = !hd }.padding(horizontal = 18.dp, vertical = 14.dp))
+                        Spacer(Modifier.width(8.dp))
+                        TextField(text, { text = it }, Modifier.weight(1f), placeholder = { Text(L("Add a caption")) }, maxLines = 4,
+                            colors = TextFieldDefaults.colors(focusedContainerColor = Color(0xFF1C1C1E), unfocusedContainerColor = Color(0xFF1C1C1E), focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent, focusedTextColor = Color.White, unfocusedTextColor = Color.White),
+                            shape = RoundedCornerShape(22.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Box(Modifier.size(56.dp).clip(CircleShape).background(Color.White).clickable { previewAt = null; send() }, contentAlignment = Alignment.Center) {
+                            Icon(Icons.AutoMirrored.Outlined.Send, null, tint = Color.Black, modifier = Modifier.size(28.dp))
+                        }
                     }
                 }
             }
@@ -565,8 +629,17 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
             val side = if (msg.out) Alignment.End else Alignment.Start
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f)).clickable(indication = null, interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }) { close() }, contentAlignment = Alignment.Center) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp), horizontalAlignment = side) {
-                    Box(Modifier.widthIn(max = 330.dp).clip(RoundedCornerShape(22.dp)).background(Color.Black).border(1.dp, Color(0xFF3A3A3C), RoundedCornerShape(22.dp)).padding(horizontal = 14.dp, vertical = 9.dp)) {
-                        Text(msg.text.ifBlank { if (msg.media.isNotEmpty()) "📷" else "" }, maxLines = 8, overflow = TextOverflow.Ellipsis, fontSize = s.msgFontSize.sp, lineHeight = (s.msgFontSize * 1.25f).sp, color = Color.White)
+                    val pm = msg.media.firstOrNull { it.type == "image" || it.type == "video" || it.type == "sticker" }
+                    if (pm != null) Box(Modifier.widthIn(max = 330.dp).clip(RoundedCornerShape(22.dp)).border(1.dp, Color(0xFF3A3A3C), RoundedCornerShape(22.dp))
+                        .clickable { if (pm.type == "video") { close(); openVideo(ctx, pm.src) } else { close(); Nav.push(Screen.MediaView(pm.src)) } }) {
+                        val model = mediaModel(pm.src)
+                        if (model != null) AsyncImage(model, null, Modifier.widthIn(max = 330.dp).heightIn(max = 380.dp), contentScale = ContentScale.Fit)
+                        if (pm.type == "video") Box(Modifier.align(Alignment.Center).size(56.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Outlined.PlayArrow, null, tint = Color.White, modifier = Modifier.size(36.dp))
+                        }
+                    }
+                    if (msg.text.isNotBlank() || pm == null) Box(Modifier.padding(top = if (pm != null) 6.dp else 0.dp).widthIn(max = 330.dp).clip(RoundedCornerShape(22.dp)).background(Color.Black).border(1.dp, Color(0xFF3A3A3C), RoundedCornerShape(22.dp)).padding(horizontal = 14.dp, vertical = 9.dp)) {
+                        Text(msg.text.ifBlank { if (msg.media.isNotEmpty()) "📎" else "" }, maxLines = 8, overflow = TextOverflow.Ellipsis, fontSize = s.msgFontSize.sp, lineHeight = (s.msgFontSize * 1.25f).sp, color = Color.White)
                     }
                     Text(listOf(if (msg.date.isNotBlank()) dateLabel(msg.date) else "", msg.time).filter { it.isNotBlank() }.joinToString(" "), Modifier.padding(horizontal = 6.dp, vertical = 4.dp), fontSize = 11.sp, color = Color.White.copy(alpha = 0.85f), letterSpacing = 0.3.sp)
                     Row(Modifier.clip(RoundedCornerShape(24.dp)).background(Color.Black).padding(horizontal = 6.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -772,37 +845,100 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
     }
 }
 
-private fun openVideo(ctx: Context, src: String) {
+/** Plays videos inside the app: streamed http(s) urls ("thumb#v=url" for Instagram) or downloaded files. */
+internal fun openVideo(ctx: Context, src: String) {
+    if ("#v=" in src) { Nav.push(Screen.Video(src.substringAfter("#v="))); return }
+    if (src.startsWith("http")) { Nav.push(Screen.Video(src)); return }
     val f = Engine.mediaFile(src)
-    if (f == null) {
-        if (src.startsWith("http")) ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(src))) else { Native.downloadMedia(Ui.chatKey, src); Toast.makeText(ctx, L("Downloading…"), Toast.LENGTH_SHORT).show() }
-        return
+    if (f == null) { Native.downloadMedia(Ui.chatKey, src); Toast.makeText(ctx, L("Downloading…"), Toast.LENGTH_SHORT).show(); return }
+    Nav.push(Screen.Video(f.absolutePath))
+}
+
+@Composable
+fun VideoScreen(src: String) {
+    val ctx = LocalContext.current
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        androidx.compose.ui.viewinterop.AndroidView(factory = { c ->
+            android.widget.FrameLayout(c).also { fl ->
+                val vv = android.widget.VideoView(c)
+                fl.addView(vv, android.widget.FrameLayout.LayoutParams(-1, -1, android.view.Gravity.CENTER))
+                val mc = android.widget.MediaController(c); mc.setAnchorView(fl); vv.setMediaController(mc)
+                vv.setVideoURI(if (src.startsWith("http")) Uri.parse(src) else Uri.fromFile(File(src)))
+                vv.setOnPreparedListener { it.isLooping = false; vv.start() }
+                vv.setOnErrorListener { _, _, _ -> Toast.makeText(c, L("Could not play video"), Toast.LENGTH_SHORT).show(); true }
+            }
+        }, modifier = Modifier.fillMaxSize())
+        IconButton({ Nav.pop() }, Modifier.statusBarsPadding().padding(8.dp)) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null, tint = Color.White) }
     }
-    val uri = FileProvider.getUriForFile(ctx, "app.booper.files", f)
-    runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "video/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) }
 }
 
 @Composable
 private fun VoiceBubble(id: String, src: String, dur: String, bg: Color, fg: Color, shape: Shape, onLong: () -> Unit) {
     val f = Engine.mediaFile(src)
     val playing = Voice.playing == id
+    val active = Voice.current == id
     val ctx = LocalContext.current
-    val bars = remember(id) { val r = java.util.Random(id.hashCode().toLong()); List(34) { 0.25f + r.nextFloat() * 0.75f } }
-    Row(Modifier.padding(vertical = 2.dp).widthIn(max = 330.dp).clip(shape).background(bg)
-        .combinedClickable(onClick = {
-            when {
-                f != null -> Voice.toggle(id, f)
-                src.startsWith("http") -> ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(src)))
-                else -> { Native.downloadMedia(Ui.chatKey, src); Toast.makeText(ctx, L("Downloading…"), Toast.LENGTH_SHORT).show() }
-            }
-        }, onLongClick = onLong).padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, null, tint = fg, modifier = Modifier.size(32.dp))
-        Spacer(Modifier.width(10.dp))
-        Row(Modifier.height(34.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            bars.forEach { h -> Box(Modifier.width(3.dp).height((34 * h).dp).clip(RoundedCornerShape(2.dp)).background(fg.copy(alpha = if (playing) 1f else 0.85f))) }
+    var full by remember { mutableStateOf(false) }
+    val bars = remember(id) { val r = java.util.Random(id.hashCode().toLong()); List(64) { 0.2f + r.nextFloat() * 0.8f } }
+    var prog by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(playing, active) { while (active) { prog = Voice.position(id); kotlinx.coroutines.delay(80) }; if (!active) prog = 0f }
+    if (full && f != null) VoiceFull(id, f, bars, dur) { full = false }
+    fun play() {
+        when {
+            f != null -> Voice.toggle(id, f)
+            src.startsWith("http") -> ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(src)))
+            else -> { Native.downloadMedia(Ui.chatKey, src); Toast.makeText(ctx, L("Downloading…"), Toast.LENGTH_SHORT).show() }
         }
-        Spacer(Modifier.width(10.dp))
-        Text(dur.ifBlank { "--:--" }, color = fg, fontSize = 17.sp)
+    }
+    Row(Modifier.padding(vertical = 2.dp).fillMaxWidth(0.86f).widthIn(max = 340.dp).clip(shape).background(bg)
+        .combinedClickable(onClick = { play() }, onLongClick = { if (f != null) full = true else onLong() }).padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, null, tint = fg, modifier = Modifier.size(32.dp))
+        Spacer(Modifier.width(8.dp))
+        // waveform: tap or drag to jump
+        Waveform(bars, if (active) prog else 0f, fg, Modifier.weight(1f).height(36.dp)) { fr -> if (f != null) Voice.seek(id, f, fr) }
+        Spacer(Modifier.width(8.dp))
+        val left = if (active && Voice.total(id) > 0) Voice.total(id) - Voice.millis(id) else 0
+        Text(if (active && left > 0) "%d:%02d".format(left / 60000, left / 1000 % 60) else dur.ifBlank { "--:--" }, color = fg, fontSize = 15.sp)
+        if (active) Text("${Voice.speed.let { if (it == 1.5f) "1.5" else it.toInt().toString() }}x", color = fg, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(start = 8.dp).clip(RoundedCornerShape(10.dp)).background(fg.copy(alpha = 0.18f)).clickable { Voice.cycleSpeed() }.padding(horizontal = 8.dp, vertical = 4.dp))
+    }
+}
+
+@Composable
+private fun Waveform(bars: List<Float>, progress: Float, fg: Color, modifier: Modifier, onSeek: (Float) -> Unit) {
+    var w by remember { mutableFloatStateOf(1f) }
+    Row(modifier.onSizeChanged { w = it.width.toFloat().coerceAtLeast(1f) }
+        .pointerInput(Unit) { detectTapGestures { onSeek((it.x / w).coerceIn(0f, 1f)) } }
+        .pointerInput(Unit) { detectHorizontalDragGestures { ch, _ -> ch.consume(); onSeek((ch.position.x / w).coerceIn(0f, 1f)) } },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        bars.forEachIndexed { i, h ->
+            val done = i.toFloat() / bars.size < progress
+            Box(Modifier.weight(1f).fillMaxHeight(h).clip(RoundedCornerShape(2.dp)).background(fg.copy(alpha = if (done) 1f else 0.4f)))
+        }
+    }
+}
+
+/** Long-press on a voice message: full player with big waveform, scrubbing and speed. */
+@Composable
+private fun VoiceFull(id: String, f: File, bars: List<Float>, dur: String, onClose: () -> Unit) {
+    var prog by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(Unit) { while (true) { prog = Voice.position(id); kotlinx.coroutines.delay(60) } }
+    androidx.compose.ui.window.Dialog(onDismissRequest = onClose) {
+        Column(Modifier.clip(RoundedCornerShape(24.dp)).background(Color(0xFF141414)).padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Waveform(bars, prog, Color.White, Modifier.fillMaxWidth().height(110.dp)) { fr -> Voice.seek(id, f, fr) }
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                val t = Voice.total(id).takeIf { it > 0 }
+                Text("%d:%02d".format(Voice.millis(id) / 60000, Voice.millis(id) / 1000 % 60), color = Color(0xFFAAAAAA), fontSize = 13.sp)
+                Text(t?.let { "%d:%02d".format(it / 60000, it / 1000 % 60) } ?: dur, color = Color(0xFFAAAAAA), fontSize = 13.sp)
+            }
+            Row(Modifier.padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                Text("${Voice.speed.let { if (it == 1.5f) "1.5" else it.toInt().toString() }}x", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp,
+                    modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0xFF2A2A2A)).clickable { Voice.cycleSpeed() }.padding(horizontal = 14.dp, vertical = 8.dp))
+                Box(Modifier.size(64.dp).clip(CircleShape).background(Color.White).clickable { Voice.toggle(id, f) }, contentAlignment = Alignment.Center) {
+                    Icon(if (Voice.playing == id) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, null, tint = Color.Black, modifier = Modifier.size(40.dp))
+                }
+            }
+        }
     }
 }
 

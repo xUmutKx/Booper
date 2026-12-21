@@ -79,7 +79,7 @@ private fun redditPage(after: String): Pair<List<FeedPost>, String> {
         val media = ArrayList<FeedMedia>()
         val rv = d.optJSONObject("secure_media")?.optJSONObject("reddit_video") ?: d.optJSONObject("media")?.optJSONObject("reddit_video")
         val gd = d.optJSONObject("gallery_data"); val mm = d.optJSONObject("media_metadata")
-        if (rv != null) media.add(FeedMedia(rv.optString("fallback_url"), true))
+        if (rv != null) media.add(FeedMedia((d.optJSONObject("preview")?.optJSONArray("images")?.optJSONObject(0)?.optJSONObject("source")?.optString("url")?.let { unesc(it) } ?: "") + "#v=" + rv.optString("fallback_url"), true))
         else if (gd != null && mm != null) {
             val its = gd.getJSONArray("items")
             for (k in 0 until its.length()) { val m = mm.optJSONObject(its.getJSONObject(k).optString("media_id")); val su = m?.optJSONObject("s")?.optString("u").orEmpty(); if (su.isNotBlank()) media.add(FeedMedia(unesc(su), false)) }
@@ -174,10 +174,11 @@ private fun PostCard(p: FeedPost) {
             if (p.ts > 0) Text(java.text.SimpleDateFormat("d MMM", java.util.Locale.getDefault()).format(java.util.Date(p.ts)), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         val pager = rememberPagerState { p.media.size }
+        val ctxf = androidx.compose.ui.platform.LocalContext.current
         if (p.media.isNotEmpty()) HorizontalPager(pager, Modifier.fillMaxWidth().aspectRatio(1f).background(Color.Black)) { i ->
             val m = p.media[i]
-            Box(Modifier.fillMaxSize().clickable { Nav.push(Screen.MediaView(m.url)) }, contentAlignment = Alignment.Center) {
-                AsyncImage(m.url, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+            Box(Modifier.fillMaxSize().clickable { if (m.video) openVideo(ctxf, m.url) else Nav.push(Screen.MediaView(m.url)) }, contentAlignment = Alignment.Center) {
+                AsyncImage(m.url.substringBefore("#v="), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
                 if (m.video) Box(Modifier.size(54.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
                     Icon(Icons.Outlined.PlayArrow, null, tint = Color.White, modifier = Modifier.size(34.dp))
                 }

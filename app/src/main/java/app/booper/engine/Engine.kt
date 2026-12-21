@@ -267,7 +267,7 @@ object Engine {
         if (kind(key) == Kind.NATIVE) { Native.sendMedia(key, mime, name, bytes, caption); return }
         val acc = key.substringBefore('|')
         val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
-        js(acc, "__booper.sendFile(${q(name)},${q(mime)},${q(b64)},${q(caption)})")
+        js(acc, "__booper.sendFile(${q(name)},${q(mime.removePrefix("doc:"))},${q(b64)},${q(caption)})")
     }
 
     fun react(key: String, msgId: String, emoji: String) { if (kind(key) == Kind.NATIVE) Native.react(key, msgId, emoji) else reactWeb(key, msgId, emoji) }

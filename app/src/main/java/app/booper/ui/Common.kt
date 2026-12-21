@@ -81,6 +81,7 @@ sealed class Screen {
     data object Stories : Screen()
     data object Blast : Screen()
     data object Feed : Screen()
+    data class Video(val src: String) : Screen()
 }
 
 fun Long.color() = Color(this.toInt())

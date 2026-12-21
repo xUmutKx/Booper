@@ -588,10 +588,14 @@ func (a *igAccount) item(it map[string]any, names map[string]string, group bool)
 		if c := arr(obj(md["image_versions2"])["candidates"]); len(c) > 0 {
 			cc := obj(c[0])
 			typ := "image"
+			src := str(cc["url"])
 			if num(md["media_type"]) == 2 {
 				typ = "video"
+				if v := arr(md["video_versions"]); len(v) > 0 {
+					src += "#v=" + str(obj(v[0])["url"])
+				}
 			}
-			m.Media = []jMedia{{Type: typ, Src: str(cc["url"]), W: int(num(cc["width"])), H: int(num(cc["height"]))}}
+			m.Media = []jMedia{{Type: typ, Src: src, W: int(num(cc["width"])), H: int(num(cc["height"]))}}
 		}
 	case "voice_media":
 		au := obj(obj(obj(it["voice_media"])["media"])["audio"])
@@ -599,14 +603,61 @@ func (a *igAccount) item(it map[string]any, names map[string]string, group bool)
 	case "animated_media":
 		im := obj(obj(obj(it["animated_media"])["images"])["fixed_height"])
 		m.Media = []jMedia{{Type: "sticker", Src: str(im["url"])}}
-	case "clip", "media_share", "xma_media_share", "story_share", "reel_share", "xma_clip":
+	case "clip", "media_share", "xma_media_share", "story_share", "reel_share", "xma_clip", "felix_share", "xma_reel_share", "xma_story_share":
 		m.Text = "🎬 Shared a post"
-		if cl := obj(obj(it["clip"])["clip"]); cl != nil {
-			if c := arr(obj(cl["image_versions2"])["candidates"]); len(c) > 0 {
-				m.Media = []jMedia{{Type: "image", Src: str(obj(c[0])["url"])}}
+		typ := str(it["item_type"])
+		var md map[string]any
+		switch typ {
+		case "clip":
+			md = obj(obj(it["clip"])["clip"])
+		case "media_share":
+			md = obj(it["media_share"])
+		case "felix_share":
+			md = obj(obj(it["felix_share"])["video"])
+		case "reel_share":
+			md = obj(obj(it["reel_share"])["media"])
+			if t := str(obj(it["reel_share"])["text"]); t != "" {
+				m.Text = t
 			}
-			if cap := obj(cl["caption"]); cap != nil {
+		case "story_share":
+			ss := obj(it["story_share"])
+			md = obj(ss["media"])
+			if md == nil {
+				if t := str(ss["message"]); t != "" {
+					m.Text = t
+				} else if t := str(ss["text"]); t != "" {
+					m.Text = t
+				}
+			}
+		}
+		if md != nil {
+			if mm := igSharedMedia(md); mm != nil {
+				m.Media = []jMedia{*mm}
+			}
+			if cap := obj(md["caption"]); cap != nil && str(cap["text"]) != "" {
 				m.Text = "🎬 " + str(cap["text"])
+			} else if u := str(obj(md["user"])["username"]); u != "" {
+				m.Text = "🎬 @" + u
+			}
+		} else if x := arr(it[typ]); len(x) > 0 { // xma_* shares arrive as a list of cards
+			card := obj(x[0])
+			th := str(card["preview_url"])
+			vid := str(card["playable_url"])
+			if vid == "" {
+				vid = str(card["video_url"])
+			}
+			if th != "" {
+				if vid != "" {
+					th += "#v=" + vid
+					m.Media = []jMedia{{Type: "video", Src: th}}
+				} else {
+					m.Media = []jMedia{{Type: "image", Src: th}}
+				}
+			}
+			if t := str(card["title_text"]); t != "" {
+				m.Text = "🎬 " + t
+			} else if t := str(card["header_title_text"]); t != "" {
+				m.Text = "🎬 " + t
 			}
 		}
 	case "action_log", "placeholder":
@@ -679,6 +730,7 @@ func firstURL(s string) string {
 
 // sendMedia uploads a photo with rupload and broadcasts it.
 func (a *igAccount) sendMedia(chat, mime, name string, data []byte, caption string) (string, error) {
+	mime = strings.TrimPrefix(mime, "doc:")
 	if !strings.HasPrefix(mime, "image/") {
 		return "", fmt.Errorf("Instagram: only photos are supported for now")
 	}
@@ -909,7 +961,11 @@ func IGFeed(acc, maxID string) (string, error) {
 	}
 	one := func(m map[string]any) *media {
 		if v := arr(m["video_versions"]); len(v) > 0 {
-			return &media{str(obj(v[0])["url"]), "video"}
+			th := ""
+			if c := arr(obj(m["image_versions2"])["candidates"]); len(c) > 0 {
+				th = str(obj(c[0])["url"])
+			}
+			return &media{th + "#v=" + str(obj(v[0])["url"]), "video"}
 		}
 		if c := arr(obj(m["image_versions2"])["candidates"]); len(c) > 0 {
 			return &media{str(obj(c[0])["url"]), "image"}
@@ -943,4 +999,26 @@ func IGFeed(acc, maxID string) (string, error) {
 	}
 	b, _ := json.Marshal(map[string]any{"next": str(res["next_max_id"]), "posts": posts})
 	return string(b), nil
+}
+
+// igSharedMedia maps a shared post/reel to chat media: best image, plus the mp4 when it is a video (src "thumb#v=mp4").
+func igSharedMedia(md map[string]any) *jMedia {
+	var thumb string
+	if c := arr(obj(md["image_versions2"])["candidates"]); len(c) > 0 {
+		thumb = str(obj(c[0])["url"])
+	} else if cm := arr(md["carousel_media"]); len(cm) > 0 {
+		if c := arr(obj(obj(cm[0])["image_versions2"])["candidates"]); len(c) > 0 {
+			thumb = str(obj(c[0])["url"])
+		}
+	}
+	if v := arr(md["video_versions"]); len(v) > 0 {
+		if thumb == "" {
+			return &jMedia{Type: "video", Src: "#v=" + str(obj(v[0])["url"])}
+		}
+		return &jMedia{Type: "video", Src: thumb + "#v=" + str(obj(v[0])["url"])}
+	}
+	if thumb == "" {
+		return nil
+	}
+	return &jMedia{Type: "image", Src: thumb}
 }

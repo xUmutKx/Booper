@@ -32,6 +32,13 @@ object AutoArchive {
 
     /** Incoming message: bring an auto-archived chat back. */
     fun onIncoming(key: String) {
+        // any archived chat comes back on a new message, except low-priority ones (and muted ones, like Beeper)
+        val m = Store.meta(key)
+        if (m.archived && !m.lowPriority && !m.muted) {
+            Store.linked(key).forEach { k -> Store.editMeta(k) { it.copy(archived = false) } }
+            sp().edit().putStringSet("keys", set() - Store.linked(key).toSet()).apply()
+            return
+        }
         val s = set(); if (key !in s) return
         Store.linked(key).forEach { k -> Store.editMeta(k) { it.copy(archived = false) } }
         sp().edit().putStringSet("keys", s - Store.linked(key).toSet()).apply()
