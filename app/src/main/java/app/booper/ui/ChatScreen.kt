@@ -90,6 +90,8 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.AddCircleOutline
+import androidx.compose.material.icons.outlined.MarkChatUnread
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Campaign
@@ -538,34 +540,57 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
 
     selected?.let { msg ->
         val clip = LocalClipboardManager.current
-        androidx.compose.ui.window.Dialog({ selected = null }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)).clickable(indication = null, interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }) { selected = null }, contentAlignment = Alignment.Center) {
-                Column(Modifier.padding(horizontal = 28.dp).widthIn(max = 340.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Row(Modifier.clip(RoundedCornerShape(30.dp)).background(Color.Black).border(1.dp, Color(0xFF2A2A2A), RoundedCornerShape(30.dp)).padding(horizontal = 10.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        var delMenu by remember(msg.id) { mutableStateOf(false) }
+        var morePick by remember(msg.id) { mutableStateOf(false) }
+        val close = { selected = null }
+        androidx.compose.ui.window.Dialog(close, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+            // Beeper-style: blurred backdrop, the message, a compact reaction pill and a narrow menu on the message's side
+            val dv = androidx.compose.ui.platform.LocalView.current
+            SideEffect {
+                (dv.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.let { w ->
+                    w.setDimAmount(0f)
+                    if (Build.VERSION.SDK_INT >= 31) { w.addFlags(android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND); w.attributes = w.attributes.apply { blurBehindRadius = 60 } }
+                }
+            }
+            val side = if (msg.out) Alignment.End else Alignment.Start
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f)).clickable(indication = null, interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }) { close() }, contentAlignment = Alignment.Center) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp), horizontalAlignment = side) {
+                    Box(Modifier.widthIn(max = 330.dp).clip(RoundedCornerShape(22.dp)).background(Color.Black).border(1.dp, Color(0xFF3A3A3C), RoundedCornerShape(22.dp)).padding(horizontal = 14.dp, vertical = 9.dp)) {
+                        Text(msg.text.ifBlank { if (msg.media.isNotEmpty()) "📷" else "" }, maxLines = 8, overflow = TextOverflow.Ellipsis, fontSize = s.msgFontSize.sp, lineHeight = (s.msgFontSize * 1.25f).sp, color = Color.White)
+                    }
+                    Text(listOf(if (msg.date.isNotBlank()) dateLabel(msg.date) else "", msg.time).filter { it.isNotBlank() }.joinToString(" "), Modifier.padding(horizontal = 6.dp, vertical = 4.dp), fontSize = 11.sp, color = Color.White.copy(alpha = 0.85f), letterSpacing = 0.3.sp)
+                    Row(Modifier.clip(RoundedCornerShape(24.dp)).background(Color.Black).padding(horizontal = 6.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                         listOf("❤️", "😂", "👍", "😮", "😢", "🙏").forEach { e ->
-                            Text(e, fontSize = 28.sp, modifier = Modifier.clip(CircleShape).clickable { Engine.react(sk(msg), msg.id, e); burst = e; selected = null }.padding(5.dp))
+                            Text(e, fontSize = 22.sp, modifier = Modifier.clip(CircleShape).clickable { Engine.react(sk(msg), msg.id, e); burst = e; close() }.padding(horizontal = 5.dp, vertical = 4.dp))
+                        }
+                        Box(Modifier.padding(horizontal = 4.dp).size(28.dp).clip(CircleShape).clickable { morePick = !morePick }, contentAlignment = Alignment.Center) {
+                            Icon(Icons.Outlined.AddCircleOutline, null, Modifier.size(24.dp), tint = Color.White)
                         }
                     }
-                    Spacer(Modifier.height(10.dp))
-                    Box(Modifier.align(if (msg.out) Alignment.End else Alignment.Start).widthIn(max = 300.dp).clip(RoundedCornerShape(22.dp))
-                        .background(if (msg.out) (if (m.bubbleColor != 0L) m.bubbleColor else s.bubbleOut).color() else s.bubbleIn.color()).padding(horizontal = 16.dp, vertical = 10.dp)) {
-                        Text(msg.text.ifBlank { if (msg.media.isNotEmpty()) "📷" else "" }, maxLines = 6, overflow = TextOverflow.Ellipsis, fontSize = 15.sp,
-                            color = if (msg.out) s.bubbleOutText.color() else s.bubbleInText.color())
+                    if (morePick) LazyRow(Modifier.padding(top = 6.dp).widthIn(max = 330.dp).clip(RoundedCornerShape(24.dp)).background(Color.Black).padding(horizontal = 6.dp, vertical = 3.dp)) {
+                        items(emojiSet) { e -> Text(e, fontSize = 22.sp, modifier = Modifier.clip(CircleShape).clickable { Engine.react(sk(msg), msg.id, e); burst = e; close() }.padding(horizontal = 5.dp, vertical = 4.dp)) }
                     }
-                    Spacer(Modifier.height(10.dp))
-                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(Color.Black).border(1.dp, Color(0xFF2A2A2A), RoundedCornerShape(26.dp)).padding(vertical = 8.dp)) {
-                        MenuRow(Icons.AutoMirrored.Outlined.Reply, L("Reply")) { reply = msg; selected = null }
-                        MenuRow(Icons.Outlined.ContentCopy, L("Copy")) { clip.setText(AnnotatedString(msg.text)); selected = null }
-                        MenuRow(if (msg.id in m.bookmarks) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder, if (msg.id in m.bookmarks) L("Remove bookmark") else L("Bookmark")) {
-                            Store.editMeta(key) { if (msg.id in it.bookmarks) it.copy(bookmarks = it.bookmarks - msg.id) else it.copy(bookmarks = it.bookmarks + msg.id) }; selected = null
-                        }
+                    Spacer(Modifier.height(8.dp))
+                    Column(Modifier.width(218.dp).clip(RoundedCornerShape(20.dp)).background(Color.Black).padding(vertical = 6.dp)) {
                         val native = acc?.network?.kind == Kind.NATIVE
-                        if (msg.out && native && acc?.network != Network.INSTAGRAM && msg.text.isNotBlank()) MenuRow(Icons.Outlined.Edit, L("Edit")) { editing = msg; text = msg.text; selected = null }
-                        if (msg.out) MenuRow(Icons.Outlined.Info, L("Info")) { infoMsg = msg; selected = null }
-                        MenuRow(Icons.AutoMirrored.Outlined.Forward, L("Forward")) { Ui.share = ShareData(msg.text, emptyList()); selected = null; onClose() }
-                        if (native && (msg.out && acc?.network != Network.INSTAGRAM)) MenuRow(Icons.Outlined.Delete, L("Delete for everyone")) { Native.deleteMsg(sk(msg), msg.id, true); selected = null }
-                        MenuRow(Icons.Outlined.DeleteOutline, L("Delete for me")) { Native.deleteMsg(sk(msg), msg.id, false); selected = null }
-                        MenuRow(Icons.Outlined.Share, L("Share")) { ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, msg.text), null)); selected = null }
+                        val canDelAll = native && msg.out && acc?.network != Network.INSTAGRAM
+                        if (delMenu) {
+                            if (canDelAll) PopRow(Icons.Outlined.Delete, L("Delete for everyone"), danger = true) { Native.deleteMsg(sk(msg), msg.id, true); close() }
+                            PopRow(Icons.Outlined.DeleteOutline, L("Delete for me"), danger = true) { Native.deleteMsg(sk(msg), msg.id, false); close() }
+                            PopRow(Icons.Outlined.Close, L("Cancel")) { delMenu = false }
+                        } else {
+                            PopRow(Icons.AutoMirrored.Outlined.Reply, L("Reply")) { reply = msg; close() }
+                            if (msg.out && native && acc?.network != Network.INSTAGRAM && msg.text.isNotBlank()) PopRow(Icons.Outlined.Edit, L("Edit")) { editing = msg; text = msg.text; close() }
+                            if (msg.text.isNotBlank()) PopRow(Icons.Outlined.ContentCopy, L("Copy")) { clip.setText(AnnotatedString(msg.text)); close() }
+                            PopRow(Icons.AutoMirrored.Outlined.Forward, L("Forward")) { Ui.share = ShareData(msg.text, emptyList()); close(); onClose() }
+                            PopRow(Icons.Outlined.Delete, L("Delete"), danger = true) { delMenu = true }
+                            PopRow(Icons.Outlined.MarkChatUnread, L("Mark as Unread")) { Store.editMeta(key) { it.copy(markedUnread = true) }; close(); onClose() }
+                            PopRow(if (msg.id in m.bookmarks) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder, if (msg.id in m.bookmarks) L("Remove bookmark") else L("Bookmark")) {
+                                Store.editMeta(key) { if (msg.id in it.bookmarks) it.copy(bookmarks = it.bookmarks - msg.id) else it.copy(bookmarks = it.bookmarks + msg.id) }; close()
+                            }
+                            if (msg.out) PopRow(Icons.Outlined.Info, L("Info")) { infoMsg = msg; close() }
+                            PopRow(Icons.Outlined.Share, L("Share")) { ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, msg.text), null)); close() }
+                        }
                     }
                 }
             }
@@ -1298,6 +1323,16 @@ internal fun displayName(ctx: android.content.Context, uri: Uri): String {
 }
 
 /** Ask how to call: normal phone call or WhatsApp (opens the official app; the protocol library cannot place calls). */
+/** Compact Beeper-style popup menu row: label left, icon right. */
+@Composable
+private fun PopRow(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String, danger: Boolean = false, onClick: () -> Unit) {
+    val c = if (danger) Color(0xFFF2A7A7) else Color.White
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, Modifier.weight(1f), fontSize = 16.sp, color = c, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Icon(icon, null, Modifier.size(21.dp), tint = c)
+    }
+}
+
 data class GroupPerson(val id: String, val name: String, val phone: String, val admin: Boolean, val me: Boolean)
 
 @Composable
