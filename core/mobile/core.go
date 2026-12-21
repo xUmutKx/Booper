@@ -143,7 +143,9 @@ func preview(m jMsg) string {
 		case "audio":
 			return "🎤 Voice message"
 		case "sticker":
-			return "Sticker"
+			return "🏷 Sticker"
+		case "file":
+			return "📄 " + strings.SplitN(md.Dur, "|", 2)[0]
 		}
 	}
 	return ""
