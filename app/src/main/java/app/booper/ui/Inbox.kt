@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import kotlinx.coroutines.launch
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -56,6 +58,8 @@ import androidx.compose.material.icons.outlined.KeyboardDoubleArrowDown
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.Mail
+import androidx.compose.material.icons.outlined.Campaign
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.MarkEmailRead
 import androidx.compose.material.icons.outlined.MarkEmailUnread
 import androidx.compose.material.icons.outlined.MoreHoriz
@@ -776,6 +780,7 @@ fun NewChatScreen() {
         LazyColumn(Modifier.weight(1f)) {
             item { NewRow(Icons.Outlined.Group, L("Create group")) { Nav.pop(); Ui.createGroup = true } }
             item { NewRow(Icons.Outlined.Add, L("Join with link")) { Nav.pop(); Ui.joinLink = q.takeIf { "/" in it } ?: "" } }
+            if (q.isBlank()) item { NewRow(Icons.Outlined.Campaign, L("Blast")) { Nav.pop(); Nav.push(Screen.Blast) } }
             if (wa != null && digits.length >= 8) item {
                 NewRow(Icons.Outlined.Mail, L("Message") + " +$digits · WhatsApp") {
                     val key = "${wa.id}|$digits@s.whatsapp.net"
@@ -788,8 +793,26 @@ fun NewChatScreen() {
                 item { Text(L("Frequently Contacted"), Modifier.padding(start = 24.dp, top = 18.dp, bottom = 6.dp), fontSize = 16.sp) }
                 items(frequent, key = { "f" + it.key }) { c -> PickRow(c) }
             }
-            item { Text(L("Inbox"), Modifier.padding(start = 24.dp, top = 18.dp, bottom = 6.dp), fontSize = 16.sp) }
-            items(list, key = { it.key }) { c -> PickRow(c) }
+            item { Text(if (q.isBlank()) L("Inbox") else L("Chats"), Modifier.padding(start = 24.dp, top = 18.dp, bottom = 6.dp), fontSize = 16.sp) }
+            items(if (q.isBlank()) list else list.take(30), key = { it.key }) { c -> PickRow(c) }
+            if (q.length >= 2) {
+                val hits = msgs.entries.asSequence().filter { !Store.meta(it.key).locked }.flatMap { (k, l) -> l.asSequence().filter { it.text.contains(q, true) }.map { k to it } }
+                    .sortedByDescending { it.second.ts }.take(60).toList()
+                if (hits.isNotEmpty()) {
+                    item { Text(L("Messages"), Modifier.padding(start = 24.dp, top = 18.dp, bottom = 6.dp), fontSize = 16.sp) }
+                    items(hits, key = { "m" + it.first + it.second.id }) { (k, m) ->
+                        val c = Store.chat(k)
+                        Row(Modifier.fillMaxWidth().clickable { Nav.pop(); Nav.openChat(k) }.padding(horizontal = 22.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Avatar(c?.avatarSrc(), c?.name() ?: "", 42.dp, Store.account(k.substringBefore('|'))?.network, accId = k.substringBefore('|'))
+                            Spacer(Modifier.width(14.dp))
+                            Column(Modifier.weight(1f)) {
+                                Row { Text(c?.name() ?: "", Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis); Text(m.date.ifBlank { m.time }, fontSize = 12.sp, color = Color.Gray) }
+                                Text((if (m.out) L("You") + ": " else "") + m.text, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -841,4 +864,51 @@ fun CreateGroupDialog(onDismiss: () -> Unit) {
             app.booper.engine.Native.createGroup(a.id, name.trim(), members) { e -> busy = false; if (e != null) err = e else onDismiss() }
         }) { Text(L("Create")) }
     }, dismissButton = { TextButton(onDismiss) { Text(L("Cancel")) } })
+}
+
+/** Blast: send the same message to several chats at once (each gets its own copy). */
+@Composable
+fun BlastScreen() {
+    val chatsMap by Store.chats.collectAsState()
+    val accounts by Store.accounts.collectAsState()
+    var q by remember { mutableStateOf("") }
+    var text by remember { mutableStateOf("") }
+    var sel by remember { mutableStateOf(setOf<String>()) }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val live = accounts.filter { it.enabled }.map { it.id }.toSet()
+    val all = chatsMap.filterKeys { it in live }.values.flatten().filter { !isStoryChat(it.id) }
+        .sortedByDescending { if (it.order > 1_000_000_000_000L) it.order else timeRank(it.time, it.order) }
+    val shown = all.filter { q.isBlank() || it.name().contains(q, true) }
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().imePadding()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null) }
+            Text(L("Blast") + if (sel.isNotEmpty()) " · ${sel.size}" else "", Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.Medium)
+        }
+        TextField(q, { q = it }, Modifier.fillMaxWidth().padding(horizontal = 12.dp), placeholder = { Text(L("Search")) }, singleLine = true,
+            colors = TextFieldDefaults.colors(focusedContainerColor = Color(0xFF1C1C1E), unfocusedContainerColor = Color(0xFF1C1C1E), focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
+            shape = RoundedCornerShape(16.dp))
+        LazyColumn(Modifier.weight(1f)) {
+            items(shown, key = { it.key }) { c ->
+                Row(Modifier.fillMaxWidth().clickable { sel = if (c.key in sel) sel - c.key else sel + c.key }.padding(horizontal = 18.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Avatar(c.avatarSrc(), c.name(), 40.dp, Store.account(c.accountId)?.network, accId = c.accountId)
+                    Spacer(Modifier.width(14.dp))
+                    Text(c.name(), Modifier.weight(1f), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Checkbox(c.key in sel, { sel = if (c.key in sel) sel - c.key else sel + c.key })
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextField(text, { text = it }, Modifier.weight(1f), placeholder = { Text(L("Message")) }, maxLines = 5,
+                colors = TextFieldDefaults.colors(focusedContainerColor = Color(0xFF1C1C1E), unfocusedContainerColor = Color(0xFF1C1C1E), focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
+                shape = RoundedCornerShape(22.dp))
+            Spacer(Modifier.width(8.dp))
+            IconButton({
+                val t = text.trim(); val to = sel.toList()
+                if (t.isEmpty() || to.isEmpty()) return@IconButton
+                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch { to.forEach { k -> app.booper.engine.Engine.send(k, t); kotlinx.coroutines.delay(700) } }
+                android.widget.Toast.makeText(ctx, L("Sent to %d chats").format(to.size), android.widget.Toast.LENGTH_SHORT).show()
+                Nav.pop()
+            }, enabled = text.isNotBlank() && sel.isNotEmpty()) { Icon(Icons.AutoMirrored.Outlined.Send, null) }
+        }
+    }
 }
