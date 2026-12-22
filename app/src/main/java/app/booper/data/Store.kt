@@ -92,7 +92,18 @@ object Store {
     fun account(id: String) = accounts.value.firstOrNull { it.id == id }
 
     // ---------- chats/messages (from engine)
-    fun setChats(accountId: String, list: List<Chat>) { chats.value = chats.value + (accountId to list); save() }
+    fun setChats(accountId: String, list: List<Chat>) { chats.value = chats.value + (accountId to list.map { it.copy(unread = sinceCleared(it.key, it.unread)) }); save() }
+
+    // Archiving reads a chat here only, the server keeps counting the old messages: remember how many were put away
+    private fun clearedPrefs() = app.booper.engine.Engine.appContext().getSharedPreferences("clearedUnread", 0)
+    /** The server's unread count without what was already there when the chat was archived. */
+    fun sinceCleared(key: String, server: Int): Int {
+        val base = clearedPrefs().getInt(key, 0)
+        if (base <= 0) return server
+        // the server's count fell below it: the chat was read elsewhere, so it counts normally again
+        if (server < base) { clearedPrefs().edit().remove(key).apply(); return server }
+        return server - base
+    }
     fun setMessages(key: String, list: List<Message>) {
         val old = messages.value[key].orEmpty()
         // merge: keep older history we already have, append/replace newer
@@ -122,11 +133,10 @@ object Store {
         val acc = c.accountId
         val list = chats.value[acc].orEmpty()
         val old = list.firstOrNull { it.id == c.id }
-        val merged = if (old == null) c.copy(unread = if (c.unread < 0) (if (visible) 0 else 1) else c.unread, title = c.title.ifBlank { c.id })
+        val merged = if (old == null) c.copy(unread = if (c.unread < 0) (if (visible) 0 else 1) else sinceCleared(c.key, c.unread), title = c.title.ifBlank { c.id })
         else old.copy(
             title = c.title.ifBlank { old.title }, preview = c.preview.ifBlank { old.preview }, time = c.time.ifBlank { old.time },
-            // a chat read here by archiving keeps its own count; the server's total would bring the old unread back
-            unread = when { visible -> 0; c.unread < 0 -> old.unread + 1; meta(c.key).archivedAt > 0 -> minOf(c.unread, old.unread); else -> c.unread },
+            unread = when { visible -> 0; c.unread < 0 -> old.unread + 1; else -> sinceCleared(c.key, c.unread) },
             avatar = c.avatar ?: old.avatar, order = if (c.order > 0) c.order else old.order, group = c.group || old.group, mutedRemote = c.mutedRemote || old.mutedRemote
         )
         chats.value = chats.value + (acc to (listOf(merged) + list.filterNot { it.id == c.id })); save()
@@ -149,8 +159,17 @@ object Store {
         if (new.lowPriority != old.lowPriority) new = new.copy(muted = new.lowPriority)
         if (new.archived && !old.archived) new = new.copy(archivedAt = System.currentTimeMillis())
         meta.value = meta.value + (key to new); save()
+        if (new.archived == old.archived) return
+        // merged chats are one person: all of them go to the archive or come back together
+        val all = linked(key)
+        all.drop(1).forEach { k -> meta.value = meta.value + (k to meta(k).let { if (new.archived) it.copy(archived = true, archivedAt = new.archivedAt) else it.copy(archived = false) }) }
+        save()
         // archiving reads the chat here only (nothing is sent to WhatsApp): the next message counts from 1
-        if (new.archived && !old.archived) setChatField(key) { it.copy(unread = 0) }
+        if (new.archived) all.forEach { k ->
+            chat(k)?.takeIf { it.unread > 0 }?.let { c -> clearedPrefs().edit().putInt(k, clearedPrefs().getInt(k, 0) + c.unread).apply() }
+            setChatField(k) { it.copy(unread = 0) }
+            runCatching { app.booper.engine.Notifier.cancel(k) }
+        }
     }
 
     // ---------- merged chats (same person across networks)

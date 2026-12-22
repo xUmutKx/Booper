@@ -42,7 +42,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -184,33 +183,50 @@ private suspend fun redditPage(after: String, sort: String, query: String): Pair
     return out to root.optString("after")
 }
 
+/** What the Social tab has loaded; it lives outside the screen so opening a picture and coming back keeps everything. */
+private object FeedCache {
+    val posts = androidx.compose.runtime.mutableStateListOf<FeedPost>()
+    val hiddenSeen = androidx.compose.runtime.mutableStateListOf<String>()
+    val revealed = androidx.compose.runtime.mutableStateListOf<String>()
+    val igNext = mutableStateOf("")
+    val rdNext = mutableStateOf("")
+    val igMore = mutableStateOf(true)
+    val rdMore = mutableStateOf(true)
+    val src = mutableStateOf("all")
+    val typed = mutableStateOf("")
+    val query = mutableStateOf("")
+    val list = androidx.compose.foundation.lazy.LazyListState()
+    /** Accounts, order and search the posts were loaded for. */
+    var loadedFor = ""
+}
+
 /** Social tab: Instagram posts of people you follow + your Reddit home feed, newest first. Stories stay on the inbox screen. */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun FeedScreen() {
     val ig = Store.accounts.value.firstOrNull { it.enabled && it.network == Network.INSTAGRAM }
     val rd = Store.accounts.value.firstOrNull { it.enabled && it.network == Network.REDDIT }
-    val posts = remember { mutableStateListOf<FeedPost>() }
-    var igNext by remember { mutableStateOf("") }
-    var rdNext by remember { mutableStateOf("") }
+    val posts = FeedCache.posts
+    var igNext by FeedCache.igNext
+    var rdNext by FeedCache.rdNext
     var loading by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf("") }
-    var src by remember { mutableStateOf("all") }
+    var src by FeedCache.src
     var sort by remember { mutableStateOf(rp("redditSort").ifBlank { "best" }) }
-    var typed by remember { mutableStateOf("") }
-    var query by remember { mutableStateOf("") }
+    var typed by FeedCache.typed
+    var query by FeedCache.query
     var refreshing by remember { mutableStateOf(false) }
     var turn by remember { mutableStateOf(0) }
     var redditDlg by remember { mutableStateOf(false) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val sp = remember { app.booper.engine.Engine.appContext().getSharedPreferences("booper", 0) }
-    val hiddenSeen = remember { mutableStateListOf<String>() }
+    val hiddenSeen = FeedCache.hiddenSeen
     var nsfw by remember { mutableStateOf(sp.getBoolean("feedNsfw", true)) }
     var blur by remember { mutableStateOf(sp.getBoolean("feedBlur", true)) }
-    val revealed = remember { mutableStateListOf<String>() }
+    val revealed = FeedCache.revealed
     fun covered(p: FeedPost) = blur && (p.nsfw || p.spoiler) && p.id !in revealed
-    var igMore by remember { mutableStateOf(ig != null) }
-    var rdMore by remember { mutableStateOf(rd != null) }
+    var igMore by FeedCache.igMore
+    var rdMore by FeedCache.rdMore
     suspend fun load(reset: Boolean) {
         if ((loading && !reset) || (ig == null && rd == null)) return
         // a new order or search replaces a load that is still running
@@ -232,6 +248,8 @@ fun FeedScreen() {
         if (rd != null && (reset || rdMore)) runCatching { redditPage(if (reset) "" else rdNext, sort, query) }.onSuccess { (l, n) ->
             fromReddit.addAll(l); rdNext = n; rdMore = n.isNotBlank()
         }.onFailure { errs.add(it.message ?: "Reddit") }
+        // the screen was left while loading: keep what is already shown
+        kotlinx.coroutines.yield()
         if (mine != turn) return
         if (reset) {
             posts.clear(); hiddenSeen.clear()
@@ -245,11 +263,12 @@ fun FeedScreen() {
         posts.addAll(page.filter { f -> posts.none { it.id == f.id } })
         err = errs.joinToString("\n")
         loading = false; refreshing = false
+        FeedCache.loadedFor = "${ig?.id}|${rd?.id}|$sort|$query"
     }
-    LaunchedEffect(ig?.id, rd?.id, sort, query) { load(true) }
+    LaunchedEffect(ig?.id, rd?.id, sort, query) { if (FeedCache.posts.isEmpty() || FeedCache.loadedFor != "${ig?.id}|${rd?.id}|$sort|$query") load(true) }
     val seen = remember { sp.getStringSet("feedSeen", emptySet()).orEmpty().toMutableSet() }
     fun markSeen(id: String) { if (seen.add(id)) { if (seen.size > 3000) { val keep = seen.toList().takeLast(2000); seen.clear(); seen.addAll(keep) }; sp.edit().putStringSet("feedSeen", HashSet(seen)).apply() } }
-    val state = rememberLazyListState()
+    val state = FeedCache.list
     LaunchedEffect(state, posts.size) {
         snapshotFlow { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }.collect { if ((igMore || rdMore) && posts.isNotEmpty() && it >= posts.size - 2) load(false) }
     }

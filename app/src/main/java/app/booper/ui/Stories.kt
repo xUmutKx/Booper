@@ -254,13 +254,16 @@ fun StoryViewer(groups: List<StoryGroup>, start: Int, onClose: () -> Unit) {
     }
 }
 
+/** Instagram stories fetched last, so the row is there at once when a screen comes back. */
+private val igStoryCache = mutableStateOf(listOf<StoryGroup>())
+
 /** Horizontal row of story rings shown above the inbox list. */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun StoriesRow() {
     val msgs by Store.messages.collectAsState()
-    var ig by remember { mutableStateOf(listOf<StoryGroup>()) }
-    LaunchedEffect(Unit) { ig = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { igStoryGroups() } }
+    var ig by igStoryCache
+    LaunchedEffect(Unit) { val new = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { igStoryGroups() }; if (new.isNotEmpty()) ig = new }
     var hv by remember { mutableIntStateOf(0) }
     val groups = remember(msgs, ig, hv) { sortStories(storyGroups() + ig) }
     var open by remember { mutableStateOf<Int?>(null) }
