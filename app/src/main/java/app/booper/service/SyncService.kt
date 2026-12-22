@@ -82,8 +82,11 @@ class SyncService : Service() {
             .setContentText(Store.accounts.value.count { it.enabled }.let { n -> "$n " + if (n == 1) L("account syncing on this device") else L("accounts syncing on this device") })
             .setOngoing(true).setSilent(true).setColor(0xFF000000.toInt()).setContentIntent(open).setPriority(NotificationCompat.PRIORITY_MIN).build()
         notif = n
-        // the service stays in the foreground for as long as it runs: without that Android freezes the app within minutes
-        goForeground()
+        // the service stays in the foreground for as long as it runs: without that Android freezes the app within minutes,
+        // unless the system holds on to the app because of its notification access
+        val quiet = QuietKeep.works(this)
+        if (!quiet || intent?.getBooleanExtra("fg", false) == true) goForeground()
+        if (quiet) { h.removeCallbacks(retry); ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
         stayAwake()
         Engine.startAll()
         scheduleWake(this)
@@ -113,7 +116,8 @@ class SyncService : Service() {
         fun start(c: Context) {
             if (!Prefs.v.backgroundSync || Store.accounts.value.isEmpty()) return
             scheduleWake(c)
-            runCatching { androidx.core.content.ContextCompat.startForegroundService(c, Intent(c, SyncService::class.java)) }
+            if (QuietKeep.works(c) && runCatching { c.startService(Intent(c, SyncService::class.java)) }.getOrNull() != null) return
+            runCatching { androidx.core.content.ContextCompat.startForegroundService(c, Intent(c, SyncService::class.java).putExtra("fg", true)) }
         }
         fun stop(c: Context) {
             runCatching { c.getSystemService(AlarmManager::class.java).cancel(wakeIntent(c)) }

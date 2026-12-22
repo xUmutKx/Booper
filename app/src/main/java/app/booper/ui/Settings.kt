@@ -787,6 +787,16 @@ fun NotificationsScreen() {
                 BSlider(s.syncIntervalSec.toFloat(), { v -> set { it.copy(syncIntervalSec = v.toInt()) } }, 2f..30f)
             }
         }
+        item {
+            // read again when coming back from Android's settings
+            val front by app.booper.engine.Engine.front.collectAsState()
+            val on = remember(front) { app.booper.service.QuietKeep.allowed(ctx) }
+            SwitchRow(Icons.Outlined.VisibilityOff, L("Hide from \"active apps\""), L("Android keeps Booper connected through notification access instead of a visible service. Booper reads no notifications. Needs the battery exception too."), on) {
+                val pm = ctx.getSystemService(android.os.PowerManager::class.java)
+                if (!on && !pm.isIgnoringBatteryOptimizations(ctx.packageName)) runCatching { ctx.startActivity(Intent(SysSettings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:${ctx.packageName}"))) }
+                else runCatching { ctx.startActivity(Intent(SysSettings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+            }
+        }
         item { MenuRow(Icons.Outlined.NotificationsOff, L("Hide connection notification"), L("Android keeps Booper connected; turn the \"Background connection\" channel off to hide its notification")) {
             ctx.startActivity(Intent(SysSettings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(SysSettings.EXTRA_APP_PACKAGE, ctx.packageName).putExtra(SysSettings.EXTRA_CHANNEL_ID, Notifier.CH_SYNC)) } }
         item { MenuRow(Icons.Outlined.MusicNote, L("Notification sound"), sub = Notifier.soundLabel(sound)) { soundDlg = true } }

@@ -112,6 +112,11 @@
         <service android:name=".service.SyncService" android:exported="false" android:foregroundServiceType="specialUse|dataSync|location">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Keeps chat connections open to deliver messages without Google Play Services"/>
         </service>
+        <service android:name=".service.QuietKeep" android:exported="true" android:label="@string/app_name"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter><action android:name="android.service.notification.NotificationListenerService"/></intent-filter>
+            <meta-data android:name="android.service.notification.disabled_filter_types" android:value="conversations|alerting|ongoing|silent"/>
+        </service>
         <receiver android:name=".service.ActionReceiver" android:exported="false"/>
         <receiver android:name=".service.ChatWidget" android:exported="false">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>

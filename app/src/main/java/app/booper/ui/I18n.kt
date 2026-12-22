@@ -7,6 +7,8 @@ import java.util.Locale
 
 /** Tiny i18n: English source strings, Turkish table. Settings › Language (System / English / Türkçe). */
 private val TR: Map<String, String> = hashMapOf(
+    "Hide from \"active apps\"" to "\"Etkin uygulamalar\"da görünme",
+    "Android keeps Booper connected through notification access instead of a visible service. Booper reads no notifications. Needs the battery exception too." to "Android, Booper'ı görünen bir servis yerine bildirim erişimiyle bağlı tutar. Booper bildirimleri okumaz. Pil istisnası da gerekir.",
     "Draw and write" to "Çiz ve yaz",
     "Drag to move, tap again to change the words" to "Taşımak için sürükle, yazıyı değiştirmek için tekrar dokun",
     "Add text" to "Yazı ekle",
