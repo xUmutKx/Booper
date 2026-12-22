@@ -287,13 +287,13 @@ object Notifier {
         cv.drawBitmap(avatar, null, android.graphics.Rect(inset, 0, size, size - inset), p)
         if (logo != null) {
             // same size and shape as the app icon Android puts on the other corner
-            val d = 100
+            val d = 104
             val box = android.graphics.RectF(0f, (size - d).toFloat(), d.toFloat(), size.toFloat())
             val corner = d * 0.36f
             p.color = android.graphics.Color.BLACK; cv.drawRoundRect(box, corner, corner, p)
             cv.save()
             cv.clipPath(android.graphics.Path().apply { addRoundRect(box, corner, corner, android.graphics.Path.Direction.CW) })
-            logo.setBounds(0, size - d, d, size); logo.draw(cv)
+            val pad = (d * 0.13f).toInt(); logo.setBounds(pad, size - d + pad, d - pad, size - pad); logo.draw(cv)
             cv.restore()
             if (Prefs.v.netRing) {
                 p.style = android.graphics.Paint.Style.STROKE; p.strokeWidth = 4f; p.color = android.graphics.Color.WHITE

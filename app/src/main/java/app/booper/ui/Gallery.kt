@@ -151,7 +151,7 @@ private suspend fun tiktokWeb(id: String): TT? = withContext(Dispatchers.Main) {
     val w = android.webkit.WebView(app.booper.engine.Engine.appContext())
     try {
         w.settings.javaScriptEnabled = true; w.settings.domStorageEnabled = true; w.settings.userAgentString = TT_UA
-        w.webViewClient = android.webkit.WebViewClient()
+        w.webViewClient = WebOnlyClient()
         w.loadUrl("https://www.tiktok.com/@_/video/$id")
         var found: TT? = null
         var tries = 0
@@ -359,7 +359,7 @@ private fun TikTokPage(id: String, src: String, current: Boolean, playing: Boole
                 w.settings.javaScriptEnabled = true; w.settings.domStorageEnabled = true; w.settings.mediaPlaybackRequiresUserGesture = false
                 w.settings.userAgentString = TT_UA
                 w.setBackgroundColor(android.graphics.Color.BLACK)
-                w.webViewClient = android.webkit.WebViewClient()
+                w.webViewClient = WebOnlyClient()
                 w.webChromeClient = android.webkit.WebChromeClient()
                 w.loadUrl("https://www.tiktok.com/@_/video/$id")
                 val tick = object : Runnable { override fun run() { val t = w.tag as? String ?: return; w.evaluateJavascript(t, null); w.postDelayed(this, 700) } }
@@ -532,4 +532,10 @@ suspend fun saveMessageMedia(ctx: Context, key: String, msg: Message) {
         if (withContext(Dispatchers.IO) { saveFile(ctx, f, name, mimeOf(name)) }) saved++
     }
     Toast.makeText(ctx, if (saved > 0) L("Saved") else L("Could not save"), Toast.LENGTH_SHORT).show()
+}
+
+/** TikTok pages try to hand over to the TikTok app (snssdk…://); keep everything inside the page instead of showing an error. */
+private class WebOnlyClient : android.webkit.WebViewClient() {
+    override fun shouldOverrideUrlLoading(view: android.webkit.WebView, request: android.webkit.WebResourceRequest): Boolean =
+        request.url.scheme?.lowercase() !in listOf("http", "https", "about", "data", "blob")
 }
