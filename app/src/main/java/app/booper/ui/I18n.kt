@@ -1,10 +1,49 @@
 package app.booper.ui
 
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 import app.booper.data.Prefs
 import java.util.Locale
 
 /** Tiny i18n: English source strings, Turkish table. Settings › Language (System / English / Türkçe). */
 private val TR: Map<String, String> = hashMapOf(
+    "Car mode" to "Araba modu",
+    "New messages are read out here. Then just say your answer." to "Yeni mesajlar burada sesli okunur. Sonra cevabını söylemen yeter.",
+    "Waiting for messages" to "Mesaj bekleniyor",
+    "Tap to answer" to "Cevaplamak için dokun",
+    "Reading" to "Okunuyor",
+    "Listening" to "Dinleniyor",
+    "Read again" to "Yeniden oku",
+    "Say your answer, or say skip." to "Cevabını söyle ya da geç de.",
+    "Shall I send it?" to "Göndereyim mi?",
+    "This phone has no voice to read with" to "Bu telefonda sesli okuma yok",
+    "This phone has no speech recognition" to "Bu telefonda ses tanıma yok",
+    "Booper may not use the microphone" to "Booper'ın mikrofon izni yok",
+    "Could not listen" to "Dinlenemedi",
+    "On this day" to "Geçen yıl bugün",
+    "A year ago today" to "Bir yıl önce bugün",
+    "%d years ago today" to "%d yıl önce bugün",
+    "Nothing from this day in earlier years on this phone yet. From now on every day is kept here, encrypted, so this fills up with time." to "Bu telefonda önceki yılların bugününden bir şey yok. Artık her gün şifreli olarak saklanıyor, burası zamanla dolacak.",
+    "Hide parts" to "Bölge gizle",
+    "Drag over a face, a number plate or anything else" to "Yüzün, plakanın ya da başka bir yerin üstünden sürükle",
+    "Find faces" to "Yüzleri bul",
+    "No faces found. Drag over them yourself." to "Yüz bulunamadı. Üstünden kendin sürükle.",
+    "This picture could not be opened" to "Bu fotoğraf açılamadı",
+    "Undo" to "Geri al",
+    "You have not written for %d days" to "%d gündür yazışmadınız",
+    "Never for this person" to "Bu kişi için hatırlatma",
+    "Remind me of people" to "Kişileri hatırlat",
+    "When you have not written with someone for a while; one person a day at most" to "Biriyle uzun süredir yazışmadıysan; günde en fazla bir kişi",
+    "After %d days" to "%d gün sonra",
+    "Could not trim. Nothing was sent." to "Kırpılamadı. Gönderilmedi.",
+    "Language of this chat" to "Bu sohbetin dili",
+    "Export as PDF" to "PDF olarak dışa aktar",
+    "With bubbles and photos, to read or print" to "Balonlar ve fotoğraflarla, okumak ya da yazdırmak için",
+    "Making the PDF…" to "PDF hazırlanıyor…",
+    "PDF saved" to "PDF kaydedildi",
+    "Could not make the PDF" to "PDF yapılamadı",
+    "Deleted" to "Silindi",
+    "Could not trim" to "Kırpılamadı",
     "Continue where I left off" to "Kaldığım yerden devam et",
     "A chat opens at the place you were reading; the arrow at the bottom right goes to the newest message" to "Sohbet okuduğun yerde açılır; sağ alttaki ok en yeni mesaja götürür",
     "s" to "sn",
@@ -864,6 +903,9 @@ private val TR: Map<String, String> = hashMapOf(
     "selected" to "seçili"
 )
 
-fun isTurkish(): Boolean = when (Prefs.v.lang) { 1 -> false; 2 -> true; else -> Locale.getDefault().language == "tr" }
+/** The language of the chat on the screen, when it has its own. */
+var chatLang by androidx.compose.runtime.mutableStateOf("")
+
+fun isTurkish(): Boolean = if (chatLang == "tr") true else if (chatLang == "en") false else when (Prefs.v.lang) { 1 -> false; 2 -> true; else -> Locale.getDefault().language == "tr" }
 
 fun L(en: String): String = if (isTurkish()) TR[en] ?: en else en

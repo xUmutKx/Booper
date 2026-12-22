@@ -81,6 +81,6 @@ fun StarredScreen(key: String) {
     }
 }
 
-private fun starText(m: Message): String = if (m.viewOnce) L("View-once message") else m.text.ifBlank {
+internal fun starText(m: Message): String = if (m.viewOnce) L("View-once message") else m.text.ifBlank {
     when (m.media.firstOrNull()?.type) { "image" -> L("Photo"); "video" -> L("Video"); "audio" -> L("Voice message"); "sticker" -> L("Sticker"); "file" -> m.media.first().dur.substringBefore('|').ifBlank { L("File") }; else -> L("Message") }
 }

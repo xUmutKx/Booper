@@ -5,7 +5,6 @@ import app.booper.engine.Safe
 import android.content.Context
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -97,7 +96,7 @@ object Store {
     fun removeChat(key: String) {
         val acc = key.substringBefore('|')
         chats.value[acc]?.let { l -> chats.value = chats.value + (acc to l.filterNot { it.key == key }) }
-        messages.value = messages.value - key; save()
+        messages.value = messages.value - key; save(); app.booper.engine.Past.drop(key)
     }
     fun addChat(c: Chat) { chats.value = chats.value + (c.accountId to (listOf(c) + chats.value[c.accountId].orEmpty())); save() }
 
@@ -111,7 +110,7 @@ object Store {
         accounts.value = accounts.value.filterNot { it.id == id }
         chats.value = chats.value - id
         messages.value = messages.value.filterKeys { !it.startsWith("$id|") }
-        save()
+        save(); app.booper.engine.Past.drop("$id|")
     }
     fun account(id: String) = accounts.value.firstOrNull { it.id == id }
 
@@ -461,7 +460,7 @@ object Store {
         write("messages", JSONObject().apply { messages.value.forEach { (k, v) -> put(k, JSONArray(v.takeLast(300).map(::msgJson))) } })
     }
 
-    fun clearCache() { messages.value = emptyMap(); save() }
+    fun clearCache() { messages.value = emptyMap(); save(); app.booper.engine.Past.drop("") }
     fun storeBytes() = dir.listFiles()?.sumOf { it.length() } ?: 0L
 
     private fun write(name: String, any: Any) = runCatching { if (!Safe.locked) Safe.write(File(dir, "$name.json"), any.toString()) }

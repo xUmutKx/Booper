@@ -405,7 +405,8 @@ object Notifier {
         synchronized(threads) { threads[c.key] = nb to style }
         val n = nb.build()
         runCatching { NotificationManagerCompat.from(app).notify(id, n) }
-        if (s.noisyMode && !m.locked) main.post { speak("${c.title}: ${if (s.obscureAll || m.obscure) L("new message") else c.preview}") }
+        if (CarMode.on) CarMode.incoming(c.key, chatTitle, if (m.locked || s.obscureAll || m.obscure) L("New message") else c.preview)
+        else if (s.noisyMode && !m.locked) main.post { speak("${c.title}: ${if (s.obscureAll || m.obscure) L("new message") else c.preview}") }
     }
 
     /** The chat picture with the network logo as a mini round badge floating over its lower left edge. */
@@ -614,6 +615,22 @@ object Notifier {
             .setContentText(L("Get back to this chat")).setAutoCancel(true).setContentIntent(open).build()
         runCatching { NotificationManagerCompat.from(app).notify(key.hashCode() + 7, n) }
     }
+
+    /** Someone you have not written with for [days] days. */
+    fun nudge(key: String, days: Int) {
+        if (!canPost()) return
+        val id = key.hashCode() + 8
+        val open = PendingIntent.getActivity(app, id, Intent(app, MainActivity::class.java).putExtra("chat", key)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val off = PendingIntent.getBroadcast(app, id, Intent(app, ActionReceiver::class.java).setAction(ActionReceiver.NUDGE_OFF).putExtra("x", key),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val name = Store.meta(key).nick.ifBlank { Contacts.name(Store.chat(key)?.title ?: return) }
+        val n = NotificationCompat.Builder(app, CH_REM).setSmallIcon(R.drawable.ic_notify).setContentTitle(name)
+            .setContentText(L("You have not written for %d days").format(days)).setAutoCancel(true).setContentIntent(open)
+            .addAction(0, L("Never for this person"), off).build()
+        runCatching { NotificationManagerCompat.from(app).notify(id, n) }
+    }
+    fun nudgeGone(key: String) = NotificationManagerCompat.from(app).cancel(key.hashCode() + 8)
 
     // ---------- alarms (reminders, snooze end, send later)
     fun alarm(at: Long, action: String, extra: String, reqCode: Int) {

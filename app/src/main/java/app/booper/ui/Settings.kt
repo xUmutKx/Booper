@@ -725,7 +725,7 @@ fun CustomizeScreen() {
 }
 
 @Composable
-private fun LanguageDialog(title: String, options: List<Pair<String, String>>, current: String, onDismiss: () -> Unit, onPick: (String) -> Unit) {
+internal fun LanguageDialog(title: String, options: List<Pair<String, String>>, current: String, onDismiss: () -> Unit, onPick: (String) -> Unit) {
     AlertDialog(onDismissRequest = onDismiss, containerColor = Color.Black, title = { Text(title) }, confirmButton = { TextButton(onDismiss) { Text(L("Close")) } }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             options.forEach { (code, name) -> Text(name, Modifier.fillMaxWidth().clickable { onPick(code) }.padding(vertical = 12.dp), fontSize = 16.sp,
@@ -793,6 +793,13 @@ fun NotificationsScreen() {
             SwitchRow(Icons.Outlined.Mail, L("New mail"), L("Checked every few minutes. Works with an app password or Gmail's own page."), on) { v -> on = v; app.booper.engine.MailWatch.enabled = v }
         }
         item { MenuRow(Icons.Outlined.Key, L("Notification keywords"), sub = s.keywords.ifBlank { L("None") }) { kw = true } }
+        item {
+            var d by remember { mutableStateOf(app.booper.engine.Nudge.days) }
+            var pick by remember { mutableStateOf(false) }
+            fun label(n: Int) = if (n == 0) L("Off") else L("After %d days").format(n)
+            MenuRow(Icons.Outlined.Person, L("Remind me of people"), sub = label(d) + " · " + L("When you have not written with someone for a while; one person a day at most")) { pick = true }
+            if (pick) LanguageDialog(L("Remind me of people"), listOf(0, 14, 30, 60, 90).map { "$it" to label(it) }, "$d", { pick = false }) { v -> d = v.toInt(); app.booper.engine.Nudge.days = d; pick = false }
+        }
         item { SwitchRow(Icons.Outlined.RecordVoiceOver, L("Noisy mode"), L("Read notifications out loud"), s.noisyMode) { v -> set { it.copy(noisyMode = v) } } }
         if (s.showBypassDnd) item { SwitchRow(Icons.Outlined.DoNotDisturbOn, L("Bypass Do Not Disturb"), null, s.bypassDnd) { v -> set { it.copy(bypassDnd = v) } } }
         item { MenuRow(Icons.Outlined.Notifications, L("System notification settings")) {
@@ -1175,7 +1182,7 @@ private fun settingsIndex(): List<Triple<String, String, Screen>> {
         Triple(L("Send long texts as .txt"), cu, Screen.Customize), Triple(L("Collapse long messages after"), cu, Screen.Customize),
         Triple(L("App icon"), L("Settings"), Screen.AppIcon), Triple(L("Language"), L("Settings"), Screen.Settings),
         Triple(L("Notifications"), no, Screen.Notifications), Triple(L("Quick reply popup"), no, Screen.Notifications), Triple(L("Notification keywords"), no, Screen.Notifications),
-        Triple(L("Noisy mode"), no, Screen.Notifications), Triple(L("Background connection"), no, Screen.Notifications), Triple(L("Sync interval"), no, Screen.Notifications),
+        Triple(L("Noisy mode"), no, Screen.Notifications), Triple(L("Remind me of people"), no, Screen.Notifications), Triple(L("Car mode"), L("Spaces"), Screen.Car), Triple(L("On this day"), L("Spaces"), Screen.Past), Triple(L("Background connection"), no, Screen.Notifications), Triple(L("Sync interval"), no, Screen.Notifications),
         Triple(L("App lock"), pr, Screen.Privacy), Triple(L("Chat lock"), pr, Screen.Privacy), Triple(L("Incognito mode"), pr, Screen.Privacy),
         Triple(L("Hidden vault"), pr, Screen.Privacy), Triple(L("Remove location from photos"), pr, Screen.Privacy), Triple(L("Skip silence"), cu, Screen.Customize), Triple(L("Continue where I left off"), cu, Screen.Customize), Triple(L("Favorite pulled up"), cu, Screen.Customize), Triple(L("Favorite pulled down"), cu, Screen.Customize), Triple(L("Bookmarks"), L("Spaces"), Screen.Starred("")), Triple(L("Encryption"), pr, Screen.Privacy), Triple(L("Blur all messages"), pr, Screen.Privacy), Triple(L("Block screenshots"), pr, Screen.Privacy),
         Triple(L("Storage"), st, Screen.Storage), Triple(L("Clear media cache"), st, Screen.Storage),

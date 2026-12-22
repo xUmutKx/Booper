@@ -474,6 +474,8 @@ private fun ScreenOf(s: Screen) {
         Screen.RedditFilter -> RedditFilterScreen()
         is Screen.Starred -> StarredScreen(s.key)
         is Screen.ChatStats -> ChatStatsScreen(s.key)
+        Screen.Past -> PastScreen()
+        Screen.Car -> CarScreen()
         is Screen.Place -> PlaceScreen(s.key, s.id, s.text)
     }
 }

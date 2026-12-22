@@ -90,6 +90,8 @@ class SyncService : Service() {
         app.booper.engine.Updater.check()
         app.booper.engine.MailWatch.start()
         app.booper.engine.AutoBackup.check()
+        app.booper.engine.Past.keep()
+        app.booper.engine.Nudge.check()
         return START_STICKY
     }
 
@@ -144,6 +146,7 @@ class ActionReceiver : BroadcastReceiver() {
                     try { s.connect(); s.flag("INBOX", uid, "Seen", true) } finally { s.close() }
                 } } finally { pr.finish() } }.start()
             }
+            NUDGE_OFF -> { val key = i.getStringExtra("x") ?: return; app.booper.engine.Nudge.never(key); Notifier.nudgeGone(key) }
             REMIND -> {
                 val key = i.getStringExtra("x") ?: return
                 Store.editMeta(key) { it.copy(reminderAt = 0) }
@@ -159,7 +162,7 @@ class ActionReceiver : BroadcastReceiver() {
     companion object {
         const val DECLINE = "app.booper.DECLINE"; const val REPLY = "app.booper.REPLY"; const val READ = "app.booper.READ"; const val MUTE = "app.booper.MUTE"
         const val MAIL_READ = "app.booper.MAIL_READ"
-        const val REMIND = "app.booper.REMIND"; const val SEND_LATER = "app.booper.SEND_LATER"
+        const val NUDGE_OFF = "app.booper.NUDGE_OFF"; const val REMIND = "app.booper.REMIND"; const val SEND_LATER = "app.booper.SEND_LATER"
     }
 }
 

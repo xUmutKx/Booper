@@ -2,6 +2,8 @@
 
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.DirectionsCar
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Videocam
@@ -987,6 +989,8 @@ fun SpacesScreen() {
             item { MenuRow(Icons.Outlined.Archive, L("Archive"), selected = Ui.space == "archive") { go("archive") } }
             item { MenuRow(Icons.Outlined.AutoStories, L("Stories")) { Nav.replace(Screen.Stories) } }
             item { MenuRow(Icons.Outlined.Bookmark, L("Bookmarks")) { Nav.replace(Screen.Starred("")) } }
+            item { MenuRow(Icons.Outlined.History, L("On this day")) { Nav.replace(Screen.Past) } }
+            item { MenuRow(Icons.Outlined.DirectionsCar, L("Car mode")) { Nav.replace(Screen.Car) } }
             item { MenuRow(Icons.Outlined.AddBox, L("Create Label")) { Ui.labelDialog = true; Nav.pop() } }
             item { MenuRow(Icons.Outlined.AccessTime, L("Reminders"), selected = Ui.space == "reminders") { go("reminders") } }
             item { MenuRow(Icons.Outlined.Update, L("Send Later"), trailing = { Count(sched.count { meta[it.chatKey]?.hidden != true }) }) { Nav.replace(Screen.SendLater) } }
