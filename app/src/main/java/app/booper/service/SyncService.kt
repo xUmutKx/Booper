@@ -144,6 +144,22 @@ class ActionReceiver : BroadcastReceiver() {
             READ -> { val key = i.getStringExtra("chat") ?: return; Store.linked(key).let { l -> l.forEach { Engine.markRead(it); Notifier.cancel(it) }; Store.markSeen(l, true) } }
             DECLINE -> { val id = i.getStringExtra("x") ?: return; if (app.booper.engine.Voip.now.value?.let { it.id == id && it.step == app.booper.engine.Voip.Step.RINGING } == true) app.booper.engine.Voip.decline() else { app.booper.engine.Native.declineCall(i.getStringExtra("acc") ?: return, id); Notifier.callEnd(id) } }
             HANGUP -> app.booper.engine.Voip.hangup()
+            MAIL_REPLY -> {
+                val uid = i.getLongExtra("uid", 0); val subject = i.getStringExtra("subject").orEmpty()
+                val text = RemoteInput.getResultsFromIntent(i)?.getCharSequence("reply")?.toString()?.takeIf { it.isNotBlank() } ?: return
+                val pr = goAsync()
+                Thread {
+                    try {
+                        runCatching {
+                            val s = app.booper.engine.ImapSession(MailStore.imap, MailStore.user, MailStore.pass)
+                            val b = try { s.connect(); s.body("INBOX", uid).also { s.flag("INBOX", uid, "Seen", true) } } finally { s.close() }
+                            app.booper.engine.MailSmtp.send(MailStore.smtp, MailStore.user, MailStore.pass, app.booper.engine.splitAddr(b.replyTo).second, "",
+                                if (subject.startsWith("Re:", true)) subject else "Re: $subject", text, b.messageId)
+                        }.onFailure { e -> android.os.Handler(android.os.Looper.getMainLooper()).post { android.widget.Toast.makeText(c, L("Not sent") + ": " + e.message, android.widget.Toast.LENGTH_LONG).show() } }
+                        Notifier.mailGone("i$uid")
+                    } finally { pr.finish() }
+                }.start()
+            }
             MAIL_READ -> {
                 val uid = i.getLongExtra("uid", 0); val pr = goAsync()
                 Notifier.mailGone("i$uid")
@@ -168,7 +184,7 @@ class ActionReceiver : BroadcastReceiver() {
     companion object {
         const val DECLINE = "app.booper.DECLINE"
         const val HANGUP = "app.booper.HANGUP"; const val REPLY = "app.booper.REPLY"; const val READ = "app.booper.READ"; const val MUTE = "app.booper.MUTE"
-        const val MAIL_READ = "app.booper.MAIL_READ"
+        const val MAIL_READ = "app.booper.MAIL_READ"; const val MAIL_REPLY = "app.booper.MAIL_REPLY"
         const val NUDGE_OFF = "app.booper.NUDGE_OFF"; const val REMIND = "app.booper.REMIND"; const val SEND_LATER = "app.booper.SEND_LATER"
     }
 }

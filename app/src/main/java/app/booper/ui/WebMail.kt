@@ -66,6 +66,26 @@ internal const val MAIL_PROFILE = "mail"
 /** Mailto links and links to other apps leave; everything a sign-in may go through (a school's own login page too) stays. */
 private fun openOutside(c: Context, u: Uri) = runCatching { c.startActivity(Intent(Intent.ACTION_VIEW, u).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
 
+/**
+ * Run in the mail page: a light page is turned black (pictures keep their colours), the "get the app"
+ * pages and strips are skipped or removed.
+ */
+private val MAIL_TIDY = """(function(){if(window.__bt)return;window.__bt=1;
+var css='html.bdark{filter:invert(1) hue-rotate(180deg);background:#fff!important}html.bdark img,html.bdark video,html.bdark picture,html.bdark [style*="background-image"]{filter:invert(1) hue-rotate(180deg)}';
+function lum(c){var m=/rgba?\(([^)]+)\)/.exec(c||'');if(!m)return -1;var p=m[1].split(',').map(Number);if(p.length>3&&p[3]==0)return -1;return (p[0]*299+p[1]*587+p[2]*114)/1000;}
+function run(){var d=document.documentElement,b=document.body;if(!b)return;
+if(!document.getElementById('bcss')){var s=document.createElement('style');s.id='bcss';s.textContent=css;(document.head||d).appendChild(s);}
+var l=lum(getComputedStyle(b).backgroundColor);if(l<0)l=lum(getComputedStyle(d).backgroundColor);
+var mid=document.elementFromPoint(innerWidth/2,innerHeight/2);while(mid&&lum(getComputedStyle(mid).backgroundColor)<0)mid=mid.parentElement;
+var m=mid?lum(getComputedStyle(mid).backgroundColor):-1;if(m>=0)l=m;
+d.classList.toggle('bdark',l<0||l>140);
+var els=b.querySelectorAll('a,button,div[role=button],span');
+for(var i=0;i<els.length;i++){var t=(els[i].textContent||'').trim();
+if(/^(Web sürümünü kullanın|Use the web version|Use web version|I am not interested)${'$'}/i.test(t)){els[i].click();return;}
+if(/^(Atla|Skip)${'$'}/.test(t)&&/(Ev adresi ayarlayın|Set a home address|Add a home address)/i.test(b.innerText)){els[i].click();return;}
+if(/(Gmail uygulamasını deneyin|için Gmail|Gmail app for|Try the Gmail app|better experience)/i.test(t)&&t.length<160){var n=els[i];while(n.parentElement&&n.parentElement!==b&&n.parentElement.offsetHeight<innerHeight*0.25)n=n.parentElement;n.style.display='none';}}}
+run();setInterval(run,700);})()"""
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun WebMailScreen(url: String, onLeave: () -> Unit) {
@@ -89,6 +109,7 @@ fun WebMailScreen(url: String, onLeave: () -> Unit) {
                 IconButton({ menu = true }) { Icon(Icons.Outlined.Settings, null) }
                 DropdownMenu(menu, { menu = false }) {
                     DropdownMenuItem({ Text(L("Start page")) }, { menu = false; web?.loadUrl(url) })
+                    if ("google" in url) DropdownMenuItem({ Text(L("Add another account")) }, { menu = false; web?.loadUrl("https://accounts.google.com/AddSession?continue=" + Uri.encode(url)) })
                     DropdownMenuItem({ Text(L("Another mail service")) }, { menu = false; onLeave() })
                     DropdownMenuItem({ Text(L("Sign out")) }, { menu = false; runCatching { Engine.cookies(MAIL_PROFILE).removeAllCookies(null) }; web?.clearCache(true); onLeave() })
                 }
@@ -117,11 +138,14 @@ fun WebMailScreen(url: String, onLeave: () -> Unit) {
                         }
                         openOutside(c, r.url); return true
                     }
+                    override fun onPageFinished(v: WebView, u: String?) { v.evaluateJavascript(MAIL_TIDY, null) }
                     override fun doUpdateVisitedHistory(v: WebView, u: String?, reload: Boolean) {
+                        v.evaluateJavascript(MAIL_TIDY, null)
                         canBack = v.canGoBack()
                         refused = u != null && "accounts.google.com" in u && ("/rejected" in u || "disallowed_useragent" in u)
                     }
                 }
+                w.setBackgroundColor(android.graphics.Color.BLACK)
                 w.webChromeClient = object : WebChromeClient() {
                     override fun onProgressChanged(v: WebView, p: Int) { progress = p }
                     override fun onShowFileChooser(v: WebView, cb: ValueCallback<Array<Uri>>, p: FileChooserParams): Boolean {

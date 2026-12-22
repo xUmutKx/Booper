@@ -406,6 +406,7 @@ private val TR: Map<String, String> = hashMapOf(
     "Failed" to "Başarısız",
     "You" to "Sen",
     "Comments" to "Yorumlar",
+    "Add another account" to "Başka hesap ekle",
     "Quick emojis (space between)" to "Hızlı emojiler (araya boşluk)",
     "Booper's own layout instead of Android's conversation style" to "Android sohbet görünümü yerine Booper'ın kendi tasarımı",
     "Photos" to "Fotoğraf",
