@@ -334,7 +334,7 @@ object Native : Listener {
                 val key = "$acc|${o.getString("chat")}"
                 val m = msgOf(o.getJSONObject("msg"))
                 Store.mergeMessages(key, listOf(m))
-                if (!m.out) { AutoArchive.onIncoming(key); Notifier.native(account, key, m) }
+                if (!m.out) { AutoArchive.onIncoming(key); if (!o.optBoolean("muted")) Notifier.native(account, key, m) }
             }
             "messages" -> {
                 val a = o.getJSONArray("msgs")

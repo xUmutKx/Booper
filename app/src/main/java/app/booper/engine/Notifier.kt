@@ -98,8 +98,17 @@ object Notifier {
         if (md == null || !Prefs.v.notifPreview) { message(acc, preview); return }
         // wait briefly for the media download so the notification can show the picture
         Thread {
+            // WhatsApp first stores a tiny blurry preview under the final name: give the real picture time to replace it
+            val wanted = if (md.type == "image") minOf(if (md.w > 0) md.w else 640, 640) * 3 / 4 else 0
+            fun width(f: java.io.File) = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true; android.graphics.BitmapFactory.decodeFile(f.absolutePath, this) }.outWidth
             var f: java.io.File? = null
-            repeat(16) { if (f == null) { f = Engine.mediaFile(md.src)?.takeIf { it.length() > 0 }; if (f == null) Thread.sleep(250) } }
+            for (i in 0 until 40) {
+                f = Engine.mediaFile(md.src)?.takeIf { it.length() > 0 }
+                if (f != null && width(f) >= wanted) break
+                // not fetched by itself (auto download off): ask for it, unless only Wi-Fi is allowed
+                if (i == 6 && md.type == "image" && !Prefs.v.wifiOnly) Native.downloadMedia(key, md.src)
+                Thread.sleep(250)
+            }
             message(acc, preview, f)
         }.start()
     }
@@ -127,7 +136,9 @@ object Notifier {
     private fun post(acc: Account, c: Chat, image: java.io.File? = null) {
         val m = Store.meta(c.key)
         if (Engine.visibleChat == c.key) return
-        if (m.muted || c.mutedRemote || m.hidden || m.lowPriority || isStoryChat(c.id)) return
+        if (m.hidden || m.lowPriority || isStoryChat(c.id)) return
+        // muted under any of the ids of the same person (phone number / hidden id, merged chats) counts
+        if (c.mutedRemote || Store.linked(c.key).any { Store.meta(it).muted || Store.chat(it)?.mutedRemote == true }) return
         if (m.snoozeUntil > System.currentTimeMillis()) return
         if (!canPost()) return
         val s = Prefs.v
@@ -202,7 +213,8 @@ object Notifier {
                     if (app.getSystemService(NotificationManager::class.java).activeNotifications.none { it.id == id }) history.remove(c.key)
                     history.getOrPut(c.key) { mutableListOf() }.also { if (!hidden) { it.add(line); while (it.size > 7) it.removeAt(0) } }.toList()
                 }
-                val picture = if (image != null && !hidden && !(s.obscureAll || m.obscure)) smallPicture(image) else null
+                val picture = if (image != null && !hidden && !(s.obscureAll || m.obscure)) picture(image, 1080) else null
+                val thumb = if (picture != null) picture(image!!, 160) else null
                 val count = if (hidden) 0 else maxOf(c.unread, lines.size)
                 val badged = withNetwork(avatar, acc.network.tile)
                 fun views(layout: Int, body2: CharSequence) = android.widget.RemoteViews(app.packageName, layout).apply {
@@ -213,14 +225,18 @@ object Notifier {
                 }
                 val last = bold(if (hidden) body else lines.lastOrNull() ?: body, c.group)
                 setStyle(NotificationCompat.DecoratedCustomViewStyle())
-                setCustomContentView(views(R.layout.notif_small, last).apply {
-                    if (picture != null) { setImageViewBitmap(R.id.n_thumb, picture); setViewVisibility(R.id.n_thumb, android.view.View.VISIBLE) }
-                })
-                // the pop-up stays one small row: picture, name, start of the message; pulling it down opens the full view
-                setCustomHeadsUpContentView(views(R.layout.notif_small, last))
+                // closed and popping up it is one row, like a compact Android notification; opening it shows the large view
+                fun row() = android.widget.RemoteViews(app.packageName, R.layout.notif_line).apply {
+                    setImageViewBitmap(R.id.n_avatar, badged)
+                    setTextViewText(R.id.n_text, oneLine(chatTitle, last))
+                    if (thumb != null) { setImageViewBitmap(R.id.n_thumb, thumb); setViewVisibility(R.id.n_thumb, android.view.View.VISIBLE) }
+                }
+                setCustomContentView(row())
+                setCustomHeadsUpContentView(row())
                 val full = bold(if (hidden) body else lines.joinToString("\n").ifBlank { body }, c.group)
                 setCustomBigContentView(views(R.layout.notif_big, full).apply {
-                    if (picture != null) { setImageViewBitmap(R.id.n_picture, picture); setViewVisibility(R.id.n_picture, android.view.View.VISIBLE) }
+                    // with a picture the text makes room so the whole picture shows
+                    if (picture != null) { setImageViewBitmap(R.id.n_picture, picture); setViewVisibility(R.id.n_picture, android.view.View.VISIBLE); setInt(R.id.n_text, "setMaxLines", 2) }
                 })
             }
             .setColor(0xFF000000.toInt())
@@ -261,11 +277,16 @@ object Notifier {
             cv.clipPath(android.graphics.Path().apply { addCircle(cx, cy, r, android.graphics.Path.Direction.CW) })
             logo.setBounds(0, size - d, d, size); logo.draw(cv)
             cv.restore()
-            p.style = android.graphics.Paint.Style.STROKE; p.strokeWidth = 4f; p.color = android.graphics.Color.WHITE
-            cv.drawCircle(cx, cy, r - 2f, p)
+            if (Prefs.v.netRing) {
+                p.style = android.graphics.Paint.Style.STROKE; p.strokeWidth = 4f; p.color = android.graphics.Color.WHITE
+                cv.drawCircle(cx, cy, r - 2f, p)
+            }
         }
         return out
     }
+    /** "Name  message" with the name in bold, for the one-row notification. */
+    private fun oneLine(title: String, message: CharSequence): CharSequence =
+        android.text.SpannableStringBuilder(title).apply { setSpan(android.text.style.StyleSpan(android.graphics.Typeface.BOLD), 0, length, 0); append("  "); append(message) }
     /** Sender names in bold: every "name: text" line in groups, and the own replies. */
     private fun bold(text: String, group: Boolean): CharSequence {
         val out = android.text.SpannableString(text)
@@ -283,11 +304,14 @@ object Notifier {
     /** Circular avatar for conversation-style notifications (file or https). */
     /** Lines shown so far in each custom notification. */
     private val history = HashMap<String, MutableList<String>>()
-    private fun smallPicture(f: java.io.File): android.graphics.Bitmap? = runCatching {
+    /** The picture file decoded to at most [max] pixels on its longer side. */
+    private fun picture(f: java.io.File, max: Int): android.graphics.Bitmap? = runCatching {
         val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
         android.graphics.BitmapFactory.decodeFile(f.absolutePath, o)
-        var ss = 1; while (maxOf(o.outWidth, o.outHeight) / ss > 700) ss *= 2
-        android.graphics.BitmapFactory.decodeFile(f.absolutePath, android.graphics.BitmapFactory.Options().apply { inSampleSize = ss })
+        var ss = 1; while (maxOf(o.outWidth, o.outHeight) / (ss * 2) >= max) ss *= 2
+        val b = android.graphics.BitmapFactory.decodeFile(f.absolutePath, android.graphics.BitmapFactory.Options().apply { inSampleSize = ss })
+        val k = max.toFloat() / maxOf(b.width, b.height)
+        if (k < 1f) android.graphics.Bitmap.createScaledBitmap(b, (b.width * k).toInt().coerceAtLeast(1), (b.height * k).toInt().coerceAtLeast(1), true) else b
     }.getOrNull()
 
     private fun avatarBitmap(src: String?): android.graphics.Bitmap? {
@@ -346,8 +370,10 @@ object Notifier {
         val own = synchronized(history) { history[key]?.also { it.add(L("You") + ": " + text) }?.joinToString("\n") }
         if (own != null && Prefs.v.customNotif && Store.meta(key).bubble != 1) {
             val group = Store.chat(key)?.group == true
-            b.contentView?.setTextViewText(R.id.n_text, bold(own.substringAfterLast("\n"), group))
-            b.headsUpContentView?.setTextViewText(R.id.n_text, bold(own.substringAfterLast("\n"), group))
+            val title = Store.meta(key).nick.ifBlank { Store.chat(key)?.title.orEmpty() }
+            val row = oneLine(title, bold(own.substringAfterLast("\n"), group))
+            b.contentView?.setTextViewText(R.id.n_text, row)
+            b.headsUpContentView?.setTextViewText(R.id.n_text, row)
             b.bigContentView?.setTextViewText(R.id.n_text, bold(own, group))
         } else { st.addMessage(text, System.currentTimeMillis(), null as androidx.core.app.Person?); b.setStyle(st) }
         b.setOnlyAlertOnce(true)
