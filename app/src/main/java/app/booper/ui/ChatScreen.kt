@@ -506,7 +506,9 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                 Row(Modifier.weight(1f).clickable { if (!quick) Nav.push(Screen.ChatInfo(key)) }, verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = if (quick) Arrangement.Center else Arrangement.Start) {
                     val head = if (mv >= 0) chat?.avatarSrc() else null
-                    if (chat?.group == true && head == null) GroupDefault(38.dp) else Avatar(head, chat?.name() ?: "", 38.dp, badge = false)
+                    Box(Modifier.clip(CircleShape).clickable { if (quick) return@clickable; if (head != null) Nav.push(Screen.MediaView(head)) else Nav.push(Screen.ChatInfo(key)) }) {
+                        if (chat?.group == true && head == null) GroupDefault(38.dp) else Avatar(head, chat?.name() ?: "", 38.dp, badge = false)
+                    }
                     Spacer(Modifier.width(12.dp))
                     Column {
                         Text(chat?.name()?.let { app.booper.engine.Contacts.name(it) } ?: L("Chat"), fontSize = 18.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)

@@ -31,6 +31,7 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Mail
+import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.PersonRemove
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Shield
@@ -42,6 +43,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -176,22 +178,32 @@ fun PersonScreen(p: Screen.Person) {
     }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth().padding(4.dp)) { IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null) } }
+        // group members that WhatsApp shows by a hidden id: look up the real number
+        var phone by remember(p) { mutableStateOf(p.phone) }
+        LaunchedEffect(p) { if (phone.isBlank() && acc?.network == Network.WHATSAPP) withContext(Dispatchers.IO) { Native.lidPhone(p.accId, p.id) }.takeIf { it.length >= 8 }?.let { phone = it } }
         val pic = chat?.avatarSrc() ?: Native.senderAvatars[p.name]
         Box(Modifier.clip(androidx.compose.foundation.shape.CircleShape).clickable { pic?.let { Nav.push(Screen.MediaView(it)) } }) { Avatar(pic, p.name, 96.dp, badge = false) }
         Spacer(Modifier.height(14.dp))
         Text(p.name, fontSize = 22.sp)
-        if (p.phone.isNotBlank()) Text("+" + p.phone, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(acc?.network?.title.orEmpty() + if (acc != null) " · " + acc.name else "", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (phone.isNotBlank()) Text("+" + phone, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(20.dp))
-        val cid = chat?.id ?: if (acc?.network == Network.WHATSAPP && p.phone.length >= 10) p.phone + "@s.whatsapp.net" else p.id
+        val cid = chat?.id ?: if (acc?.network == Network.WHATSAPP && phone.length >= 10) phone + "@s.whatsapp.net" else p.id
         if (cid.isNotBlank()) MenuRow(Icons.Outlined.Mail, L("Message")) {
             val k = "${p.accId}|$cid"
             if (Store.chat(k) == null) Store.addChat(Chat(p.accId, cid, p.name, "", "", 0, null, false, false, System.currentTimeMillis()))
             Nav.openChat(k)
         }
-        if (p.phone.isNotBlank()) {
-            MenuRow(Icons.Outlined.Call, L("Call")) { runCatching { ctx.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:+" + p.phone))) } }
-            MenuRow(Icons.Outlined.ContentCopy, L("Copy number")) { clip.setText(AnnotatedString("+" + p.phone)); Toast.makeText(ctx, L("Copied"), Toast.LENGTH_SHORT).show() }
-        }
+        if (phone.isNotBlank()) {
+            MenuRow(Icons.Outlined.Call, L("Call")) { runCatching { ctx.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:+" + phone))) } }
+            MenuRow(Icons.Outlined.ContentCopy, L("Copy number")) { clip.setText(AnnotatedString("+" + phone)); Toast.makeText(ctx, L("Copied"), Toast.LENGTH_SHORT).show() }
+            if (Contacts.name("+" + phone) == Contacts.fmt("+" + phone)) MenuRow(Icons.Outlined.PersonAdd, L("Add to contacts"), sub = "+" + phone) {
+                val i = Intent(Intent.ACTION_INSERT_OR_EDIT).setType(android.provider.ContactsContract.Contacts.CONTENT_ITEM_TYPE)
+                    .putExtra(android.provider.ContactsContract.Intents.Insert.PHONE, "+" + phone)
+                p.name.takeIf { n -> n.any { it.isLetter() } }?.let { i.putExtra(android.provider.ContactsContract.Intents.Insert.NAME, it) }
+                runCatching { ctx.startActivity(i) }
+            }
+        } else Text(L("Number not available"), Modifier.padding(top = 4.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (p.iAmAdmin && p.id.isNotBlank()) {
             MenuRow(Icons.Outlined.Shield, if (p.admin) L("Dismiss as admin") else L("Make group admin")) { admin(if (p.admin) "demote" else "promote") }
             MenuRow(Icons.Outlined.PersonRemove, L("Remove from group")) { admin("remove") }

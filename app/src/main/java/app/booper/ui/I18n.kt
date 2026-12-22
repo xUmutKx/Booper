@@ -332,6 +332,7 @@ private val TR: Map<String, String> = hashMapOf(
     "Locked" to "Kilitli",
     "Locked chat" to "Kilitli sohbet",
     "Locked chats" to "Kilitli sohbetler",
+    "Number not available" to "Numara bilinmiyor",
     "Add to contacts" to "Rehbere ekle",
     "Notification sound" to "Bildirim sesi",
     "System default" to "Sistem varsayılanı",

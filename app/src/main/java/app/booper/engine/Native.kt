@@ -213,6 +213,12 @@ object Native : Listener {
         runCatching { Mobile.editMessage(key.substringBefore('|'), net(key), chatId(key), id, text) }
         Store.editMessage(key, id) { it.copy(text = text) }
     }
+    /** Phone number (digits) behind a WhatsApp LID id, or "". */
+    fun lidPhone(acc: String, id: String): String {
+        if (!id.endsWith("@lid")) return ""
+        return runCatching { Mobile.resolveLids(acc, id) }.getOrDefault("").substringAfter('=', "").substringBefore('@').filter { it.isDigit() }
+    }
+
     /** WhatsApp chats that are still a LID: ask the core which phone number they belong to and link them to that chat. */
     fun resolveLids(acc: String) {
         if (Store.account(acc)?.network != app.booper.data.Network.WHATSAPP) return
