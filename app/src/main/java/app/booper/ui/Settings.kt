@@ -600,6 +600,7 @@ fun CustomizeScreen() {
     var swipe by remember { mutableStateOf("") }
     SubPage(L("Customize")) {
         item { Header(L("Swipe actions")) }
+        item { SwitchRow(Icons.Outlined.Swipe, L("Swipe between Inbox and Archive"), s.swipePages, L("The two actions below work only when this is off")) { v -> Prefs.update { it.copy(swipePages = v) } } }
         item { MenuRow(Icons.Outlined.Swipe, L("Swipe right"), sub = actionLabel(s.swipeRight)) { swipe = "r" } }
         item { MenuRow(Icons.Outlined.Swipe, L("Swipe left"), sub = actionLabel(s.swipeLeft)) { swipe = "l" } }
         item { Header(L("Inbox")) }

@@ -149,6 +149,12 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         Nav.activity = this
+        // opened anew (not brought back by the system): start in the inbox, not where it was left
+        if (savedInstanceState == null) {
+            Nav.host = Nav.mainStack; Nav.home()
+            Ui.space = "inbox"; Ui.filter = "all"; Ui.searching = false; Ui.query = ""; Ui.selected.clear()
+            Ui.sheetFor = null; Ui.newChat = false; Ui.createGroup = false
+        }
         locked = Prefs.v.appLock && !(Prefs.v.lockMode != 2 && sessionUnlocked)
         requestPermissions((if (Build.VERSION.SDK_INT >= 33) arrayOf(Manifest.permission.POST_NOTIFICATIONS) else emptyArray()) + Manifest.permission.READ_CONTACTS, 1)
         handle(intent)

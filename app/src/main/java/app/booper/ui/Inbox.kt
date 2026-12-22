@@ -37,6 +37,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.ui.zIndex
 import androidx.compose.material3.RadioButton
@@ -331,7 +332,17 @@ fun InboxScreen() {
                 androidx.compose.material3.Button({ Nav.push(Screen.Accounts) }, colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
                     contentPadding = PaddingValues(horizontal = 32.dp, vertical = 16.dp)) { Text(L("Add account"), fontSize = 18.sp) }
             }
-        } else LazyColumn(Modifier.weight(1f).vScrollbar(Ui.listState).pointerInput(Ui.selected.isNotEmpty()) {
+        } else LazyColumn(Modifier.weight(1f).vScrollbar(Ui.listState).pointerInput(s.swipePages) {
+            if (!s.swipePages) return@pointerInput
+            // a sideways swipe moves between Inbox and Archive
+            var dx = 0f
+            detectHorizontalDragGestures(onDragStart = { dx = 0f }, onDragEnd = {
+                if (!Ui.searching && Ui.selected.isEmpty()) {
+                    if (dx < -90.dp.toPx() && Ui.space == "inbox") Ui.space = "archive"
+                    else if (dx > 90.dp.toPx() && Ui.space == "archive") Ui.space = "inbox"
+                }
+            }) { _, d -> dx += d }
+        }.pointerInput(Ui.selected.isNotEmpty()) {
             if (Ui.selected.isEmpty()) return@pointerInput
             val zone = 96.dp.toPx()
             awaitPointerEventScope { while (true) {
@@ -507,6 +518,8 @@ private fun Favorite(c: Chat, m: ChatMeta, s: Settings, index: Int, rows: Int, o
 
 @Composable
 private fun SwipeRow(c: Chat, m: ChatMeta, s: Settings) {
+    // the sideways swipe is taken by Inbox / Archive; the actions stay in the long-press menu
+    if (s.swipePages) { ChatRow(c, m, s); return }
     val hap = LocalHapticFeedback.current
     val state = rememberSwipeToDismissBoxState(confirmValueChange = { v ->
         when (v) {

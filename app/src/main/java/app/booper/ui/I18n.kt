@@ -506,6 +506,8 @@ private val TR: Map<String, String> = hashMapOf(
     "Opened" to "Açıldı",
     "Waiting for your phone to send it" to "Telefonunun göndermesi bekleniyor",
     "Open it on your phone" to "Telefonundan aç",
+    "Swipe between Inbox and Archive" to "Kaydırarak Gelen Kutusu ve Arşiv arasında geç",
+    "The two actions below work only when this is off" to "Aşağıdaki iki işlem yalnızca bu kapalıyken çalışır",
     "No Google services are needed: verify with an SMS code or an authenticator app, in any browser." to "Google servisleri gerekmez: herhangi bir tarayıcıda SMS koduyla ya da doğrulayıcı uygulamayla doğrulayabilirsin.",
     "1. Turn on 2-step verification" to "1. 2 adımlı doğrulamayı aç",
     "2. Create an app password" to "2. Uygulama şifresi oluştur",

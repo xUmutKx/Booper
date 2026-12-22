@@ -1,5 +1,7 @@
 package app.booper.ui
 
+import androidx.compose.foundation.layout.height
+import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.ModeComment
@@ -215,7 +217,7 @@ fun FeedScreen() {
     var loading by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf("") }
     var src by FeedCache.src
-    val sort = "best"
+    var sort by remember { mutableStateOf(rp("redditSort").ifBlank { "best" }) }
     var typed by FeedCache.typed
     var query by FeedCache.query
     var searching by FeedCache.searching
@@ -301,6 +303,16 @@ fun FeedScreen() {
             chips.forEach { (k, name) -> FilterChip(src == k, { src = k }, { if (k == "rd") NetBadge(Network.REDDIT, Modifier, 22.dp) else if (k == "ig") NetBadge(Network.INSTAGRAM, Modifier, 22.dp) else Text(name) }) }
             FilterChip(nsfw, { nsfw = !nsfw; sp.edit().putBoolean("feedNsfw", nsfw).apply() }, { Icon(Icons.Outlined.NoAdultContent, "NSFW", Modifier.size(20.dp)) })
             if (rd != null) FilterChip(blur, { blur = !blur; revealed.clear(); sp.edit().putBoolean("feedBlur", blur).apply() }, { Icon(Icons.Outlined.BlurOn, L("Blur"), Modifier.size(20.dp)) })
+            // Reddit's order, folded into one chip
+            if (rd != null && src != "ig") Box {
+                var menu by remember { mutableStateOf(false) }
+                val orders = listOf("best" to "Best", "hot" to "Hot", "new" to "New", "top" to "Top", "rising" to "Rising")
+                FilterChip(false, { menu = true }, { Text(orders.firstOrNull { it.first == sort }?.second ?: "Best") },
+                    trailingIcon = { Icon(Icons.Outlined.ArrowDropDown, null, Modifier.size(18.dp)) })
+                androidx.compose.material3.DropdownMenu(menu, { menu = false }) {
+                    orders.forEach { (k, name) -> androidx.compose.material3.DropdownMenuItem(text = { Text(name) }, onClick = { menu = false; sort = k; rsp().edit().putString("redditSort", k).apply() }) }
+                }
+            }
         }
         val shown = posts.filter { p -> (nsfw || !p.nsfw) && p.id !in hiddenSeen && when { src == "all" -> true; src == "ig" -> p.net == Network.INSTAGRAM; else -> p.net == Network.REDDIT } }
         // the pictures of the posts below are fetched before they are scrolled to
@@ -354,8 +366,8 @@ private fun PostCard(p: FeedPost, covered: Boolean, reveal: () -> Unit, openSub:
     if (comments) RedditComments(p.link) { comments = false }
     var sharing by remember { mutableStateOf<GalleryItem?>(null) }
     sharing?.let { ShareMediaDialog(it) { sharing = null } }
-    Column(Modifier.fillMaxWidth().padding(bottom = 14.dp)) {
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             if (p.pic.isNotBlank()) AsyncImage(p.pic, null, Modifier.size(34.dp).clip(CircleShape), contentScale = ContentScale.Crop)
             else if (p.net == Network.REDDIT) Box(Modifier.size(34.dp).clip(CircleShape).background(Color.Black).border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape), contentAlignment = Alignment.Center) {
                 Text(p.user.removePrefix("r/").take(1).uppercase(), color = Color.White, fontWeight = FontWeight.Bold)
@@ -366,15 +378,25 @@ private fun PostCard(p: FeedPost, covered: Boolean, reveal: () -> Unit, openSub:
             }
             if (p.ts > 0) Text(java.text.SimpleDateFormat("d MMM", java.util.Locale.getDefault()).format(java.util.Date(p.ts)), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        val caption = @Composable {
+            if (p.caption.isNotBlank()) Text(p.caption.replace(Regex("\\n\\s*\\n"), "\n"), Modifier.padding(horizontal = 12.dp), fontSize = 14.sp,
+                maxLines = if (p.net == Network.REDDIT) 3 else 4, overflow = TextOverflow.Ellipsis)
+        }
+        if (p.media.isEmpty()) caption()
         val pager = rememberPagerState { p.media.size }
+        // the frame takes the shape of the first picture (very tall ones are limited), so there are no black bars
+        var ratio by remember(p.id) { mutableStateOf(mediaRatios[p.id] ?: 1f) }
         // the pictures turn only on a clearly sideways swipe, so scrolling down the list does not move them
         val base = androidx.compose.ui.platform.LocalViewConfiguration.current
         val firm = remember(base) { object : androidx.compose.ui.platform.ViewConfiguration by base { override val touchSlop: Float get() = base.touchSlop * 4f } }
-        if (p.media.isNotEmpty()) androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalViewConfiguration provides firm) { HorizontalPager(pager, Modifier.fillMaxWidth().aspectRatio(1f).background(Color.Black)) { i ->
+        if (p.media.isNotEmpty()) androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalViewConfiguration provides firm) { HorizontalPager(pager, Modifier.fillMaxWidth().aspectRatio(ratio).background(Color.Black)) { i ->
             val m = p.media[i]
             Box(Modifier.fillMaxSize().clickable { if (covered) reveal() else onOpen(m.url) }, contentAlignment = Alignment.Center) {
                 // system blur needs Android 12; older phones get a plain black cover
-                if (!covered || android.os.Build.VERSION.SDK_INT >= 31) AsyncImage(m.url.substringBefore("#v="), null, Modifier.fillMaxSize().then(if (covered) Modifier.blur(60.dp) else Modifier), contentScale = ContentScale.Fit)
+                if (!covered || android.os.Build.VERSION.SDK_INT >= 31) AsyncImage(m.url.substringBefore("#v="), null, Modifier.fillMaxSize().then(if (covered) Modifier.blur(60.dp) else Modifier), contentScale = ContentScale.Fit, onSuccess = { st ->
+                    val d = st.result.drawable
+                    if (i == 0 && d.intrinsicWidth > 0 && d.intrinsicHeight > 0) { ratio = (d.intrinsicWidth.toFloat() / d.intrinsicHeight).coerceIn(0.66f, 1.91f); mediaRatios[p.id] = ratio }
+                })
                 if (covered) Text(if (p.nsfw) "NSFW" else "Spoiler", Modifier.clip(CircleShape).background(Color.Black.copy(alpha = 0.7f)).padding(horizontal = 16.dp, vertical = 8.dp), color = Color.White, fontWeight = FontWeight.SemiBold)
                 else if (m.video) Box(Modifier.size(54.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
                     Icon(Icons.Outlined.PlayArrow, null, tint = Color.White, modifier = Modifier.size(34.dp))
@@ -382,16 +404,19 @@ private fun PostCard(p: FeedPost, covered: Boolean, reveal: () -> Unit, openSub:
             }
         } }
         if (p.media.size > 1) Text("${pager.currentPage + 1}/${p.media.size}", Modifier.padding(start = 12.dp, top = 6.dp), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(horizontal = 12.dp).height(40.dp), verticalAlignment = Alignment.CenterVertically) {
             if (p.net == Network.INSTAGRAM && p.likes != 0L) Text(p.likes.toString() + " likes", Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold) else Box(Modifier.weight(1f))
             val m = p.media.getOrNull(pager.currentPage)
             if (p.net == Network.REDDIT) IconButton({ comments = true }) { Icon(Icons.Outlined.ModeComment, L("Comments"), Modifier.size(22.dp)) }
             if (m != null || p.link.isNotBlank()) IconButton({ sharing = GalleryItem(m?.url.orEmpty(), m?.video == true, link = p.link) }) { Icon(Icons.Outlined.Share, L("Share"), Modifier.size(22.dp)) }
         }
-        if (p.caption.isNotBlank()) Text(p.caption, Modifier.padding(horizontal = 12.dp), fontSize = 14.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
+        if (p.media.isNotEmpty()) caption()
         if (p.flair.isNotBlank()) Text(p.flair, Modifier.padding(start = 12.dp, top = 6.dp).border(1.dp, MaterialTheme.colorScheme.outline, CircleShape).padding(horizontal = 10.dp, vertical = 3.dp), fontSize = 12.sp, maxLines = 1)
     }
 }
+
+/** Height of each post's picture as seen once, so a post keeps its size when scrolled back to. */
+private val mediaRatios = HashMap<String, Float>()
 
 private class RComment(val depth: Int, val author: String, val body: String)
 
