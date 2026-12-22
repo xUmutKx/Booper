@@ -1,5 +1,6 @@
 package app.booper.engine
 
+import app.booper.ui.CallActivity
 import app.booper.ui.shortText
 import android.app.AlarmManager
 import android.app.NotificationChannel
@@ -42,6 +43,7 @@ object Notifier {
     /** Calls ring by themselves only when WhatsApp, which would ring anyway, is not on this phone. */
     const val CH_RING = "call_ring"
     const val CH_CALL = "call_quiet"
+    const val CH_TALK = "call_now"
     const val CH_MAIL = "mail"
     const val CH_ONLINE = "online"
 
@@ -65,7 +67,7 @@ object Notifier {
     fun init(c: Context) {
         app = c.applicationContext
         val nm = app.getSystemService(NotificationManager::class.java)
-        val keep = setOf(CH_MSG, CH_KEY, CH_REM, CH_SYNC, CH_RING, CH_CALL, CH_MAIL, CH_ONLINE)
+        val keep = setOf(CH_MSG, CH_KEY, CH_REM, CH_SYNC, CH_RING, CH_CALL, CH_TALK, CH_MAIL, CH_ONLINE)
         nm.notificationChannels.filter { it.id !in keep && !it.id.startsWith("chat_") }.forEach { runCatching { nm.deleteNotificationChannel(it.id) } }
         val snd = soundUri()
         val attrs = android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
@@ -83,6 +85,7 @@ object Notifier {
             enableVibration(true); vibrationPattern = longArrayOf(0, 800, 700, 800)
         })
         nm.createNotificationChannel(NotificationChannel(CH_CALL, L("Incoming calls (WhatsApp rings itself)"), NotificationManager.IMPORTANCE_HIGH).apply { setSound(null, null) })
+        nm.createNotificationChannel(NotificationChannel(CH_TALK, L("Running call"), NotificationManager.IMPORTANCE_LOW))
         nm.createNotificationChannel(NotificationChannel(CH_SYNC, L("Background connection"), NotificationManager.IMPORTANCE_MIN))
     }
 
@@ -141,15 +144,22 @@ object Notifier {
     private fun whatsApp(): Intent? = listOf("com.whatsapp", "com.whatsapp.w4b").firstNotNullOfOrNull { p -> app.packageManager.getLaunchIntentForPackage(p) }
     private fun callId(id: String) = ("call_$id").hashCode()
 
-    /** Someone is calling on WhatsApp. A linked device cannot answer: this shows who it is, declines, or opens WhatsApp. */
-    fun call(acc: Account, key: String, id: String, who: String, video: Boolean, group: Boolean) {
+    /** Someone is calling on WhatsApp. With [here] the call can be taken in Booper itself, group calls only in WhatsApp. */
+    fun call(acc: Account, key: String, id: String, who: String, video: Boolean, group: Boolean, here: Boolean) {
         if (!canPost()) return
         val m = Store.meta(key)
         if (m.muted || m.hidden || Store.chat(key)?.mutedRemote == true) return
+        val secret = m.locked || Prefs.v.obscureAll
+        if (here) Voip.incoming(acc.id, key, id, if (secret) L("Incoming call") else m.nick.ifBlank { Contacts.name(who) }.ifBlank { Store.chat(key)?.title.orEmpty() },
+            if (secret) null else Engine.avatarOverride(key) ?: Store.chat(key)?.avatar, video)
         worker.execute { runCatching {
             val name = if (m.locked || Prefs.v.obscureAll) L("Incoming call") else m.nick.ifBlank { Contacts.name(who) }.ifBlank { Store.chat(key)?.title.orEmpty() }
             val wa = whatsApp()
-            val open = PendingIntent.getActivity(app, callId(id), wa ?: Intent(app, MainActivity::class.java).putExtra("chat", key).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            // another call may be running already
+            val take = here && Voip.now.value?.id == id
+            fun screen(answer: Boolean) = PendingIntent.getActivity(app, callId(id) + if (answer) 2 else 1, Intent(app, CallActivity::class.java).putExtra("answer", answer).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            val open = if (take) screen(false) else PendingIntent.getActivity(app, callId(id), wa ?: Intent(app, MainActivity::class.java).putExtra("chat", key).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             val no = PendingIntent.getBroadcast(app, callId(id), Intent(app, ActionReceiver::class.java).setAction(ActionReceiver.DECLINE).putExtra("x", id).putExtra("acc", acc.id),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -157,12 +167,13 @@ object Notifier {
             val b = NotificationCompat.Builder(app, if (wa == null) CH_RING else CH_CALL)
                 .setSmallIcon(acc.network.glyph.takeIf { it != 0 } ?: R.drawable.ic_notify)
                 .setContentTitle(name).setLargeIcon(face)
-                .setContentText((if (video) L("Incoming video call") else L("Incoming voice call")) + if (wa == null) " · " + L("Answer it on your phone") else "")
+                .setContentText((if (video) L("Incoming video call") else L("Incoming voice call")) + if (wa == null && !take) " · " + L("Answer it on your phone") else "")
                 .setSubText(if (group) L("Group call") else null)
                 .setCategory(NotificationCompat.CATEGORY_CALL).setPriority(NotificationCompat.PRIORITY_MAX)
                 .setOngoing(true).setTimeoutAfter(75_000).setContentIntent(open)
                 .addAction(0, L("Decline"), no)
-            if (wa != null) b.addAction(0, L("Open WhatsApp"), open)
+            if (take) { b.addAction(0, L("Answer"), screen(true)); b.setFullScreenIntent(open, true) }
+            else if (wa != null) b.addAction(0, L("Open WhatsApp"), open)
             val n = b.build()
             // a ringtone goes on until the call ends
             if (wa == null) n.flags = n.flags or android.app.Notification.FLAG_INSISTENT

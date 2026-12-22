@@ -10,8 +10,8 @@ import (
 	"go.mau.fi/whatsmeow/types"
 )
 
-// Calls cannot be answered on a linked device, but it is told about them: Booper shows who is calling,
-// can decline, and leaves a note in the chat when a call was missed.
+// Booper shows who is calling, can decline, and leaves a note in the chat when a call was missed.
+// Answering and calling is in wa_voice.go.
 
 type waCall struct {
 	from  types.JID
@@ -61,7 +61,7 @@ func (a *waAccount) callStart(m types.BasicCallMeta, data *waBinary.Node, video 
 	}
 	left := 75*time.Second - time.Since(c.at)
 	if left > 0 { // otherwise it came in while Booper was offline and has stopped ringing
-		emit("call", a.id, map[string]any{"id": m.CallID, "on": true, "chat": c.chat.String(), "who": c.who, "video": c.video, "group": !m.GroupJID.IsEmpty(), "muted": c.muted})
+		emit("call", a.id, map[string]any{"id": m.CallID, "on": true, "chat": c.chat.String(), "who": c.who, "video": c.video, "group": !m.GroupJID.IsEmpty(), "muted": c.muted, "here": a.voice(m.CallID) != nil})
 	}
 	time.AfterFunc(max(left, 5*time.Second), func() { a.callEnd(m.CallID, true) })
 }
@@ -111,6 +111,10 @@ func DeclineCall(acc, id string) error {
 	a.mu.Unlock()
 	if c == nil {
 		return fmt.Errorf("the call has ended")
+	}
+	if v := a.voice(id); v != nil {
+		a.callEnd(id, false)
+		return v.call.Reject()
 	}
 	err := a.client.RejectCall(context.Background(), c.from, id)
 	if err == nil {

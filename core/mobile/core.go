@@ -156,6 +156,9 @@ func liveText(lat, lng float64, at time.Time, period int) string {
 }
 
 func preview(m jMsg) string {
+	if m.VO {
+		return "View-once message"
+	}
 	if strings.HasPrefix(m.Text, "Poll: ") && strings.Contains(m.Text, "\n") {
 		return m.Text[:strings.Index(m.Text, "\n")]
 	}

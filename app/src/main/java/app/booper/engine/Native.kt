@@ -551,8 +551,9 @@ object Native : Listener {
                 else ids.forEach { id -> val k = "$acc|$chat"; Store.revoked(k, id, o.optBoolean("mine") || ((account.network.id == "telegram" || account.network.id == "discord") && Store.messages.value[k]?.firstOrNull { it.id == id }?.out == true)) }
             }
             "poll" -> Store.editMessage("$acc|${o.getString("chat")}", o.getString("id")) { if (it.viewOnce) it else it.copy(text = o.getString("text")) }
-            "call" -> if (o.optBoolean("on")) { if (!o.optBoolean("muted")) Notifier.call(account, "$acc|${o.getString("chat")}", o.getString("id"), o.optString("who"), o.optBoolean("video"), o.optBoolean("group")) }
-                else Notifier.callEnd(o.getString("id"))
+            "call" -> if (o.optBoolean("on")) { if (!o.optBoolean("muted")) Notifier.call(account, "$acc|${o.getString("chat")}", o.getString("id"), o.optString("who"), o.optBoolean("video"), o.optBoolean("group"), o.optBoolean("here")) }
+                else { Notifier.callEnd(o.getString("id")); Voip.quiet(o.getString("id")) }
+            "voice" -> Voip.event(acc, o)
             "messages" -> {
                 val a = o.getJSONArray("msgs")
                 val key = "$acc|${o.getString("chat")}"

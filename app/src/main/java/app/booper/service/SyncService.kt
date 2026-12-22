@@ -142,7 +142,8 @@ class ActionReceiver : BroadcastReceiver() {
             }
             MUTE -> { val key = i.getStringExtra("chat") ?: return; Store.editMeta(key) { it.copy(muted = true) }; Notifier.cancel(key) }
             READ -> { val key = i.getStringExtra("chat") ?: return; Store.linked(key).let { l -> l.forEach { Engine.markRead(it); Notifier.cancel(it) }; Store.markSeen(l, true) } }
-            DECLINE -> { val id = i.getStringExtra("x") ?: return; app.booper.engine.Native.declineCall(i.getStringExtra("acc") ?: return, id); Notifier.callEnd(id) }
+            DECLINE -> { val id = i.getStringExtra("x") ?: return; if (app.booper.engine.Voip.now.value?.let { it.id == id && it.step == app.booper.engine.Voip.Step.RINGING } == true) app.booper.engine.Voip.decline() else { app.booper.engine.Native.declineCall(i.getStringExtra("acc") ?: return, id); Notifier.callEnd(id) } }
+            HANGUP -> app.booper.engine.Voip.hangup()
             MAIL_READ -> {
                 val uid = i.getLongExtra("uid", 0); val pr = goAsync()
                 Notifier.mailGone("i$uid")
@@ -165,7 +166,8 @@ class ActionReceiver : BroadcastReceiver() {
         }
     }
     companion object {
-        const val DECLINE = "app.booper.DECLINE"; const val REPLY = "app.booper.REPLY"; const val READ = "app.booper.READ"; const val MUTE = "app.booper.MUTE"
+        const val DECLINE = "app.booper.DECLINE"
+        const val HANGUP = "app.booper.HANGUP"; const val REPLY = "app.booper.REPLY"; const val READ = "app.booper.READ"; const val MUTE = "app.booper.MUTE"
         const val MAIL_READ = "app.booper.MAIL_READ"
         const val NUDGE_OFF = "app.booper.NUDGE_OFF"; const val REMIND = "app.booper.REMIND"; const val SEND_LATER = "app.booper.SEND_LATER"
     }

@@ -15,6 +15,8 @@ import (
 	"sync"
 	"time"
 
+	"booper/core/meowcaller"
+
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/store/sqlstore"
@@ -41,7 +43,9 @@ type waAccount struct {
 	polls    map[string]*waPoll // message id -> poll and its votes
 	pollSave *time.Timer
 	calls    map[string]*waCall // calls ringing right now
-	liveFrom time.Time          // when the live location being shared was started
+	caller   *meowcaller.Client
+	voices   map[string]*waVoice // calls whose sound can run through Booper
+	liveFrom time.Time           // when the live location being shared was started
 }
 
 func waEnsure(acc string) *waAccount {
@@ -80,6 +84,7 @@ func (a *waAccount) init() error {
 	a.client = whatsmeow.NewClient(device, nil)
 	a.client.EnableAutoReconnect = true
 	a.client.GetClientPayload = a.payload
+	a.voiceInit() // before the own handler: it has to know a call before that one shows it
 	a.client.AddEventHandler(a.handle)
 	return nil
 }
@@ -768,6 +773,9 @@ func (a *waAccount) toMsg(e *events.Message) (jMsg, bool) {
 	a.context(&m, contextOf(msg))
 	if e.IsViewOnce || viewOnceFlag(msg) {
 		m.VO = true
+		if len(m.Media) == 0 && m.Text != "" {
+			m.Text = "vo:text:" + m.Text // shown only when it is opened
+		}
 	}
 	if m.VO && len(m.Media) > 0 {
 		for _, md := range m.Media {
@@ -1212,7 +1220,7 @@ func viewOnceFlag(m *waE2E.Message) bool {
 	if m == nil {
 		return false
 	}
-	return m.GetImageMessage().GetViewOnce() || m.GetVideoMessage().GetViewOnce() || m.GetAudioMessage().GetViewOnce()
+	return m.GetImageMessage().GetViewOnce() || m.GetVideoMessage().GetViewOnce() || m.GetAudioMessage().GetViewOnce() || m.GetExtendedTextMessage().GetViewOnce()
 }
 
 func (a *waAccount) typing(chat string, on bool) {

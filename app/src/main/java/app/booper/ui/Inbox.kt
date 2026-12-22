@@ -691,7 +691,7 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
                     val pv = remember(allMsgs, c.key, c.preview, note) {
                         val last = (listOf(c.key) + Store.linked(c.key)).distinct().flatMap { allMsgs[it].orEmpty() }.maxByOrNull { it.ts }
                         if (note != null && note.ts > (last?.ts ?: 0L)) note.text else if (last == null || last.ts <= 0) c.preview else {
-                            val body = last.text.ifBlank { last.media.firstOrNull()?.let { md -> when (md.type) { "video" -> L("Video"); "audio" -> L("Voice message"); "sticker" -> L("Sticker"); "file" -> md.dur.substringBefore('|'); else -> L("Photo") } }.orEmpty() }
+                            val body = if (last.viewOnce) L("View-once message") else last.text.ifBlank { last.media.firstOrNull()?.let { md -> when (md.type) { "video" -> L("Video"); "audio" -> L("Voice message"); "sticker" -> L("Sticker"); "file" -> md.dur.substringBefore('|'); else -> L("Photo") } }.orEmpty() }
                             if (body.isBlank()) c.preview else if (last.out) L("You") + ": " + body else if (c.group && last.sender.isNotBlank()) last.sender + ": " + body else body
                         }
                     }
@@ -1089,7 +1089,7 @@ fun NewChatScreen() {
 /** Messages of any chat (inbox or archive) that contain [q]. */
 private fun androidx.compose.foundation.lazy.LazyListScope.messageHits(msgs: Map<String, List<app.booper.data.Message>>, q: String, open: (String) -> Unit) {
     val hits = msgs.entries.asSequence().filter { e -> Store.meta(e.key).let { !it.locked && !it.hidden } && !isStoryChat(e.key.substringAfter('|')) }
-        .flatMap { (k, l) -> l.asSequence().filter { it.text.contains(q, true) }.map { k to it } }
+        .flatMap { (k, l) -> l.asSequence().filter { !it.viewOnce && it.text.contains(q, true) }.map { k to it } }
         .sortedByDescending { it.second.ts }.take(60).toList()
     if (hits.isEmpty()) return
     item(key = "mhead") { Text(L("Messages"), Modifier.padding(start = 24.dp, top = 18.dp, bottom = 6.dp), fontSize = 16.sp) }

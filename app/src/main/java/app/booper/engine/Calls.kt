@@ -1,5 +1,6 @@
 package app.booper.engine
 
+import app.booper.ui.CallActivity
 import android.Manifest
 import android.app.Activity
 import android.content.ContentUris
@@ -15,7 +16,7 @@ import app.booper.data.Store
 import app.booper.ui.L
 
 /**
- * Starts a call at once. WhatsApp and Telegram put a "call" entry on the contacts they know; opening that entry rings
+ * Starts a call at once. WhatsApp calls run in Booper itself (see [Voip]). WhatsApp and Telegram also put a "call" entry on the contacts they know; opening that entry rings
  * without another tap. The call itself runs in their app, no other app is let into it.
  */
 object Calls {
@@ -29,6 +30,8 @@ object Calls {
     fun start(c: Context, key: String, video: Boolean) {
         val net = Store.account(key.substringBefore('|'))?.network
         if (Store.isCrowd(key)) { toast(c, L("Calls open in the official app")); return }
+        val here = if (net == Network.TELEGRAM || net?.kind == Kind.WEB) null else Voip.target(key)
+        if (here != null) { CallActivity.call(c, here, video); return }
         when {
             net == Network.TELEGRAM -> telegram(c, key, video)
             net?.kind == Kind.WEB -> Engine.call(key)
@@ -36,6 +39,9 @@ object Calls {
             else -> toast(c, L("Calls open in the official app"))
         }
     }
+
+    /** Leaves the call to the WhatsApp app. */
+    fun official(c: Context, key: String, video: Boolean) { number(key)?.let { whatsApp(c, it, video) } }
 
     private fun may(c: Context): Boolean {
         val need = listOf(Manifest.permission.CALL_PHONE, Manifest.permission.READ_CONTACTS).filter { c.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }

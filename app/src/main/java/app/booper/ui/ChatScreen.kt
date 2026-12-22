@@ -659,7 +659,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                 }
             }
         }
-        val shown = if (search.isNullOrBlank()) msgs else msgs.filter { it.text.contains(search!!, true) }
+        val shown = if (search.isNullOrBlank()) msgs else msgs.filter { !it.viewOnce && it.text.contains(search!!, true) }
         val rev = shown.asReversed()
         // "New" sits above the oldest unread *incoming* message; never on my own messages, and gone once I've replied
         // photos that came together are one entry (not while searching: every hit has to show)
@@ -1995,17 +1995,23 @@ private fun ViewOnceCard(chatKey: String, msg: Message, bg: Color, fg: Color, sh
     val ready = remember(full, mv) { full != null && (Engine.fullFile(full)?.length() ?: 0) > 0 }
     val kind = if (video) L("Video") else if (sound) L("Voice message") else L("Photo")
     val opened = msg.text == "vo:opened"
+    val words = msg.text.takeIf { it.startsWith("vo:text:") }?.removePrefix("vo:text:")
+    var reading by remember(msg.id) { mutableStateOf<String?>(null) }
     val (label, sub) = when {
         opened -> L("Opened") to null
+        words != null -> L("Message") to if (msg.out) L("View once") else L("View once · tap to open")
         md == null -> L("View-once message") to L("Open it on your phone")
         msg.out -> kind to L("View once")
         !ready -> kind to L("Downloading…")
         else -> kind to L("View once · tap to open")
     }
     LaunchedEffect(md?.src) { if (md != null && !msg.out && !ready) Native.downloadMedia(chatKey, md.src) }
+    reading?.let { t -> AlertDialog(onDismissRequest = { reading = null }, confirmButton = { TextButton({ reading = null }) { Text(L("Close")) } },
+        title = { Text(L("View-once message")) }, text = { Text(t, Modifier.verticalScroll(rememberScrollState()), fontSize = 17.sp) }, properties = androidx.compose.ui.window.DialogProperties(securePolicy = androidx.compose.ui.window.SecureFlagPolicy.SecureOn)) }
     Row(Modifier.padding(vertical = 2.dp).clip(shape).background(bg)
         .combinedClickable(onClick = {
-            if (md == null && !msg.out && !opened) Toast.makeText(ctx, if (Native.linkedAsPhone(chatKey.substringBefore('|'))) L("WhatsApp did not send this one here. Open it on your phone.")
+            if (words != null) { if (!msg.out) Native.openViewOnce(chatKey, msg) { reading = words } }
+            else if (md == null && !msg.out && !opened) Toast.makeText(ctx, if (Native.linkedAsPhone(chatKey.substringBefore('|'))) L("WhatsApp did not send this one here. Open it on your phone.")
                 else L("WhatsApp only sends these to phones. Log out of this account, then link it again with \"Receive view-once messages\" on."), Toast.LENGTH_LONG).show()
             if (md != null && !msg.out && !opened) {
                 if (!ready) { Native.downloadMedia(chatKey, md.src); Toast.makeText(ctx, L("Downloading…"), Toast.LENGTH_SHORT).show() }
@@ -2149,9 +2155,20 @@ private fun CallDialog(key: String, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     val acc = Store.account(key.substringBefore('|'))
     val phone = if (acc?.network == Network.WHATSAPP && !Store.isCrowd(key)) app.booper.engine.Calls.number(key) else null
+    val here = if (acc?.network == Network.WHATSAPP) app.booper.engine.Voip.target(key) else null
     AlertDialog(onDismissRequest = onDismiss, confirmButton = {}, title = { Text(L("Call")) }, text = {
         Column {
-            if (phone != null) {
+            if (here != null) {
+                MenuRow(Icons.Outlined.Call, L("WhatsApp voice call"), sub = L("In Booper, the WhatsApp app is not needed")) { onDismiss(); app.booper.engine.Calls.start(ctx, key, false) }
+                MenuRow(Icons.Outlined.Videocam, L("WhatsApp video call"), sub = L("New, may not work with every phone yet")) { onDismiss(); app.booper.engine.Calls.start(ctx, key, true) }
+                if (phone != null && app.booper.engine.Calls.whatsApp(ctx) != null) {
+                    MenuRow(Icons.Outlined.Chat, L("Voice call in the WhatsApp app")) { onDismiss(); app.booper.engine.Calls.official(ctx, key, false) }
+                    MenuRow(Icons.Outlined.Chat, L("Video call in the WhatsApp app")) { onDismiss(); app.booper.engine.Calls.official(ctx, key, true) }
+                }
+                if (phone != null) MenuRow(Icons.Outlined.Call, L("Phone call"), sub = "+$phone") {
+                    onDismiss(); runCatching { ctx.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:+$phone")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                }
+            } else if (phone != null) {
                 MenuRow(Icons.Outlined.Chat, L("WhatsApp voice call"), sub = L("Rings at once when the number is in your contacts")) { onDismiss(); app.booper.engine.Calls.start(ctx, key, false) }
                 MenuRow(Icons.Outlined.Videocam, L("WhatsApp video call")) { onDismiss(); app.booper.engine.Calls.start(ctx, key, true) }
                 MenuRow(Icons.Outlined.Call, L("Phone call"), sub = "+$phone") {

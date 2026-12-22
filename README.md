@@ -213,3 +213,5 @@ The signing key `app/booper.jks` is public on purpose so every build can update 
 ## License
 
 GPL-3.0 — see [LICENSE](LICENSE). Uses whatsmeow (MPL-2.0), gotd/td (MIT), modernc.org/sqlite (BSD-3), Jetpack Compose & Coil (Apache-2.0).
+
+WhatsApp calls inside Booper use [meowcaller](https://github.com/purpshell/meowcaller) (MIT), a copy is in `core/meowcaller`.
