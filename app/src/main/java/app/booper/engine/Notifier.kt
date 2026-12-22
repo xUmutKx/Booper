@@ -103,14 +103,16 @@ object Notifier {
             if (face) for (i in 0 until 8) { if (Native.senderAvatars[m.sender] != null) break; Thread.sleep(250) }
             if (md == null || !Prefs.v.notifPreview) { message(acc, preview); return@Thread }
             // WhatsApp first stores a tiny blurry preview under the final name: give the real picture time to replace it
-            val wanted = if (md.type == "image") minOf(if (md.w > 0) md.w else 640, 640) * 3 / 4 else 0
+            // (groups keep the preview: the real picture is only loaded with a tap)
+            val tap = Engine.tapToLoad(key)
+            val wanted = if (md.type == "image" && !tap) minOf(if (md.w > 0) md.w else 640, 640) * 3 / 4 else 0
             fun width(f: java.io.File) = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true; android.graphics.BitmapFactory.decodeFile(f.absolutePath, this) }.outWidth
             var f: java.io.File? = null
-            for (i in 0 until 40) {
+            for (i in 0 until if (tap) 8 else 40) {
                 f = Engine.mediaFile(md.src)?.takeIf { it.length() > 0 }
                 if (f != null && width(f) >= wanted) break
                 // not fetched by itself (auto download off): ask for it, unless only Wi-Fi is allowed
-                if (i == 6 && md.type == "image" && !Prefs.v.wifiOnly) Native.downloadMedia(key, md.src)
+                if (i == 6 && !tap && md.type == "image" && !Prefs.v.wifiOnly) Native.downloadMedia(key, md.src)
                 Thread.sleep(250)
             }
             message(acc, preview, f)
