@@ -260,6 +260,18 @@ private fun MailSetup(done: () -> Unit) {
         OutlinedTextField(imap, { imap = it; manual = true }, label = { Text("IMAP") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
         OutlinedTextField(smtp, { smtp = it; manual = true }, label = { Text("SMTP") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
         if (err.isNotBlank()) Text(err, Modifier.padding(top = 10.dp), color = MaterialTheme.colorScheme.error)
+        val dom = user.substringAfter('@', "").trim().lowercase()
+        val microsoft = dom.isNotBlank() && listOf("outlook.", "hotmail.", "live.", "msn.", "office365", "nku.edu").any { dom.startsWith(it) || dom == it.trimEnd('.') }
+        val lctx = androidx.compose.ui.platform.LocalContext.current
+        if (microsoft) Text(L("Microsoft (Outlook, Hotmail, Office 365) no longer accepts the account password over IMAP; it needs a Microsoft sign-in, which Booper does not have yet."),
+            Modifier.padding(top = 10.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        else {
+            Text(L("School or work Google accounts (for example nku.edu.tr): the app password page only works if your school allows it. If it says it is not available, ask your IT office."),
+                Modifier.padding(top = 10.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(L("Open the app password page"), Modifier.padding(top = 6.dp).clickable {
+                runCatching { lctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://myaccount.google.com/apppasswords"))) }
+            }.padding(vertical = 6.dp), color = MaterialTheme.colorScheme.primary, fontSize = 14.sp)
+        }
         Box(Modifier.padding(top = 18.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color.White).clickable(enabled = !busy) {
             busy = true; err = ""
             MailStore.user = user.trim(); MailStore.pass = pass.replace(" ", ""); MailStore.imap = imap.trim(); MailStore.smtp = smtp.trim(); MailStore.reset()
