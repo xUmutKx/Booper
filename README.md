@@ -5,8 +5,8 @@ No server, no Google Play Services, no account with us. Inspired by Beeper's UX 
 
 | | |
 |---|---|
-| **Native (in-app protocol core)** | WhatsApp · Telegram · Instagram |
-| **Web session (no open protocol exists)** | TikTok · Messenger · Reddit · Discord · X · Google Messages · Slack · LinkedIn |
+| **Native (in-app protocol core)** | WhatsApp · Telegram · Instagram · Discord |
+| **Web session (no open protocol exists)** | TikTok · Messenger · Reddit · X · Google Messages · Slack · LinkedIn |
 | **AI assistants (your API key)** | ChatGPT · Claude · Gemini |
 
 <p align="center"><img src="docs/networks.png" alt="Booper networks" width="640"></p>
@@ -115,7 +115,7 @@ Analysed: `Beeper-4_69_0.apks` (base + arm64 + xxhdpi + language splits, 218 MB)
 | Telegram | on-device mautrix-telegram (gotd) | on-device gotd |
 | Instagram | proprietary `InstagramNativeSession` code | own Go client (private mobile API) |
 | TikTok | ✗ not supported | ✓ web session |
-| Signal, Discord, Slack, X, LinkedIn, Google Messages | on-device bridges | web session (Signal: not yet) |
+| Signal, Slack, X, LinkedIn, Google Messages | on-device bridges | web session (Signal: not yet) |
 | AI chats | ✗ | ChatGPT, Claude, Gemini |
 | Size | 250 MB installed | ~10–15 MB APK |
 
@@ -199,7 +199,7 @@ The signing key `app/booper.jks` is public on purpose so every build can update 
 
 - [ ] Instagram realtime via MQTT instead of polling; video/voice sending
 - [ ] Messenger native via `mautrix-meta/messagix`
-- [ ] Signal (libsignal), Discord, Google Messages native
+- [ ] Signal (libsignal), Google Messages native
 - [ ] WhatsApp on-demand history backfill, group info, mentions
 - [ ] Telegram avatars, folders, stickers sending
 - [ ] Merged chats (same person across networks), blasts

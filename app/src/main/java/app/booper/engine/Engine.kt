@@ -136,10 +136,10 @@ object Engine {
         runCatching { if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) androidx.webkit.WebSettingsCompat.setRequestedWithHeaderOriginAllowList(wv.settings, emptySet()) }
         wv.webViewClient = object : WebViewClient() {
             override fun onReceivedError(view: WebView, req: WebResourceRequest, err: android.webkit.WebResourceError) {
-                if (req.isForMainFrame) Store.setStatus(a.id, "Page error ${err.errorCode}: ${err.description}")
+                if (req.isForMainFrame && !a.network.native) Store.setStatus(a.id, "Page error ${err.errorCode}: ${err.description}")
             }
             override fun onReceivedHttpError(view: WebView, req: WebResourceRequest, r: android.webkit.WebResourceResponse) {
-                if (req.isForMainFrame && r.statusCode >= 400) Store.setStatus(a.id, "HTTP ${r.statusCode} (site blocked the embedded browser)")
+                if (req.isForMainFrame && !a.network.native && r.statusCode >= 400) Store.setStatus(a.id, "HTTP ${r.statusCode} (site blocked the embedded browser)")
             }
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                 if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) view.evaluateJavascript(boot, null)
@@ -158,6 +158,8 @@ object Engine {
             }
         }
         offscreen(s)
+        // the page of a natively connected network is only opened for a moment, for what the core cannot do
+        if (a.network.native) return s
         wv.loadUrl(a.network.url)
         Store.setStatus(a.id, L("Connecting…"))
         // watchdog: re-inject adapter if page replaced it (SPA reloads)
@@ -180,6 +182,7 @@ object Engine {
     }
 
     private fun inject(s: Session) {
+        if (s.account.network.native) return
         val js = "(function(){if(window.__booper&&window.__booper.ver===3)return;\n$common\n${adapter(s.account.network.id)}\n__booper.start(${Prefs.v.syncIntervalSec * 1000});})();"
         s.web.evaluateJavascript(js, null)
     }
@@ -228,7 +231,10 @@ object Engine {
     }
 
     /** Opens a URL (e.g. a Discord invite) inside the account's own web client. */
-    fun openUrl(accId: String, url: String) = main.post { Store.account(accId)?.let { (sessions[accId] ?: ensure(it)).web.loadUrl(url) } }
+    fun openUrl(accId: String, url: String) = main.post { Store.account(accId)?.let { a ->
+        val w = (sessions[accId] ?: ensure(a)).web
+        if (a.network == app.booper.data.Network.DISCORD) DiscordWeb.ready { w.loadUrl(url) } else w.loadUrl(url)
+    } }
     /** Opens a path of the network's site in the account's own page. */
     fun openPage(accId: String, path: String) {
         val a = Store.account(accId) ?: return
@@ -241,7 +247,15 @@ object Engine {
     }
 
     fun logout(accId: String) {
-        if (Store.account(accId)?.network?.kind == Kind.NATIVE) { Native.logout(accId); return }
+        if (Store.account(accId)?.network?.kind == Kind.NATIVE) {
+            Native.logout(accId)
+            // Discord's page was signed in too
+            if (Store.account(accId)?.network == app.booper.data.Network.DISCORD) main.post {
+                cookies(accId).removeAllCookies(null); stop(accId)
+                main.postDelayed({ if (multiProfile) runCatching { ProfileStore.getInstance().deleteProfile("acc_$accId") } }, 800)
+            }
+            return
+        }
         logoutWeb(accId)
     }
     private fun logoutWeb(accId: String) = main.post {
@@ -319,7 +333,7 @@ object Engine {
     private val offCount = HashMap<String, Int>()
     fun gaveUp(id: String) = (offCount[id] ?: 0) >= 8
     private fun handle(accId: String, type: String, json: String) {
-        val acc = Store.account(accId) ?: return
+        val acc = Store.account(accId)?.takeIf { !it.network.native } ?: return
         when (type) {
             "state" -> {
                 val o = JSONObject(json)

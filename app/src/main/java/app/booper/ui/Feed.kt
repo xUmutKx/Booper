@@ -70,7 +70,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 internal data class FeedMedia(val url: String, val video: Boolean)
-internal data class FeedPost(val id: String, val user: String, val pic: String, val caption: String, val likes: Long, val ts: Long, val media: List<FeedMedia>, val net: Network = Network.INSTAGRAM, val extra: String = "", val link: String = "", val nsfw: Boolean = false, val flair: String = "", val spoiler: Boolean = false, val site: String = "")
+internal data class FeedPost(val id: String, val user: String, val pic: String, val caption: String, val likes: Long, val ts: Long, val media: List<FeedMedia>, val net: Network = Network.INSTAGRAM, val extra: String = "", val link: String = "", val nsfw: Boolean = false, val flair: String = "", val spoiler: Boolean = false, val site: String = "", val joined: Boolean = false, val suggested: Boolean = false)
 
 /** Social tab: posts of the people you follow (Instagram), loaded on demand, nothing is marked as seen. */
 private fun redditAcc() = Store.accounts.value.firstOrNull { it.enabled && it.network == Network.REDDIT }?.id
@@ -84,7 +84,7 @@ private fun unesc(u: String) = u.replace("&amp;", "&")
 private fun rsp() = app.booper.engine.Engine.appContext().getSharedPreferences("booper", 0)
 private var rToken = "" ; private var rTokenUntil = 0L
 
-private fun rp(k: String) = rsp().getString(k, "").orEmpty()
+private fun rp(k: String) = app.booper.engine.Safe.unlock(rsp().getString(k, "").orEmpty())
 private fun redditAgent() = rp("redditAgent").ifBlank { "android:app.booper:1.0" + rp("redditUser").let { if (it.isBlank()) "" else " (by /u/$it)" } }
 private fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
 
@@ -214,7 +214,7 @@ private suspend fun redditPage(after: String, sort: String, query: String): Pair
         val icon = unesc(sr?.optString("community_icon")?.takeIf { it.startsWith("http") } ?: sr?.optString("icon_img").orEmpty())
         out.add(FeedPost(d.optString("name"), "r/" + d.optString("subreddit"), icon, d.optString("title") + if (body.isNotBlank()) "\n\n" + body else "", d.optLong("score"), d.optLong("created_utc") * 1000,
             media, Network.REDDIT, "u/" + d.optString("author"), "https://www.reddit.com" + d.optString("permalink"), d.optBoolean("over_18"),
-            d.optString("link_flair_text").takeIf { it != "null" }.orEmpty(), d.optBoolean("spoiler"), site = d.optString("url").lowercase()))
+            d.optString("link_flair_text").takeIf { it != "null" }.orEmpty(), d.optBoolean("spoiler"), site = d.optString("url").lowercase(), joined = sr?.optBoolean("user_is_subscriber") == true))
     }
     return out to root.optString("after")
 }
@@ -235,6 +235,8 @@ private object FeedCache {
     val list = androidx.compose.foundation.lazy.LazyListState()
     /** Accounts, order and search the posts were loaded for. */
     var loadedFor = ""
+    /** Where the suggestions go on. */
+    var sgNext = ""
 }
 
 /** Social tab: Instagram posts of people you follow + your Reddit home feed, newest first. Stories stay on the inbox screen. */
@@ -263,9 +265,12 @@ fun FeedScreen() {
     val sp = remember { app.booper.engine.Engine.appContext().getSharedPreferences("booper", 0) }
     val hiddenSeen = FeedCache.hiddenSeen
     var nsfw by remember { mutableStateOf(sp.getBoolean("feedNsfw", true)) }
+    // posts from subreddits you do not follow, mixed in like on Reddit's own home page
+    var suggest by remember { mutableStateOf(sp.getBoolean("feedSuggest", true)) }
+    var spoilers by remember { mutableStateOf(sp.getBoolean("feedSpoilers", false)) }
     var blur by remember { mutableStateOf(sp.getBoolean("feedBlur", true)) }
     val revealed = FeedCache.revealed
-    fun covered(p: FeedPost) = blur && (p.nsfw || p.spoiler) && p.id !in revealed
+    fun covered(p: FeedPost) = ((blur && p.nsfw) || (!spoilers && p.spoiler)) && p.id !in revealed
     var igMore by FeedCache.igMore
     var rdMore by FeedCache.rdMore
     suspend fun load(reset: Boolean) {
@@ -290,6 +295,12 @@ fun FeedScreen() {
         if (rd != null && (reset || (rdMore && src != "ig"))) runCatching { redditPage(if (reset) "" else rdNext, sort, query) }.onSuccess { (l, n) ->
             fromReddit.addAll(l); rdNext = n; rdMore = n.isNotBlank()
         }.onFailure { errs.add(it.message ?: "Reddit") }
+        if (rd != null && suggest && query.isBlank() && fromReddit.isNotEmpty()) runCatching { redditPage(if (reset) "" else FeedCache.sgNext, "hot", if (nsfw) "r/all" else "r/popular") }.onSuccess { (l, n) ->
+            FeedCache.sgNext = n
+            val extra = l.filter { !it.joined && fromReddit.none { h -> h.id == it.id } }.shuffled().take(fromReddit.size / 4 + 1).map { it.copy(suggested = true) }
+            // one after every fourth post of your own feed
+            extra.forEachIndexed { i, p -> fromReddit.add(minOf(fromReddit.size, 4 + i * 5), p) }
+        }
         // the screen was left while loading: keep what is already shown
         kotlinx.coroutines.yield()
         if (mine != turn) return
@@ -308,7 +319,7 @@ fun FeedScreen() {
         } finally { if (mine == turn) { loading = false; refreshing = false } }
     }
     fun more() = (igMore && src != "rd" && query.isBlank()) || (rdMore && src != "ig")
-    fun fits(p: FeedPost) = (nsfw || !p.nsfw) && !RedditFilter.hides(p) && when { src == "all" -> true; src == "ig" -> p.net == Network.INSTAGRAM; else -> p.net == Network.REDDIT }
+    fun fits(p: FeedPost) = (nsfw || !p.nsfw) && (suggest || !p.suggested) && !RedditFilter.hides(p) && when { src == "all" -> true; src == "ig" -> p.net == Network.INSTAGRAM; else -> p.net == Network.REDDIT }
     LaunchedEffect(ig?.id, rd?.id, sort, query) { if (FeedCache.posts.isEmpty() || FeedCache.loadedFor != "${ig?.id}|${rd?.id}|$sort|$query") load(true) }
     val seen = remember { sp.getStringSet("feedSeen", emptySet()).orEmpty().toMutableSet() }
     fun markSeen(id: String) { if (seen.add(id)) { if (seen.size > 3000) { val keep = seen.toList().takeLast(2000); seen.clear(); seen.addAll(keep) }; sp.edit().putStringSet("feedSeen", HashSet(seen)).apply() } }
@@ -347,6 +358,8 @@ fun FeedScreen() {
             }
             FilterChip(nsfw, { nsfw = !nsfw; sp.edit().putBoolean("feedNsfw", nsfw).apply() }, { Icon(Icons.Outlined.NoAdultContent, "NSFW", Modifier.size(20.dp)) })
             if (rd != null) FilterChip(blur, { blur = !blur; revealed.clear(); sp.edit().putBoolean("feedBlur", blur).apply() }, { Icon(Icons.Outlined.BlurOn, L("Blur"), Modifier.size(20.dp)) })
+            if (rd != null) FilterChip(spoilers, { spoilers = !spoilers; revealed.clear(); sp.edit().putBoolean("feedSpoilers", spoilers).apply() }, { Text(L("Spoiler")) })
+            if (rd != null && src != "ig") FilterChip(suggest, { suggest = !suggest; sp.edit().putBoolean("feedSuggest", suggest).apply(); if (suggest) scope.launch { load(true) } }, { Text(L("Suggestions")) })
             // Reddit's order, folded into one chip
             if (rd != null && src != "ig") Box {
                 var menu by remember { mutableStateOf(false) }
@@ -421,6 +434,7 @@ internal fun PostCard(p: FeedPost, covered: Boolean, reveal: () -> Unit, openSub
                 Text(p.user, Modifier.clickable { if (p.net == Network.REDDIT) openSub(p.user) else igAcc()?.let { Nav.push(Screen.IgProfile(it, p.user)) } }, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (p.extra.isNotBlank()) Text(p.extra, if (p.net == Network.REDDIT) Modifier.clickable { openSub(p.extra) } else Modifier, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
             }
+            if (p.suggested) Text(L("Suggested"), Modifier.padding(end = 8.dp), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (p.net == Network.REDDIT && p.nsfw) RedditBlockButton(p)
             if (p.ts > 0) Text(java.text.SimpleDateFormat("d MMM", java.util.Locale.getDefault()).format(java.util.Date(p.ts)), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -523,8 +537,8 @@ private fun RedditKeyDialog(done: (Boolean) -> Unit) {
     var web by remember { mutableStateOf(false) }
     fun save() {
         val changed = id.trim() != rp("redditId") || uri.trim() != rp("redditRedirect")
-        p.edit().putString("redditId", id.trim()).putString("redditSecret", sec.trim()).putString("redditRedirect", uri.trim())
-            .putString("redditAgent", agent.trim()).putString("redditUser", user.trim()).putString("redditPass", pw)
+        p.edit().putString("redditId", id.trim()).putString("redditSecret", app.booper.engine.Safe.lock(sec.trim())).putString("redditRedirect", uri.trim())
+            .putString("redditAgent", agent.trim()).putString("redditUser", user.trim()).putString("redditPass", app.booper.engine.Safe.lock(pw))
             .apply { if (changed) remove("redditRefresh") }.apply()
     }
     if (web) RedditLogin { ok -> web = false; if (ok) done(true) }
@@ -573,7 +587,7 @@ private fun RedditLogin(done: (Boolean) -> Unit) {
                     scope.launch {
                         val r = withContext(Dispatchers.IO) { runCatching {
                             val o = redditGrant("grant_type=authorization_code&code=${enc(code)}&redirect_uri=${enc(redirect)}")
-                            rsp().edit().putString("redditRefresh", o.getString("refresh_token")).apply()
+                            rsp().edit().putString("redditRefresh", app.booper.engine.Safe.lock(o.getString("refresh_token"))).apply()
                         } }
                         r.onFailure { android.widget.Toast.makeText(ctx, it.message, android.widget.Toast.LENGTH_LONG).show() }
                         done(r.isSuccess)

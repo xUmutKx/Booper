@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -114,7 +113,7 @@ func (a *waAccount) pollFile() string {
 func (a *waAccount) pollsLocked() map[string]*waPoll {
 	if a.polls == nil {
 		a.polls = map[string]*waPoll{}
-		if b, err := os.ReadFile(a.pollFile()); err == nil {
+		if b, err := readSealed(a.pollFile()); err == nil {
 			_ = json.Unmarshal(b, &a.polls)
 		}
 	}
@@ -140,10 +139,7 @@ func (a *waAccount) pollsChanged() {
 			delete(a.polls, old)
 		}
 		if b, err := json.Marshal(a.polls); err == nil {
-			tmp := a.pollFile() + ".tmp"
-			if os.WriteFile(tmp, b, 0o600) == nil {
-				_ = os.Rename(tmp, a.pollFile())
-			}
+			_ = writeSealed(a.pollFile(), b)
 		}
 	})
 }

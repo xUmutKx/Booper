@@ -29,8 +29,6 @@ import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 
 /** Which network an invite link belongs to (null = not an invite we know). */
 fun inviteNetwork(link: String): Network? = when {
@@ -42,23 +40,12 @@ fun inviteNetwork(link: String): Network? = when {
 
 private data class Preview(val name: String, val desc: String, val members: Int, val photo: Any?, val channel: Boolean, val joined: Boolean)
 
-/** Discord's public invite endpoint needs no login. */
-private fun discordPreview(link: String): Preview {
-    val code = link.trimEnd('/').substringAfterLast('/').substringBefore('?')
-    val c = URL("https://discord.com/api/v10/invites/$code?with_counts=true").openConnection() as HttpURLConnection
-    c.connectTimeout = 10000; c.readTimeout = 10000
-    val o = JSONObject(c.inputStream.bufferedReader().readText())
-    val g = o.optJSONObject("guild") ?: o.optJSONObject("channel") ?: JSONObject()
-    val icon = g.optString("icon").takeIf { it.isNotBlank() && it != "null" }?.let { "https://cdn.discordapp.com/icons/${g.optString("id")}/$it.png?size=256" }
-    return Preview(g.optString("name"), g.optString("description").takeIf { it != "null" }.orEmpty(), o.optInt("approximate_member_count"), icon, false, false)
-}
-
 /** Draggable bottom sheet: invite preview (photo, name, members, description) and "Accept invite". */
 @Composable
 fun InviteSheet(link: String, onDismiss: () -> Unit) {
     val net = inviteNetwork(link)
     val accounts by Store.accounts.collectAsState()
-    val accs = accounts.filter { it.network == net && (it.loggedIn || net == Network.DISCORD) && it.enabled }
+    val accs = accounts.filter { it.network == net && it.loggedIn && it.enabled }
     var accId by remember { mutableStateOf(accs.firstOrNull()?.id) }
     var pv by remember { mutableStateOf<Preview?>(null) }
     var err by remember { mutableStateOf<String?>(null) }
@@ -68,10 +55,9 @@ fun InviteSheet(link: String, onDismiss: () -> Unit) {
         err = null; pv = null
         withContext(Dispatchers.IO) {
             runCatching {
-                if (net == Network.DISCORD) discordPreview(link)
-                else {
-                    val a = accId ?: error(L("No connected account for this network"))
-                    val o = JSONObject(Native.invitePreview(a, link))
+                run {
+                    // Discord shows an invite without a login
+                    val o = JSONObject(if (net == Network.DISCORD) Native.discordInvite(link) else Native.invitePreview(accId ?: error(L("No connected account for this network")), link))
                     Preview(o.optString("name"), o.optString("description"), o.optInt("members"), o.optString("photo").takeIf { it.isNotBlank() }?.let { "bm:$it" },
                         o.optBoolean("channel"), o.optBoolean("joined"))
                 }
@@ -108,7 +94,7 @@ fun InviteSheet(link: String, onDismiss: () -> Unit) {
             val a = accs.firstOrNull { it.id == accId }
             Button({
                 if (a == null || busy) return@Button
-                if (net == Network.DISCORD) { Engine.openUrl(a.id, link); onDismiss(); Nav.push(Screen.Web(a.id)); return@Button }
+                if (net == Network.DISCORD) { Engine.openUrl(a.id, link); onDismiss(); Nav.push(Screen.Web(a.id, "Discord")); return@Button }
                 busy = true
                 Native.joinThen(a.id, link) { e, id ->
                     busy = false

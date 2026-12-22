@@ -2,6 +2,7 @@
 
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import android.os.Build
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -153,14 +154,14 @@ object Ui {
     val draftAt = androidx.compose.runtime.mutableStateMapOf<String, Long>()
     val drafts: androidx.compose.runtime.snapshots.SnapshotStateMap<String, String> by lazy {
         androidx.compose.runtime.mutableStateMapOf<String, String>().apply {
-            draftPrefs().all.forEach { (k, v) -> (v as? String)?.split('\u0001', limit = 2)?.takeIf { it.size == 2 }?.let { put(k, it[1]); draftAt[k] = it[0].toLongOrNull() ?: 0L } }
+            draftPrefs().all.forEach { (k, v) -> (v as? String)?.split('\u0001', limit = 2)?.takeIf { it.size == 2 }?.let { put(k, app.booper.engine.Safe.unlock(it[1])); draftAt[k] = it[0].toLongOrNull() ?: 0L } }
         }
     }
     fun setDraft(key: String, text: String) {
         if (text == drafts[key].orEmpty()) return
         if (text.isBlank()) { drafts.remove(key); draftAt.remove(key); draftPrefs().edit().remove(key).apply(); return }
         val t = System.currentTimeMillis()
-        drafts[key] = text; draftAt[key] = t; draftPrefs().edit().putString(key, "$t\u0001$text").apply()
+        drafts[key] = text; draftAt[key] = t; draftPrefs().edit().putString(key, "$t\u0001${app.booper.engine.Safe.lock(text)}").apply()
     }
     var replyTo by androidx.compose.runtime.mutableStateOf<app.booper.data.Message?>(null)
     val listState = androidx.compose.foundation.lazy.LazyListState()
@@ -180,7 +181,7 @@ data class ShareData(val text: String, val uris: List<android.net.Uri>)
 
 fun spaceTitle(space: String): String = when {
     space == "inbox" -> L("Inbox"); space == "archive" -> L("Archive"); space == "lowp" -> L("Low Priority"); space == "snoozed" -> L("Snoozed")
-    space == "reminders" -> L("Reminders"); space == "requests" -> L("Requests"); space == "locked" -> L("Locked")
+    space == "reminders" -> L("Reminders"); space == "requests" -> L("Requests"); space == "locked" -> L("Locked"); space == HiddenVault.SPACE -> L("Hidden vault")
     space.startsWith("acc:") -> Store.account(space.drop(4))?.name ?: L("Account")
     space.startsWith("label:") -> Store.labels.value.firstOrNull { it.id == space.drop(6) }?.name ?: L("Label")
     else -> space
@@ -204,7 +205,9 @@ fun filterChats(space: String, all: List<Chat>, meta: Map<String, ChatMeta>, now
         if (c.preview.isBlank() && (c.time.isBlank() || c.time.startsWith("01.01.1970")) && c.title.removePrefix("+").let { t -> t.length >= 5 && t.all { it.isDigit() } } && !x.pinned && space == "inbox" && q.isBlank()) return@filter false
         if (isStoryChat(c.id)) return@filter false
         val searching = q.isNotBlank()
-        val base = if (searching) !x.hidden || x.pinned else when {
+        // what is in the vault is seen in the vault only
+        if (x.hidden != (space == HiddenVault.SPACE)) return@filter false
+        val base = searching || when {
             space == "inbox" -> !x.archived && !x.lowPriority && !snoozed && !x.hidden && (Store.account(c.accountId)?.network?.let { n -> app.booper.data.Prefs.v.netMode(n) } ?: 0).let { v -> v == 0 || (v == 1 && !c.group) }
             space == "archive" -> x.archived && !x.lowPriority
             space == "lowp" -> x.lowPriority
@@ -212,7 +215,7 @@ fun filterChats(space: String, all: List<Chat>, meta: Map<String, ChatMeta>, now
             space == "reminders" -> x.reminderAt > 0
             space == "requests" -> (phoneRe.matches(c.title) || c.title.endsWith(" · Request")) && !x.archived
             space == "locked" -> x.locked
-            space == "all" -> !x.hidden
+            space == "all" -> true
             space.startsWith("acc:") -> c.accountId == space.drop(4) && !x.archived && !x.hidden
             space.startsWith("label:") -> space.drop(6) in x.labels
             else -> true
@@ -282,6 +285,7 @@ fun runAction(a: String, c: Chat) {
 
 @Composable
 fun InboxScreen() {
+    androidx.activity.compose.BackHandler(Ui.space == HiddenVault.SPACE) { HiddenVault.close() }
     androidx.activity.compose.BackHandler(Ui.selected.isNotEmpty() || Ui.searching) { if (Ui.selected.isNotEmpty()) Ui.selected.clear() else { Ui.searching = false; Ui.query = "" } }
     val accounts by Store.accounts.collectAsState()
     val chatsMap by Store.chats.collectAsState()
@@ -415,7 +419,7 @@ fun InboxScreen() {
                 }
             }
             items(rest, key = { it.key }) { c -> Box(Modifier.animateItem()) { SwipeRow(c, meta[c.key] ?: ChatMeta(), s) } }
-            if (Ui.searching && Ui.query.length >= 2) messageHits(Store.messages.value, Ui.query) { k -> Ui.searching = false; Ui.query = ""; Nav.openChat(k) }
+            if (Ui.searching && Ui.query.length >= 2 && Ui.space != HiddenVault.SPACE) messageHits(Store.messages.value, Ui.query) { k -> Ui.searching = false; Ui.query = ""; Nav.openChat(k) }
             if (list.isEmpty()) item {
                 Text(if (Ui.space == "requests") L("Message requests and chats from unknown numbers show up here.") else L("No chats here"),
                     Modifier.fillMaxWidth().padding(40.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -446,7 +450,7 @@ fun JoinDialog(initial: String, onDismiss: () -> Unit) {
             Spacer(Modifier.height(8.dp))
             Text(when { net == null -> L("Paste a WhatsApp or Telegram invite link"); acc == null -> L("No connected account for this network"); else -> acc.name },
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-            err?.let { Text("⚠️ $it", color = Color(0xFFFF6B6B)) }
+            err?.let { Text(it, color = Color(0xFFFF6B6B)) }
         }
     }, confirmButton = {
         TextButton({
@@ -764,6 +768,7 @@ fun ChatActions(key: String) {
                     MenuItem(if (m.locked) L("Unlock chat") else L("Lock chat"), if (m.locked) Icons.Outlined.LockOpen else Icons.Outlined.Lock) {
                         Nav.auth(L("Chat lock")) { Store.editMeta(key) { it.copy(locked = !it.locked) } }; close()
                     }
+                    MenuItem(if (m.hidden) L("Take out of the vault") else L("Move to hidden vault"), Icons.Outlined.VisibilityOff) { if (m.hidden) HiddenVault.hide(key, false) else HiddenVault.put(key); close() }
                     if (Store.channels(key).size > 1) MenuItem(L("Unmerge"), Icons.AutoMirrored.Outlined.CallSplit) { Store.unmerge(key); close() }
                     MenuItem(L("Delete chat"), Icons.Outlined.Delete) { Store.removeChat(key); close() }
                     HorizontalDivider(Modifier.padding(vertical = 6.dp), color = Color(0xFF3A3A3C))
@@ -791,7 +796,7 @@ fun MergePicker(key: String, onDismiss: () -> Unit) {
     var q by remember { mutableStateOf("") }
     val already = remember(key) { Store.linked(key).toSet() - key }
     var sel by remember { mutableStateOf(already) }
-    val cands = remember(chatsMap) { chatsMap.values.flatten().filter { !it.group && !isStoryChat(it.id) && it.key != key } }
+    val cands = remember(chatsMap) { chatsMap.values.flatten().filter { !it.group && !isStoryChat(it.id) && it.key != key && !Store.meta(it.key).hidden } }
     val similar = remember(cands) { cands.associate { it.key to likeness(me, it) } }
     val shown = cands.filter { q.isBlank() || it.name().contains(q, true) || app.booper.engine.Contacts.name(it.name()).contains(q, true) || it.id.substringBefore('@').contains(q) }
         .sortedWith(compareByDescending<Chat> { it.key in already }.thenByDescending { similar[it.key] ?: 0 }.thenByDescending { it.order })
@@ -898,7 +903,7 @@ fun SpacesScreen() {
     var edit by remember { mutableStateOf(false) }
     var menuFor by remember { mutableStateOf<String?>(null) }
     fun go(s: String) { Ui.space = s; Nav.pop() }
-    fun unread(pred: (Chat) -> Boolean) = chatsMap.values.flatten().count { pred(it) && it.unread > 0 }
+    fun unread(pred: (Chat) -> Boolean) = chatsMap.values.flatten().count { pred(it) && it.unread > 0 && meta[it.key]?.hidden != true }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 130.dp)) {
             item {
@@ -915,7 +920,7 @@ fun SpacesScreen() {
             item { MenuRow(Icons.Outlined.AutoStories, L("Stories")) { Nav.replace(Screen.Stories) } }
             item { MenuRow(Icons.Outlined.AddBox, L("Create Label")) { Ui.labelDialog = true; Nav.pop() } }
             item { MenuRow(Icons.Outlined.AccessTime, L("Reminders"), selected = Ui.space == "reminders") { go("reminders") } }
-            item { MenuRow(Icons.Outlined.Update, L("Send Later"), trailing = { Count(sched.size) }) { Nav.replace(Screen.SendLater) } }
+            item { MenuRow(Icons.Outlined.Update, L("Send Later"), trailing = { Count(sched.count { meta[it.chatKey]?.hidden != true }) }) { Nav.replace(Screen.SendLater) } }
             item { MenuRow(Icons.Outlined.Mail, L("Requests"), selected = Ui.space == "requests") { go("requests") } }
             item { MenuRow(Icons.Outlined.KeyboardDoubleArrowDown, L("Low Priority"), selected = Ui.space == "lowp") { go("lowp") } }
             items(accounts, key = { "a" + it.id }) { a ->
@@ -929,6 +934,7 @@ fun SpacesScreen() {
                         IconButton({ menuFor = a.id }) { Icon(Icons.Outlined.MoreHoriz, null) }
                         DropdownMenu(menuFor == a.id, { menuFor = null }) {
                             DropdownMenuItem({ Text(L("Login / connection")) }, { menuFor = null; Nav.push(Screen.Login(a.id)) }, leadingIcon = { Icon(Icons.Outlined.OpenInBrowser, null) })
+                            if (a.network == Network.DISCORD && a.loggedIn) DropdownMenuItem({ Text(L("Friends and servers")) }, { menuFor = null; Nav.push(Screen.Discord(a.id)) }, leadingIcon = { Icon(Icons.Outlined.Groups, null) })
                             DropdownMenuItem({ Text(L("Reconnect")) }, { menuFor = null; if (a.network.native) app.booper.engine.Native.connect(a.id) else Engine.reload(a.id) }, leadingIcon = { Icon(Icons.Outlined.Refresh, null) })
                             DropdownMenuItem({ Text(L("Accounts")) }, { menuFor = null; Nav.push(Screen.Accounts) }, leadingIcon = { Icon(Icons.Outlined.Person, null) })
                         }
@@ -960,7 +966,7 @@ fun NewChatScreen() {
     val chatsMap by Store.chats.collectAsState()
     val msgs by Store.messages.collectAsState()
     var q by remember { mutableStateOf("") }
-    val all = chatsMap.values.flatten()
+    val all = chatsMap.values.flatten().filter { !Store.meta(it.key).hidden }
     val frequent = remember(msgs.size) { all.sortedByDescending { msgs[it.key]?.count { m -> m.out } ?: 0 }.take(5) }
     val list = all.filter { c -> !isStoryChat(c.id) && (q.isBlank() || c.name().contains(q, true) || c.title.contains(q, true) || app.booper.engine.Contacts.name(c.title).contains(q, true) || Store.meta(c.key).nick.contains(q, true) ||
         (q.count { it.isDigit() } >= 4 && normDigits(q).let { n -> normDigits(c.title).contains(n) || normDigits(c.id.substringBefore('@')).contains(n) })) }.sortedByDescending { if (it.order > 1_000_000_000_000L) it.order else timeRank(it.time, it.order) }
@@ -974,6 +980,7 @@ fun NewChatScreen() {
         }
         LazyColumn(Modifier.weight(1f)) {
             item { NewRow(Icons.Outlined.Group, L("Create group")) { Nav.pop(); Ui.createGroup = true } }
+            accounts.filter { it.network == Network.DISCORD && it.loggedIn && it.enabled }.forEach { a -> item { NewRow(Icons.Outlined.Groups, L("Friends and servers") + " · " + a.name) { Nav.pop(); Nav.push(Screen.Discord(a.id)) } } }
             item { NewRow(Icons.Outlined.Add, L("Join with link")) { Nav.pop(); Ui.joinLink = q.takeIf { "/" in it } ?: "" } }
             if (q.isBlank()) item { NewRow(Icons.Outlined.Campaign, L("Blast")) { Nav.pop(); Nav.push(Screen.Blast) } }
             if (q.isBlank()) item { NewRow(Icons.Outlined.Image, L("Social")) { Nav.pop(); Nav.push(Screen.Feed) } }
@@ -1040,8 +1047,8 @@ private fun PickRow(c: Chat) {
 @Composable
 fun CreateGroupDialog(onDismiss: () -> Unit) {
     val accounts by Store.accounts.collectAsState()
-    val native = setOf(Network.WHATSAPP, Network.TELEGRAM, Network.INSTAGRAM)
-    val nets = accounts.filter { it.enabled && ((it.loggedIn && it.network in native) || it.network == Network.DISCORD || it.network == Network.TIKTOK || it.network == Network.MESSENGER) }
+    val native = setOf(Network.WHATSAPP, Network.TELEGRAM, Network.INSTAGRAM, Network.DISCORD)
+    val nets = accounts.filter { it.enabled && ((it.loggedIn && it.network in native) || it.network == Network.TIKTOK || it.network == Network.MESSENGER) }
     var sel by remember { mutableStateOf(nets.firstOrNull()?.id) }
     var name by remember { mutableStateOf("") }
     var members by remember { mutableStateOf("") }
@@ -1058,20 +1065,20 @@ fun CreateGroupDialog(onDismiss: () -> Unit) {
             else {
                 OutlinedTextField(name, { name = it }, label = { Text(L("Group name")) }, singleLine = true)
                 OutlinedTextField(members, { members = it }, label = { Text(L("Members")) }, placeholder = {
-                    Text(when (acc?.network) { Network.TELEGRAM, Network.INSTAGRAM -> "@user1, @user2"; else -> "+90555…, +90532…" }) })
+                    Text(when (acc?.network) { Network.TELEGRAM, Network.INSTAGRAM -> "@user1, @user2"; Network.DISCORD -> L("Names of two or more friends"); else -> "+90555…, +90532…" }) })
             }
-            err?.let { Text("⚠️ $it", color = Color(0xFFFF6B6B)) }
+            err?.let { Text(it, color = Color(0xFFFF6B6B)) }
         }
     }, confirmButton = {
         TextButton({
             val a = acc ?: return@TextButton
             if (web) {
-                val url = when (a.network) { Network.DISCORD -> "https://discord.com/channels/@me"; else -> a.network.url }
+                val url = a.network.url
                 Engine.openUrl(a.id, url); onDismiss(); Nav.push(Screen.Web(a.id)); return@TextButton
             }
             if (busy || name.isBlank()) return@TextButton
             busy = true
-            app.booper.engine.Native.createGroup(a.id, name.trim(), members) { e -> busy = false; if (e != null) err = e else onDismiss() }
+            app.booper.engine.Native.createGroup(a.id, name.trim(), members) { e -> busy = false; if (e != null) err = L(e) else onDismiss() }
         }) { Text(if (web) L("Open") else if (busy) L("Working…") else L("Create")) }
     }, dismissButton = { TextButton(onDismiss) { Text(L("Cancel")) } })
 }
@@ -1086,7 +1093,7 @@ fun BlastScreen() {
     var sel by remember { mutableStateOf(setOf<String>()) }
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val live = accounts.filter { it.enabled }.map { it.id }.toSet()
-    val all = chatsMap.filterKeys { it in live }.values.flatten().filter { !isStoryChat(it.id) }
+    val all = chatsMap.filterKeys { it in live }.values.flatten().filter { !isStoryChat(it.id) && !Store.meta(it.key).hidden }
         .sortedByDescending { if (it.order > 1_000_000_000_000L) it.order else timeRank(it.time, it.order) }
     val shown = all.filter { q.isBlank() || it.name().contains(q, true) }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().imePadding()) {

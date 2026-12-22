@@ -1,5 +1,6 @@
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
@@ -379,7 +380,7 @@ private fun NativeLogin(accId: String) {
     var apiHash by remember { mutableStateOf("") }
     var advanced by remember { mutableStateOf(false) }
     var igWeb by remember { mutableStateOf(false) }
-    if (igWeb) { IgWebLogin(accId) { igWeb = false }; return }
+    if (igWeb) { if (acc.network == Network.DISCORD) DiscordLoginPage(accId) { igWeb = false } else IgWebLogin(accId) { igWeb = false }; return }
     val ctx = LocalContext.current
     LaunchedEffect(ev.type) { if (ev.type == "done") { Toast.makeText(ctx, L("Connected") + " ✓", Toast.LENGTH_SHORT).show(); Nav.home() } }
     SubPage(acc.network.title) {
@@ -465,6 +466,12 @@ private fun NativeLogin(accId: String) {
                     }
                 }
             }
+            Network.DISCORD -> {
+                item { Hint(L("You sign in on Discord's own page; after that Booper talks to Discord by itself, without the page. It is made to connect without a VPN where Discord is blocked.")) }
+                item { Hint(L("Discord does not allow other apps for normal accounts and can close an account for it. It rarely does so for ordinary chatting, but use an account you could do without if that worries you.")) }
+                item { Button({ igWeb = true }, Modifier.padding(horizontal = 24.dp, vertical = 10.dp).fillMaxWidth()) { Text(if (acc.loggedIn) L("Sign in again") else L("Log in with Discord")) } }
+                if (acc.loggedIn) item { OutlinedButton({ Nav.push(Screen.Discord(accId)) }, Modifier.padding(horizontal = 24.dp).fillMaxWidth()) { Text(L("Friends and servers")) } }
+            }
             else -> {}
         }
     }
@@ -502,7 +509,7 @@ fun WebScreen(accId: String, title: String = "") {
     val accounts by Store.accounts.collectAsState()
     val ctx = LocalContext.current
     val loggedIn = accounts.firstOrNull { it.id == accId }?.loggedIn == true
-    DisposableEffect(accId) { onDispose { Engine.detach(accId) } }
+    DisposableEffect(accId) { onDispose { Engine.detach(accId); if (acc.network.native) Engine.stop(accId) } }
     // logged in on the touch login page: switch to the desktop client right away (inbox/DMs only exist there)
     LaunchedEffect(loggedIn) { if (loggedIn && Engine.isMobile(accId)) { kotlinx.coroutines.delay(1500); Engine.toggleMobile(accId) } }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().navigationBarsPadding()) {
@@ -814,6 +821,10 @@ fun NotificationsScreen() {
 @Composable
 fun PrivacyScreen() {
     val s by Prefs.s.collectAsState()
+    var enc by remember { mutableStateOf(false) }
+    if (enc) AlertDialog(onDismissRequest = { enc = false }, title = { Text(L("Encryption")) }, confirmButton = { TextButton({ enc = false }) { Text(L("Close")) } }, text = {
+        Text(L("Files copied off this phone cannot be read without it: no other app, computer or person has the key.\n\nNot covered: photos, videos and voice messages in the cache, WhatsApp's connection data and the cookies of web pages. Android keeps other apps away from these. A virus with full control over a rooted phone can read whatever you can read while Booper is open; only a clean phone helps against that."))
+    })
     SubPage(L("Privacy & lock")) {
         item { SwitchRow(Icons.Outlined.Fingerprint, L("App lock"), L("Biometrics / screen lock when opening"), s.appLock) { v -> Nav.auth(L("App lock")) { set { it.copy(appLock = v) } } } }
         if (s.appLock) item {
@@ -830,6 +841,8 @@ fun PrivacyScreen() {
             var keep by remember { mutableStateOf(Store.keepDeleted) }
             SwitchRow(Icons.Outlined.Delete, L("Keep deleted messages"), L("What others take back stays here, marked as deleted"), keep) { v -> keep = v; Store.keepDeleted = v }
         }
+        item { MenuRow(Icons.Outlined.Lock, L("Hidden vault"), sub = L("Chats that appear nowhere and send no notifications; opens with its own PIN")) { HiddenVault.ask = "" } }
+        item { MenuRow(Icons.Outlined.Key, L("Encryption"), sub = L("On. Messages, sessions and passwords are stored encrypted; the key is in the phone's secure hardware.")) { enc = true } }
         item { MenuRow(Icons.Outlined.VisibilityOff, L("Reddit filter"), sub = L("Blocked words and people; opens with your lock")) { Nav.auth(L("Reddit filter")) { Nav.push(Screen.RedditFilter) } } }
     }
 }
@@ -875,6 +888,21 @@ val beeperLibs = listOf("libgojni.so" to 131.66, "libavcodec.so" to 7.46, "libba
     "libopuscodec.so" to 0.70, "librlottie.so" to 0.68, "libdav1d.so" to 0.68, "libswscale.so" to 0.66, "libffmpegkit.so" to 0.57, "libavutil.so" to 0.56, "libjlottie.so" to 0.42,
     "libavfilter.so" to 0.30, "+ 11 small libs" to 0.34)
 
+private fun isLink(f: java.io.File) = java.nio.file.Files.isSymbolicLink(f.toPath())
+
+/** Files with exactly the same content: copy -> the oldest one, which is kept. Only files of equal length are read. */
+private fun sameFiles(l: List<java.io.File>): Map<java.io.File, java.io.File> {
+    val out = LinkedHashMap<java.io.File, java.io.File>()
+    fun sum(f: java.io.File) = java.security.MessageDigest.getInstance("SHA-256").let { d -> f.inputStream().use { i -> val b = ByteArray(1 shl 16); while (true) { val n = i.read(b); if (n < 0) break; d.update(b, 0, n) } }; d.digest().joinToString("") { "%02x".format(it) } }
+    l.filter { it.length() > 0 }.groupBy { it.length() }.values.filter { it.size > 1 }.forEach { g ->
+        g.groupBy { f -> runCatching { sum(f) }.getOrDefault(f.path) }.values.filter { it.size > 1 }.forEach { same ->
+            val keep = same.minByOrNull { it.lastModified() }!!
+            same.forEach { if (it != keep) out[it] = keep }
+        }
+    }
+    return out
+}
+
 private data class Cat(val name: String, val color: Color, val bytes: Long, val files: List<java.io.File>)
 
 @Composable
@@ -887,14 +915,18 @@ fun StorageScreen() {
     var other by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
     var confirm by remember { mutableStateOf<Cat?>(null) }
     var browse by remember { mutableStateOf<String?>(null) }
+    var big by remember { mutableStateOf<List<java.io.File>>(emptyList()) }
+    // copies of a picture that is kept once
+    var twins by remember { mutableStateOf<Map<java.io.File, java.io.File>?>(null) }
     LaunchedEffect(tick) {
         withContext(Dispatchers.IO) {
-            val everything = Engine.mediaDir().listFiles()?.toList().orEmpty()
+            val everything = Engine.mediaDir().listFiles()?.filter { f -> !isLink(f).also { l -> if (l && !f.exists()) f.delete() } }.orEmpty()
             val tiktok = everything.filter { it.name.startsWith("tt_") }
             val media = everything - tiktok.toSet()
             fun pick(f: (String) -> Boolean) = media.filter { f(it.name) }
             val photos = pick { it.endsWith(".jpg") || it.endsWith(".webp") || it.endsWith(".png") || it.endsWith(".bin") }.filterNot { it.name.contains(".thumb") }
             val videos = pick { it.endsWith(".mp4") || it.contains(".thumb") }
+            big = (videos + tiktok).filter { it.length() > 8L shl 20 }.sortedByDescending { it.length() }
             val voice = pick { it.endsWith(".ogg") || it.endsWith(".m4a") }
             val files = media - photos.toSet() - videos.toSet() - voice.toSet()
             cats = listOf(
@@ -911,7 +943,18 @@ fun StorageScreen() {
                 "db" to Store.storeBytes(),
                 "lib" to runCatching { java.io.File(ctx.applicationInfo.nativeLibraryDir).listFiles()?.sumOf { it.length() } ?: 0L }.getOrDefault(0)
             )
+            twins = sameFiles(everything.filter { f -> listOf(".jpg", ".jpeg", ".png", ".webp", ".gif", ".mp4").any { f.name.endsWith(it) } && !f.name.contains(".thumb") && !Engine.isPreview("bm:" + f.name) })
         }
+    }
+    if (browse == "big") { MediaBrowser(L("Big videos"), big, { browse = null; tick++ }, bySize = true); return }
+    if (browse == "twins") {
+        val t = twins.orEmpty()
+        MediaBrowser(L("Duplicates"), t.keys.toList(), { browse = null; tick++ }, bySize = true, all = true) { f ->
+            // the copy gives its space back but still shows in its chat: it points to the one that is kept
+            val keep = t[f]
+            if (f.delete() && keep != null) runCatching { android.system.Os.symlink(keep.absolutePath, f.absolutePath) }
+        }
+        return
     }
     browse?.let { nm -> cats.firstOrNull { it.name == nm }?.let { c -> MediaBrowser(c.name, c.files, { browse = null; tick++ }) ; return } }
     val mediaTotal = cats.sumOf { it.bytes }
@@ -953,6 +996,9 @@ fun StorageScreen() {
             Button({ cats.forEach { c -> c.files.forEach { it.delete() } }; Engine.mediaVersion.value++; tick++ },
                 Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp)) { Text(L("Clear all media") + " (" + bytes(mediaTotal) + ")") }
         }
+        item { Header(L("Clean up")) }
+        item { MenuRow(Icons.Outlined.Videocam, L("Big videos"), sub = if (big.isEmpty()) L("None") else "${big.size} · ${bytes(big.sumOf { it.length() })}") { if (big.isNotEmpty()) browse = "big" } }
+        item { MenuRow(Icons.Outlined.PhotoLibrary, L("Duplicates"), sub = twins.let { t -> if (t == null) L("Looking…") else if (t.isEmpty()) L("None") else "${t.size} · ${bytes(t.keys.sumOf { it.length() })} · " + L("one of each stays") }) { if (!twins.isNullOrEmpty()) browse = "twins" } }
         item { Header(L("Keep media")) }
         item {
             Row(Modifier.padding(horizontal = 26.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1039,7 +1085,7 @@ fun AboutScreen() {
                 Text(L("Version") + " ${BuildConfig.VERSION_NAME}", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(Native.version(), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
                 Spacer(Modifier.height(16.dp))
-                Text(L("A free and open source (GPL-3.0) unified messenger that runs entirely on your phone: no server, no Google Play Services. WhatsApp, Telegram and Instagram connect natively through an in-app Go core; networks without any open protocol run in a hidden session behind the same native UI. Not affiliated with Beeper."))
+                Text(L("A free and open source (GPL-3.0) unified messenger that runs entirely on your phone: no server, no Google Play Services. WhatsApp, Telegram, Instagram and Discord connect natively through an in-app Go core; networks without any open protocol run in a hidden session behind the same native UI. Not affiliated with Beeper."))
                 Spacer(Modifier.height(16.dp))
                 TextButton({ ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/xUmutKx/Booper"))) }) { Text("github.com/xUmutKx/Booper") }
             }
@@ -1117,7 +1163,7 @@ private fun settingsIndex(): List<Triple<String, String, Screen>> {
         Triple(L("Notifications"), no, Screen.Notifications), Triple(L("Quick reply popup"), no, Screen.Notifications), Triple(L("Notification keywords"), no, Screen.Notifications),
         Triple(L("Noisy mode"), no, Screen.Notifications), Triple(L("Background connection"), no, Screen.Notifications), Triple(L("Sync interval"), no, Screen.Notifications),
         Triple(L("App lock"), pr, Screen.Privacy), Triple(L("Chat lock"), pr, Screen.Privacy), Triple(L("Incognito mode"), pr, Screen.Privacy),
-        Triple(L("Blur all messages"), pr, Screen.Privacy), Triple(L("Block screenshots"), pr, Screen.Privacy),
+        Triple(L("Hidden vault"), pr, Screen.Privacy), Triple(L("Encryption"), pr, Screen.Privacy), Triple(L("Blur all messages"), pr, Screen.Privacy), Triple(L("Block screenshots"), pr, Screen.Privacy),
         Triple(L("Storage"), st, Screen.Storage), Triple(L("Clear media cache"), st, Screen.Storage),
         Triple(L("Advanced haptic feedback"), lb, Screen.Labs), Triple(L("Enter to send"), lb, Screen.Labs), Triple(L("Archive in composer"), lb, Screen.Labs),
         Triple(L("Send Later"), L("Spaces"), Screen.SendLater), Triple(L("About"), L("Settings"), Screen.About)
@@ -1197,9 +1243,10 @@ fun IgWebLogin(accId: String, onClose: () -> Unit) {
 /** Grid of one storage category: tap/long-press to select, delete selected. */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun MediaBrowser(title: String, filesIn: List<java.io.File>, onClose: () -> Unit) {
-    var files by remember { mutableStateOf(filesIn.sortedByDescending { it.lastModified() }) }
-    var sel by remember { mutableStateOf(setOf<String>()) }
+private fun MediaBrowser(title: String, filesIn: List<java.io.File>, onClose: () -> Unit, bySize: Boolean = false, all: Boolean = false, remove: (java.io.File) -> Unit = { it.delete() }) {
+    var files by remember { mutableStateOf(filesIn.sortedByDescending { if (bySize) it.length() else it.lastModified() }) }
+    var sel by remember { mutableStateOf(if (all) filesIn.map { it.name }.toSet() else setOf<String>()) }
+    androidx.activity.compose.BackHandler { onClose() }
     val ctx = LocalContext.current
     val selBytes = files.filter { it.name in sel }.sumOf { it.length() }
     Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding()) {
@@ -1211,7 +1258,7 @@ private fun MediaBrowser(title: String, filesIn: List<java.io.File>, onClose: ()
             }
             TextButton({ sel = if (sel.size == files.size) emptySet() else files.map { it.name }.toSet() }) { Text(L("Select all")) }
             if (sel.isNotEmpty()) IconButton({
-                files.filter { it.name in sel }.forEach { it.delete() }
+                files.filter { it.name in sel }.forEach { remove(it) }
                 Engine.mediaVersion.value++
                 files = files.filterNot { it.name in sel }; sel = emptySet()
             }) { Icon(Icons.Outlined.Delete, null) }
@@ -1223,7 +1270,9 @@ private fun MediaBrowser(title: String, filesIn: List<java.io.File>, onClose: ()
                     if (sel.isNotEmpty()) sel = if (on) sel - f.name else sel + f.name
                 }, onLongClick = { sel = if (on) sel - f.name else sel + f.name }), contentAlignment = Alignment.Center) {
                     val img = f.name.endsWith(".jpg") || f.name.endsWith(".webp") || f.name.endsWith(".png") || f.name.contains(".thumb")
-                    if (img) coil.compose.AsyncImage(f, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                    // a video shows the still that came with it
+                    val still = if (f.name.endsWith(".mp4")) java.io.File(f.parentFile, f.name.removeSuffix(".mp4") + ".thumb.jpg").takeIf { it.exists() } else null
+                    if (img || still != null) coil.compose.AsyncImage(still ?: f, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                     else Text(f.name.substringAfterLast('.').uppercase(), fontSize = 14.sp)
                     Text(bytes(f.length()), Modifier.align(Alignment.BottomStart).padding(4.dp).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 4.dp), fontSize = 10.sp)
                     if (on) Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.3f)), contentAlignment = Alignment.TopEnd) { Icon(Icons.Outlined.CheckCircle, null, Modifier.padding(6.dp).size(22.dp)) }

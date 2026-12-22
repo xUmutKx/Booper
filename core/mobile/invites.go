@@ -31,6 +31,8 @@ func InvitePreview(acc, network, link string) (string, error) {
 		p, err = waEnsure(acc).invitePreview(link)
 	case "telegram":
 		p, err = tgEnsure(acc).invitePreview(link)
+	case "discord":
+		p, err = dcInvite(link)
 	default:
 		return "", fmt.Errorf("unsupported network %s", network)
 	}

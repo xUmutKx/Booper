@@ -8,7 +8,7 @@ enum class Kind { NATIVE, WEB, AI }
 
 /**
  * Supported networks.
- * NATIVE = in-process Go core (no browser): WhatsApp (whatsmeow), Telegram (gotd), Instagram (private mobile API).
+ * NATIVE = in-process Go core (no browser): WhatsApp (whatsmeow), Telegram (gotd), Instagram (private mobile API), Discord (its own gateway).
  * WEB    = networks without any open protocol library (TikTok etc.): official site in a hidden session, native UI on top.
  * AI     = chat assistants over their official HTTP APIs with your own key.
  */
@@ -29,7 +29,7 @@ enum class Network(
     TIKTOK("tiktok", "TikTok", "https://www.tiktok.com/messages", 0xFFFE2C55, Kind.WEB, "TT", "https://www.tiktok.com/login/phone-or-email/email"),
     MESSENGER("messenger", "Messenger", "https://www.facebook.com/messages/", 0xFF0084FF, Kind.WEB, "FB", "https://m.facebook.com/login/"),
     REDDIT("reddit", "Reddit", "https://chat.reddit.com/", 0xFFFF4500, Kind.WEB, "RD", "https://www.reddit.com/login/"),
-    DISCORD("discord", "Discord", "https://discord.com/channels/@me", 0xFF5865F2, Kind.WEB, "DC", "https://discord.com/login"),
+    DISCORD("discord", "Discord", "https://discord.com/channels/@me", 0xFF5865F2, Kind.NATIVE, "DC", "https://discord.com/login"),
     TWITTER("twitter", "X", "https://x.com/messages", 0xFF8A8A8A, Kind.WEB, "X", "https://x.com/i/flow/login"),
     GMESSAGES("gmessages", "Google Messages", "https://messages.google.com/web/conversations", 0xFF1A73E8, Kind.WEB, "SMS", "https://messages.google.com/web/authentication", false),
     SLACK("slack", "Slack", "https://app.slack.com/client", 0xFF611F69, Kind.WEB, "SL", "https://slack.com/signin"),
@@ -93,7 +93,11 @@ data class Message(
     /** The sender took it back; it is kept here and marked. */
     val deleted: Boolean = false,
     /** What an edited message said before, oldest first. */
-    val edits: List<String> = emptyList()
+    val edits: List<String> = emptyList(),
+    /** Id of the message this one answers; [quoted] is its text, which may be missing. */
+    val replyId: String = "",
+    /** I am named in it, or it answers something I wrote. */
+    val mention: Boolean = false
 )
 
 /** Local-only per-chat state (pin, archive, labels, snooze…). */
@@ -118,19 +122,25 @@ data class ChatMeta(
     val link: String = "",           // merged-chat group id (same person on several networks)
     val noMerge: Boolean = false,    // user split this chat: never auto-merge it again
     val archivedAt: Long = 0,        // when it was archived, for the order of the archive
-    val gallery: Boolean = false     // media visibility: downloaded media also goes to the phone's gallery
+    val gallery: Boolean = false,    // media visibility: downloaded media also goes to the phone's gallery
+    val watch: Boolean = false,      // tell when this person comes online
+    val mentions: Boolean = false,   // group: notify only when I am named or answered
+    val sound: String = "",          // "" like the other chats, "none", "default", "booper" or the address of a sound
+    val vibrate: Int = 0             // 0 like the other chats, 1 short, 2 long, 3 three times, 4 off
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("p", pinned).put("a", archived).put("lp", lowPriority).put("m", muted).put("s", snoozeUntil)
         .put("l", locked).put("o", obscure).put("h", hidden).put("lb", JSONArray(labels.toList()))
         .put("bc", bubbleColor).put("r", reminderAt).put("mu", markedUnread).put("bm", JSONArray(bookmarks.toList()))
         .put("ls", lastSeenMsg).put("nk", nick).put("po", pinOrder).put("bu", bubble).put("lk", link).put("nm", noMerge).put("gv", gallery).put("aat", archivedAt)
+        .apply { if (watch) put("wt", true); if (mentions) put("mo", true); if (sound.isNotEmpty()) put("sd", sound); if (vibrate != 0) put("vb", vibrate) }
 
     companion object {
         fun from(o: JSONObject) = ChatMeta(
             o.optBoolean("p"), o.optBoolean("a"), o.optBoolean("lp"), o.optBoolean("m"), o.optLong("s"),
             o.optBoolean("l"), o.optBoolean("o"), o.optBoolean("h"), o.optJSONArray("lb").strings().toSet(),
-            o.optLong("bc"), o.optLong("r"), o.optBoolean("mu"), o.optJSONArray("bm").strings().toSet(), o.optString("ls"), o.optString("nk"), o.optLong("po"), o.optInt("bu"), o.optString("lk"), o.optBoolean("nm"), o.optLong("aat"), o.optBoolean("gv")
+            o.optLong("bc"), o.optLong("r"), o.optBoolean("mu"), o.optJSONArray("bm").strings().toSet(), o.optString("ls"), o.optString("nk"), o.optLong("po"), o.optInt("bu"), o.optString("lk"), o.optBoolean("nm"), o.optLong("aat"), o.optBoolean("gv"),
+            o.optBoolean("wt"), o.optBoolean("mo"), o.optString("sd"), o.optInt("vb")
         )
     }
 }

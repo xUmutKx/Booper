@@ -63,6 +63,7 @@ import java.util.Locale
 sealed class Screen {
     data object Inbox : Screen()
     data object Spaces : Screen()
+    data class Discord(val accId: String) : Screen()
     data class Chat(val key: String) : Screen()
     data class ChatInfo(val key: String) : Screen()
     data class MediaView(val src: String) : Screen()

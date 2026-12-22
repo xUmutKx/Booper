@@ -1,5 +1,6 @@
 package app.booper.data
 
+import app.booper.engine.Safe
 import android.content.Context
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -53,7 +54,22 @@ object Store {
                 messages.value = o.keys().asSequence().associateWith { k -> msgsFrom(o.getJSONArray(k)) }
             }
         }
+        // the key could not be opened this time: nothing was read, so nothing may be concluded or written
+        if (Safe.locked) return
+        // files from before the encryption are written again, encrypted
+        if (dir.listFiles().orEmpty().any { it.name.endsWith(".json") && !Safe.isSealed(it) }) save()
         val flags = c.getSharedPreferences("booper", 0)
+        if (!flags.getBoolean("discordNative", false)) {
+            // Discord was a web page before: its accounts sign in once more, and the page's chats have other ids
+            val old = accounts.value.filter { it.network == Network.DISCORD }.map { it.id }.toSet()
+            if (old.isNotEmpty()) {
+                accounts.value = accounts.value.map { if (it.id in old) it.copy(loggedIn = false) else it }
+                chats.value = chats.value - old
+                messages.value = messages.value.filterKeys { it.substringBefore('|') !in old }
+                save()
+            }
+            flags.edit().putBoolean("discordNative", true).apply()
+        }
         if (!flags.getBoolean("lowpMuted", false)) {
             meta.value = meta.value.mapValues { (_, m) -> if (m.lowPriority) m.copy(muted = true) else m }
             flags.edit().putBoolean("lowpMuted", true).apply()
@@ -127,7 +143,7 @@ object Store {
         val where = net(key)
         // a message that is fetched again keeps what is only known here: that it was deleted, and what it said before
         val fresh = list.map { n -> had[n.id]?.let { o ->
-            val changed = (where == Network.INSTAGRAM || where == Network.TELEGRAM) && rewritten(o, n.text)
+            val changed = (where == Network.INSTAGRAM || where == Network.TELEGRAM || where == Network.DISCORD) && rewritten(o, n.text)
             n.copy(deleted = o.deleted && where != Network.INSTAGRAM, edits = if (changed) o.edits + o.text else o.edits)
         } ?: n }
         val merged = (old.filterNot { it.id in ids } + fresh).sortedBy { it.ts }.takeLast(3000)
@@ -170,7 +186,7 @@ object Store {
     /** Read once from disk, then kept as screen state. */
     val reactions: androidx.compose.runtime.snapshots.SnapshotStateMap<String, Reaction> by lazy {
         androidx.compose.runtime.mutableStateMapOf<String, Reaction>().apply {
-            reactionPrefs().all.forEach { (k, v) -> (v as? String)?.split('\u0001', limit = 3)?.takeIf { it.size == 3 }?.let { put(k, Reaction(it[0].toLongOrNull() ?: 0L, it[1], it[2])) } }
+            reactionPrefs().all.forEach { (k, v) -> (v as? String)?.split('\u0001', limit = 3)?.takeIf { it.size == 3 }?.let { put(k, Reaction(it[0].toLongOrNull() ?: 0L, it[1], Safe.unlock(it[2]))) } }
         }
     }
     /** An empty [text] takes back the reaction on [msgId]. */
@@ -183,7 +199,7 @@ object Store {
         // synced history must not put an old reaction over a newer one
         if (old != null && old.ts > ts) return
         reactions[key] = Reaction(ts, msgId, text)
-        reactionPrefs().edit().putString(key, "$ts\u0001$msgId\u0001$text").apply()
+        reactionPrefs().edit().putString(key, "$ts\u0001$msgId\u0001${Safe.lock(text)}").apply()
         if (ts > (messages.value[key]?.lastOrNull()?.ts ?: 0L)) setChatField(key) { if (ts > it.order) it.copy(order = ts, time = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(ts))) else it }
     }
 
@@ -256,8 +272,10 @@ object Store {
         val ids = keys.mapNotNull { m[it]?.link?.ifBlank { null } }.toSet()
         val id = ids.firstOrNull() ?: UUID.randomUUID().toString().take(8)
         val all = keys.toSet() + m.filterValues { it.link in ids }.keys
-        if (all.all { m[it]?.link == id }) return m
-        return m + all.associateWith { (m[it] ?: ChatMeta()).copy(link = id) }
+        // another id of a person in the vault goes there too
+        val hide = all.any { m[it]?.hidden == true }
+        if (all.all { m[it]?.link == id && (m[it]?.hidden == true) == hide }) return m
+        return m + all.associateWith { (m[it] ?: ChatMeta()).copy(link = id, hidden = hide) }
     }
     fun merge(keys: Collection<String>) {
         if (keys.size < 2) return
@@ -360,11 +378,9 @@ object Store {
     fun clearCache() { messages.value = emptyMap(); save() }
     fun storeBytes() = dir.listFiles()?.sumOf { it.length() } ?: 0L
 
-    private fun write(name: String, any: Any) = runCatching {
-        val f = File(dir, "$name.json.tmp"); f.writeText(any.toString()); f.renameTo(File(dir, "$name.json"))
-    }
-    private fun read(name: String): JSONArray? = File(dir, "$name.json").takeIf { it.exists() }?.let { JSONArray(it.readText()) }
-    private fun readObj(name: String): JSONObject? = File(dir, "$name.json").takeIf { it.exists() }?.let { JSONObject(it.readText()) }
+    private fun write(name: String, any: Any) = runCatching { if (!Safe.locked) Safe.write(File(dir, "$name.json"), any.toString()) }
+    private fun read(name: String): JSONArray? = File(dir, "$name.json").takeIf { it.exists() }?.let { JSONArray(Safe.read(it)) }
+    private fun readObj(name: String): JSONObject? = File(dir, "$name.json").takeIf { it.exists() }?.let { JSONObject(Safe.read(it)) }
 
     fun chatJson(c: Chat) = JSONObject().put("id", c.id).put("t", c.title).put("p", c.preview).put("tm", c.time).put("u", c.unread)
         .put("av", c.avatar ?: "").put("m", c.mutedRemote).put("g", c.group).put("o", c.order)
@@ -373,7 +389,7 @@ object Store {
 
     fun msgJson(m: Message) = JSONObject().put("id", m.id).put("out", m.out).put("text", m.text).put("time", m.time)
         .put("sender", m.sender).put("react", m.reactions).put("quote", m.quoted).put("date", m.date).put("ts", m.ts).put("seen", m.seen).put("dl", m.delivered).put("vo", m.viewOnce)
-        .apply { if (m.deleted) put("del", true); if (m.edits.isNotEmpty()) put("ed", JSONArray(m.edits)) }
+        .apply { if (m.deleted) put("del", true); if (m.edits.isNotEmpty()) put("ed", JSONArray(m.edits)); if (m.replyId.isNotEmpty()) put("rid", m.replyId); if (m.mention) put("me", true) }
         .put("media", JSONArray(m.media.map { JSONObject().put("type", it.type).put("src", it.src).put("local", it.local ?: "").put("w", it.w).put("h", it.h).put("dur", it.dur) }))
     fun msgsFrom(a: JSONArray): List<Message> = (0 until a.length()).map { i ->
         val o = a.getJSONObject(i)
@@ -383,7 +399,7 @@ object Store {
             if (med == null) emptyList() else (0 until med.length()).map { j ->
                 val m = med.getJSONObject(j); Media(m.optString("type", "image"), m.optString("src"), m.optString("local").ifBlank { null }, m.optInt("w"), m.optInt("h"), m.optString("dur"))
             },
-            o.optString("react"), o.optString("quote"), o.optString("date"), o.optLong("ts"), o.optBoolean("seen"), o.optBoolean("dl"), o.optBoolean("vo"), o.optBoolean("del"), o.optJSONArray("ed").strings()
+            o.optString("react"), o.optString("quote"), o.optString("date"), o.optLong("ts"), o.optBoolean("seen"), o.optBoolean("dl"), o.optBoolean("vo"), o.optBoolean("del"), o.optJSONArray("ed").strings(), o.optString("rid"), o.optBoolean("me")
         )
     }
 }

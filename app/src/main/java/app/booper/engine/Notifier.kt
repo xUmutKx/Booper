@@ -43,10 +43,11 @@ object Notifier {
     const val CH_RING = "call_ring"
     const val CH_CALL = "call_quiet"
     const val CH_MAIL = "mail"
+    const val CH_ONLINE = "online"
 
     /** "" Booper's own sound, "default" system default, "none" silent, anything else a sound picked on the device. */
-    fun soundUri(): android.net.Uri? = when (val p = soundPref()) {
-        "" -> android.net.Uri.parse("android.resource://" + app.packageName + "/" + R.raw.booper_push)
+    fun soundUri(p: String = soundPref()): android.net.Uri? = when (p) {
+        "", "booper" -> android.net.Uri.parse("android.resource://" + app.packageName + "/" + R.raw.booper_push)
         "none" -> null
         "default" -> android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION)
         else -> android.net.Uri.parse(p)
@@ -56,7 +57,7 @@ object Notifier {
         init(c)
     }
     fun soundLabel(pref: String): String = when (pref) {
-        "" -> "Booper"; "none" -> L("Silent"); "default" -> L("System default")
+        "", "booper" -> "Booper"; "none" -> L("Silent"); "default" -> L("System default")
         else -> runCatching { android.media.RingtoneManager.getRingtone(app, android.net.Uri.parse(pref)).getTitle(app) }.getOrNull() ?: L("Custom")
     }
     fun currentSound() = soundPref()
@@ -64,8 +65,8 @@ object Notifier {
     fun init(c: Context) {
         app = c.applicationContext
         val nm = app.getSystemService(NotificationManager::class.java)
-        val keep = setOf(CH_MSG, CH_KEY, CH_REM, CH_SYNC, CH_RING, CH_CALL, CH_MAIL)
-        nm.notificationChannels.filter { it.id !in keep }.forEach { runCatching { nm.deleteNotificationChannel(it.id) } }
+        val keep = setOf(CH_MSG, CH_KEY, CH_REM, CH_SYNC, CH_RING, CH_CALL, CH_MAIL, CH_ONLINE)
+        nm.notificationChannels.filter { it.id !in keep && !it.id.startsWith("chat_") }.forEach { runCatching { nm.deleteNotificationChannel(it.id) } }
         val snd = soundUri()
         val attrs = android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
         nm.createNotificationChannel(NotificationChannel(CH_MSG, L("Messages"), NotificationManager.IMPORTANCE_HIGH).apply {
@@ -75,6 +76,7 @@ object Notifier {
         nm.createNotificationChannel(NotificationChannel(CH_KEY, L("Keywords / Important"), NotificationManager.IMPORTANCE_HIGH).apply { setBypassDnd(true); setSound(snd, attrs); if (Build.VERSION.SDK_INT >= 29) setAllowBubbles(true) })
         nm.createNotificationChannel(NotificationChannel(CH_REM, L("Reminders"), NotificationManager.IMPORTANCE_HIGH).apply { setSound(snd, attrs) })
         nm.createNotificationChannel(NotificationChannel(CH_MAIL, L("New mail"), NotificationManager.IMPORTANCE_HIGH).apply { setSound(snd, attrs) })
+        nm.createNotificationChannel(NotificationChannel(CH_ONLINE, L("Someone comes online"), NotificationManager.IMPORTANCE_HIGH).apply { setSound(snd, attrs) })
         nm.createNotificationChannel(NotificationChannel(CH_RING, L("Incoming calls"), NotificationManager.IMPORTANCE_HIGH).apply {
             setSound(android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_RINGTONE),
                 android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION_RINGTONE).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
@@ -82,6 +84,56 @@ object Notifier {
         })
         nm.createNotificationChannel(NotificationChannel(CH_CALL, L("Incoming calls (WhatsApp rings itself)"), NotificationManager.IMPORTANCE_HIGH).apply { setSound(null, null) })
         nm.createNotificationChannel(NotificationChannel(CH_SYNC, L("Background connection"), NotificationManager.IMPORTANCE_MIN))
+    }
+
+    // ---- own sound and vibration of one chat: Android keeps both in the channel, so such a chat has its own
+    private fun own(key: String) = "chat_" + Integer.toHexString(Store.linked(key).min().hashCode()) + "_"
+    private fun dropChannel(key: String) {
+        val nm = app.getSystemService(NotificationManager::class.java)
+        nm.notificationChannels.filter { it.id.startsWith(own(key)) }.forEach { nm.deleteNotificationChannel(it.id) }
+    }
+    /** The channel messages of this chat are posted in; made new when its sound or vibration changed. */
+    fun channel(key: String): String {
+        val m = Store.linked(key).map { Store.meta(it) }.firstOrNull { it.sound.isNotEmpty() || it.vibrate != 0 } ?: return CH_MSG
+        val id = own(key) + Integer.toHexString((m.sound + "|" + m.vibrate + "|" + if (m.sound.isEmpty()) soundPref() else "").hashCode())
+        val nm = app.getSystemService(NotificationManager::class.java)
+        if (nm.getNotificationChannel(id) != null) return id
+        dropChannel(key)
+        val name = if (m.locked) L("Locked chat") else m.nick.ifBlank { Contacts.name(Store.chat(key)?.title.orEmpty()) }.ifBlank { L("Chat") }
+        nm.createNotificationChannel(NotificationChannel(id, name, NotificationManager.IMPORTANCE_HIGH).apply {
+            if (Build.VERSION.SDK_INT >= 29) setAllowBubbles(true)
+            setSound(if (m.sound.isEmpty()) soundUri() else soundUri(m.sound), android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+            when (m.vibrate) {
+                1 -> { enableVibration(true); vibrationPattern = longArrayOf(0, 120) }
+                2 -> { enableVibration(true); vibrationPattern = longArrayOf(0, 900) }
+                3 -> { enableVibration(true); vibrationPattern = longArrayOf(0, 160, 130, 160, 130, 160) }
+                4 -> enableVibration(false)
+            }
+        })
+        return id
+    }
+    /** A chat went into the hidden vault: nothing of it stays in the shade, the share menu or the system settings. */
+    fun forget(key: String) { runCatching {
+        cancel(key); dropChannel(key)
+        androidx.core.content.pm.ShortcutManagerCompat.removeLongLivedShortcuts(app, listOf(key))
+    } }
+
+    private val toldOnline = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    /** A person with "tell me when online" just came online; at most once in ten minutes. */
+    fun online(acc: Account, key: String) {
+        val m = Store.meta(key); val now = System.currentTimeMillis()
+        if (!canPost() || m.hidden || Engine.visibleChat == key || now - (toldOnline[key] ?: 0L) < 10 * 60_000L) return
+        toldOnline[key] = now
+        worker.execute { runCatching {
+            val c = Store.chat(key)
+            val plain = m.locked || Prefs.v.obscureAll
+            val name = if (plain) L("Locked chat") else m.nick.ifBlank { Contacts.name(c?.title.orEmpty()) }
+            val id = ("online_$key").hashCode()
+            val open = PendingIntent.getActivity(app, id, Intent(app, MainActivity::class.java).putExtra("chat", key).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            NotificationManagerCompat.from(app).notify(id, NotificationCompat.Builder(app, CH_ONLINE).setSmallIcon(acc.network.glyph.takeIf { it != 0 } ?: R.drawable.ic_notify)
+                .setContentTitle(name).setContentText(L("is online now")).setSubText(acc.network.title).setAutoCancel(true).setTimeoutAfter(30 * 60_000L).setContentIntent(open)
+                .apply { if (!plain) setLargeIcon(avatarBitmap(Engine.avatarOverride(key) ?: c?.avatar) ?: initialsBitmap(name)) }.build())
+        } }
     }
 
     private fun canPost() = Prefs.v.notifications && NotificationManagerCompat.from(app).areNotificationsEnabled()
@@ -220,7 +272,7 @@ object Notifier {
         if (Engine.visibleChat == c.key) return
         if (m.hidden || m.lowPriority || isStoryChat(c.id)) return
         // muted under any of the ids of the same person (phone number / hidden id, merged chats) counts
-        if (c.mutedRemote || Store.linked(c.key).any { Store.meta(it).muted || Store.chat(it)?.mutedRemote == true }) return
+        if ((c.mutedRemote && !m.mentions) || Store.linked(c.key).any { Store.meta(it).muted || (!m.mentions && Store.chat(it)?.mutedRemote == true) }) return
         if (m.snoozeUntil > System.currentTimeMillis()) return
         if (!canPost()) return
         val s = Prefs.v
@@ -277,7 +329,7 @@ object Notifier {
         }
         style.addMessage(msg)
         shortcut(c.key, chatTitle, if (custom) withNetwork(avatar, acc.network.tile) else badged)
-        val nb = NotificationCompat.Builder(app, if (hit || (s.bypassDnd && s.showBypassDnd)) CH_KEY else CH_MSG)
+        val nb = NotificationCompat.Builder(app, if (hit || (s.bypassDnd && s.showBypassDnd)) CH_KEY else channel(c.key))
             .setSmallIcon(acc.network.glyph.takeIf { it != 0 } ?: R.drawable.ic_notify)
             .setContentTitle(chatTitle)
             .setContentText(body)
@@ -555,7 +607,7 @@ object Notifier {
         if (!canPost()) return
         val open = PendingIntent.getActivity(app, key.hashCode() + 7, Intent(app, MainActivity::class.java).putExtra("chat", key)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val n = NotificationCompat.Builder(app, CH_REM).setSmallIcon(R.drawable.ic_notify).setContentTitle(L("Reminder") + ": $title")
+        val n = NotificationCompat.Builder(app, CH_REM).setSmallIcon(R.drawable.ic_notify).setContentTitle(L("Reminder") + if (Store.meta(key).hidden) "" else ": $title")
             .setContentText(L("Get back to this chat")).setAutoCancel(true).setContentIntent(open).build()
         runCatching { NotificationManagerCompat.from(app).notify(key.hashCode() + 7, n) }
     }

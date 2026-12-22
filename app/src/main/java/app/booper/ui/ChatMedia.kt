@@ -1,5 +1,8 @@
 package app.booper.ui
 
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
@@ -90,7 +93,43 @@ fun ChatMediaScreen(key: String) {
     val lists = links.map { it to all[it].orEmpty() }
     val merged = remember(lists.map { it.second }) { Timeline.merge(lists) }
     val msgs = merged.first.asReversed()
-    fun match(m: Message, extra: String = "") = q.isBlank() || m.text.contains(q, true) || m.sender.contains(q, true) || extra.contains(q, true)
+    // which days, and which kind of file
+    var span by remember { mutableIntStateOf(0) }
+    var from by remember { mutableStateOf(0L) }
+    var until by remember { mutableStateOf(Long.MAX_VALUE) }
+    var kind by remember { mutableIntStateOf(0) }
+    var fetching by remember { mutableStateOf(false) }
+    fun chooseSpan(i: Int) {
+        val c = java.util.Calendar.getInstance().apply { set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0) }
+        fun pick(title: String, start: java.util.Calendar, done: (java.util.Calendar) -> Unit) = android.app.DatePickerDialog(ctx, { _, y, mo, d -> done((c.clone() as java.util.Calendar).apply { set(y, mo, d) }) },
+            start.get(java.util.Calendar.YEAR), start.get(java.util.Calendar.MONTH), start.get(java.util.Calendar.DAY_OF_MONTH)).apply { setTitle(title) }.show()
+        when (i) {
+            0 -> { from = 0; until = Long.MAX_VALUE }
+            1 -> { from = c.timeInMillis; until = Long.MAX_VALUE }
+            2 -> { c.add(java.util.Calendar.DAY_OF_MONTH, -6); from = c.timeInMillis; until = Long.MAX_VALUE }
+            3 -> { c.set(java.util.Calendar.DAY_OF_MONTH, 1); from = c.timeInMillis; until = Long.MAX_VALUE }
+            4 -> { c.set(java.util.Calendar.DAY_OF_MONTH, 1); until = c.timeInMillis; c.add(java.util.Calendar.MONTH, -1); from = c.timeInMillis }
+            5 -> { c.set(java.util.Calendar.DAY_OF_YEAR, 1); from = c.timeInMillis; until = Long.MAX_VALUE }
+            else -> { pick(L("From"), c) { a -> pick(L("To"), a) { b -> b.add(java.util.Calendar.DAY_OF_MONTH, 1); from = minOf(a.timeInMillis, b.timeInMillis); until = maxOf(a.timeInMillis, b.timeInMillis); span = 6 } }; return }
+        }
+        span = i
+    }
+    fun day(m: Message): Long = if (m.ts > 0) m.ts else runCatching { java.text.SimpleDateFormat("dd.MM.yyyy", java.util.Locale.US).parse(m.date)?.time }.getOrNull() ?: 0L
+    fun inSpan(m: Message) = span == 0 || day(m).let { it >= from && it < until }
+    // a period that starts before the oldest message here: older ones are fetched until it is reached
+    val have by rememberUpdatedState(merged.first)
+    suspend fun older(): Boolean {
+        val n = have.size
+        links.forEach { Engine.loadMore(it) }
+        for (i in 0 until 24) { kotlinx.coroutines.delay(250); if (have.size != n) return true }
+        return false
+    }
+    LaunchedEffect(from) {
+        if (from <= 0) return@LaunchedEffect
+        fetching = true
+        try { for (i in 0 until 20) { if ((have.firstOrNull()?.let { day(it) } ?: 0L) <= from || !older()) break } } finally { fetching = false }
+    }
+    fun match(m: Message, extra: String = "") = inSpan(m) && (q.isBlank() || m.text.contains(q, true) || m.sender.contains(q, true) || extra.contains(q, true))
     fun source(m: Message) = merged.second[m.id] ?: key
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -100,6 +139,17 @@ fun ChatMediaScreen(key: String) {
         Row(Modifier.padding(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(L("Media"), L("Files"), L("Links"), L("Voice"), L("Messages")).forEachIndexed { i, n -> FilterChip(tab == i, { tab = i }, { Text(n, fontSize = 12.sp) }) }
         }
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(L("Any time"), L("Today"), L("Last 7 days"), L("This month"), L("Last month"), L("This year"), L("Pick dates")).forEachIndexed { i, n -> FilterChip(span == i, { chooseSpan(i) }, { Text(n, fontSize = 12.sp) }) }
+        }
+        if (span == 6) Text(java.text.DateFormat.getDateInstance().let { it.format(java.util.Date(from)) + " – " + it.format(java.util.Date(until - 1)) }, Modifier.padding(horizontal = 16.dp), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (tab == 1) Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(L("All"), "PDF", L("Documents"), L("Tables"), L("Archives"), L("Other")).forEachIndexed { i, n -> FilterChip(kind == i, { kind = i }, { Text(n, fontSize = 12.sp) }) }
+        }
+        Text(if (fetching) L("Fetching older messages…") else L("Search older messages"), Modifier.clickable(enabled = !fetching) {
+            fetching = true
+            scope.launch { val ok = older(); fetching = false; if (!ok) Toast.makeText(ctx, L("Nothing older came"), Toast.LENGTH_SHORT).show() }
+        }.padding(horizontal = 16.dp, vertical = 6.dp), fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
         if (tab == 0) {
             val media = msgs.flatMap { m -> m.media.filter { (it.type == "image" || it.type == "video") && match(m) }.map { m to it } }
             if (media.isEmpty()) Empty()
@@ -117,7 +167,7 @@ fun ChatMediaScreen(key: String) {
             }
         } else {
             val rows: List<Pair<Message, String>> = when (tab) {
-                1 -> msgs.flatMap { m -> m.media.filter { it.type == "file" }.map { m to it.dur.substringBefore('|') } }
+                1 -> msgs.flatMap { m -> m.media.filter { it.type == "file" }.map { m to it.dur.substringBefore('|') } }.filter { kind == 0 || fileKind(it.second) == kind }
                 2 -> msgs.flatMap { m -> anyLink.findAll(m.text).map { m to it.value }.toList() }
                 3 -> msgs.filter { m -> m.media.any { it.type == "audio" } }.map { it to L("Voice message") }
                 else -> if (q.isBlank()) emptyList() else msgs.filter { it.text.isNotBlank() }.map { it to it.text }
@@ -134,7 +184,7 @@ fun ChatMediaScreen(key: String) {
                                 else openFile(ctx, f, label.ifBlank { "file" })
                             }
                             2 -> runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(if (label.startsWith("http")) label else "https://$label"))) }
-                            3 -> scope.launch { val md = m.media.first { it.type == "audio" }; Engine.mediaFile(md.src)?.let { Voice.toggle(m.id, it) } ?: Native.downloadMedia(source(m), md.src) }
+                            3 -> scope.launch { voiceFile(source(m), m.media.first { it.type == "audio" }.src)?.let { Voice.toggle(m.id, it) } ?: Toast.makeText(ctx, L("Download failed"), Toast.LENGTH_SHORT).show() }
                             else -> {}
                         }
                     }, onLongClick = { if (m.media.isNotEmpty()) scope.launch { saveMessageMedia(ctx, source(m), m) } }).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -150,6 +200,11 @@ fun ChatMediaScreen(key: String) {
     }
 }
 
+/** 1 PDF, 2 documents, 3 tables, 4 archives, 5 anything else. */
+private fun fileKind(name: String) = when (name.substringAfterLast('.', "").lowercase()) {
+    "pdf" -> 1; "doc", "docx", "odt", "rtf", "txt", "md", "ppt", "pptx", "epub" -> 2; "xls", "xlsx", "csv", "ods" -> 3; "zip", "rar", "7z", "tar", "gz" -> 4; else -> 5
+}
+
 @Composable
 private fun Empty(text: String = L("Nothing here")) {
     Text(text, Modifier.fillMaxWidth().padding(40.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
@@ -159,7 +214,7 @@ private fun Empty(text: String = L("Nothing here")) {
 fun openPerson(accId: String, name: String, id: String = "", phone: String = "", group: String = "", admin: Boolean = false, iAmAdmin: Boolean = false) {
     val digits = (phone.ifBlank { name.takeIf { n -> n.none { it.isLetter() } }.orEmpty() }).filter { it.isDigit() }
     val chat = Store.chats.value[accId].orEmpty().firstOrNull { c ->
-        !c.group && (c.id == id || (digits.length >= 10 && c.id.substringBefore('@').endsWith(digits.takeLast(10))) || Contacts.name(c.title) == Contacts.name(name))
+        !c.group && !Store.meta(c.key).hidden && (c.id == id || (digits.length >= 10 && c.id.substringBefore('@').endsWith(digits.takeLast(10))) || Contacts.name(c.title) == Contacts.name(name))
     }
     if (chat != null && !iAmAdmin) Nav.push(Screen.ChatInfo(chat.key))
     else Nav.push(Screen.Person(accId, name, id, digits, group, admin, iAmAdmin, chat?.key.orEmpty()))

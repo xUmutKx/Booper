@@ -80,6 +80,7 @@ type igAccount struct {
 	backoff time.Duration     // extra wait after Instagram throttles us
 	hdPic   map[string]string // pk -> high-res profile picture
 	hdSeen  map[string]bool
+	other   map[string]string // thread with one person -> that person
 }
 
 var igs = map[string]*igAccount{}
@@ -98,7 +99,7 @@ func igEnsure(acc string) *igAccount {
 
 func (a *igAccount) path() string { return filepath.Join(dataDir, "ig_"+safe(a.id)+".json") }
 func (a *igAccount) load() {
-	if b, err := os.ReadFile(a.path()); err == nil {
+	if b, err := readSealed(a.path()); err == nil {
 		_ = json.Unmarshal(b, &a.s)
 	}
 	if a.s.UUID == "" {
@@ -111,7 +112,7 @@ func (a *igAccount) load() {
 }
 func (a *igAccount) save() {
 	b, _ := json.Marshal(a.s)
-	_ = os.WriteFile(a.path(), b, 0o600)
+	_ = writeSealed(a.path(), b)
 }
 
 func uuid4() string {
@@ -751,6 +752,13 @@ func (a *igAccount) item(it map[string]any, names map[string]string, group bool)
 				}
 			}
 		}
+	}
+	if r := obj(it["replied_to_message"]); r != nil {
+		m.QID, m.Quote = str(r["item_id"]), str(r["text"])
+		m.Me = !m.Out && str(r["user_id"]) == a.s.UserID
+	}
+	if !m.Out && a.s.Username != "" && namesUser(m.Text, a.s.Username) {
+		m.Me = true
 	}
 	if m.Text == "" && len(m.Media) == 0 {
 		return m, false

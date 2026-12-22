@@ -122,6 +122,8 @@ object Nav {
     }
 
     fun openChat(key: String) {
+        // a chat of the hidden vault, from wherever it is opened, wants the vault's PIN first
+        if (Store.meta(key).hidden && Ui.space != HiddenVault.SPACE && HiddenVault.hasPin) { HiddenVault.ask = key; return }
         // Claude's Code sessions cannot be read as messages: they open as Claude's own page inside Booper
         val web = Store.account(key.substringBefore('|'))?.takeIf { it.network == app.booper.data.Network.CLAUDE_WEB && key.substringAfter('|').startsWith("/code/") }
         val go = { if (web != null) openWebChat(key, web.id) else push(Screen.Chat(key)) }
@@ -176,8 +178,10 @@ class MainActivity : FragmentActivity() {
         askBattery()
         setContent {
             val s by Prefs.s.collectAsState()
-            LaunchedEffect(s.secureScreen) {
-                if (s.secureScreen) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE) else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            // the hidden vault also stays out of screenshots and the list of recent apps
+            val vault by remember { androidx.compose.runtime.derivedStateOf { HiddenVault.isOpen() } }
+            LaunchedEffect(s.secureScreen, vault) {
+                if (s.secureScreen || vault) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE) else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
             }
             BooperTheme(s) {
                 val d = LocalDensity.current
@@ -232,6 +236,8 @@ class MainActivity : FragmentActivity() {
     override fun onStart() {
         super.onStart()
         val s = Prefs.v
+        // away for a minute: the vault is closed again
+        if (stoppedAt != 0L && SystemClock.elapsedRealtime() - stoppedAt > 60_000 && !Nav.authing) HiddenVault.close()
         if (!s.appLock || stoppedAt == 0L || Nav.authing || locked) return
         if (SystemClock.elapsedRealtime() - Nav.authEndedAt < 3000) return
         when (s.lockMode) {
@@ -278,6 +284,8 @@ fun Root(stack: androidx.compose.runtime.snapshots.SnapshotStateList<Screen> = N
     if (base != null) return
     ProblemReportDialog()
     UpdateDialog()
+    VaultDialog()
+    if (app.booper.engine.Safe.locked) LockedStoreNotice()
     // invite links open as a draggable sheet over whatever screen is showing
     Ui.joinLink?.takeIf { inviteNetwork(it) != null }?.let { InviteSheet(it) { Ui.joinLink = null } }
 }
@@ -425,6 +433,7 @@ private fun ScreenOf(s: Screen) {
         when (s) {
         Screen.Inbox -> InboxScreen()
         Screen.Spaces -> SpacesScreen()
+        is Screen.Discord -> DiscordScreen(s.accId)
         is Screen.Chat -> ChatScreen(s.key)
         is Screen.ChatInfo -> ChatInfoScreen(s.key)
         is Screen.MediaView -> GalleryScreen(listOf(GalleryItem(s.src, false)), 0)
@@ -460,6 +469,15 @@ private fun ScreenOf(s: Screen) {
         Screen.RedditFilter -> RedditFilterScreen()
         is Screen.Place -> PlaceScreen(s.key, s.id, s.text)
     }
+}
+
+/** The phone's key store did not hand out the key: nothing can be read, and nothing is overwritten either. */
+@Composable
+private fun LockedStoreNotice() {
+    var show by remember { mutableStateOf(true) }
+    if (show) androidx.compose.material3.AlertDialog(onDismissRequest = { show = false }, title = { Text(L("Your chats are locked")) },
+        text = { Text(L("The phone did not hand out the key for the encrypted messages. Nothing is lost: close Booper and open it again, or restart the phone.")) },
+        confirmButton = { androidx.compose.material3.TextButton({ android.os.Process.killProcess(android.os.Process.myPid()) }) { Text(L("Close")) } })
 }
 
 /** Offers the new version that was found. */

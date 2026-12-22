@@ -77,6 +77,8 @@ type jMsg struct {
 	React  string   `json:"react"`
 	TS     int64    `json:"ts"`
 	VO     bool     `json:"vo,omitempty"`
+	QID    string   `json:"qid,omitempty"` // the message this one answers
+	Me     bool     `json:"me,omitempty"`  // names the user or answers one of their messages
 }
 
 func emit(typ, acc string, payload map[string]any) {
@@ -194,6 +196,8 @@ func Connect(acc, network string) {
 		go func() { fail(acc, "connect", tgEnsure(acc).start()) }()
 	case "instagram":
 		go func() { fail(acc, "connect", igEnsure(acc).connect()) }()
+	case "discord":
+		go dcEnsure(acc).connect()
 	}
 }
 
@@ -206,6 +210,8 @@ func SendText(acc, network, chat, text, replyTo string) (string, error) {
 		return tgEnsure(acc).sendText(chat, text, replyTo)
 	case "instagram":
 		return igEnsure(acc).sendText(chat, text, replyTo)
+	case "discord":
+		return dcEnsure(acc).sendText(chat, text, replyTo)
 	}
 	return "", fmt.Errorf("unsupported network %s", network)
 }
@@ -219,6 +225,8 @@ func SendMedia(acc, network, chat, mime, name string, data []byte, caption strin
 		return tgEnsure(acc).sendMedia(chat, mime, name, data, caption)
 	case "instagram":
 		return igEnsure(acc).sendMedia(chat, mime, name, data, caption)
+	case "discord":
+		return dcEnsure(acc).sendMedia(context.Background(), chat, mime, name, data, caption)
 	}
 	return "", fmt.Errorf("unsupported network %s", network)
 }
@@ -232,6 +240,8 @@ func MarkRead(acc, network, chat string) {
 		go tgEnsure(acc).markRead(chat)
 	case "instagram":
 		go igEnsure(acc).markRead(chat)
+	case "discord":
+		go dcEnsure(acc).markRead(chat)
 	}
 }
 
@@ -244,6 +254,8 @@ func React(acc, network, chat, msgID, emoji string) {
 		go tgEnsure(acc).react(chat, msgID, emoji)
 	case "instagram":
 		go igEnsure(acc).react(chat, msgID, emoji)
+	case "discord":
+		go dcEnsure(acc).react(chat, msgID, emoji)
 	}
 }
 
@@ -254,6 +266,8 @@ func LoadHistory(acc, network, chat string, limit int) {
 		go tgEnsure(acc).history(chat, limit)
 	case "instagram":
 		go igEnsure(acc).history(chat, limit)
+	case "discord":
+		go dcEnsure(acc).history(chat, limit)
 	case "whatsapp":
 		go waEnsure(acc).history(chat, limit)
 	}
@@ -268,11 +282,13 @@ func Logout(acc, network string) {
 		tgEnsure(acc).logout()
 	case "instagram":
 		igEnsure(acc).logout()
+	case "discord":
+		dcEnsure(acc).logout()
 	}
 }
 
 // Version of the core, for the About screen.
-func Version() string { return "booper-core 0.2 (whatsmeow + gotd + instagram private api)" }
+func Version() string { return "booper-core 0.2 (whatsmeow + gotd + instagram private api + discord)" }
 
 // JoinLink joins a group/channel from an invite link (chat.whatsapp.com/…, t.me/+…, t.me/joinchat/…, t.me/name).
 // Returns the chat id that was joined.
@@ -337,6 +353,8 @@ func DeleteMessage(acc, network, chat, msgID string) {
 		go waEnsure(acc).deleteMsg(chat, msgID)
 	case "telegram":
 		go tgEnsure(acc).deleteMsg(chat, msgID)
+	case "discord":
+		go dcEnsure(acc).deleteMsg(chat, msgID)
 	}
 }
 
@@ -347,6 +365,8 @@ func EditMessage(acc, network, chat, msgID, text string) {
 		go waEnsure(acc).editMsg(chat, msgID, text)
 	case "telegram":
 		go tgEnsure(acc).editMsg(chat, msgID, text)
+	case "discord":
+		go dcEnsure(acc).editMsg(chat, msgID, text)
 	}
 }
 
@@ -365,6 +385,9 @@ func LeaveChat(acc, network, chat string) {
 	if network == "whatsapp" {
 		go waEnsure(acc).leave(chat)
 	}
+	if network == "discord" {
+		go dcEnsure(acc).leave(chat)
+	}
 }
 
 // DownloadMedia re-downloads a media file of an old message on request.
@@ -374,6 +397,8 @@ func DownloadMedia(acc, network, name string) {
 		go waEnsure(acc).downloadStored(name)
 	case "telegram":
 		tgEnsure(acc).downloadStored(name)
+	case "discord":
+		go dcEnsure(acc).downloadStored(name)
 	}
 }
 
@@ -386,6 +411,8 @@ func CreateGroup(acc, network, name, members string) (string, error) {
 		return tgEnsure(acc).createGroup(name, members)
 	case "instagram":
 		return igEnsure(acc).createGroup(name, members)
+	case "discord":
+		return dcEnsure(acc).createGroup(name, members)
 	}
 	return "", fmt.Errorf("not supported")
 }
@@ -394,14 +421,26 @@ func CreateGroup(acc, network, name, members string) (string, error) {
 // ChatOpen is called when a chat is opened (on=true) or left. WhatsApp only sends "typing…"
 // to a linked device that is online and subscribed to the contact, like WhatsApp Web does.
 func ChatOpen(acc, network, chat string, on bool) {
-	if network == "whatsapp" {
+	switch network {
+	case "whatsapp":
 		go waEnsure(acc).chatOpen(chat, on)
+	case "telegram":
+		if on {
+			go tgEnsure(acc).askPresence([]string{chat})
+		}
+	case "discord":
+		if on {
+			go dcEnsure(acc).chatOpen(chat)
+		}
 	}
 }
 
 func Typing(acc, network, chat string, on bool) {
 	if network == "whatsapp" {
 		go waEnsure(acc).typing(chat, on)
+	}
+	if network == "discord" && on {
+		go dcEnsure(acc).typing(chat)
 	}
 }
 
@@ -490,6 +529,8 @@ func SendMediaC(token, acc, network, chat, mime, name string, data []byte, capti
 		return tgEnsure(acc).sendMediaCtx(ctx, chat, mime, name, data, caption, viewOnce)
 	case "instagram":
 		return igEnsure(acc).sendMediaCtx(ctx, chat, mime, name, data, caption)
+	case "discord":
+		return dcEnsure(acc).sendMedia(ctx, chat, mime, name, data, caption)
 	}
 	return SendMedia(acc, network, chat, mime, name, data, caption)
 }

@@ -1,5 +1,6 @@
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.Download
 import kotlinx.coroutines.launch
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -242,7 +243,7 @@ fun StoryViewer(groups: List<StoryGroup>, start: Int, onClose: () -> Unit) {
                         // the picture and the name open the person's profile
                         val person = if (extra != null) Modifier.clickable { onClose(); Nav.push(Screen.IgProfile(extra.acc, g.who)) } else Modifier
                         Box(person) { StoryRing(g.who, 34, g.pic, false, g.network, g.close) }; Spacer(Modifier.width(10.dp))
-                        Column(Modifier.weight(1f).then(person)) { Text(g.who, color = Color.White, fontWeight = FontWeight.SemiBold); Text(m.time, color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp) }
+                        Column(Modifier.weight(1f).then(person)) { Text(g.who, color = Color.White, fontWeight = FontWeight.SemiBold); Text(m.time + " · " + L("they are not told"), color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp, maxLines = 1) }
                         if (extra != null && extra.media.isNotBlank()) {
                             val liked = storyLikes[extra.media] == true
                             IconButton({
@@ -253,6 +254,9 @@ fun StoryViewer(groups: List<StoryGroup>, start: Int, onClose: () -> Unit) {
                                 }
                             }) { Icon(if (liked) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder, L("Like"), tint = if (liked) Color(0xFFFF3B5C) else Color.White) }
                         }
+                        if (md != null) IconButton({
+                            scope.launch { android.widget.Toast.makeText(ctx, if (saveItem(ctx, GalleryItem(md.src, isVideo))) L("Saved to gallery") else L("Could not save"), android.widget.Toast.LENGTH_SHORT).show() }
+                        }) { Icon(Icons.Outlined.Download, L("Save"), tint = Color.White) }
                         if (md != null) IconButton({ sharing = true }) { Icon(Icons.Outlined.Share, L("Share"), tint = Color.White) }
                         IconButton(onClose) { Icon(Icons.Outlined.Close, null, tint = Color.White) }
                     }

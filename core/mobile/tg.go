@@ -14,7 +14,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gotd/td/session"
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/telegram/auth"
 	"github.com/gotd/td/telegram/downloader"
@@ -73,11 +72,11 @@ func ConfigureTelegram(acc string, appID int, appHash string) error {
 		a.client, a.api, a.ready = nil, nil, nil
 	}
 	a.mu.Unlock()
-	return os.WriteFile(a.cfgPath(), []byte(strconv.Itoa(appID)+"\n"+strings.TrimSpace(appHash)), 0o600)
+	return writeSealed(a.cfgPath(), []byte(strconv.Itoa(appID)+"\n"+strings.TrimSpace(appHash)))
 }
 
 func (a *tgAccount) loadCfg() error {
-	b, err := os.ReadFile(a.cfgPath())
+	b, err := readSealed(a.cfgPath())
 	if err != nil {
 		return fmt.Errorf("Telegram API ID/hash not set")
 	}
@@ -141,12 +140,16 @@ func (a *tgAccount) start() error {
 		a.revoked("h"+strconv.FormatInt(u.ChannelID, 10), u.Messages)
 		return nil
 	})
+	d.OnUserStatus(func(ctx context.Context, e tg.Entities, u *tg.UpdateUserStatus) error {
+		a.presence(u.UserID, u.Status)
+		return nil
+	})
 	d.OnMessagePoll(func(ctx context.Context, e tg.Entities, u *tg.UpdateMessagePoll) error {
 		a.pollUpdate(u)
 		return nil
 	})
 	a.client = telegram.NewClient(a.appID, a.appHash, telegram.Options{
-		SessionStorage: &session.FileStorage{Path: a.sessionPath()},
+		SessionStorage: sealedSession(a.sessionPath()),
 		UpdateHandler:  d,
 		Device:         telegram.DeviceConfig{DeviceModel: "Booper", SystemVersion: "Android", AppVersion: "0.2", SystemLangCode: "en", LangCode: "en"},
 	})
@@ -518,9 +521,11 @@ func (a *tgAccount) toMsg(m *tg.Message, download bool) jMsg {
 	}
 	if r, ok := m.ReplyTo.(*tg.MessageReplyHeader); ok {
 		if id, ok := r.GetReplyToMsgID(); ok {
-			jm.Quote = "↩ #" + strconv.Itoa(id)
+			jm.QID = strconv.Itoa(id)
+			jm.Quote, _ = r.GetQuoteText()
 		}
 	}
+	jm.Me = m.Mentioned && !m.Out
 	key := "tg_" + safe(a.id) + "_" + k + "_" + jm.ID
 	group := !strings.HasPrefix(k, "u")
 	switch md := m.Media.(type) {

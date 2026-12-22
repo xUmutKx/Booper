@@ -11,7 +11,7 @@ object AutoBackup {
     private const val WEEK = 7 * 24 * 3600_000L
     private const val KEEP = 3
     private fun sp() = Engine.appContext().getSharedPreferences("booper", 0)
-    private fun bytes(k: String) = Base64.decode(sp().getString(k, ""), Base64.NO_WRAP)
+    private fun bytes(k: String) = Base64.decode(Safe.unlock(sp().getString(k, "").orEmpty()), Base64.NO_WRAP)
     val folder: String get() = sp().getString("abFolder", "").orEmpty()
     val on: Boolean get() = folder.isNotBlank()
     val last: Long get() = sp().getLong("abLast", 0)
@@ -23,7 +23,7 @@ object AutoBackup {
         val c = Engine.appContext()
         c.contentResolver.takePersistableUriPermission(tree, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
         val salt = Vault.random(16)
-        sp().edit().putString("abKey", Base64.encodeToString(Vault.key(password, salt), Base64.NO_WRAP)).putString("abSalt", Base64.encodeToString(salt, Base64.NO_WRAP))
+        sp().edit().putString("abKey", Safe.lock(Base64.encodeToString(Vault.key(password, salt), Base64.NO_WRAP))).putString("abSalt", Base64.encodeToString(salt, Base64.NO_WRAP))
             .putString("abFolder", tree.toString()).putString("abFiles", "").putLong("abLast", 0).putLong("abTried", 0).remove("abError").apply()
     }
     fun turnOff() {
@@ -34,7 +34,7 @@ object AutoBackup {
     /** Runs when a week has passed; after a failure it tries again six hours later. */
     fun check() {
         val now = System.currentTimeMillis()
-        if (on && now - last > WEEK && now - sp().getLong("abTried", 0) > 6 * 3600_000L) run {}
+        if (on && now - last > WEEK && now - sp().getLong("abTried", 0) > 6 * 3600_000L) run { _ -> }
     }
 
     /** [done] gets null, or what went wrong. */

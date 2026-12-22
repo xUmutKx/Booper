@@ -33,7 +33,10 @@ object Native : Listener {
     fun init(c: Context) {
         if (ready) return
         appCtx = c.applicationContext
+        // without the key the sessions cannot be read; starting anyway would look like being logged out everywhere
+        val key = Safe.coreKey() ?: return
         runCatching {
+            Mobile.setKey(key)
             java.util.TimeZone.getDefault().let { Mobile.setTimezone(it.id, (it.getOffset(System.currentTimeMillis()) / 1000).toLong()) }
             Mobile.init(File(c.filesDir, "core").absolutePath, Engine.mediaDir().absolutePath, this)
             ready = true
@@ -139,6 +142,40 @@ object Native : Listener {
             .onSuccess { setLogin(acc, LoginEvent("done")) }
             .onFailure { setLogin(acc, LoginEvent("error", it.message ?: "error")) }
     }
+    /** [token] comes from Discord's own page after the login there. */
+    fun discord(acc: String, token: String) = io.launch {
+        setLogin(acc, LoginEvent("busy"))
+        runCatching { Mobile.discordLogin(acc, token, Engine.DESKTOP_UA) }
+            .onSuccess { setLogin(acc, LoginEvent("done")) }
+            .onFailure { setLogin(acc, LoginEvent("error", it.message ?: "error")) }
+    }
+    fun discordPlaces(acc: String): String = Mobile.discordPlaces(acc)
+    /** A server's channel, or with [server] empty the private chat with a person; [done] gets (error, chat id). */
+    fun discordOpen(acc: String, server: String, id: String, done: (String?, String) -> Unit) = io.launch {
+        val r = runCatching { Mobile.discordOpen(acc, server, id) }
+        kotlinx.coroutines.withContext(Dispatchers.Main) { done(r.exceptionOrNull()?.let { it.message ?: "Failed" }, r.getOrNull().orEmpty()) }
+    }
+    fun discordInvite(link: String): String = Mobile.invitePreview("", "discord", link)
+
+    // ---- who is online
+    /** Chat -> (online now, last seen in ms or 0). */
+    val presence = androidx.compose.runtime.mutableStateMapOf<String, Pair<Boolean, Long>>()
+    private val watching = java.util.concurrent.ConcurrentHashMap<String, String>()
+    /** Hands the chats with "tell me when online" to the core, when they changed. */
+    fun watch(acc: String) = io.launch {
+        val a = Store.account(acc)?.takeIf { it.network.native } ?: return@launch
+        val ids = Store.meta.value.filter { it.value.watch && it.key.startsWith("$acc|") }.keys.map { chatId(it) }.sorted().joinToString(",")
+        if (watching.getOrDefault(acc, "") == ids) return@launch
+        watching[acc] = ids
+        runCatching { Mobile.watch(acc, a.network.id, ids) }.onFailure { watching.remove(acc) }
+    }
+    private fun onPresence(account: app.booper.data.Account, o: JSONObject) {
+        val key = "${account.id}|${o.getString("chat")}"
+        val on = o.optBoolean("on"); val was = presence[key]; val now = System.currentTimeMillis()
+        presence[key] = on to when { on -> now; o.optLong("seen") > 0 -> o.optLong("seen"); was?.first == true -> now; else -> was?.second ?: 0L }
+        if (on && was?.first != true && Store.linked(key).any { Store.meta(it).watch }) Notifier.online(account, key)
+    }
+
     fun instagram(acc: String, user: String, pw: String) = io.launch {
         setLogin(acc, LoginEvent("busy"))
         runCatching { Mobile.instagramUserAgent(Prefs.v.igUserAgent) }
@@ -387,12 +424,14 @@ object Native : Listener {
 
     private fun msgOf(o: JSONObject): Message {
         val med = o.optJSONArray("media") ?: JSONArray()
-        return Message(o.getString("id"), o.optBoolean("out"), o.optString("text").let { if (o.optString("id").startsWith("call_")) L(it) else it }, o.optString("time"), Contacts.name(o.optString("sender")),
+        return Message(o.getString("id"), o.optBoolean("out"), o.optString("text").let { if (o.optString("id").startsWith("call_") || it in dcNotes) L(it) else it }, o.optString("time"), Contacts.name(o.optString("sender")),
             (0 until med.length()).map { i -> med.getJSONObject(i).let { Media(it.optString("type"), it.optString("src"), null, it.optInt("w"), it.optInt("h"), it.optString("dur")) } },
-            o.optString("react"), o.optString("quote"), o.optString("date"), o.optLong("ts"), viewOnce = o.optBoolean("vo"))
+            o.optString("react"), o.optString("quote"), o.optString("date"), o.optLong("ts"), viewOnce = o.optBoolean("vo"), replyId = o.optString("qid"), mention = o.optBoolean("me"))
             .also { m -> if (m.viewOnce) m.media.forEach { md -> voFiles.add(md.src.removePrefix("bm:").substringBefore('.')) } }
             .let { m -> if (m.viewOnce && m.id in voOpened()) m.copy(media = emptyList(), text = "vo:opened") else m }
     }
+    /** What Discord shows for things that are not messages; the core writes them in English. */
+    private val dcNotes = setOf("Added someone to the group", "Left the group", "Call", "Pinned a message", "Joined the server")
     private fun voOpened(): Set<String> = appCtx.getSharedPreferences("booper", 0).getStringSet("vo_opened", emptySet()) ?: emptySet()
     /** View-once files never go to the gallery. */
     val voFiles: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
@@ -430,7 +469,8 @@ object Native : Listener {
                 val self = o.optString("self")
                 Store.updateAccount(account.copy(loggedIn = li, name = if (li && self.isNotBlank() && account.name.startsWith(account.network.title)) self else account.name))
                 Store.setStatus(acc, L(o.optString("text")))
-                if (li) setLogin(acc, LoginEvent("done"))
+                if (li) { setLogin(acc, LoginEvent("done")); watch(acc) }
+                else { watching.remove(acc); presence.keys.filter { it.startsWith("$acc|") }.forEach { presence.remove(it) } }
                 if (li && account.network.id == "whatsapp") io.launch {
                     for (d in longArrayOf(6000, 25000, 60000, 120000)) {
                         kotlinx.coroutines.delay(d)
@@ -444,7 +484,7 @@ object Native : Listener {
                 val a = o.getJSONArray("chats")
                 val incoming = (0 until a.length()).map { chatOf(acc, a.getJSONObject(it)) }
                 val old = Store.chats.value[acc].orEmpty().associateBy { it.id }
-                val merged = incoming.map { c -> old[c.id]?.let { p -> c.copy(avatar = c.avatar ?: p.avatar, title = c.title.ifBlank { p.title }) } ?: c }
+                val merged = incoming.map { c -> old[c.id]?.let { p -> c.copy(avatar = c.avatar ?: p.avatar, title = c.title.ifBlank { p.title }, preview = c.preview.ifBlank { p.preview }, time = c.time.ifBlank { p.time }, order = if (c.order > 0) c.order else p.order) } ?: c }
                 val ids = merged.map { it.id }.toHashSet()
                 Store.setChats(acc, merged + old.values.filter { it.id !in ids })
                 resolveLids(acc)
@@ -453,11 +493,22 @@ object Native : Listener {
                 val c = chatOf(acc, o.getJSONObject("chat"))
                 Store.upsertChat(c, Engine.visibleChat == c.key)
             }
+            // the last message of a chat was changed or deleted: nothing new to count
+            "preview" -> {
+                val c = chatOf(acc, o.getJSONObject("chat"))
+                if (Store.chat(c.key) != null) Store.setChatField(c.key) { it.copy(title = c.title.ifBlank { it.title }, preview = c.preview, time = c.time.ifBlank { it.time }, order = if (c.order > 0) c.order else it.order) }
+            }
+            "presence" -> onPresence(account, o)
             "message" -> {
                 val key = "$acc|${o.getString("chat")}"
                 val m = msgOf(o.getJSONObject("msg"))
                 Store.mergeMessages(key, listOf(m))
-                if (!m.out) { AutoArchive.onIncoming(key); if (!o.optBoolean("muted")) Notifier.native(account, key, m) }
+                if (!m.out) {
+                    AutoArchive.onIncoming(key)
+                    // "only when I am mentioned" also reaches through a mute that was set on the network
+                    if (Store.meta(key).mentions) { if (m.mention) Notifier.native(account, key, m) }
+                    else if (!o.optBoolean("muted")) Notifier.native(account, key, m)
+                }
                 // I wrote to them from another device (phone, WhatsApp Web…): the chat leaves the archive here too
                 else if (m.ts == 0L || System.currentTimeMillis() - m.ts < 10 * 60_000L) AutoArchive.onOutgoing(key)
             }
@@ -467,7 +518,7 @@ object Native : Listener {
                 val a = o.getJSONArray("ids"); val ids = (0 until a.length()).map { a.getString(it) }
                 val chat = o.optString("chat")
                 if (chat.isBlank()) Store.revokedAnywhere(acc, ids.toSet())
-                else ids.forEach { id -> val k = "$acc|$chat"; Store.revoked(k, id, o.optBoolean("mine") || (account.network.id == "telegram" && Store.messages.value[k]?.firstOrNull { it.id == id }?.out == true)) }
+                else ids.forEach { id -> val k = "$acc|$chat"; Store.revoked(k, id, o.optBoolean("mine") || ((account.network.id == "telegram" || account.network.id == "discord") && Store.messages.value[k]?.firstOrNull { it.id == id }?.out == true)) }
             }
             "poll" -> Store.editMessage("$acc|${o.getString("chat")}", o.getString("id")) { if (it.viewOnce) it else it.copy(text = o.getString("text")) }
             "call" -> if (o.optBoolean("on")) { if (!o.optBoolean("muted")) Notifier.call(account, "$acc|${o.getString("chat")}", o.getString("id"), o.optString("who"), o.optBoolean("video"), o.optBoolean("group")) }

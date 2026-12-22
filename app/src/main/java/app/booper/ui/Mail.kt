@@ -88,7 +88,7 @@ import kotlinx.coroutines.withContext
 object MailStore {
     private fun sp() = Engine.appContext().getSharedPreferences("booper", 0)
     var user: String get() = sp().getString("mailUser", "").orEmpty(); set(v) { sp().edit().putString("mailUser", v).apply() }
-    var pass: String get() = sp().getString("mailPass", "").orEmpty(); set(v) { sp().edit().putString("mailPass", v).apply() }
+    var pass: String get() = app.booper.engine.Safe.unlock(sp().getString("mailPass", "").orEmpty()); set(v) { sp().edit().putString("mailPass", app.booper.engine.Safe.lock(v)).apply() }
     var imap: String get() = sp().getString("mailImap", "imap.gmail.com").orEmpty(); set(v) { sp().edit().putString("mailImap", v).apply() }
     var smtp: String get() = sp().getString("mailSmtp", "smtp.gmail.com").orEmpty(); set(v) { sp().edit().putString("mailSmtp", v).apply() }
     /** The editable bottom panel: folder names the user pinned. */

@@ -302,6 +302,13 @@ func (a *waAccount) handle(evt any) {
 		name := a.client.Store.PushName
 		state(a.id, true, "Connected", name)
 		go a.contactsToChats()
+		go a.watchAgain()
+	case *events.Presence:
+		p := map[string]any{"chat": a.canon(e.From, types.EmptyJID).String(), "on": !e.Unavailable, "seen": int64(0)}
+		if !e.LastSeen.IsZero() {
+			p["seen"] = e.LastSeen.UnixMilli()
+		}
+		emit("presence", a.id, p)
 	case *events.PairSuccess:
 		state(a.id, true, "Syncing chats…", e.BusinessName)
 	case *events.LoggedOut:
@@ -644,7 +651,7 @@ func textOf(m *waE2E.Message) (string, string) {
 	if x := m.GetExtendedTextMessage(); x != nil {
 		q := ""
 		if ci := x.GetContextInfo(); ci != nil && ci.GetQuotedMessage() != nil {
-			q, _ = textOf(ci.GetQuotedMessage())
+			q = quoteOf(ci.GetQuotedMessage())
 		}
 		return x.GetText(), q
 	}
@@ -745,6 +752,7 @@ func (a *waAccount) toMsg(e *events.Message) (jMsg, bool) {
 	case pollOf(msg) != nil:
 		m.Text = a.learnPoll(e.Info, pollOf(msg))
 	}
+	a.context(&m, contextOf(msg))
 	if e.IsViewOnce || viewOnceFlag(msg) {
 		m.VO = true
 	}
@@ -1179,6 +1187,9 @@ func (a *waAccount) chatOpen(chat string, on bool) {
 		}
 	} else {
 		// back to offline so the phone keeps getting its own notifications
+		if len(watched(a.id)) > 0 {
+			return
+		}
 		_ = a.client.SendPresence(ctx, types.PresenceUnavailable)
 	}
 }

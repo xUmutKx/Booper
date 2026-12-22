@@ -16,6 +16,7 @@ class BooperApp : Application(), coil.ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         app.booper.engine.Backup.installCrashLogger(this)
+        app.booper.engine.Safe.init(this)
         Prefs.init(this)
         Store.init(this)
         Notifier.init(this)
