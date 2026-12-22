@@ -74,6 +74,7 @@ import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.OpenInBrowser
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
@@ -674,6 +675,7 @@ fun ChatActions(key: String) {
                 Spacer(Modifier.height(12.dp))
                 Column(Modifier.fillMaxWidth(0.7f).clip(RoundedCornerShape(30.dp)).background(Color.Black).padding(vertical = 10.dp)) {
                     MenuItem(L("Select"), Icons.Outlined.CheckCircle) { Ui.selected.clear(); Ui.selected.add(key); close() }
+                    if (unsavedPhone(c) != null) { val cx = androidx.compose.ui.platform.LocalContext.current; MenuItem(L("Add to contacts"), Icons.Outlined.PersonAdd) { addToContacts(cx, c); close() } }
                     MenuItem(if (m.pinned) L("Unpin") else L("Pin"), Icons.Outlined.PushPin) { runAction("pin", c); close() }
                     MenuItem(if (m.lowPriority) L("Remove from Low Priority") else L("Move to Low Priority"), Icons.Outlined.KeyboardDoubleArrowDown) { runAction("lowp", c); close() }
                     MenuItem(if (m.reminderAt > 0) L("Remove reminder") else L("Remind Me"), Icons.Outlined.AccessTime) {
