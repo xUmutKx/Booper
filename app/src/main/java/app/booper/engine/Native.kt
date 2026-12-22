@@ -1,5 +1,8 @@
 package app.booper.engine
 
+import app.booper.ui.shortText
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.channels.awaitClose
 import android.content.Context
 import app.booper.data.Chat
 import app.booper.data.Media
@@ -109,8 +112,9 @@ object Native : Listener {
     private fun setLogin(acc: String, e: LoginEvent) { login.value = login.value + (acc to e) }
 
     // ---- logins (each returns via login StateFlow / callback)
-    fun whatsappPhone(acc: String, phone: String) = io.launch {
+    fun whatsappPhone(acc: String, phone: String, asPhone: Boolean = false) = io.launch {
         setLogin(acc, LoginEvent("busy"))
+        runCatching { Mobile.whatsAppAsPhone(acc, asPhone) }
         runCatching { Mobile.loginWhatsAppPhone(acc, phone) }
             .onSuccess { setLogin(acc, LoginEvent("code", it)) }
             .onFailure { setLogin(acc, LoginEvent("error", it.message ?: "error")) }
@@ -172,23 +176,85 @@ object Native : Listener {
         lastTyping = if (on) t else 0
         io.launch { runCatching { Mobile.typing(key.substringBefore('|'), net(key), chatId(key), on) } }
     }
+    /** Chats a live location is being shared with. */
+    val sharing = androidx.compose.runtime.mutableStateMapOf<String, Boolean>()
+    private val shareJobs = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.Job>()
+
+    /** Where the phone is: every new fix while collected, starting with the last known one if that is fresh. */
     @android.annotation.SuppressLint("MissingPermission")
-    fun shareLocation(key: String, live: Boolean) {
+    private fun fixes(everyMs: Long) = kotlinx.coroutines.flow.callbackFlow<android.location.Location> {
         val lm = appCtx.getSystemService(android.location.LocationManager::class.java)
-        fun last() = runCatching { lm.getLastKnownLocation(android.location.LocationManager.GPS_PROVIDER) ?: lm.getLastKnownLocation(android.location.LocationManager.NETWORK_PROVIDER) }.getOrNull()
-        io.launch {
-            val acc = key.substringBefore('|'); val n = net(key); val cid = chatId(key)
-            if (n != "whatsapp") { val l = last() ?: return@launch; Engine.send(key, "📍 https://maps.google.com/?q=${l.latitude},${l.longitude}"); return@launch }
-            if (!live) { val l = last() ?: return@launch; runCatching { Mobile.sendLocation(acc, n, cid, l.latitude, l.longitude, false, 0L) }; return@launch }
-            var seq = 1L
-            val end = System.currentTimeMillis() + 15 * 60_000
-            while (System.currentTimeMillis() < end) {
-                val l = last()
-                if (l != null) { runCatching { Mobile.sendLocation(acc, n, cid, l.latitude, l.longitude, true, seq) }; seq++ }
-                kotlinx.coroutines.delay(30_000)
+        val on = lm.getProviders(true).filter { it == android.location.LocationManager.GPS_PROVIDER || it == android.location.LocationManager.NETWORK_PROVIDER }
+        on.mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }.filter { System.currentTimeMillis() - it.time < 60_000 }.minByOrNull { it.accuracy }?.let { trySend(it) }
+        var best: android.location.Location? = null
+        val l = object : android.location.LocationListener {
+            override fun onLocationChanged(n: android.location.Location) {
+                // a rough network fix does not replace a fresh GPS one
+                val b = best
+                if (b != null && n.accuracy > b.accuracy * 2 && n.time - b.time < 20_000) return
+                best = n; trySend(n)
+            }
+            override fun onProviderDisabled(p: String) {}
+            override fun onProviderEnabled(p: String) {}
+            @Deprecated("old Android") override fun onStatusChanged(p: String?, s: Int, e: android.os.Bundle?) {}
+        }
+        on.forEach { p -> runCatching { lm.requestLocationUpdates(p, everyMs, 0f, l, android.os.Looper.getMainLooper()) } }
+        awaitClose { lm.removeUpdates(l) }
+    }
+
+    fun shareLocation(key: String, live: Boolean) {
+        val acc = key.substringBefore('|'); val n = net(key); val cid = chatId(key)
+        val native = n == "whatsapp" || n == "telegram"
+        shareJobs.remove(key)?.cancel()
+        val on = live && native
+        if (on) { sharing[key] = true; app.booper.service.SyncService.start(appCtx) }
+        fun note(t: String) = android.os.Handler(android.os.Looper.getMainLooper()).post { android.widget.Toast.makeText(appCtx, t, android.widget.Toast.LENGTH_LONG).show() }
+        val job = io.launch {
+            try {
+                if (!on) {
+                    val l = kotlinx.coroutines.withTimeoutOrNull(30_000) { fixes(1000).first() }
+                    if (l == null) { note(L("Your position could not be found. Is location turned on?")); return@launch }
+                    if (!native) Engine.send(key, "https://maps.google.com/?q=${l.latitude},${l.longitude}")
+                    else runCatching { Mobile.sendLocation(acc, n, cid, l.latitude, l.longitude, false, 0L) }.onFailure { note(sendErr(key, it)) }
+                    return@launch
+                }
+                var seq = 1L; var last = 0L; var sent: android.location.Location? = null
+                kotlinx.coroutines.withTimeoutOrNull(15 * 60_000L) {
+                    fixes(5000).collect { l ->
+                        val now = System.currentTimeMillis()
+                        // moving: at most every 10 seconds; standing still: once a minute
+                        val moved = sent?.distanceTo(l) ?: Float.MAX_VALUE
+                        if (now - last < 10_000 || (moved < 8f && now - last < 60_000)) return@collect
+                        runCatching { Mobile.sendLocation(acc, n, cid, l.latitude, l.longitude, true, seq) }
+                            .onSuccess { seq++; sent = l; last = now }
+                            .onFailure { if (seq == 1L) { note(sendErr(key, it)); throw kotlinx.coroutines.CancellationException() } else last = now }
+                    }
+                }
+                if (seq == 1L) note(L("Your position could not be found. Is location turned on?"))
+            } finally {
+                if (on && shareJobs[key] === coroutineContext[kotlinx.coroutines.Job]) { shareJobs.remove(key); sharing.remove(key); app.booper.service.SyncService.start(appCtx) }
             }
         }
+        if (on) { shareJobs[key] = job; if (job.isCompleted) { shareJobs.remove(key); sharing.remove(key) } }
     }
+    fun stopLocation(key: String) {
+        shareJobs.remove(key)?.cancel(); sharing.remove(key)
+        app.booper.service.SyncService.start(appCtx)
+        io.launch { runCatching { Mobile.stopLocation(key.substringBefore('|'), net(key), chatId(key)) } }
+    }
+
+    fun votePoll(key: String, id: String, picks: List<Int>, done: (String?) -> Unit) = io.launch {
+        val r = runCatching { Mobile.votePoll(key.substringBefore('|'), net(key), chatId(key), id, JSONArray(picks).toString()) }
+        kotlinx.coroutines.withContext(Dispatchers.Main) { done(r.exceptionOrNull()?.let { it.message ?: "Failed" }) }
+    }
+    fun sendPoll(key: String, question: String, options: List<String>, multi: Boolean, done: (String?) -> Unit) = io.launch {
+        AutoArchive.onOutgoing(key)
+        val r = runCatching { Mobile.sendPoll(key.substringBefore('|'), net(key), chatId(key), question, JSONArray(options).toString(), multi) }
+        kotlinx.coroutines.withContext(Dispatchers.Main) { done(r.exceptionOrNull()?.let { sendErr(key, it) }) }
+    }
+    fun declineCall(acc: String, id: String) = io.launch { runCatching { Mobile.declineCall(acc, id) } }
+    /** True when this WhatsApp account is linked as a phone, which is what view-once messages are handed to. */
+    fun linkedAsPhone(acc: String): Boolean = runCatching { Mobile.whatsAppIsPhone(acc) }.getOrDefault(false)
     fun markRead(key: String) = io.launch { runCatching { Mobile.markRead(key.substringBefore('|'), net(key), chatId(key)) } }
     fun loadMore(key: String) = io.launch { runCatching { Mobile.loadHistory(key.substringBefore('|'), net(key), chatId(key), 100L) } }
     fun react(key: String, msg: String, emoji: String) = io.launch {
@@ -267,10 +333,9 @@ object Native : Listener {
         runCatching { Mobile.cancelUpload(pid) }
         Store.removeMessage(key, pid)
     }
-    fun sendMedia(key: String, mime: String, name: String, data: ByteArray, caption: String) = io.launch {
+    fun sendMedia(key: String, mime: String, name: String, data: ByteArray, caption: String, wave: String = "", once: Boolean = false) = io.launch {
         AutoArchive.onOutgoing(key)
-        val vo = app.booper.ui.Ui.viewOnce && (net(key) == "whatsapp" || net(key) == "telegram") && (mime.startsWith("image/") || mime.startsWith("video/"))
-        app.booper.ui.Ui.viewOnce = false
+        val vo = once && (net(key) == "whatsapp" || net(key) == "telegram") && listOf("image/", "video/", "audio/").any { mime.startsWith(it) }
         // Show the message right away with an "Uploading…" label; the real one replaces it when the server confirms.
         val pid = "pending_" + System.currentTimeMillis()
         val ext = name.substringAfterLast('.', "bin").lowercase().take(5)
@@ -279,7 +344,7 @@ object Native : Listener {
         val sz = if (data.size > 1 shl 20) "%.1f MB".format(data.size / 1048576f) else "${data.size / 1024} KB"
         Store.mergeMessages(key, listOf(app.booper.data.Message(pid, true, caption,
             media = listOf(app.booper.data.Media(type, "bm:$pid.$ext", dur = "$name|$sz")), ts = System.currentTimeMillis())))
-        runCatching { Mobile.sendMediaC(pid, key.substringBefore('|'), net(key), chatId(key), mime, name, data, caption, vo) }
+        runCatching { Mobile.sendMediaC(pid, key.substringBefore('|'), net(key), chatId(key), mime, name, data, wave.ifBlank { caption }, vo) }
             .onSuccess { Store.removeMessage(key, pid) }
             .onFailure {
                 if (pid in cancelled) { cancelled.remove(pid); Store.removeMessage(key, pid); return@onFailure }
@@ -309,12 +374,20 @@ object Native : Listener {
         runCatching { handle(JSONObject(json)) }.onFailure { android.util.Log.w("Booper", "event", it) }
     }
 
-    private fun chatOf(acc: String, o: JSONObject) = Chat(acc, o.getString("id"), Contacts.name(o.optString("title")), Contacts.preview(o.optString("preview")), o.optString("time").let { if (it.startsWith("01.01.1970") || it.startsWith("1970")) "" else it },
+    /** The core writes a few previews in English. */
+    private fun preview(t: String): String {
+        fun one(x: String) = if (x == "Missed voice call" || x == "Missed video call") L(x) else shortText(x)
+        val r = one(t); val i = t.indexOf(": ")
+        // in groups the sender stands in front
+        return if (r != t || i !in 1..32) r else t.substring(0, i + 2) + one(t.substring(i + 2))
+    }
+
+    private fun chatOf(acc: String, o: JSONObject) = Chat(acc, o.getString("id"), Contacts.name(o.optString("title")), Contacts.preview(preview(o.optString("preview"))), o.optString("time").let { if (it.startsWith("01.01.1970") || it.startsWith("1970")) "" else it },
         o.optInt("unread"), o.optString("avatar").ifBlank { null }, o.optBoolean("muted"), o.optBoolean("group"), o.optLong("ts"))
 
     private fun msgOf(o: JSONObject): Message {
         val med = o.optJSONArray("media") ?: JSONArray()
-        return Message(o.getString("id"), o.optBoolean("out"), o.optString("text"), o.optString("time"), Contacts.name(o.optString("sender")),
+        return Message(o.getString("id"), o.optBoolean("out"), o.optString("text").let { if (o.optString("id").startsWith("call_")) L(it) else it }, o.optString("time"), Contacts.name(o.optString("sender")),
             (0 until med.length()).map { i -> med.getJSONObject(i).let { Media(it.optString("type"), it.optString("src"), null, it.optInt("w"), it.optInt("h"), it.optString("dur")) } },
             o.optString("react"), o.optString("quote"), o.optString("date"), o.optLong("ts"), viewOnce = o.optBoolean("vo"))
             .also { m -> if (m.viewOnce) m.media.forEach { md -> voFiles.add(md.src.removePrefix("bm:").substringBefore('.')) } }
@@ -326,6 +399,7 @@ object Native : Listener {
     /** Opens a view-once photo/video one time; the file is deleted shortly after (an open video keeps playing). */
     fun openViewOnce(key: String, m: Message, open: () -> Unit) {
         open()
+        io.launch { runCatching { Mobile.viewOnceOpened(key.substringBefore('|'), net(key), chatId(key), m.id) } }
         Store.editMessage(key, m.id) { it.copy(media = emptyList(), text = "vo:opened") }
         runCatching { val p = appCtx.getSharedPreferences("booper", 0); p.edit().putStringSet("vo_opened", (voOpened() + m.id).toList().takeLast(500).toSet()).apply() }
         io.launch {
@@ -387,6 +461,10 @@ object Native : Listener {
                 // I wrote to them from another device (phone, WhatsApp Web…): the chat leaves the archive here too
                 else if (m.ts == 0L || System.currentTimeMillis() - m.ts < 10 * 60_000L) AutoArchive.onOutgoing(key)
             }
+            // a poll with new votes, an edited text, a live location that moved
+            "poll", "edited" -> Store.editMessage("$acc|${o.getString("chat")}", o.getString("id")) { if (it.viewOnce) it else it.copy(text = o.getString("text")) }
+            "call" -> if (o.optBoolean("on")) { if (!o.optBoolean("muted")) Notifier.call(account, "$acc|${o.getString("chat")}", o.getString("id"), o.optString("who"), o.optBoolean("video"), o.optBoolean("group")) }
+                else Notifier.callEnd(o.getString("id"))
             "messages" -> {
                 val a = o.getJSONArray("msgs")
                 Store.mergeMessages("$acc|${o.getString("chat")}", (0 until a.length()).map { msgOf(a.getJSONObject(it)) })
@@ -423,7 +501,7 @@ object Native : Listener {
                 Store.editMessage(key, id) { it.copy(reactions = emoji) }
                 // the inbox row tells about the reaction until something newer is written
                 val m = Store.messages.value[key]?.firstOrNull { it.id == id }
-                val what = m?.text?.takeIf { it.isNotBlank() && !it.startsWith("vo:") }?.replace('\n', ' ')?.take(80)
+                val what = m?.text?.takeIf { it.isNotBlank() && !it.startsWith("vo:") }?.let { shortText(it) }?.replace('\n', ' ')?.take(80)
                     ?: when (m?.media?.firstOrNull()?.type) { "image" -> L("Photo"); "video" -> L("Video"); "audio" -> L("Voice message"); "file" -> L("File"); "sticker" -> L("Sticker"); else -> L("Message") }
                 val who = Contacts.name(o.optString("who"))
                 val line = when {

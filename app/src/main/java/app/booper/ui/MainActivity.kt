@@ -1,5 +1,14 @@
 package app.booper.ui
 
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.gestures.draggable
 import android.Manifest
 import android.content.Intent
 import androidx.core.net.toUri
@@ -65,7 +74,11 @@ object Nav {
     val stack get() = host
     val inBubble get() = host !== mainStack
     val top get() = stack.last()
-    fun push(s: Screen) { stack.add(s) }
+    /** Two panes are showing: the list stays on the left, everything else opens on the right. */
+    var wide = false
+    /** The last touch was on the list: what it opens takes the place of what was on the right. */
+    var fromList = false
+    fun push(s: Screen) { if (wide && fromList && !inBubble) home(); stack.add(s) }
     fun pop() { if (stack.size > 1) stack.removeAt(stack.lastIndex) }
     fun replace(s: Screen) { pop(); push(s) }
     fun home() { while (stack.size > 1) stack.removeAt(stack.lastIndex) }
@@ -103,6 +116,7 @@ object Nav {
 
     fun openWebChat(key: String, accId: String) {
         app.booper.engine.Engine.openChat(key)
+        if (key.substringAfter('|').startsWith("/")) app.booper.engine.Engine.openPage(accId, key.substringAfter('|'))
         Store.setChatField(key) { it.copy(unread = 0) }
         push(Screen.Web(accId, Store.chat(key)?.title.orEmpty()))
     }
@@ -191,6 +205,7 @@ class MainActivity : FragmentActivity() {
             i.getStringExtra("android.intent.extra.shortcut.ID")?.takeIf { Store.chat(it) != null && !Store.meta(it).locked }?.let { Nav.openChat(it) }
             return
         }
+        if (i?.getBooleanExtra("update", false) == true) { if (app.booper.engine.Updater.found != null) app.booper.engine.Updater.ask = true else app.booper.engine.Updater.check(true) }
         i?.getStringExtra("chat")?.let {
             Nav.home(); Nav.openChat(it)
             // opened from a lock-screen notification: ask to unlock the phone right away, chat is already open behind it
@@ -248,50 +263,16 @@ fun Root(stack: androidx.compose.runtime.snapshots.SnapshotStateList<Screen> = N
     var lastSize by remember { mutableStateOf(stack.size) }
     val forward = stack.size >= lastSize
     SideEffect { lastSize = stack.size }
-    AnimatedContent(stack.last(), transitionSpec = {
-        val spec = androidx.compose.animation.core.tween<androidx.compose.ui.unit.IntOffset>(260, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-        if (forward) (androidx.compose.animation.slideInHorizontally(spec) { it / 3 } + fadeIn()) togetherWith (androidx.compose.animation.slideOutHorizontally(spec) { -it / 6 } + fadeOut())
-        else (androidx.compose.animation.slideInHorizontally(spec) { -it / 6 } + fadeIn()) togetherWith (androidx.compose.animation.slideOutHorizontally(spec) { it / 3 } + fadeOut())
-    }, label = "nav") { s ->
-        if (base != null && s === stack.first()) base() else when (s) {
-            Screen.Inbox -> InboxScreen()
-            Screen.Spaces -> SpacesScreen()
-            is Screen.Chat -> ChatScreen(s.key)
-            is Screen.ChatInfo -> ChatInfoScreen(s.key)
-            is Screen.MediaView -> GalleryScreen(listOf(GalleryItem(s.src, false)), 0)
-            is Screen.Gallery -> GalleryScreen(s.items, s.start)
-            is Screen.TextFile -> TextFileScreen(s.path, s.name)
-            is Screen.ChatMedia -> ChatMediaScreen(s.key)
-            is Screen.PhotoStack -> PhotoStackScreen(s.items)
-            is Screen.Person -> PersonScreen(s)
-            is Screen.Web -> WebScreen(s.accId, s.title)
-            is Screen.Login -> LoginScreen(s.accId, s.fresh)
-            Screen.Customize -> CustomizeScreen()
-            Screen.NewChat -> NewChatScreen()
-            Screen.Settings -> SettingsScreen()
-            Screen.Stories -> StoriesScreen()
-            Screen.Blast -> BlastScreen()
-            Screen.Feed -> FeedScreen()
-            is Screen.IgProfile -> IgProfileScreen(s.accId, s.user)
-            is Screen.IgPost -> IgPostScreen(s.accId, s.id)
-            Screen.Mail -> MailScreen()
-            is Screen.MailView -> MailViewScreen(s.folder, s.uid, s.from, s.subject, s.date)
-            is Screen.MailCompose -> MailComposeScreen(s.to, s.cc, s.subject, s.body, s.replyId)
-            is Screen.Video -> GalleryScreen(listOf(GalleryItem(s.src, true)), 0)
-            Screen.Accounts -> AccountsScreen()
-            Screen.Appearance -> AppearanceScreen()
-            Screen.Notifications -> NotificationsScreen()
-            Screen.Privacy -> PrivacyScreen()
-            Screen.Labs -> LabsScreen()
-            Screen.Storage -> StorageScreen()
-            Screen.AppIcon -> AppIconScreen()
-            Screen.SendLater -> SendLaterScreen()
-            Screen.About -> AboutScreen()
-            Screen.CrashLog -> CrashLogScreen()
-        }
+    if (base != null) OnePane(stack, forward, base)
+    else androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+        // a tablet (or a big phone) held sideways: the list on the left, the chat on the right
+        val wide = maxWidth >= 600.dp && maxWidth > maxHeight
+        SideEffect { Nav.wide = wide }
+        if (wide) TwoPanes(stack, maxWidth) else OnePane(stack, forward, null)
     }
     if (base != null) return
     ProblemReportDialog()
+    UpdateDialog()
     // invite links open as a draggable sheet over whatever screen is showing
     Ui.joinLink?.takeIf { inviteNetwork(it) != null }?.let { InviteSheet(it) { Ui.joinLink = null } }
 }
@@ -383,4 +364,110 @@ fun ProblemReportDialog() {
             androidx.compose.material3.TextButton({ clip.setText(androidx.compose.ui.text.AnnotatedString(p)); done() }) { Text(L("Copy")) }
             androidx.compose.material3.TextButton(done) { Text(L("No")) }
         } })
+}
+
+@Composable
+private fun OnePane(stack: androidx.compose.runtime.snapshots.SnapshotStateList<Screen>, forward: Boolean, base: (@Composable () -> Unit)?) {
+    AnimatedContent(stack.last(), transitionSpec = {
+        val spec = androidx.compose.animation.core.tween<androidx.compose.ui.unit.IntOffset>(260, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+        if (forward) (androidx.compose.animation.slideInHorizontally(spec) { it / 3 } + fadeIn()) togetherWith (androidx.compose.animation.slideOutHorizontally(spec) { -it / 6 } + fadeOut())
+        else (androidx.compose.animation.slideInHorizontally(spec) { -it / 6 } + fadeIn()) togetherWith (androidx.compose.animation.slideOutHorizontally(spec) { it / 3 } + fadeOut())
+    }, label = "nav") { s ->
+        if (base != null && s === stack.first()) base() else ScreenOf(s)
+    }
+}
+
+/** Pictures, videos and maps cover both panes. */
+private fun covers(s: Screen) = s is Screen.MediaView || s is Screen.Gallery || s is Screen.Video || s is Screen.PhotoStack || s is Screen.Place
+
+/** The inbox beside whatever is open, with a bar between them that can be dragged. */
+@Composable
+private fun TwoPanes(stack: androidx.compose.runtime.snapshots.SnapshotStateList<Screen>, width: androidx.compose.ui.unit.Dp) {
+    val sp = remember { Engine.appContext().getSharedPreferences("booper", 0) }
+    var part by remember { mutableStateOf(sp.getFloat("paneSplit", 0.38f)) }
+    val px = with(LocalDensity.current) { width.toPx() }
+    // both panes stay readable
+    val least = (280f / width.value).coerceAtMost(0.45f)
+    fun side(list: Boolean) = Modifier.pointerInput(list) {
+        awaitPointerEventScope { while (true) { val e = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial); if (e.type == androidx.compose.ui.input.pointer.PointerEventType.Press) Nav.fromList = list } }
+    }
+    androidx.compose.foundation.layout.Row(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+        .windowInsetsPadding(WindowInsets.safeDrawing.only(androidx.compose.foundation.layout.WindowInsetsSides.Horizontal))) {
+        Box(Modifier.weight(part.coerceIn(least, 1f - least)).fillMaxHeight().clipToBounds().then(side(true))) { InboxScreen() }
+        Box(Modifier.width(14.dp).fillMaxHeight().draggable(
+            androidx.compose.foundation.gestures.rememberDraggableState { d -> part = (part.coerceIn(least, 1f - least) + d / px).coerceIn(least, 1f - least) },
+            androidx.compose.foundation.gestures.Orientation.Horizontal, onDragStopped = { sp.edit().putFloat("paneSplit", part).apply() }), contentAlignment = Alignment.Center) {
+            Box(Modifier.width(1.dp).fillMaxHeight().background(MaterialTheme.colorScheme.outlineVariant))
+            Box(Modifier.size(5.dp, 44.dp).clip(androidx.compose.foundation.shape.CircleShape).background(MaterialTheme.colorScheme.onSurfaceVariant))
+        }
+        Box(Modifier.weight(1f - part.coerceIn(least, 1f - least)).fillMaxHeight().clipToBounds().then(side(false))) {
+            AnimatedContent(stack.last { !covers(it) }, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "pane") { s ->
+                if (s == Screen.Inbox) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(L("Choose a chat on the left"), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                else ScreenOf(s)
+            }
+        }
+    }
+    val top = stack.last()
+    if (covers(top)) androidx.compose.runtime.key(top) {
+        BackHandler { Nav.host = stack; Nav.pop() }
+        // nothing below may be touched through it
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).pointerInput(Unit) {}) { ScreenOf(top) }
+    }
+}
+
+@Composable
+private fun ScreenOf(s: Screen) {
+        when (s) {
+        Screen.Inbox -> InboxScreen()
+        Screen.Spaces -> SpacesScreen()
+        is Screen.Chat -> ChatScreen(s.key)
+        is Screen.ChatInfo -> ChatInfoScreen(s.key)
+        is Screen.MediaView -> GalleryScreen(listOf(GalleryItem(s.src, false)), 0)
+        is Screen.Gallery -> GalleryScreen(s.items, s.start)
+        is Screen.TextFile -> TextFileScreen(s.path, s.name)
+        is Screen.ChatMedia -> ChatMediaScreen(s.key)
+        is Screen.PhotoStack -> PhotoStackScreen(s.items)
+        is Screen.Person -> PersonScreen(s)
+        is Screen.Web -> WebScreen(s.accId, s.title)
+        is Screen.Login -> LoginScreen(s.accId, s.fresh)
+        Screen.Customize -> CustomizeScreen()
+        Screen.NewChat -> NewChatScreen()
+        Screen.Settings -> SettingsScreen()
+        Screen.Stories -> StoriesScreen()
+        Screen.Blast -> BlastScreen()
+        Screen.Feed -> FeedScreen()
+        is Screen.IgProfile -> IgProfileScreen(s.accId, s.user)
+        is Screen.IgPost -> IgPostScreen(s.accId, s.id)
+        Screen.Mail -> MailScreen()
+        is Screen.MailView -> MailViewScreen(s.folder, s.uid, s.from, s.subject, s.date)
+        is Screen.MailCompose -> MailComposeScreen(s.to, s.cc, s.subject, s.body, s.replyId)
+        is Screen.Video -> GalleryScreen(listOf(GalleryItem(s.src, true)), 0)
+        Screen.Accounts -> AccountsScreen()
+        Screen.Appearance -> AppearanceScreen()
+        Screen.Notifications -> NotificationsScreen()
+        Screen.Privacy -> PrivacyScreen()
+        Screen.Labs -> LabsScreen()
+        Screen.Storage -> StorageScreen()
+        Screen.AppIcon -> AppIconScreen()
+        Screen.SendLater -> SendLaterScreen()
+        Screen.About -> AboutScreen()
+        Screen.CrashLog -> CrashLogScreen()
+        Screen.RedditFilter -> RedditFilterScreen()
+        is Screen.Place -> PlaceScreen(s.key, s.id, s.text)
+    }
+}
+
+/** Offers the new version that was found. */
+@Composable
+private fun UpdateDialog() {
+    val u = app.booper.engine.Updater
+    val r = u.found ?: return
+    if (!u.ask) return
+    androidx.compose.material3.AlertDialog(onDismissRequest = { u.ask = false }, title = { Text(L("New version of Booper") + " " + r.tag) }, text = {
+        Column {
+            Text(when { u.error.isNotBlank() -> L(u.error); u.progress >= 0 -> L("Downloading…") + " ${u.progress}%"; else -> "%.0f MB".format(r.size / 1048576f) })
+            if (u.progress >= 0) androidx.compose.material3.LinearProgressIndicator({ u.progress / 100f }, Modifier.padding(top = 12.dp))
+        }
+    }, confirmButton = { androidx.compose.material3.TextButton({ u.install() }, enabled = u.progress < 0) { Text(L("Download and install")) } },
+        dismissButton = { androidx.compose.material3.TextButton({ u.ask = false }) { Text(L("Later")) } })
 }

@@ -37,6 +37,11 @@ type waAccount struct {
 	aliased map[string]bool // LID chats already reported to the app as the same person as a phone chat
 	learned map[string]bool
 	oldest  map[string]types.MessageInfo // chat -> oldest message seen (anchor for on-demand history)
+
+	polls    map[string]*waPoll // message id -> poll and its votes
+	pollSave *time.Timer
+	calls    map[string]*waCall // calls ringing right now
+	liveFrom time.Time          // when the live location being shared was started
 }
 
 func waEnsure(acc string) *waAccount {
@@ -74,6 +79,7 @@ func (a *waAccount) init() error {
 	a.db = db
 	a.client = whatsmeow.NewClient(device, nil)
 	a.client.EnableAutoReconnect = true
+	a.client.GetClientPayload = a.payload
 	a.client.AddEventHandler(a.handle)
 	return nil
 }
@@ -149,6 +155,9 @@ func LoginWhatsAppPhone(acc, phone string) (string, error) {
 		}
 		return -1
 	}, phone)
+	if a.asPhone() {
+		return cli.PairPhone(ctx, digits, true, whatsmeow.PairClientAndroid, "Android")
+	}
 	return cli.PairPhone(ctx, digits, true, whatsmeow.PairClientChrome, "Chrome (Linux)")
 }
 
@@ -297,6 +306,11 @@ func (a *waAccount) handle(evt any) {
 		state(a.id, true, "Syncing chats…", e.BusinessName)
 	case *events.LoggedOut:
 		state(a.id, false, "Logged out from phone", "")
+	case *events.ConnectFailure:
+		if a.asPhone() && a.client.Store.ID == nil {
+			_ = os.Remove(a.phoneFlag())
+			emit("login_error", a.id, map[string]any{"error": "WhatsApp refused to link as a phone. Turn that option off and try again."})
+		}
 	case *events.Disconnected:
 		emit("status", a.id, map[string]any{"text": "Reconnecting…"})
 	case *events.StreamReplaced:
@@ -311,6 +325,10 @@ func (a *waAccount) handle(evt any) {
 				alt = e.Info.RecipientAlt // written from another device: the other side's number
 			}
 			e.Info.Chat = a.canon(e.Info.Chat, alt)
+		}
+		if e.Message.GetPollUpdateMessage() != nil {
+			a.pollVote(e)
+			return
 		}
 		m, ok := a.toMsg(e)
 		if !ok {
@@ -343,10 +361,20 @@ func (a *waAccount) handle(evt any) {
 			}(e.Info)
 		}
 		if e.IsUnavailable && e.UnavailableType == events.UnavailableTypeViewOnce && !e.Info.IsFromMe {
-			chat := e.Info.Chat.String()
+			chat := a.canon(e.Info.Chat, e.Info.SenderAlt).String()
 			m := jMsg{ID: e.Info.ID, Text: "vo:pending", VO: true, Time: hm(e.Info.Timestamp), Date: dmy(e.Info.Timestamp), TS: e.Info.Timestamp.UnixMilli()}
 			emit("message", a.id, map[string]any{"chat": chat, "msg": m})
 		}
+	case *events.CallOffer:
+		a.callStart(e.BasicCallMeta, e.Data, false)
+	case *events.CallOfferNotice:
+		a.callStart(e.BasicCallMeta, e.Data, e.Media == "video")
+	case *events.CallAccept:
+		a.callEnd(e.CallID, false)
+	case *events.CallReject:
+		a.callEnd(e.CallID, false)
+	case *events.CallTerminate:
+		a.callEnd(e.CallID, !takenElsewhere(e.Reason))
 	case *events.GroupInfo:
 		// a group renamed on another device: show the new name
 		if e.Name != nil && e.Name.Name != "" {
@@ -540,6 +568,9 @@ func (a *waAccount) historySync(e *events.HistorySync) {
 				continue
 			}
 			if m, ok := a.toMsg(evt); ok {
+				if t := a.oldVotes(m.ID, jid, hm.GetMessage()); t != "" {
+					m.Text = t
+				}
 				msgs = append(msgs, m)
 			}
 		}
@@ -700,23 +731,11 @@ func (a *waAccount) toMsg(e *events.Message) (jMsg, bool) {
 		m.Text = fmt.Sprintf("Location https://maps.google.com/?q=%f,%f", l.GetDegreesLatitude(), l.GetDegreesLongitude())
 	case msg.GetLiveLocationMessage() != nil:
 		l := msg.GetLiveLocationMessage()
-		m.Text = fmt.Sprintf("Location Live location https://maps.google.com/?q=%f,%f", l.GetDegreesLatitude(), l.GetDegreesLongitude())
+		m.Text = liveText(l.GetDegreesLatitude(), l.GetDegreesLongitude(), e.Info.Timestamp, 0)
 	case msg.GetContactMessage() != nil:
 		m.Text = "Contact: " + msg.GetContactMessage().GetDisplayName()
-	case msg.GetPollCreationMessage() != nil || msg.GetPollCreationMessageV3() != nil:
-		p := msg.GetPollCreationMessage()
-		if p == nil {
-			p = msg.GetPollCreationMessageV3()
-		}
-		var b strings.Builder
-		b.WriteString("Poll: " + p.GetName())
-		for _, o := range p.GetOptions() {
-			b.WriteString("\n○ " + o.GetOptionName())
-		}
-		if p.GetSelectableOptionsCount() > 1 {
-			b.WriteString("\n(multiple choice)")
-		}
-		m.Text = b.String()
+	case pollOf(msg) != nil:
+		m.Text = a.learnPoll(e.Info, pollOf(msg))
 	}
 	if e.IsViewOnce || viewOnceFlag(msg) {
 		m.VO = true
@@ -865,6 +884,10 @@ func (a *waAccount) sendMediaCtx(ctx context.Context, chat, mime, name string, d
 			am.Waveform = fakeWaveform(data)
 		}
 		msg = &waE2E.Message{AudioMessage: am}
+		if viewOnce {
+			am.ViewOnce = proto.Bool(true)
+			msg = &waE2E.Message{ViewOnceMessageV2Extension: &waE2E.FutureProofMessage{Message: msg}}
+		}
 	default:
 		msg = &waE2E.Message{DocumentMessage: &waE2E.DocumentMessage{Caption: proto.String(caption), FileName: proto.String(name), Title: proto.String(name), Mimetype: proto.String(mime),
 			URL: &up.URL, DirectPath: &up.DirectPath, MediaKey: up.MediaKey, FileEncSHA256: up.FileEncSHA256, FileSHA256: up.FileSHA256, FileLength: ln}}
@@ -1187,8 +1210,11 @@ func (a *waAccount) sendLocation(chat string, lat, lng float64, live bool, seq i
 		return err
 	}
 	if !live {
-		_, err = a.client.SendMessage(context.Background(), jid, &waE2E.Message{LocationMessage: &waE2E.LocationMessage{
+		resp, err := a.client.SendMessage(context.Background(), jid, &waE2E.Message{LocationMessage: &waE2E.LocationMessage{
 			DegreesLatitude: proto.Float64(lat), DegreesLongitude: proto.Float64(lng)}})
+		if err == nil {
+			a.sent(chat, resp, fmt.Sprintf("Location https://maps.google.com/?q=%f,%f", lat, lng))
+		}
 		return err
 	}
 	lm := &waE2E.Message{LiveLocationMessage: &waE2E.LiveLocationMessage{
@@ -1204,7 +1230,14 @@ func (a *waAccount) sendLocation(chat string, lat, lng float64, live bool, seq i
 	if err == nil && seq <= 1 {
 		a.mu.Lock()
 		liveIDs[chat] = string(resp.ID)
+		a.liveFrom = resp.Timestamp
 		a.mu.Unlock()
+	}
+	if err == nil {
+		// every update is the same message, so it moves in place; it keeps the time it was first sent
+		first := a.liveFrom
+		m := jMsg{ID: resp.ID, Out: true, Text: liveText(lat, lng, resp.Timestamp, 15*60), Time: hm(first), Date: dmy(first), TS: first.UnixMilli()}
+		emit("message", a.id, map[string]any{"chat": chat, "msg": m})
 	}
 	return err
 }

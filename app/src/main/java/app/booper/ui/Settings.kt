@@ -355,6 +355,7 @@ private fun Hint(t: String) = Text(t, Modifier.padding(horizontal = 28.dp, verti
 
 @Composable
 private fun NativeLogin(accId: String) {
+    var asPhone by remember { mutableStateOf(false) }
     val acc = Store.account(accId)!!
     val events by Native.login.collectAsState()
     val ev = events[accId] ?: LoginEvent("idle")
@@ -377,7 +378,7 @@ private fun NativeLogin(accId: String) {
                 Column { Text(acc.name, fontSize = 22.sp); Text(status[accId] ?: if (acc.loggedIn) L("Connected") else L("Login required"), color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
         }
-        if (ev.type == "error") item { Text("⚠️ " + ev.text, Modifier.padding(horizontal = 28.dp), color = Color(0xFFFF6B6B)) }
+        if (ev.type == "error") item { Text(L(ev.text), Modifier.padding(horizontal = 28.dp), color = Color(0xFFFF6B6B)) }
         if (ev.type == "busy") item { Hint(L("Working…")) }
         when (acc.network) {
             Network.WHATSAPP -> {
@@ -391,7 +392,8 @@ private fun NativeLogin(accId: String) {
                 } else {
                     item { Hint(L("Booper links as a companion device. Enter your WhatsApp phone number to get an 8-character pairing code.")) }
                     item { Field(phone, L("Phone number with country code"), KeyboardType.Phone) { phone = it } }
-                    item { Button({ Native.whatsappPhone(accId, phone) }, Modifier.padding(horizontal = 24.dp, vertical = 10.dp).fillMaxWidth()) { Text(L("Get pairing code")) } }
+                    item { SwitchRow(Icons.Outlined.Visibility, L("Receive view-once messages"), L("Experimental: links as an Android phone, because WhatsApp does not send them to computers. WhatsApp may refuse; then turn this off and try again."), asPhone) { asPhone = it } }
+                    item { Button({ Native.whatsappPhone(accId, phone, asPhone) }, Modifier.padding(horizontal = 24.dp, vertical = 10.dp).fillMaxWidth()) { Text(L("Get pairing code")) } }
                 }
             }
             Network.TELEGRAM -> {
@@ -772,6 +774,7 @@ fun PrivacyScreen() {
         item { SwitchRow(Icons.Outlined.VisibilityOff, L("Incognito mode"), L("No read receipts until you mark a chat read"), s.incognito) { v -> set { it.copy(incognito = v) } } }
         item { SwitchRow(Icons.Outlined.Contrast, L("Blur all messages"), null, s.obscureAll) { v -> set { it.copy(obscureAll = v) } } }
         item { SwitchRow(Icons.Outlined.Screenshot, L("Block screenshots"), null, s.secureScreen) { v -> set { it.copy(secureScreen = v) } } }
+        item { MenuRow(Icons.Outlined.VisibilityOff, L("Reddit filter"), sub = L("Blocked words and people; opens with your lock")) { Nav.auth(L("Reddit filter")) { Nav.push(Screen.RedditFilter) } } }
     }
 }
 
@@ -830,15 +833,18 @@ fun StorageScreen() {
     var browse by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(tick) {
         withContext(Dispatchers.IO) {
-            val media = Engine.mediaDir().listFiles()?.toList().orEmpty()
+            val everything = Engine.mediaDir().listFiles()?.toList().orEmpty()
+            val tiktok = everything.filter { it.name.startsWith("tt_") }
+            val media = everything - tiktok.toSet()
             fun pick(f: (String) -> Boolean) = media.filter { f(it.name) }
             val photos = pick { it.endsWith(".jpg") || it.endsWith(".webp") || it.endsWith(".png") || it.endsWith(".bin") }.filterNot { it.name.contains(".thumb") }
             val videos = pick { it.endsWith(".mp4") || it.contains(".thumb") }
-            val voice = pick { it.endsWith(".ogg") }
+            val voice = pick { it.endsWith(".ogg") || it.endsWith(".m4a") }
             val files = media - photos.toSet() - videos.toSet() - voice.toSet()
             cats = listOf(
                 Cat(L("Photos"), Color(0xFF4B6BFF), photos.sumOf { it.length() }, photos),
                 Cat(L("Videos"), Color(0xFFE1306C), videos.sumOf { it.length() }, videos),
+                Cat(L("TikTok videos"), Color(0xFF25F4EE), tiktok.sumOf { it.length() }, tiktok),
                 Cat(L("Voice messages"), Color(0xFF16C47F), voice.sumOf { it.length() }, voice),
                 Cat(L("Files"), Color(0xFFFF7A1A), files.sumOf { it.length() }, files)
             )
@@ -898,6 +904,14 @@ fun StorageScreen() {
             }
         }
         item { Hint(L("Older media is removed from this device automatically; it stays on the network and can be downloaded again.")) }
+        item { Header(L("TikTok videos kept on this device")) }
+        item {
+            var lim by remember { mutableStateOf(ttLimit()) }
+            Row(Modifier.padding(horizontal = 26.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(256 to "256 MB", 1024 to "1 GB", 3072 to "3 GB", 0 to L("No limit")).forEach { (n, t) -> Pill(t, lim == n) { lim = n; setTtLimit(n); tick++ } }
+            }
+        }
+        item { Hint(L("A video that was watched once opens at once from here. When the space is full the oldest ones go first.")) }
         item { Header(L("Automatic media download")) }
         item { SwitchRow(Icons.Outlined.Photo, L("Photos"), null, st.autoPhotos) { v -> set { it.copy(autoPhotos = v) } } }
         item { SwitchRow(Icons.Outlined.Movie, L("Videos"), null, st.autoVideos) { v -> set { it.copy(autoVideos = v) } } }
@@ -974,6 +988,14 @@ fun AboutScreen() {
                 TextButton({ ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/xUmutKx/Booper"))) }) { Text("github.com/xUmutKx/Booper") }
             }
         }
+        item {
+            val u = app.booper.engine.Updater
+            MenuRow(Icons.Outlined.Download, L("Check for updates"), sub = if (u.checking) L("Working…") else u.found?.let { L("New version of Booper") + " " + it.tag }) {
+                val h = android.os.Handler(android.os.Looper.getMainLooper())
+                u.check(true) { t -> if (t.isNotBlank()) h.post { Toast.makeText(ctx, L(t), Toast.LENGTH_SHORT).show() } }
+            }
+        }
+        item { SwitchRow(Icons.Outlined.Sync, L("Tell me about new versions"), L("Asks GitHub every few hours"), app.booper.engine.Updater.enabled) { v -> app.booper.engine.Updater.enabled = v } }
     }
 }
 

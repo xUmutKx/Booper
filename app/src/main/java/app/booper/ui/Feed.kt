@@ -70,7 +70,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 internal data class FeedMedia(val url: String, val video: Boolean)
-internal data class FeedPost(val id: String, val user: String, val pic: String, val caption: String, val likes: Long, val ts: Long, val media: List<FeedMedia>, val net: Network = Network.INSTAGRAM, val extra: String = "", val link: String = "", val nsfw: Boolean = false, val flair: String = "", val spoiler: Boolean = false)
+internal data class FeedPost(val id: String, val user: String, val pic: String, val caption: String, val likes: Long, val ts: Long, val media: List<FeedMedia>, val net: Network = Network.INSTAGRAM, val extra: String = "", val link: String = "", val nsfw: Boolean = false, val flair: String = "", val spoiler: Boolean = false, val site: String = "")
 
 /** Social tab: posts of the people you follow (Instagram), loaded on demand, nothing is marked as seen. */
 private fun redditAcc() = Store.accounts.value.firstOrNull { it.enabled && it.network == Network.REDDIT }?.id
@@ -114,9 +114,32 @@ private fun redditToken(): String? {
     return rToken
 }
 
+private const val PAGE_TEXT = "(document.querySelector('pre') || document.body || {}).innerText || ''"
+
+/** Blocks a person on Reddit itself, with the signed-in page or the API. */
+internal suspend fun redditBlock(name: String): Boolean {
+    if (!Regex("[A-Za-z0-9_-]{2,30}").matches(name)) return true // nobody can have this name: nothing to do on Reddit
+    fun good(t: String) = runCatching { JSONObject(t).optInt("status") }.getOrDefault(0).let { it in 200..299 || it == 404 }
+    if ("reddit_session" in redditCookie()) {
+        val js = """(function(){try{var h=JSON.parse($PAGE_TEXT).data.modhash;var x=new XMLHttpRequest();x.open('POST','/api/block_user',false);
+x.setRequestHeader('Content-Type','application/x-www-form-urlencoded');x.setRequestHeader('X-Modhash',h);x.send('name=$name&api_type=json&uh='+encodeURIComponent(h));
+return JSON.stringify({status:/USER_REQUIRED/.test(x.responseText)?403:x.status});}catch(e){return JSON.stringify({status:0});}})()"""
+        if (runCatching { good(webJson("https://old.reddit.com/api/me.json", js)) }.getOrDefault(false)) return true
+    }
+    return withContext(Dispatchers.IO) { runCatching {
+        val tok = redditToken() ?: return@runCatching false
+        val cn = (java.net.URL("https://oauth.reddit.com/api/block_user").openConnection() as java.net.HttpURLConnection).apply {
+            requestMethod = "POST"; doOutput = true; connectTimeout = 12000; readTimeout = 15000
+            setRequestProperty("Authorization", "bearer $tok"); setRequestProperty("User-Agent", redditAgent()); setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+        }
+        cn.outputStream.use { it.write("name=$name&api_type=json".toByteArray()) }
+        cn.responseCode in 200..299
+    }.getOrDefault(false) }
+}
+
 /** The JSON page as a hidden WebView sees it, so the signed-in browser session (mature content included) is used. */
 @android.annotation.SuppressLint("SetJavaScriptEnabled")
-private suspend fun webJson(url: String): String = withContext(Dispatchers.Main) {
+private suspend fun webJson(url: String, script: String = PAGE_TEXT): String = withContext(Dispatchers.Main) {
     redditJar().setCookie("https://old.reddit.com", "over18=1; Domain=.reddit.com; Path=/")
     val w = android.webkit.WebView(app.booper.engine.Engine.appContext())
     redditAcc()?.let { app.booper.engine.Engine.useProfile(w, it) }
@@ -127,7 +150,7 @@ private suspend fun webJson(url: String): String = withContext(Dispatchers.Main)
             w.settings.userAgentString = app.booper.engine.Engine.DESKTOP_UA
             w.webViewClient = object : android.webkit.WebViewClient() {
                 override fun onPageFinished(v: android.webkit.WebView, u: String) {
-                    v.evaluateJavascript("(document.querySelector('pre') || document.body || {}).innerText || ''") { r ->
+                    v.evaluateJavascript(script) { r ->
                         val t = runCatching { org.json.JSONTokener(r).nextValue() as? String }.getOrNull().orEmpty().trim()
                         if (t.startsWith("{") || t.startsWith("[")) done.complete(t)
                     }
@@ -169,7 +192,7 @@ private suspend fun redditPage(after: String, sort: String, query: String): Pair
         word.startsWith("r/", true) -> "r/" + enc(word.substring(2).trim('/')) + "/" + (if (sort == "best") "hot" else sort) + ".json?"
         else -> "search.json?q=" + enc(word) + "&sort=" + (if (sort == "best") "relevance" else sort) + "&"
     }
-    val q = path + "limit=30&raw_json=1&sr_detail=true&include_over_18=on" + (if (sort == "top") "&t=day" else "") + if (after.isNotBlank()) "&after=$after" else ""
+    val q = path + "limit=100&raw_json=1&sr_detail=true&include_over_18=on" + (if (sort == "top") "&t=day" else "") + if (after.isNotBlank()) "&after=$after" else ""
     val root = JSONObject(redditGet(q)).getJSONObject("data")
     val ch = root.getJSONArray("children"); val out = ArrayList<FeedPost>()
     for (i in 0 until ch.length()) {
@@ -191,7 +214,7 @@ private suspend fun redditPage(after: String, sort: String, query: String): Pair
         val icon = unesc(sr?.optString("community_icon")?.takeIf { it.startsWith("http") } ?: sr?.optString("icon_img").orEmpty())
         out.add(FeedPost(d.optString("name"), "r/" + d.optString("subreddit"), icon, d.optString("title") + if (body.isNotBlank()) "\n\n" + body else "", d.optLong("score"), d.optLong("created_utc") * 1000,
             media, Network.REDDIT, "u/" + d.optString("author"), "https://www.reddit.com" + d.optString("permalink"), d.optBoolean("over_18"),
-            d.optString("link_flair_text").takeIf { it != "null" }.orEmpty(), d.optBoolean("spoiler")))
+            d.optString("link_flair_text").takeIf { it != "null" }.orEmpty(), d.optBoolean("spoiler"), site = d.optString("url").lowercase()))
     }
     return out to root.optString("after")
 }
@@ -251,6 +274,7 @@ fun FeedScreen() {
         if (reset) turn++
         val mine = turn
         loading = true; err = ""
+        try {
         val fresh = ArrayList<FeedPost>()
         val fromReddit = ArrayList<FeedPost>()
         val errs = ArrayList<String>()
@@ -280,23 +304,30 @@ fun FeedScreen() {
             else (0 until maxOf(older.size, fromReddit.size)).flatMap { listOfNotNull(fromReddit.getOrNull(it), older.getOrNull(it)) }
         posts.addAll(page.filter { f -> posts.none { it.id == f.id } })
         err = errs.joinToString("\n")
-        loading = false; refreshing = false
         FeedCache.loadedFor = "${ig?.id}|${rd?.id}|$sort|$query"
+        } finally { if (mine == turn) { loading = false; refreshing = false } }
     }
+    fun more() = (igMore && src != "rd" && query.isBlank()) || (rdMore && src != "ig")
+    fun fits(p: FeedPost) = (nsfw || !p.nsfw) && !RedditFilter.hides(p) && when { src == "all" -> true; src == "ig" -> p.net == Network.INSTAGRAM; else -> p.net == Network.REDDIT }
     LaunchedEffect(ig?.id, rd?.id, sort, query) { if (FeedCache.posts.isEmpty() || FeedCache.loadedFor != "${ig?.id}|${rd?.id}|$sort|$query") load(true) }
     val seen = remember { sp.getStringSet("feedSeen", emptySet()).orEmpty().toMutableSet() }
     fun markSeen(id: String) { if (seen.add(id)) { if (seen.size > 3000) { val keep = seen.toList().takeLast(2000); seen.clear(); seen.addAll(keep) }; sp.edit().putStringSet("feedSeen", HashSet(seen)).apply() } }
     val state = FeedCache.list
-    // near the end of what is on the list (seen and filtered posts are not on it) the next page is fetched
-    LaunchedEffect(state, ig?.id, rd?.id, query, src) {
-        var last = -1
-        var empty = 0
-        snapshotFlow { Triple(state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0, state.layoutInfo.totalItemsCount, loading) }.collect { (at, total, busy) ->
-            if (at != last) { last = at; empty = 0 }
-            // a few pages in a row may bring nothing new; then wait for the next scroll
-            if (!busy && ((igMore && src != "rd" && query.isBlank()) || (rdMore && src != "ig")) && posts.isNotEmpty() && at >= total - 5 && empty < 4) { empty++; load(false) }
+    // near the end of the list pages are fetched until there is something new to show: a page may hold only seen or filtered posts
+    LaunchedEffect(state, ig?.id, rd?.id, query, src, nsfw, sort) {
+        snapshotFlow { (state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) to state.layoutInfo.totalItemsCount }.collect { (at, total) ->
+            if (at < total - 8) return@collect
+            fun count() = posts.count { it.id !in hiddenSeen && fits(it) }
+            val enough = count() + 12
+            var failed = 0
+            while (more() && count() < enough && failed < 3) {
+                if (loading) { kotlinx.coroutines.delay(150); continue }
+                load(false)
+                if (err.isNotBlank()) { failed++; kotlinx.coroutines.delay(2000L * failed) } else { failed = 0; kotlinx.coroutines.delay(300) }
+            }
         }
     }
+    LaunchedEffect(rd?.id) { if (rd != null) RedditFilter.flush() }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null) }
@@ -341,7 +372,10 @@ fun FeedScreen() {
                 return@Column
             }
         }
-        val shown = posts.filter { p -> (nsfw || !p.nsfw) && p.id !in hiddenSeen && when { src == "all" -> true; src == "ig" -> p.net == Network.INSTAGRAM; else -> p.net == Network.REDDIT } }
+        val fitting = posts.filter { fits(it) }
+        val unseen = fitting.filter { it.id !in hiddenSeen }
+        // when there is nothing new left the seen ones follow, so the list never ends up empty
+        val shown = if (more() || loading) unseen else unseen + fitting.filter { it.id in hiddenSeen }
         // the pictures of the posts below are fetched before they are scrolled to
         val ahead by androidx.compose.runtime.rememberUpdatedState(shown)
         val ctx = androidx.compose.ui.platform.LocalContext.current
@@ -355,7 +389,8 @@ fun FeedScreen() {
         LazyColumn(Modifier.fillMaxSize().vScrollbar(state), state = state) {
             // stories belong to Instagram and WhatsApp, so they step aside on the Reddit filters
             if ((src == "all" || src == "ig") && query.isBlank()) item(key = "stories") { StoriesRow() }
-            itemsIndexed(shown, key = { _, p -> p.id }) { _, p ->
+            itemsIndexed(shown, key = { _, p -> p.id }) { at, p ->
+                if (at == unseen.size) Text(L("You have seen these before"), Modifier.fillMaxWidth().padding(16.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 androidx.compose.runtime.DisposableEffect(p.id) { onDispose { markSeen(p.id) } }
                 PostCard(p, covered(p), { revealed.add(p.id) }, { sub -> goTo(sub) }) { url ->
                     // swiping in the viewer goes on through every photo and video of the posts below
@@ -363,7 +398,7 @@ fun FeedScreen() {
                     Nav.push(Screen.Gallery(all, all.indexOfFirst { it.src == url }.coerceAtLeast(0)))
                 }
             }
-            if (loading) item { Text("…", Modifier.fillMaxWidth().padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            if (loading) item { Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.dp) } }
         }
         }
     }
@@ -386,6 +421,7 @@ internal fun PostCard(p: FeedPost, covered: Boolean, reveal: () -> Unit, openSub
                 Text(p.user, Modifier.clickable { if (p.net == Network.REDDIT) openSub(p.user) else igAcc()?.let { Nav.push(Screen.IgProfile(it, p.user)) } }, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (p.extra.isNotBlank()) Text(p.extra, if (p.net == Network.REDDIT) Modifier.clickable { openSub(p.extra) } else Modifier, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
             }
+            if (p.net == Network.REDDIT && p.nsfw) RedditBlockButton(p)
             if (p.ts > 0) Text(java.text.SimpleDateFormat("d MMM", java.util.Locale.getDefault()).format(java.util.Date(p.ts)), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         val caption = @Composable {

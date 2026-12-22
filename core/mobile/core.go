@@ -132,7 +132,37 @@ func safe(s string) string {
 func mediaPath(k string) string { return filepath.Join(mediaDir, k) }
 func durStr(sec int) string     { return fmt.Sprintf("%02d:%02d", sec/60, sec%60) }
 
+// ViewOnceOpened is called when a view-once message was opened here.
+func ViewOnceOpened(acc, network, chat, id string) error {
+	if network == "telegram" {
+		return tgEnsure(acc).viewed(id)
+	}
+	return nil
+}
+
+// StopLocation ends a live location.
+func StopLocation(acc, network, chat string) error {
+	if network == "telegram" {
+		return tgEnsure(acc).stopLocation(chat)
+	}
+	return nil // on WhatsApp it ends when no more updates come
+}
+
+// liveText is a live location: where, when it was last heard of (t) and for how many seconds it is shared (p, 0 unknown).
+func liveText(lat, lng float64, at time.Time, period int) string {
+	return fmt.Sprintf("Location Live location https://maps.google.com/?q=%f,%f&t=%d&p=%d", lat, lng, at.Unix(), period)
+}
+
 func preview(m jMsg) string {
+	if strings.HasPrefix(m.Text, "Poll: ") && strings.Contains(m.Text, "\n") {
+		return m.Text[:strings.Index(m.Text, "\n")]
+	}
+	if strings.HasPrefix(m.Text, "Location ") && strings.Contains(m.Text, "maps.google.com") {
+		if strings.HasPrefix(m.Text, "Location Live") {
+			return "Live location"
+		}
+		return "Location"
+	}
 	if m.Text != "" {
 		return m.Text
 	}
@@ -380,6 +410,9 @@ func SendLocation(acc, network, chat string, lat, lng float64, live bool, seq in
 	if network == "whatsapp" {
 		return waEnsure(acc).sendLocation(chat, lat, lng, live, seq)
 	}
+	if network == "telegram" {
+		return tgEnsure(acc).sendLocation(chat, lat, lng, live, seq)
+	}
 	return fmt.Errorf("not supported")
 }
 
@@ -455,6 +488,8 @@ func SendMediaC(token, acc, network, chat, mime, name string, data []byte, capti
 		return waEnsure(acc).sendMediaCtx(ctx, chat, mime, name, data, caption, viewOnce)
 	case "telegram":
 		return tgEnsure(acc).sendMediaCtx(ctx, chat, mime, name, data, caption, viewOnce)
+	case "instagram":
+		return igEnsure(acc).sendMediaCtx(ctx, chat, mime, name, data, caption)
 	}
 	return SendMedia(acc, network, chat, mime, name, data, caption)
 }

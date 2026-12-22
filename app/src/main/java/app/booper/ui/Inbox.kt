@@ -145,7 +145,8 @@ object Ui {
     var space by mutableStateOf("inbox")
     var filter by mutableStateOf("all")
     var chatKey = ""
-    var viewOnce = false
+    /** The next photo, video or voice message can be opened only once. */
+    var viewOnce by mutableStateOf(false)
     var createGroup by mutableStateOf(false)
     val drafts = androidx.compose.runtime.mutableStateMapOf<String, String>()
     var replyTo by androidx.compose.runtime.mutableStateOf<app.booper.data.Message?>(null)

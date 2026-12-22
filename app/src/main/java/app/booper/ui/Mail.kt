@@ -93,6 +93,8 @@ object MailStore {
     var smtp: String get() = sp().getString("mailSmtp", "smtp.gmail.com").orEmpty(); set(v) { sp().edit().putString("mailSmtp", v).apply() }
     /** The editable bottom panel: folder names the user pinned. */
     var bar: List<String> get() = sp().getString("mailBar", "INBOX").orEmpty().split('\u0001').filter { it.isNotBlank() }; set(v) { sp().edit().putString("mailBar", v.joinToString("\u0001")).apply() }
+    /** Start page of the mail service whose own site is used instead; "" for IMAP. */
+    var web: String get() = sp().getString("mailWeb", "").orEmpty(); set(v) { sp().edit().putString("mailWeb", v).apply() }
     val configured get() = user.isNotBlank() && pass.isNotBlank()
     private var session: ImapSession? = null
     fun session(): ImapSession = session ?: ImapSession(imap, user, pass).also { session = it }
@@ -127,7 +129,9 @@ fun MailScreen() {
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     var ready by remember { mutableStateOf(MailStore.configured) }
-    if (!ready) { MailSetup { ready = true }; return }
+    var web by remember { mutableStateOf(MailStore.web) }
+    if (web.isNotBlank()) { WebMailScreen(web) { MailStore.web = ""; web = "" }; return }
+    if (!ready) { MailSetup({ MailStore.web = it; web = it }) { ready = true }; return }
     var folders by remember { mutableStateOf(listOf<MailFolder>()) }
     var folder by remember { mutableStateOf("INBOX") }
     val heads = remember { mutableStateListOf<MailHead>() }
@@ -233,7 +237,7 @@ fun MailScreen() {
 }
 
 @Composable
-private fun MailSetup(done: () -> Unit) {
+private fun MailSetup(openWeb: (String) -> Unit, done: () -> Unit) {
     var user by remember { mutableStateOf(MailStore.user) }
     var pass by remember { mutableStateOf("") }
     var imap by remember { mutableStateOf(MailStore.imap) }
@@ -252,6 +256,12 @@ private fun MailSetup(done: () -> Unit) {
     }
     Column(Modifier.fillMaxSize().statusBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(20.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) { IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null) }; Text(L("Mail"), fontSize = 22.sp, fontWeight = FontWeight.Medium) }
+        Text(L("Sign in the usual way, no app password needed:"), Modifier.padding(top = 8.dp), fontWeight = FontWeight.SemiBold)
+        webMails.forEach { (name, url) ->
+            Box(Modifier.padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceVariant).clickable { openWeb(url) }.padding(14.dp)) { Text(name, fontSize = 16.sp) }
+        }
+        Text(L("School and work Google accounts: choose Gmail. Their own login page opens there."), Modifier.padding(top = 6.dp), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(L("Or with an app password"), Modifier.padding(top = 20.dp), fontWeight = FontWeight.SemiBold)
         Text(L("Gmail works without Google services: turn on 2-step verification, then create an app password at myaccount.google.com/apppasswords and paste it here. Booper talks to the mail server directly."),
             Modifier.padding(vertical = 12.dp), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         OutlinedTextField(user, { user = it }, label = { Text(L("E-mail")) }, singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
@@ -263,7 +273,7 @@ private fun MailSetup(done: () -> Unit) {
         val dom = user.substringAfter('@', "").trim().lowercase()
         val microsoft = "office365" in imap || "outlook" in imap || (dom.isNotBlank() && listOf("outlook.", "hotmail.", "live.", "msn.").any { dom.startsWith(it) })
         val lctx = androidx.compose.ui.platform.LocalContext.current
-        if (microsoft) Text(L("Microsoft (Outlook, Hotmail, Office 365) no longer accepts the account password over IMAP; it needs a Microsoft sign-in, which Booper does not have yet."),
+        if (microsoft) Text(L("Microsoft (Outlook, Hotmail, Office 365) no longer accepts the account password over IMAP; choose Outlook or Microsoft 365 above instead."),
             Modifier.padding(top = 10.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         else {
             Text(L("School or work Google accounts (for example nku.edu.tr): the app password page only works if your school allows it. If it says it is not available, ask your IT office."),

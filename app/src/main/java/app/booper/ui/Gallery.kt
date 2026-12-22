@@ -1,5 +1,7 @@
 package app.booper.ui
 
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.async
 import androidx.compose.material.icons.outlined.ModeComment
 import android.content.ClipData
 import android.content.ContentValues
@@ -125,8 +127,90 @@ private class TT(val url: String, val cookies: String, val images: List<String>)
 /** Addresses read a moment ago (also ahead of time, for the next videos). They expire, so they are kept briefly. */
 private val ttReady = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, TT>>()
 private fun ttCached(id: String): TT? = ttReady[id]?.takeIf { System.currentTimeMillis() - it.first < 10 * 60_000L }?.second
-private suspend fun tiktokResolve(id: String): TT? = ttCached(id)
-    ?: (withContext(Dispatchers.IO) { tiktokDirect(id) } ?: tiktokWeb(id))?.also { ttReady[id] = System.currentTimeMillis() to it }
+private val ttScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+private val ttAsking = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.Deferred<TT?>>()
+
+/** Finds the address of a video. The plain request is the quicker one; when it is slow or refused a hidden page tries too, and the first answer wins. */
+private suspend fun tiktokResolve(id: String): TT? = ttCached(id) ?: ttAsking.getOrPut(id) {
+    // it starts with the first one who waits, so it is on the list before it can end
+    ttScope.async(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+        try {
+            val plain = ttScope.async { tiktokDirect(id) }
+            var r = kotlinx.coroutines.withTimeoutOrNull(2500) { plain.await() }
+            if (r == null) {
+                val page = ttScope.async { runCatching { tiktokWeb(id) }.getOrNull() }
+                val (first, isPage) = select<Pair<TT?, Boolean>> { plain.onAwait { it to false }; page.onAwait { it to true } }
+                r = first ?: if (isPage) plain.await() else page.await()
+                page.cancel()
+            }
+            r?.also { ttReady[id] = System.currentTimeMillis() to it }
+        } finally { ttAsking.remove(id) }
+    }
+}.await()
+
+/** A watched TikTok video, kept under its own number: its address changes every time. */
+private fun ttFile(id: String) = File(Engine.mediaDir(), "tt_$id.mp4")
+private fun ttPrefs() = Engine.appContext().getSharedPreferences("booper", 0)
+/** Megabytes of TikTok videos to keep; 0 for no limit. */
+internal fun ttLimit() = ttPrefs().getInt("ttLimit", 1024)
+internal fun setTtLimit(mb: Int) { ttPrefs().edit().putInt("ttLimit", mb).apply(); ttScope.launch { ttTrim(null) } }
+private fun ttTrim(keep: File?) {
+    val max = ttLimit().takeIf { it > 0 }?.let { it * 1048576L } ?: return
+    val all = Engine.mediaDir().listFiles()?.filter { it.name.startsWith("tt_") && it.name.endsWith(".mp4") }?.sortedBy { it.lastModified() }.orEmpty()
+    var sum = all.sumOf { it.length() }
+    for (f in all) { if (sum <= max) break; if (f == keep) continue; sum -= f.length(); f.delete() }
+}
+
+/** A video on its way into the cache; the player reads it while it is still coming in. */
+private class TtLoad(val file: File) {
+    val lock = Object()
+    val part = File(file.path + ".part")
+    @Volatile var got = 0L
+    @Volatile var total = -1L
+    @Volatile var begun = false
+    @Volatile var done = false
+    @Volatile var failed = false
+    fun run(tt: TT) {
+        val ok = runCatching {
+            val cn = URL(tt.url).openConnection() as HttpURLConnection
+            cn.connectTimeout = 12_000; cn.readTimeout = 20_000
+            cn.setRequestProperty("Cookie", tt.cookies); cn.setRequestProperty("Referer", "https://www.tiktok.com/"); cn.setRequestProperty("User-Agent", TT_UA)
+            cn.inputStream.use { i -> part.outputStream().use { o ->
+                total = cn.getHeaderField("Content-Length")?.toLongOrNull() ?: -1
+                synchronized(lock) { begun = true; lock.notifyAll() }
+                val buf = ByteArray(64 * 1024)
+                while (true) { val n = i.read(buf); if (n < 0) break; o.write(buf, 0, n); synchronized(lock) { got += n; lock.notifyAll() } }
+            } }
+            got > 0 && (total < 0 || got == total) && part.renameTo(file)
+        }.getOrDefault(false)
+        if (!ok) part.delete()
+        synchronized(lock) { if (ok) { total = got; done = true } else failed = true; lock.notifyAll() }
+    }
+}
+private val ttLoads = java.util.concurrent.ConcurrentHashMap<String, TtLoad>()
+private fun ttLoad(id: String, tt: TT): TtLoad = synchronized(ttLoads) {
+    ttLoads[id]?.let { return it }
+    TtLoad(ttFile(id)).also { l -> ttLoads[id] = l; ttScope.launch { try { l.run(tt); if (l.done) ttTrim(l.file) else ttReady.remove(id) } finally { ttLoads.remove(id) } } }
+}
+
+private class TtSource(private val l: TtLoad) : android.media.MediaDataSource() {
+    @Volatile private var closed = false
+    private var f: java.io.RandomAccessFile? = null
+    private fun wait(ready: () -> Boolean) = synchronized(l.lock) { while (!closed && !l.failed && !l.done && !ready()) l.lock.wait(500) }
+    override fun getSize(): Long { wait { l.begun }; if (l.failed) throw java.io.IOException("tiktok"); return l.total }
+    override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
+        if (size == 0) return 0
+        wait { l.got > position }
+        if (l.failed) throw java.io.IOException("tiktok")
+        if (closed || position >= l.got) return -1
+        synchronized(this) {
+            val r = f ?: java.io.RandomAccessFile(if (l.part.exists()) l.part else l.file, "r").also { f = it }
+            r.seek(position)
+            return r.read(buffer, offset, minOf(size.toLong(), l.got - position).toInt())
+        }
+    }
+    override fun close() { closed = true; synchronized(l.lock) { l.lock.notifyAll() }; synchronized(this) { runCatching { f?.close() }; f = null } }
+}
 
 /** Videos already fetched ahead of time, and the ones being fetched right now. */
 private val fetching: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet<String>())
@@ -140,8 +224,8 @@ private suspend fun preload(ctx: Context, items: List<GalleryItem>, from: Int) {
         val item = items.getOrNull(i) ?: continue
         val tt = tiktokId.find(item.src)?.groupValues?.get(1)
         if (tt != null) {
-            // the page right next to this one reads its own address already
-            if (i > from + 1) tiktokResolve(tt)?.images?.forEach { coil.Coil.imageLoader(ctx).enqueue(coil.request.ImageRequest.Builder(ctx).data(it).build()) }
+            // the very next video is fetched whole, so it starts without a wait
+            if (!ttFile(tt).exists()) tiktokResolve(tt)?.also { if (i == from + 1 && it.url.isNotBlank()) ttLoad(tt, it) }?.images?.forEach { coil.Coil.imageLoader(ctx).enqueue(coil.request.ImageRequest.Builder(ctx).data(it).build()) }
         } else if (item.video) {
             val url = videoUrl(item.src)
             if (url == null) Native.downloadMedia(Ui.chatKey, item.src)
@@ -214,7 +298,7 @@ class VideoState {
 
 /** Video that fills as much of the space as its shape allows, with pause and speed control. */
 @Composable
-fun VideoPlayer(url: String, headers: Map<String, String>, playing: Boolean, speed: Float, state: VideoState, modifier: Modifier = Modifier, onError: () -> Unit = {}, onEnd: () -> Unit = {}) {
+fun VideoPlayer(url: String, headers: Map<String, String>, playing: Boolean, speed: Float, state: VideoState, modifier: Modifier = Modifier, onError: () -> Unit = {}, source: (() -> android.media.MediaDataSource)? = null, onEnd: () -> Unit = {}) {
     var ratio by remember(url) { mutableFloatStateOf(9f / 16f) }
     var ready by remember(url) { mutableStateOf(false) }
     val end by rememberUpdatedState(onEnd)
@@ -224,13 +308,14 @@ fun VideoPlayer(url: String, headers: Map<String, String>, playing: Boolean, spe
             AndroidView(factory = { c ->
                 TextureView(c).also { tv ->
                     var mine: MediaPlayer? = null
+                    var feed: android.media.MediaDataSource? = null
                     tv.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                         override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
                             runCatching {
                                 val p = MediaPlayer()
                                 mine = p; state.player = p
                                 p.setSurface(Surface(st))
-                                if (url.startsWith("http")) p.setDataSource(c, Uri.parse(url), headers) else p.setDataSource(url)
+                                if (source != null) p.setDataSource(source().also { feed = it }) else if (url.startsWith("http")) p.setDataSource(c, Uri.parse(url), headers) else p.setDataSource(url)
                                 p.setOnVideoSizeChangedListener { _, vw, vh -> if (vw > 0 && vh > 0) ratio = vw.toFloat() / vh }
                                 p.setOnPreparedListener { state.dur = it.duration.coerceAtLeast(0); ready = true }
                                 p.setOnCompletionListener { end() }
@@ -239,7 +324,7 @@ fun VideoPlayer(url: String, headers: Map<String, String>, playing: Boolean, spe
                             }.onFailure { fail() }
                         }
                         override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
-                        override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean { if (state.player === mine) state.player = null; runCatching { mine?.release() }; return true }
+                        override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean { if (state.player === mine) state.player = null; runCatching { feed?.close() }; runCatching { mine?.release() }; return true }
                         override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
                     }
                 }
@@ -393,9 +478,15 @@ private fun TikTokPage(id: String, src: String, current: Boolean, playing: Boole
     var direct by remember(id) { mutableStateOf<TT?>(null) }
     var failed by remember(id) { mutableStateOf(false) }
     // pages next to the current one are composed too: only the shown video may open the fallback page
-    LaunchedEffect(id) { direct = tiktokResolve(id); if (direct == null) failed = true }
+    val local = remember(id, current) { ttFile(id).takeIf { it.exists() } }
+    LaunchedEffect(id) { if (local == null) { direct = tiktokResolve(id) ?: run { delay(1500); tiktokResolve(id) }; if (direct == null) failed = true } }
     val d = direct
     when {
+        current && local != null -> {
+            // watched just now: it is the last one to be cleared
+            LaunchedEffect(id) { withContext(Dispatchers.IO) { local.setLastModified(System.currentTimeMillis()) } }
+            VideoPlayer(local.path, emptyMap(), playing, speed, video, modifier, onEnd = { video.seek(0); video.player?.start() })
+        }
         !current -> imageModel(src)?.let { AsyncImage(it, null, modifier, contentScale = ContentScale.Fit) }
         failed -> {
             // last resort: the video page itself, shown through a black cover until its video is found, so the website never shows
@@ -434,7 +525,7 @@ private fun TikTokPage(id: String, src: String, current: Boolean, playing: Boole
             val pg = rememberPagerState { d.images.size }
             HorizontalPager(pg, modifier) { i -> AsyncImage(d.images[i], null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
         }
-        else -> VideoPlayer(d.url, mapOf("Cookie" to d.cookies, "Referer" to "https://www.tiktok.com/", "User-Agent" to TT_UA), playing, speed, video, modifier,
+        else -> VideoPlayer("tt:$id", emptyMap(), playing, speed, video, modifier, source = { TtSource(ttLoad(id, d)) },
             onError = { ttReady.remove(id); failed = true }, onEnd = { video.seek(0); video.player?.start() })
     }
 }
@@ -451,7 +542,13 @@ private suspend fun localCopy(src: String, video: Boolean): File? = withContext(
             return@runCatching Engine.fullFile(url)!!
         }
         if (!video) Engine.mediaFile(url!!)?.let { return@runCatching it }
-        val direct = tt?.let { tiktokDirect(it) ?: tiktokWeb(it) }
+        if (tt != null && ttFile(tt).exists()) return@runCatching ttFile(tt)
+        val direct = tt?.let { tiktokResolve(it) }
+        if (tt != null && direct != null && direct.url.isNotBlank()) {
+            val l = ttLoad(tt, direct)
+            while (!l.done && !l.failed) delay(200)
+            return@runCatching l.file.takeIf { it.exists() }!!
+        }
         val from = if (tt != null) (direct?.url?.takeIf { it.isNotBlank() } ?: direct?.images?.firstOrNull())!! else url!!
         val f = File(Engine.mediaDir(), Engine.hash(from) + if (video) ".mp4" else ".jpg")
         if (!f.exists()) {

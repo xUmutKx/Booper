@@ -1,5 +1,6 @@
 package app.booper.engine
 
+import androidx.core.net.toUri
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.MutableContextWrapper
@@ -228,6 +229,11 @@ object Engine {
 
     /** Opens a URL (e.g. a Discord invite) inside the account's own web client. */
     fun openUrl(accId: String, url: String) = main.post { Store.account(accId)?.let { (sessions[accId] ?: ensure(it)).web.loadUrl(url) } }
+    /** Opens a path of the network's site in the account's own page. */
+    fun openPage(accId: String, path: String) {
+        val a = Store.account(accId) ?: return
+        main.post { runCatching { ensure(a).web.loadUrl(a.network.url.toUri().let { it.scheme + "://" + it.host } + path) } }
+    }
     fun reload(accId: String) = main.post { sessions[accId]?.web?.loadUrl(sessions[accId]!!.account.network.url) }
 
     fun stop(accId: String) = main.post {
@@ -260,7 +266,10 @@ object Engine {
     fun closeChat(key: String) {
         if (kind(key) == Kind.NATIVE) { Native.close(key); return }
         if (kind(key) != Kind.WEB) return
-        val acc = key.substringBefore('|'); sessions[acc]?.activeChat = null; js(acc, "__booper.close()") }
+        val acc = key.substringBefore('|')
+        // with two panes the next chat of this account may be open already
+        if (sessions[acc]?.activeChat.let { it != null && it != key }) return
+        sessions[acc]?.activeChat = null; js(acc, "__booper.close()") }
     fun loadMore(key: String) { if (kind(key) == Kind.NATIVE) Native.loadMore(key) else if (kind(key) == Kind.WEB) js(key.substringBefore('|'), "__booper.loadMore()") }
     private fun loadMoreWeb(key: String) = js(key.substringBefore('|'), "__booper.loadMore()")
     fun refresh(key: String) = js(key.substringBefore('|'), "__booper.tick(true)")
@@ -285,8 +294,8 @@ object Engine {
         main.postDelayed({ val ok = runCatching { send(key, text); markRead(key) }.isSuccess; done(ok) }, 600)
     }
 
-    fun sendFile(key: String, name: String, mime: String, bytes: ByteArray, caption: String) {
-        if (kind(key) == Kind.NATIVE) { Native.sendMedia(key, mime, name, bytes, caption); return }
+    fun sendFile(key: String, name: String, mime: String, bytes: ByteArray, caption: String, wave: String = "", once: Boolean = false) {
+        if (kind(key) == Kind.NATIVE) { Native.sendMedia(key, mime, name, bytes, caption, wave, once); return }
         val acc = key.substringBefore('|')
         val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
         js(acc, "__booper.sendFile(${q(name)},${q(mime.removePrefix("doc:"))},${q(b64)},${q(caption)})")

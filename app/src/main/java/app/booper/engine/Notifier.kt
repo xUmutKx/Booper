@@ -1,5 +1,6 @@
 package app.booper.engine
 
+import app.booper.ui.shortText
 import android.app.AlarmManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -38,6 +39,9 @@ object Notifier {
     val CH_KEY: String get() = "key_" + tag()
     val CH_REM: String get() = "rem_" + tag()
     const val CH_SYNC = "sync"
+    /** Calls ring by themselves only when WhatsApp, which would ring anyway, is not on this phone. */
+    const val CH_RING = "call_ring"
+    const val CH_CALL = "call_quiet"
 
     /** "" Booper's own sound, "default" system default, "none" silent, anything else a sound picked on the device. */
     fun soundUri(): android.net.Uri? = when (val p = soundPref()) {
@@ -59,7 +63,7 @@ object Notifier {
     fun init(c: Context) {
         app = c.applicationContext
         val nm = app.getSystemService(NotificationManager::class.java)
-        val keep = setOf(CH_MSG, CH_KEY, CH_REM, CH_SYNC)
+        val keep = setOf(CH_MSG, CH_KEY, CH_REM, CH_SYNC, CH_RING, CH_CALL)
         nm.notificationChannels.filter { it.id !in keep }.forEach { runCatching { nm.deleteNotificationChannel(it.id) } }
         val snd = soundUri()
         val attrs = android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
@@ -69,10 +73,59 @@ object Notifier {
         })
         nm.createNotificationChannel(NotificationChannel(CH_KEY, L("Keywords / Important"), NotificationManager.IMPORTANCE_HIGH).apply { setBypassDnd(true); setSound(snd, attrs); if (Build.VERSION.SDK_INT >= 29) setAllowBubbles(true) })
         nm.createNotificationChannel(NotificationChannel(CH_REM, L("Reminders"), NotificationManager.IMPORTANCE_HIGH).apply { setSound(snd, attrs) })
+        nm.createNotificationChannel(NotificationChannel(CH_RING, L("Incoming calls"), NotificationManager.IMPORTANCE_HIGH).apply {
+            setSound(android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_RINGTONE),
+                android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION_RINGTONE).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+            enableVibration(true); vibrationPattern = longArrayOf(0, 800, 700, 800)
+        })
+        nm.createNotificationChannel(NotificationChannel(CH_CALL, L("Incoming calls (WhatsApp rings itself)"), NotificationManager.IMPORTANCE_HIGH).apply { setSound(null, null) })
         nm.createNotificationChannel(NotificationChannel(CH_SYNC, L("Background connection"), NotificationManager.IMPORTANCE_MIN))
     }
 
     private fun canPost() = Prefs.v.notifications && NotificationManagerCompat.from(app).areNotificationsEnabled()
+
+    private fun whatsApp(): Intent? = listOf("com.whatsapp", "com.whatsapp.w4b").firstNotNullOfOrNull { p -> app.packageManager.getLaunchIntentForPackage(p) }
+    private fun callId(id: String) = ("call_$id").hashCode()
+
+    /** Someone is calling on WhatsApp. A linked device cannot answer: this shows who it is, declines, or opens WhatsApp. */
+    fun call(acc: Account, key: String, id: String, who: String, video: Boolean, group: Boolean) {
+        if (!canPost()) return
+        val m = Store.meta(key)
+        if (m.muted || m.hidden || Store.chat(key)?.mutedRemote == true) return
+        worker.execute { runCatching {
+            val name = if (m.locked || Prefs.v.obscureAll) L("Incoming call") else m.nick.ifBlank { Contacts.name(who) }.ifBlank { Store.chat(key)?.title.orEmpty() }
+            val wa = whatsApp()
+            val open = PendingIntent.getActivity(app, callId(id), wa ?: Intent(app, MainActivity::class.java).putExtra("chat", key).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            val no = PendingIntent.getBroadcast(app, callId(id), Intent(app, ActionReceiver::class.java).setAction(ActionReceiver.DECLINE).putExtra("x", id).putExtra("acc", acc.id),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            val face = avatarBitmap(Engine.avatarOverride(key) ?: Store.chat(key)?.avatar) ?: initialsBitmap(name)
+            val b = NotificationCompat.Builder(app, if (wa == null) CH_RING else CH_CALL)
+                .setSmallIcon(acc.network.glyph.takeIf { it != 0 } ?: R.drawable.ic_notify)
+                .setContentTitle(name).setLargeIcon(face)
+                .setContentText((if (video) L("Incoming video call") else L("Incoming voice call")) + if (wa == null) " · " + L("Answer it on your phone") else "")
+                .setSubText(if (group) L("Group call") else null)
+                .setCategory(NotificationCompat.CATEGORY_CALL).setPriority(NotificationCompat.PRIORITY_MAX)
+                .setOngoing(true).setTimeoutAfter(75_000).setContentIntent(open)
+                .addAction(0, L("Decline"), no)
+            if (wa != null) b.addAction(0, L("Open WhatsApp"), open)
+            val n = b.build()
+            // a ringtone goes on until the call ends
+            if (wa == null) n.flags = n.flags or android.app.Notification.FLAG_INSISTENT
+            NotificationManagerCompat.from(app).notify(callId(id), n)
+        } }
+    }
+    fun callEnd(id: String) = worker.execute { runCatching { NotificationManagerCompat.from(app).cancel(callId(id)) } }
+
+    /** A new version of Booper is out. */
+    fun update(tag: String) {
+        if (!canPost()) return
+        val open = PendingIntent.getActivity(app, 77, Intent(app, MainActivity::class.java).putExtra("update", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        runCatching {
+            NotificationManagerCompat.from(app).notify(77, NotificationCompat.Builder(app, CH_REM).setSmallIcon(R.drawable.ic_notify).setContentTitle(L("New version of Booper") + " " + tag)
+                .setContentText(L("Tap to download and install")).setAutoCancel(true).setContentIntent(open).build())
+        }
+    }
 
     /** Called with every chat-list snapshot: unread counter going up == new message. */
     fun diff(acc: Account, prev: Map<String, Chat>, now: List<Chat>) {
@@ -92,7 +145,7 @@ object Notifier {
             Store.chats.value[acc.id]?.firstOrNull { x -> dg.length >= 10 && x.id.substringBefore('@').filter { it.isDigit() }.takeLast(10) == dg }?.copy(id = id)
                 ?: Chat(acc.id, id, m.sender.ifBlank { Contacts.name(id.substringBefore('@')).takeUnless { Contacts.isLid(it) || it == id.substringBefore('@') && it.all { ch -> ch.isDigit() } } ?: "" }.ifBlank { Contacts.fmt(id.substringBefore('@')) })
         }
-        val body = if (m.viewOnce) L("View-once message") else m.text.ifBlank { if (m.media.isNotEmpty()) when (m.media[0].type) { "audio" -> L("Voice message"); "video" -> L("Video"); "sticker" -> L("Sticker"); "file" -> L("File") + ": " + m.media[0].dur.substringBefore('|').ifBlank { "file" }; else -> L("Photo") } else "" }
+        val body = if (m.viewOnce) L("View-once message") else shortText(m.text).ifBlank { if (m.media.isNotEmpty()) when (m.media[0].type) { "audio" -> L("Voice message"); "video" -> L("Video"); "sticker" -> L("Sticker"); "file" -> L("File") + ": " + m.media[0].dur.substringBefore('|').ifBlank { "file" }; else -> L("Photo") } else "" }
         val md = if (m.viewOnce) null else m.media.firstOrNull { it.type == "image" || it.type == "video" || it.type == "sticker" }
         val preview = c.copy(preview = if (m.sender.isNotBlank()) "${m.sender}: $body" else body)
         // group members' pictures are fetched when their message arrives: give that a moment too

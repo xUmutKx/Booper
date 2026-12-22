@@ -41,6 +41,8 @@ type tgAccount struct {
 	lastIn   map[string]int
 	selfID   int64
 	lastErr  error
+	polls    map[int64]*tgPoll
+	liveMsg  map[string]int // chat -> the live location being shared there
 }
 
 func tgEnsure(acc string) *tgAccount {
@@ -113,6 +115,25 @@ func (a *tgAccount) start() error {
 		if m, ok := u.Message.(*tg.Message); ok {
 			a.incoming(m)
 		}
+		return nil
+	})
+	// edited texts, and live locations: those move by editing their message
+	d.OnEditMessage(func(ctx context.Context, e tg.Entities, u *tg.UpdateEditMessage) error {
+		a.absorb(e)
+		if m, ok := u.Message.(*tg.Message); ok {
+			a.edited(m)
+		}
+		return nil
+	})
+	d.OnEditChannelMessage(func(ctx context.Context, e tg.Entities, u *tg.UpdateEditChannelMessage) error {
+		a.absorb(e)
+		if m, ok := u.Message.(*tg.Message); ok {
+			a.edited(m)
+		}
+		return nil
+	})
+	d.OnMessagePoll(func(ctx context.Context, e tg.Entities, u *tg.UpdateMessagePoll) error {
+		a.pollUpdate(u)
 		return nil
 	})
 	a.client = telegram.NewClient(a.appID, a.appHash, telegram.Options{
@@ -495,6 +516,12 @@ func (a *tgAccount) toMsg(m *tg.Message, download bool) jMsg {
 	group := !strings.HasPrefix(k, "u")
 	switch md := m.Media.(type) {
 	case *tg.MessageMediaPhoto:
+		if md.TTLSeconds > 0 {
+			jm.VO = true
+			if _, ok := md.Photo.(*tg.Photo); !ok {
+				jm.Text = "vo:opened"
+			}
+		}
 		if p, ok := md.Photo.(*tg.Photo); ok {
 			jm.Media = []jMedia{{Type: "image", Src: "bm:" + key + ".jpg"}}
 			if download {
@@ -502,6 +529,12 @@ func (a *tgAccount) toMsg(m *tg.Message, download bool) jMsg {
 			}
 		}
 	case *tg.MessageMediaDocument:
+		if md.TTLSeconds > 0 {
+			jm.VO = true
+			if _, ok := md.Document.(*tg.Document); !ok {
+				jm.Text = "vo:opened"
+			}
+		}
 		if doc, ok := md.Document.(*tg.Document); ok {
 			loc := &tg.InputDocumentFileLocation{ID: doc.ID, AccessHash: doc.AccessHash, FileReference: doc.FileReference}
 			kind, dur, name := "document", 0, ""
@@ -552,27 +585,20 @@ func (a *tgAccount) toMsg(m *tg.Message, download bool) jMsg {
 			}
 		}
 	case *tg.MessageMediaPoll:
-		var b strings.Builder
-		b.WriteString("Poll: " + md.Poll.Question.Text)
-		votes := map[string]int{}
-		for _, r := range md.Results.Results {
-			votes[string(r.Option)] = r.Voters
-		}
-		for _, ac := range md.Poll.Answers {
-			o, ok := ac.(*tg.PollAnswer)
-			if !ok {
-				continue
-			}
-			b.WriteString("\n○ " + o.Text.Text)
-			if n, ok := votes[string(o.Option)]; ok {
-				b.WriteString(fmt.Sprintf(" · %d", n))
-			}
-		}
-		if md.Poll.Quiz {
-			b.WriteString("\n(quiz)")
-		}
-		jm.Text = strings.TrimSpace(jm.Text + "\n" + b.String())
+		jm.Text = a.learnPoll(k, m.ID, md.Poll, md.Results)
 	case *tg.MessageMediaGeo:
+		if g, ok := md.Geo.(*tg.GeoPoint); ok {
+			jm.Text = fmt.Sprintf("Location https://maps.google.com/?q=%f,%f", g.Lat, g.Long)
+		}
+	case *tg.MessageMediaGeoLive:
+		if g, ok := md.Geo.(*tg.GeoPoint); ok {
+			at := t
+			if m.EditDate > 0 {
+				at = time.Unix(int64(m.EditDate), 0)
+			}
+			jm.Text = liveText(g.Lat, g.Long, at, md.Period)
+		}
+	case *tg.MessageMediaVenue:
 		if g, ok := md.Geo.(*tg.GeoPoint); ok {
 			jm.Text = fmt.Sprintf("Location https://maps.google.com/?q=%f,%f", g.Lat, g.Long)
 		}

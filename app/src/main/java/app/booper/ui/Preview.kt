@@ -1,5 +1,7 @@
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.PhoneMissed
+import androidx.compose.material.icons.outlined.Poll
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.border
@@ -61,7 +63,12 @@ fun attachmentOf(text: String): Attachment? {
     after("🎤", "🎙️", "🎙")?.let { return Attachment(Icons.Outlined.Mic, it.ifBlank { L("Voice message") }) }
     after("📍")?.let { return Attachment(Icons.Outlined.Place, it.ifBlank { L("Location") }) }
     after("👤")?.let { return Attachment(Icons.Outlined.Person, it) }
+    after("Poll: ", L("Poll") + ": ")?.let { return Attachment(Icons.Outlined.Poll, it) }
     return when (t) {
+        "Location", L("Location") -> Attachment(Icons.Outlined.Place, L("Location"))
+        "Live location", L("Live location") -> Attachment(Icons.Outlined.Place, L("Live location"))
+        "Missed voice call", L("Missed voice call") -> Attachment(Icons.Outlined.PhoneMissed, L("Missed voice call"))
+        "Missed video call", L("Missed video call") -> Attachment(Icons.Outlined.PhoneMissed, L("Missed video call"))
         "Photo" -> Attachment(Icons.Outlined.Photo, L("Photo"))
         "Video" -> Attachment(Icons.Outlined.Videocam, L("Video"))
         "Voice message" -> Attachment(Icons.Outlined.Mic, L("Voice message"))

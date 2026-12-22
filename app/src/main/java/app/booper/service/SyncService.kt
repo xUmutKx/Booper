@@ -36,12 +36,14 @@ class SyncService : Service() {
     private fun goForeground() {
         h.removeCallbacks(retry)
         val n = notif ?: return
+        // while a live location is being shared the phone may only be located in the background with this type
+        val where = if (Build.VERSION.SDK_INT >= 29 && app.booper.engine.Native.sharing.isNotEmpty()) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0
         val types = when {
             Build.VERSION.SDK_INT >= 34 -> listOf(ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
             Build.VERSION.SDK_INT >= 29 -> listOf(ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
             else -> listOf(0)
         }
-        val ok = types.any { t -> runCatching { ServiceCompat.startForeground(this, 42, n, t) }.isSuccess }
+        val ok = (if (where != 0) types.map { it or where } + types else types).any { t -> runCatching { ServiceCompat.startForeground(this, 42, n, t) }.isSuccess }
         if (!ok) h.postDelayed(retry, 5 * 60_000L)
     }
 
@@ -84,6 +86,7 @@ class SyncService : Service() {
         stayAwake()
         Engine.startAll()
         scheduleWake(this)
+        app.booper.engine.Updater.check()
         return START_STICKY
     }
 
@@ -129,6 +132,7 @@ class ActionReceiver : BroadcastReceiver() {
             }
             MUTE -> { val key = i.getStringExtra("chat") ?: return; Store.editMeta(key) { it.copy(muted = true) }; Notifier.cancel(key) }
             READ -> { val key = i.getStringExtra("chat") ?: return; Engine.markRead(key); Notifier.cancel(key) }
+            DECLINE -> { val id = i.getStringExtra("x") ?: return; app.booper.engine.Native.declineCall(i.getStringExtra("acc") ?: return, id); Notifier.callEnd(id) }
             REMIND -> {
                 val key = i.getStringExtra("x") ?: return
                 Store.editMeta(key) { it.copy(reminderAt = 0) }
@@ -142,7 +146,7 @@ class ActionReceiver : BroadcastReceiver() {
         }
     }
     companion object {
-        const val REPLY = "app.booper.REPLY"; const val READ = "app.booper.READ"; const val MUTE = "app.booper.MUTE"
+        const val DECLINE = "app.booper.DECLINE"; const val REPLY = "app.booper.REPLY"; const val READ = "app.booper.READ"; const val MUTE = "app.booper.MUTE"
         const val REMIND = "app.booper.REMIND"; const val SEND_LATER = "app.booper.SEND_LATER"
     }
 }
