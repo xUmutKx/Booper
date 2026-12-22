@@ -967,6 +967,18 @@ private val TR: Map<String, String> = hashMapOf(
     "Reddit order" to "Reddit sıralaması",
     "No NSFW posts. Mature content may have to be switched on in your Reddit account." to "NSFW gönderi yok. Reddit hesabında yetişkin içeriği açman gerekebilir.",
     "No new posts. Pull down to try again." to "Yeni gönderi yok. Yenilemek için aşağı çek."
+    "Mentions always notify" to "Bahsedilince her zaman bildir",
+    "@you, @all and @everyone ring even in muted or Low Priority groups" to "@sen, @all ve @herkes, sessizdeki ve Düşük Öncelikli gruplarda da bildirim verir",
+    "Long-press menu" to "Basılı tutma menüsü",
+    "Which actions appear when a chat is held" to "Bir sohbete basılı tutunca hangi işlemler görünsün",
+    "Adds it to chat info: two chats on the screen at once" to "Sohbet bilgisine ekler: ekranda aynı anda iki sohbet",
+    "Name and picture" to "Ad ve fotoğraf",
+    "Group photo" to "Grup fotoğrafı",
+    "Next" to "İleri",
+    "Group created" to "Grup oluşturuldu",
+    "The group was created, but its picture or description could not be set" to "Grup oluşturuldu ama fotoğrafı ya da açıklaması ayarlanamadı",
+    "Made in its own page, which opens here" to "Kendi sayfasında oluşturulur, burada açılır",
+    "Choose at least two people" to "En az iki kişi seç",
 )
 
 /** The language of the chat on the screen, when it has its own. */

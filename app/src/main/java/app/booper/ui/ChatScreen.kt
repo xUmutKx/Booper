@@ -1543,7 +1543,7 @@ fun ChatInfoScreen(key: String) {
                 TextButton({ ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link), null)); gLink = null }) { Text(L("Share")) }
             } })
     }
-    LazyColumn(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally, contentPadding = PaddingValues(bottom = 40.dp)) {
+    LazyColumn(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally, contentPadding = PaddingValues(bottom = 40.dp)) {
         item { Row(Modifier.fillMaxWidth().padding(10.dp)) { IconButton({ Nav.pop() }) { Icon(Icons.Outlined.Close, null, Modifier.size(24.dp)) } } }
         item {
             Box {
@@ -1650,7 +1650,7 @@ fun ChatInfoScreen(key: String) {
         }
         item { MenuRow(Icons.Outlined.Description, L("Private note"), sub = m.note.ifBlank { L("Only you see it") }.let { if (it.length > 160) it.take(160) + "…" else it }) { dlg = "note" } }
         item { MenuRow(Icons.Outlined.BarChart, L("Chat statistics"), sub = L("Who writes more, and when")) { Nav.push(Screen.ChatStats(key)) } }
-        if (!m.hidden) item {
+        if (!m.hidden && app.booper.data.Prefs.v.secondChat) item {
             var pick by remember { mutableStateOf(false) }
             MenuRow(Icons.Outlined.VerticalSplit, L("Open beside another chat"), sub = L("Two chats on the screen at once")) { pick = true }
             if (pick) ChatPicker(L("Second chat"), "", without = Store.linked(key).toSet() + key, single = true, onDismiss = { pick = false }) { to -> pick = false; openBeside(key, to.first()) }
@@ -1694,7 +1694,7 @@ fun ChatInfoScreen(key: String) {
         if (c?.group == true && acc?.network?.kind == Kind.NATIVE && acc.network != Network.INSTAGRAM) item {
             MenuRow(Icons.AutoMirrored.Outlined.ExitToApp, L("Leave group / channel")) { Native.leave(key); Store.editMeta(key) { it.copy(archived = true) }; Nav.pop() }
         }
-        item { MenuRow(Icons.Outlined.KeyboardDoubleArrowDown, if (m.lowPriority) L("Remove from Low Priority") else L("Move to Low Priority")) { Store.editMeta(key) { it.copy(lowPriority = !it.lowPriority, archived = false) } } }
+        item { MenuRow(Icons.Outlined.KeyboardDoubleArrowDown, if (m.lowPriority) L("Remove from Low Priority") else L("Move to Low Priority")) { val on = !m.lowPriority; Store.linked(key).forEach { k -> Store.editMeta(k) { it.copy(lowPriority = on, archived = false) } } } }
         item { MenuRow(Icons.Outlined.Notifications, L("System notification settings")) {
             ctx.startActivity(Intent(SysSettings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(SysSettings.EXTRA_APP_PACKAGE, ctx.packageName).putExtra(SysSettings.EXTRA_CHANNEL_ID, Notifier.channel(key)))
         } }

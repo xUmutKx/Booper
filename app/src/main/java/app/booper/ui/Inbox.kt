@@ -160,7 +160,6 @@ object Ui {
     var viewOnce by mutableStateOf(false)
     /** A message the next chat that opens scrolls to. */
     var jump by mutableStateOf("")
-    var createGroup by mutableStateOf(false)
     /** Unsent texts, chat -> text; on disk too, so they are still there after the app was closed. */
     private fun draftPrefs() = Engine.appContext().getSharedPreferences("drafts", 0)
     val draftAt = androidx.compose.runtime.mutableStateMapOf<String, Long>()
@@ -223,12 +222,12 @@ fun filterChats(space: String, all: List<Chat>, meta: Map<String, ChatMeta>, now
             space == "inbox" -> !x.archived && !x.lowPriority && !snoozed && !x.hidden && (Store.account(c.accountId)?.network?.let { n -> app.booper.data.Prefs.v.netMode(n) } ?: 0).let { v -> v == 0 || (v == 1 && !c.group) }
             space == "archive" -> x.archived && !x.lowPriority
             space == "lowp" -> x.lowPriority
-            space == "snoozed" -> snoozed
+            space == "snoozed" -> snoozed && !x.lowPriority
             space == "reminders" -> x.reminderAt > 0
-            space == "requests" -> (phoneRe.matches(c.title) || c.title.endsWith(" · Request")) && !x.archived
+            space == "requests" -> (phoneRe.matches(c.title) || c.title.endsWith(" · Request")) && !x.archived && !x.lowPriority
             space == "locked" -> x.locked
             space == "all" -> true
-            space.startsWith("acc:") -> c.accountId == space.drop(4) && !x.archived && !x.hidden
+            space.startsWith("acc:") -> c.accountId == space.drop(4) && !x.archived && !x.lowPriority && !x.hidden
             space.startsWith("label:") -> space.drop(6) in x.labels
             else -> true
         }
@@ -296,7 +295,7 @@ fun runAction(a: String, c: Chat) {
                 Store.markSeen(l, true)
             } else Store.editMeta(k) { it.copy(markedUnread = true) }
         }
-        "lowp" -> Store.editMeta(k) { it.copy(lowPriority = !it.lowPriority, archived = false) }
+        "lowp" -> { val on = !Store.meta(k).lowPriority; Store.linked(k).forEach { x -> Store.editMeta(x) { it.copy(lowPriority = on, archived = false) } } }
         "snooze" -> Store.editMeta(k) { it.copy(snoozeUntil = System.currentTimeMillis() + 3 * 3_600_000L) }
         "call", "video" -> app.booper.engine.Calls.start(Nav.activity ?: Engine.appContext(), k, a == "video")
         "info" -> { val go = { Nav.push(Screen.ChatInfo(k)) }; if (Store.meta(k).locked && Prefs.v.chatLock) Nav.auth(L("Locked chat")) { go() } else go() }
@@ -449,7 +448,6 @@ fun InboxScreen() {
     if (Ui.labelDialog) CreateLabelDialog { Ui.labelDialog = false }
     if (Ui.newChat) NewChatDialog { Ui.newChat = false }
     Ui.joinLink?.takeIf { inviteNetwork(it) == null }?.let { JoinDialog(it) { Ui.joinLink = null } }
-    if (Ui.createGroup) CreateGroupDialog { Ui.createGroup = false }
 }
 
 /** Join a WhatsApp/Telegram group or channel from an invite link. */
@@ -810,6 +808,23 @@ fun TimePickDialog(title: String, onDismiss: () -> Unit, onPick: (Long) -> Unit)
     })
 }
 
+/** What the long-press menu can offer: id, name, icon. Settings decide which of them appear. */
+val chatMenuItems: List<Triple<String, String, ImageVector>> = listOf(
+    Triple("select", "Select", Icons.Outlined.CheckCircle), Triple("pin", "Pin", Icons.Outlined.PushPin), Triple("mute", "Mute", Icons.Outlined.NotificationsOff),
+    Triple("read", "Read / unread", Icons.Outlined.MarkEmailRead), Triple("delete", "Delete chat", Icons.Outlined.Delete), Triple("contact", "Add to contacts", Icons.Outlined.PersonAdd),
+    Triple("lowp", "Low Priority", Icons.Outlined.KeyboardDoubleArrowDown), Triple("remind", "Remind Me", Icons.Outlined.AccessTime), Triple("snooze", "Snooze", Icons.Outlined.Bedtime),
+    Triple("lock", "Lock chat", Icons.Outlined.Lock), Triple("vault", "Move to hidden vault", Icons.Outlined.VisibilityOff), Triple("unmerge", "Unmerge", Icons.AutoMirrored.Outlined.CallSplit),
+    Triple("label", "Label", Icons.AutoMirrored.Outlined.Label))
+
+@Composable
+private fun MenuIcon(name: String, icon: ImageVector, filled: Boolean = false, onClick: () -> Unit) {
+    IconButton(onClick, Modifier.size(56.dp)) {
+        Box(Modifier.size(40.dp).clip(CircleShape).background(if (filled) Color.White else Color.Transparent), contentAlignment = Alignment.Center) {
+            Icon(icon, name, Modifier.size(24.dp), tint = if (filled) Color.Black else Color.White)
+        }
+    }
+}
+
 @Composable
 fun ChatActions(key: String) {
     val c = Store.chat(key) ?: run { Ui.sheetFor = null; return }
@@ -823,34 +838,42 @@ fun ChatActions(key: String) {
     LaunchedEffect(Unit) { shown = true }
     androidx.activity.compose.BackHandler { close() }
     val unread = c.unread > 0 || m.markedUnread
-    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)).clickable(interactionSource = null, indication = null) { close() }.statusBarsPadding()) {
+    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)).clickable(interactionSource = null, indication = null) { close() }.statusBarsPadding().navigationBarsPadding()) {
         androidx.compose.animation.AnimatedVisibility(shown, enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.scaleIn(initialScale = 0.92f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.1f, 0f))) {
-            Column(Modifier.padding(horizontal = 14.dp, vertical = 70.dp)) {
+            Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 14.dp, vertical = 70.dp)) {
                 Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(30.dp)).background(Color.Black)) { ChatRow(c, m, s.copy(dividers = false)) }
                 Spacer(Modifier.height(12.dp))
-                Column(Modifier.fillMaxWidth(0.7f).clip(RoundedCornerShape(30.dp)).background(Color.Black).padding(vertical = 10.dp)) {
-                    MenuItem(L("Select"), Icons.Outlined.CheckCircle) { Ui.selected.clear(); Ui.selected.add(key); close() }
-                    if (unsavedPhone(c) != null) { val cx = androidx.compose.ui.platform.LocalContext.current; MenuItem(L("Add to contacts"), Icons.Outlined.PersonAdd) { addToContacts(cx, c); close() } }
-                    MenuItem(if (m.pinned) L("Unpin") else L("Pin"), Icons.Outlined.PushPin) { runAction("pin", c); close() }
-                    MenuItem(if (m.lowPriority) L("Remove from Low Priority") else L("Move to Low Priority"), Icons.Outlined.KeyboardDoubleArrowDown) { runAction("lowp", c); close() }
-                    MenuItem(if (m.muted) L("Unmute") else L("Mute"), if (m.muted) Icons.Outlined.Notifications else Icons.Outlined.NotificationsOff) {
-                        val on = !m.muted; Store.linked(key).forEach { x -> Store.editMeta(x) { it.copy(muted = on) } }; close()
+                val off = s.menuHidden.split(',').toSet()
+                fun on(id: String) = id !in off
+                // what an icon says by itself is one row of icons; the rest are named
+                Row(Modifier.clip(RoundedCornerShape(30.dp)).background(Color.Black).padding(horizontal = 6.dp, vertical = 2.dp)) {
+                    if (on("select")) MenuIcon(L("Select"), Icons.Outlined.CheckCircle) { Ui.selected.clear(); Ui.selected.add(key); close() }
+                    if (on("pin")) MenuIcon(if (m.pinned) L("Unpin") else L("Pin"), Icons.Outlined.PushPin, filled = m.pinned) { runAction("pin", c); close() }
+                    if (on("mute")) MenuIcon(if (m.muted) L("Unmute") else L("Mute"), if (m.muted) Icons.Outlined.Notifications else Icons.Outlined.NotificationsOff) {
+                        val v = !m.muted; Store.linked(key).forEach { x -> Store.editMeta(x) { it.copy(muted = v) } }; close()
                     }
-                    MenuItem(if (m.reminderAt > 0) L("Remove reminder") else L("Remind Me"), Icons.Outlined.AccessTime) {
-                        if (m.reminderAt > 0) { Store.editMeta(key) { it.copy(reminderAt = 0) }; close() } else { dlg = "remind" }
+                    if (on("read")) MenuIcon(if (unread) L("Mark as Read") else L("Mark as Unread"), if (unread) Icons.Outlined.MarkEmailRead else Icons.Outlined.MarkEmailUnread) { runAction("read", c); close() }
+                    if (on("delete")) MenuIcon(L("Delete chat"), Icons.Outlined.Delete) { dlg = "delete" }
+                }
+                val rows = listOf("contact", "lowp", "remind", "snooze", "lock", "vault", "unmerge", "label").any { on(it) && (it != "contact" || unsavedPhone(c) != null) && (it != "unmerge" || Store.channels(key).size > 1) }
+                if (rows) {
+                    Spacer(Modifier.height(10.dp))
+                    Column(Modifier.fillMaxWidth(0.7f).clip(RoundedCornerShape(30.dp)).background(Color.Black).padding(vertical = 10.dp)) {
+                        if (on("contact") && unsavedPhone(c) != null) { val cx = androidx.compose.ui.platform.LocalContext.current; MenuItem(L("Add to contacts"), Icons.Outlined.PersonAdd) { addToContacts(cx, c); close() } }
+                        if (on("lowp")) MenuItem(if (m.lowPriority) L("Remove from Low Priority") else L("Move to Low Priority"), Icons.Outlined.KeyboardDoubleArrowDown) { runAction("lowp", c); close() }
+                        if (on("remind")) MenuItem(if (m.reminderAt > 0) L("Remove reminder") else L("Remind Me"), Icons.Outlined.AccessTime) {
+                            if (m.reminderAt > 0) { Store.editMeta(key) { it.copy(reminderAt = 0) }; close() } else { dlg = "remind" }
+                        }
+                        if (on("snooze")) MenuItem(if (m.snoozeUntil > now) L("Unsnooze") else L("Snooze"), Icons.Outlined.Bedtime) {
+                            if (m.snoozeUntil > now) { Store.editMeta(key) { it.copy(snoozeUntil = 0) }; close() } else { dlg = "snooze" }
+                        }
+                        if (on("lock")) MenuItem(if (m.locked) L("Unlock chat") else L("Lock chat"), if (m.locked) Icons.Outlined.LockOpen else Icons.Outlined.Lock) {
+                            Nav.auth(L("Chat lock")) { Store.editMeta(key) { it.copy(locked = !it.locked) } }; close()
+                        }
+                        if (on("vault")) MenuItem(if (m.hidden) L("Take out of the vault") else L("Move to hidden vault"), Icons.Outlined.VisibilityOff) { if (m.hidden) HiddenVault.hide(key, false) else HiddenVault.put(key); close() }
+                        if (on("unmerge") && Store.channels(key).size > 1) MenuItem(L("Unmerge"), Icons.AutoMirrored.Outlined.CallSplit) { Store.unmerge(key); close() }
+                        if (on("label")) MenuItem(L("Label"), Icons.AutoMirrored.Outlined.Label, chevron = true) { dlg = "labels" }
                     }
-                    MenuItem(if (m.snoozeUntil > now) L("Unsnooze") else L("Snooze"), Icons.Outlined.Bedtime) {
-                        if (m.snoozeUntil > now) { Store.editMeta(key) { it.copy(snoozeUntil = 0) }; close() } else { dlg = "snooze" }
-                    }
-                    MenuItem(if (unread) L("Mark as Read") else L("Mark as Unread"), if (unread) Icons.Outlined.MarkEmailRead else Icons.Outlined.MarkEmailUnread) { runAction("read", c); close() }
-                    MenuItem(if (m.locked) L("Unlock chat") else L("Lock chat"), if (m.locked) Icons.Outlined.LockOpen else Icons.Outlined.Lock) {
-                        Nav.auth(L("Chat lock")) { Store.editMeta(key) { it.copy(locked = !it.locked) } }; close()
-                    }
-                    MenuItem(if (m.hidden) L("Take out of the vault") else L("Move to hidden vault"), Icons.Outlined.VisibilityOff) { if (m.hidden) HiddenVault.hide(key, false) else HiddenVault.put(key); close() }
-                    if (Store.channels(key).size > 1) MenuItem(L("Unmerge"), Icons.AutoMirrored.Outlined.CallSplit) { Store.unmerge(key); close() }
-                    MenuItem(L("Delete chat"), Icons.Outlined.Delete) { Store.removeChat(key); close() }
-                    HorizontalDivider(Modifier.padding(vertical = 6.dp), color = Color(0xFF3A3A3C))
-                    MenuItem(L("Label"), Icons.AutoMirrored.Outlined.Label, chevron = true) { dlg = "labels" }
                 }
             }
         }
@@ -861,6 +884,9 @@ fun ChatActions(key: String) {
             Store.editMeta(key) { it.copy(reminderAt = t) }; Notifier.alarm(t, ActionReceiver.REMIND, key, key.hashCode() + 11); close()
         }
         "labels" -> LabelPicker(key) { dlg = "" }
+        "delete" -> AlertDialog(onDismissRequest = { dlg = "" }, title = { Text(L("Delete chat")) }, text = { Text(app.booper.engine.Contacts.name(c.name())) },
+            confirmButton = { TextButton({ Store.removeChat(key); close() }) { Text(L("Delete chat")) } },
+            dismissButton = { TextButton({ dlg = "" }) { Text(L("Cancel")) } })
         "merge" -> MergePicker(key) { dlg = ""; close() }
     }
 }
@@ -879,7 +905,7 @@ fun MergePicker(key: String, onDismiss: () -> Unit) {
     val shown = cands.filter { q.isBlank() || it.name().contains(q, true) || app.booper.engine.Contacts.name(it.name()).contains(q, true) || it.id.substringBefore('@').contains(q) }
         .sortedWith(compareByDescending<Chat> { it.key in already }.thenByDescending { similar[it.key] ?: 0 }.thenByDescending { it.order })
     androidx.compose.ui.window.Dialog(onDismiss, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
-        Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding()) {
+        Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onDismiss) { Icon(Icons.Outlined.Close, null, tint = Color.White) }
                 Text(L("Merge with…"), Modifier.weight(1f).padding(start = 8.dp), fontSize = 20.sp, color = Color.White)
@@ -994,7 +1020,7 @@ fun SpacesScreen() {
                     OutlinedButton({ Nav.push(Screen.Settings) }, contentPadding = PaddingValues(8.dp), modifier = Modifier.size(40.dp)) { Icon(Icons.Outlined.Settings, null, Modifier.size(20.dp)) }
                 }
             }
-            item { MenuRow(Icons.Outlined.Inbox, L("Inbox"), selected = Ui.space == "inbox", trailing = { Count(unread { meta[it.key]?.archived != true }) }) { go("inbox") } }
+            item { MenuRow(Icons.Outlined.Inbox, L("Inbox"), selected = Ui.space == "inbox", trailing = { Count(unread { meta[it.key]?.archived != true && meta[it.key]?.lowPriority != true }) }) { go("inbox") } }
             item { MenuRow(Icons.Outlined.Archive, L("Archive"), selected = Ui.space == "archive") { go("archive") } }
             item { MenuRow(Icons.Outlined.AutoStories, L("Stories")) { Nav.replace(Screen.Stories) } }
             item { MenuRow(Icons.Outlined.Bookmark, L("Bookmarks")) { Nav.replace(Screen.Starred("")) } }
@@ -1054,14 +1080,14 @@ fun NewChatScreen() {
         (q.count { it.isDigit() } >= 4 && normDigits(q).let { n -> normDigits(c.title).contains(n) || normDigits(c.id.substringBefore('@')).contains(n) })) }.sortedByDescending { if (it.order > 1_000_000_000_000L) it.order else timeRank(it.time, it.order) }
     val digits = normDigits(q)
     val wa = accounts.firstOrNull { it.network == Network.WHATSAPP && it.loggedIn }
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()) {
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().navigationBarsPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null) }
             TextField(q, { q = it }, Modifier.weight(1f), placeholder = { Text(L("Search"), fontSize = 20.sp) }, singleLine = true,
                 colors = TextFieldDefaults.colors(focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent, focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent))
         }
         LazyColumn(Modifier.weight(1f)) {
-            item { NewRow(Icons.Outlined.Group, L("Create group")) { Nav.pop(); Ui.createGroup = true } }
+            item { NewRow(Icons.Outlined.Group, L("Create group")) { Nav.replace(Screen.CreateGroup) } }
             accounts.filter { it.network == Network.DISCORD && it.loggedIn && it.enabled }.forEach { a -> item { NewRow(Icons.Outlined.Groups, L("Friends and servers") + " · " + a.name) { Nav.pop(); Nav.push(Screen.Discord(a.id)) } } }
             item { NewRow(Icons.Outlined.Add, L("Join with link")) { Nav.pop(); Ui.joinLink = q.takeIf { "/" in it } ?: "" } }
             if (q.isBlank()) item { NewRow(Icons.Outlined.Campaign, L("Blast")) { Nav.pop(); Nav.push(Screen.Blast) } }
@@ -1125,45 +1151,6 @@ private fun PickRow(c: Chat) {
     }
 }
 
-
-@Composable
-fun CreateGroupDialog(onDismiss: () -> Unit) {
-    val accounts by Store.accounts.collectAsState()
-    val native = setOf(Network.WHATSAPP, Network.TELEGRAM, Network.INSTAGRAM, Network.DISCORD)
-    val nets = accounts.filter { it.enabled && ((it.loggedIn && it.network in native) || it.network == Network.TIKTOK || it.network == Network.MESSENGER) }
-    var sel by remember { mutableStateOf(nets.firstOrNull()?.id) }
-    var name by remember { mutableStateOf("") }
-    var members by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    var err by remember { mutableStateOf<String?>(null) }
-    val acc = nets.firstOrNull { it.id == sel }
-    val web = acc != null && acc.network !in native
-    AlertDialog(onDismissRequest = onDismiss, title = { Text(L("Create group")) }, text = {
-        Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) {
-            if (nets.isEmpty()) Text(L("No connected account for this network"))
-            nets.forEach { a -> Row(Modifier.fillMaxWidth().clickable { sel = a.id }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                RadioButton(sel == a.id, { sel = a.id }); NetTile(a.network, 22.dp); Spacer(Modifier.width(8.dp)); Text(a.name) } }
-            if (web) Text(L("This network has no group API — its own app opens inside Booper to create the group there."), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
-            else {
-                OutlinedTextField(name, { name = it }, label = { Text(L("Group name")) }, singleLine = true)
-                OutlinedTextField(members, { members = it }, label = { Text(L("Members")) }, placeholder = {
-                    Text(when (acc?.network) { Network.TELEGRAM, Network.INSTAGRAM -> "@user1, @user2"; Network.DISCORD -> L("Names of two or more friends"); else -> "+90555…, +90532…" }) })
-            }
-            err?.let { Text(it, color = Color(0xFFFF6B6B)) }
-        }
-    }, confirmButton = {
-        TextButton({
-            val a = acc ?: return@TextButton
-            if (web) {
-                val url = a.network.url
-                Engine.openUrl(a.id, url); onDismiss(); Nav.push(Screen.Web(a.id)); return@TextButton
-            }
-            if (busy || name.isBlank()) return@TextButton
-            busy = true
-            app.booper.engine.Native.createGroup(a.id, name.trim(), members) { e -> busy = false; if (e != null) err = L(e) else onDismiss() }
-        }) { Text(if (web) L("Open") else if (busy) L("Working…") else L("Create")) }
-    }, dismissButton = { TextButton(onDismiss) { Text(L("Cancel")) } })
-}
 
 /** Blast: send the same message to several chats at once (each gets its own copy). */
 @Composable

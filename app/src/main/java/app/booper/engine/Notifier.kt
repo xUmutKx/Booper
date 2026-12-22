@@ -125,7 +125,7 @@ object Notifier {
     /** A person with "tell me when online" just came online; at most once in ten minutes. */
     fun online(acc: Account, key: String) {
         val m = Store.meta(key); val now = System.currentTimeMillis()
-        if (!canPost() || m.hidden || Engine.looking(key) || now - (toldOnline[key] ?: 0L) < 10 * 60_000L) return
+        if (!canPost() || m.hidden || m.lowPriority || Engine.looking(key) || now - (toldOnline[key] ?: 0L) < 10 * 60_000L) return
         toldOnline[key] = now
         worker.execute { runCatching {
             val c = Store.chat(key)
@@ -148,7 +148,7 @@ object Notifier {
     fun call(acc: Account, key: String, id: String, who: String, video: Boolean, group: Boolean, here: Boolean) {
         if (!canPost()) return
         val m = Store.meta(key)
-        if (m.muted || m.hidden || Store.chat(key)?.mutedRemote == true) return
+        if (m.muted || m.hidden || m.lowPriority || Store.chat(key)?.mutedRemote == true) return
         val secret = m.locked || Prefs.v.obscureAll
         if (here) Voip.incoming(acc.id, key, id, if (secret) L("Incoming call") else m.nick.ifBlank { Contacts.name(who) }.ifBlank { Store.chat(key)?.title.orEmpty() },
             if (secret) null else Engine.avatarOverride(key) ?: Store.chat(key)?.avatar, video)
@@ -237,8 +237,14 @@ object Notifier {
         }
     }
 
+    private val everyone = Regex("""(^|\s)@(all|everyone|here|herkes)(?![\p{L}\p{N}_])""", RegexOption.IGNORE_CASE)
+    private fun calledOut(text: String) = Prefs.v.mentionAlways && everyone.containsMatchIn(text)
+    /** I am named in a group (or everyone is): rings although the group is muted or in Low Priority, if that is switched on. */
+    fun named(key: String, m: Message): Boolean = Prefs.v.mentionAlways && !m.out && (m.mention || calledOut(m.text)) && Store.chat(key)?.group == true
+
     /** Native core: one notification per incoming message. */
     fun native(acc: Account, key: String, m: Message) {
+        val named = named(key, m)
         val c = Store.chat(key) ?: run {
             val id = key.substringAfter('|'); val dg = id.substringBefore('@').filter { it.isDigit() }.takeLast(10)
             // same person under another id form (phone number vs. LID): reuse the stored chat for its name and picture
@@ -250,14 +256,14 @@ object Notifier {
         val preview = c.copy(preview = if (m.sender.isNotBlank()) "${m.sender}: $body" else body)
         // group members' pictures are fetched when their message arrives: give that a moment too
         val face = c.group && m.sender.isNotBlank() && Native.senderAvatars[m.sender] == null
-        if ((md == null || !Prefs.v.notifPreview) && !face) { message(acc, preview); return }
+        if ((md == null || !Prefs.v.notifPreview) && !face) { message(acc, preview, named = named); return }
         // wait briefly for the media download so the notification can show the picture
         val was = Store.readUntil(key)
         // opened and read while the picture was loading: nothing to announce any more
         fun read() = Store.readUntil(key).let { it > was && it >= m.ts }
         Thread {
             if (face) for (i in 0 until 8) { if (Native.senderAvatars[m.sender] != null) break; Thread.sleep(250) }
-            if (md == null || !Prefs.v.notifPreview) { if (!read()) message(acc, preview); return@Thread }
+            if (md == null || !Prefs.v.notifPreview) { if (!read()) message(acc, preview, named = named); return@Thread }
             // WhatsApp first stores a tiny blurry preview under the final name: give the real picture time to replace it
             // (groups keep the preview: the real picture is only loaded with a tap)
             val tap = Engine.tapToLoad(key)
@@ -271,7 +277,7 @@ object Notifier {
                 if (i == 6 && !tap && md.type == "image" && !Prefs.v.wifiOnly) Native.downloadMedia(key, md.src)
                 Thread.sleep(250)
             }
-            if (!read()) message(acc, preview, f)
+            if (!read()) message(acc, preview, f, named)
         }.start()
     }
 
@@ -290,17 +296,20 @@ object Notifier {
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
 
     /** Builds off the main thread so avatar files/URLs can be loaded before posting. */
-    private fun message(acc: Account, c: Chat, image: java.io.File? = null) {
-        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) worker.execute { runCatching { post(acc, c, image) } }
-        else runCatching { post(acc, c, image) }
+    private fun message(acc: Account, c: Chat, image: java.io.File? = null, named: Boolean = false) {
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) worker.execute { runCatching { post(acc, c, image, named) } }
+        else runCatching { post(acc, c, image, named) }
     }
 
-    private fun post(acc: Account, c: Chat, image: java.io.File? = null) {
+    private fun post(acc: Account, c: Chat, image: java.io.File? = null, named: Boolean = false) {
         val m = Store.meta(c.key)
         if (Engine.looking(c.key)) return
-        if (m.hidden || m.lowPriority || isStoryChat(c.id)) return
-        // muted under any of the ids of the same person (phone number / hidden id, merged chats) counts
-        if ((c.mutedRemote && !m.mentions) || Store.linked(c.key).any { Store.meta(it).muted || (!m.mentions && Store.chat(it)?.mutedRemote == true) }) return
+        if (m.hidden || isStoryChat(c.id)) return
+        // a web page only gives the text of the list: "@all" in it counts
+        if (!(named || (c.group && calledOut(c.preview)))) {
+            // muted or Low Priority under any of the ids of the same person (phone number / hidden id, merged chats) counts
+            if ((c.mutedRemote && !m.mentions) || Store.linked(c.key).any { Store.meta(it).let { x -> x.muted || x.lowPriority } || (!m.mentions && Store.chat(it)?.mutedRemote == true) }) return
+        }
         if (m.snoozeUntil > System.currentTimeMillis()) return
         if (!canPost()) return
         val s = Prefs.v
