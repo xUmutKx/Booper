@@ -92,8 +92,8 @@ object Notifier {
             Store.chats.value[acc.id]?.firstOrNull { x -> dg.length >= 10 && x.id.substringBefore('@').filter { it.isDigit() }.takeLast(10) == dg }?.copy(id = id)
                 ?: Chat(acc.id, id, m.sender.ifBlank { Contacts.name(id.substringBefore('@')).takeUnless { Contacts.isLid(it) || it == id.substringBefore('@') && it.all { ch -> ch.isDigit() } } ?: "" }.ifBlank { Contacts.fmt(id.substringBefore('@')) })
         }
-        val body = m.text.ifBlank { if (m.media.isNotEmpty()) when (m.media[0].type) { "audio" -> L("Voice message"); "video" -> L("Video"); "sticker" -> L("Sticker"); "file" -> L("File") + ": " + m.media[0].dur.substringBefore('|').ifBlank { "file" }; else -> L("Photo") } else "" }
-        val md = m.media.firstOrNull { it.type == "image" || it.type == "video" || it.type == "sticker" }
+        val body = if (m.viewOnce) L("View-once message") else m.text.ifBlank { if (m.media.isNotEmpty()) when (m.media[0].type) { "audio" -> L("Voice message"); "video" -> L("Video"); "sticker" -> L("Sticker"); "file" -> L("File") + ": " + m.media[0].dur.substringBefore('|').ifBlank { "file" }; else -> L("Photo") } else "" }
+        val md = if (m.viewOnce) null else m.media.firstOrNull { it.type == "image" || it.type == "video" || it.type == "sticker" }
         val preview = c.copy(preview = if (m.sender.isNotBlank()) "${m.sender}: $body" else body)
         // group members' pictures are fetched when their message arrives: give that a moment too
         val face = c.group && m.sender.isNotBlank() && Native.senderAvatars[m.sender] == null
@@ -183,9 +183,13 @@ object Notifier {
         val me = androidx.core.app.Person.Builder().setName(acc.name).build()
         val msg = NotificationCompat.MessagingStyle.Message(text.ifBlank { L("Photo") }, System.currentTimeMillis(), person)
         if (image != null && !hidden && !(s.obscureAll || m.obscure)) runCatching {
-            val uri = androidx.core.content.FileProvider.getUriForFile(app, "app.booper.files", image)
+            // stickers (webp, often animated) don't show in many notification shades: send a PNG of the first frame
+            val img = if (image.name.endsWith(".webp")) java.io.File(image.parentFile, image.name + ".notif.png").also { png ->
+                if (!png.exists()) android.graphics.BitmapFactory.decodeFile(image.absolutePath)?.let { b -> png.outputStream().use { b.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) } }
+            }.takeIf { it.exists() } ?: image else image
+            val uri = androidx.core.content.FileProvider.getUriForFile(app, "app.booper.files", img)
             app.grantUriPermission("com.android.systemui", uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            msg.setData(if (image.name.endsWith(".webp")) "image/webp" else "image/jpeg", uri)
+            msg.setData(if (img.name.endsWith(".png")) "image/png" else if (img.name.endsWith(".webp")) "image/webp" else "image/jpeg", uri)
         }
         val style = NotificationCompat.MessagingStyle(me).setConversationTitle(if (c.group) chatTitle else null).setGroupConversation(c.group)
         if (!hidden) runCatching {

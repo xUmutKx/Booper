@@ -571,8 +571,17 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
                 Spacer(Modifier.height(3.dp))
                 Row(verticalAlignment = Alignment.Top) {
                     val hidden = m.obscure || s.obscureAll
-                    val mm = if (s.senderDots && !m.locked) senderRe.find(app.booper.engine.Contacts.preview(c.preview))?.takeUnless { app.booper.engine.Contacts.isLid(it.groupValues[1]) } else null
-                    val shownPreview = app.booper.engine.Contacts.preview(c.preview).let { p -> senderRe.find(p)?.takeIf { app.booper.engine.Contacts.isLid(it.groupValues[1]) }?.groupValues?.get(2) ?: p }
+                    // merged chats: the row shows the newest message of all of them, the same one the chat ends with
+                    val allMsgs by Store.messages.collectAsState()
+                    val pv = remember(allMsgs, c.key, c.preview) {
+                        val last = (listOf(c.key) + Store.linked(c.key)).distinct().flatMap { allMsgs[it].orEmpty() }.maxByOrNull { it.ts }
+                        if (last == null || last.ts <= 0) c.preview else {
+                            val body = last.text.ifBlank { last.media.firstOrNull()?.let { md -> when (md.type) { "video" -> L("Video"); "audio" -> L("Voice message"); "sticker" -> L("Sticker"); "file" -> md.dur.substringBefore('|'); else -> L("Photo") } }.orEmpty() }
+                            if (body.isBlank()) c.preview else if (last.out) L("You") + ": " + body else if (c.group && last.sender.isNotBlank()) last.sender + ": " + body else body
+                        }
+                    }
+                    val mm = if (s.senderDots && !m.locked) senderRe.find(app.booper.engine.Contacts.preview(pv))?.takeUnless { app.booper.engine.Contacts.isLid(it.groupValues[1]) } else null
+                    val shownPreview = app.booper.engine.Contacts.preview(pv).let { p -> senderRe.find(p)?.takeIf { app.booper.engine.Contacts.isLid(it.groupValues[1]) }?.groupValues?.get(2) ?: p }
                     Row(Modifier.weight(1f).let { if (hidden && !m.locked && Build.VERSION.SDK_INT >= 31) it.blur(6.dp) else it }, verticalAlignment = Alignment.Top) {
                         // photos and stickers show themselves instead of their name
                         val typing = app.booper.engine.Native.typingNow.containsKey(c.key)

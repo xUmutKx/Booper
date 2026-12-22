@@ -87,7 +87,9 @@ data class Message(
     val date: String = "",
     val ts: Long = 0,
     val seen: Boolean = false,
-    val delivered: Boolean = false
+    val delivered: Boolean = false,
+    /** WhatsApp view-once: opens one time, then the file is deleted. */
+    val viewOnce: Boolean = false
 )
 
 /** Local-only per-chat state (pin, archive, labels, snooze…). */

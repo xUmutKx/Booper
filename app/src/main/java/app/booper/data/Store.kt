@@ -125,7 +125,8 @@ object Store {
         val merged = if (old == null) c.copy(unread = if (c.unread < 0) (if (visible) 0 else 1) else c.unread, title = c.title.ifBlank { c.id })
         else old.copy(
             title = c.title.ifBlank { old.title }, preview = c.preview.ifBlank { old.preview }, time = c.time.ifBlank { old.time },
-            unread = when { visible -> 0; c.unread < 0 -> old.unread + 1; else -> c.unread },
+            // a chat read here by archiving keeps its own count; the server's total would bring the old unread back
+            unread = when { visible -> 0; c.unread < 0 -> old.unread + 1; meta(c.key).archivedAt > 0 -> minOf(c.unread, old.unread); else -> c.unread },
             avatar = c.avatar ?: old.avatar, order = if (c.order > 0) c.order else old.order, group = c.group || old.group, mutedRemote = c.mutedRemote || old.mutedRemote
         )
         chats.value = chats.value + (acc to (listOf(merged) + list.filterNot { it.id == c.id })); save()
@@ -148,6 +149,8 @@ object Store {
         if (new.lowPriority != old.lowPriority) new = new.copy(muted = new.lowPriority)
         if (new.archived && !old.archived) new = new.copy(archivedAt = System.currentTimeMillis())
         meta.value = meta.value + (key to new); save()
+        // archiving reads the chat here only (nothing is sent to WhatsApp): the next message counts from 1
+        if (new.archived && !old.archived) setChatField(key) { it.copy(unread = 0) }
     }
 
     // ---------- merged chats (same person across networks)
@@ -289,7 +292,7 @@ object Store {
         o.optInt("u"), o.optString("av").ifBlank { null }, o.optBoolean("m"), o.optBoolean("g"), o.optLong("o"))
 
     fun msgJson(m: Message) = JSONObject().put("id", m.id).put("out", m.out).put("text", m.text).put("time", m.time)
-        .put("sender", m.sender).put("react", m.reactions).put("quote", m.quoted).put("date", m.date).put("ts", m.ts).put("seen", m.seen).put("dl", m.delivered)
+        .put("sender", m.sender).put("react", m.reactions).put("quote", m.quoted).put("date", m.date).put("ts", m.ts).put("seen", m.seen).put("dl", m.delivered).put("vo", m.viewOnce)
         .put("media", JSONArray(m.media.map { JSONObject().put("type", it.type).put("src", it.src).put("local", it.local ?: "").put("w", it.w).put("h", it.h).put("dur", it.dur) }))
     fun msgsFrom(a: JSONArray): List<Message> = (0 until a.length()).map { i ->
         val o = a.getJSONObject(i)
@@ -299,7 +302,7 @@ object Store {
             if (med == null) emptyList() else (0 until med.length()).map { j ->
                 val m = med.getJSONObject(j); Media(m.optString("type", "image"), m.optString("src"), m.optString("local").ifBlank { null }, m.optInt("w"), m.optInt("h"), m.optString("dur"))
             },
-            o.optString("react"), o.optString("quote"), o.optString("date"), o.optLong("ts"), o.optBoolean("seen"), o.optBoolean("dl")
+            o.optString("react"), o.optString("quote"), o.optString("date"), o.optLong("ts"), o.optBoolean("seen"), o.optBoolean("dl"), o.optBoolean("vo")
         )
     }
 }

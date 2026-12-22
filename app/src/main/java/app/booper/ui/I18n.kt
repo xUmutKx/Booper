@@ -493,7 +493,19 @@ private val TR: Map<String, String> = hashMapOf(
     "comma separated" to "virgülle ayır",
     "libgojni.so bundles ~20 Go bridges (WhatsApp, Telegram, Signal, Meta, Google Messages, Discord, Slack, X, LinkedIn, WeChat, Viber, KakaoTalk…). The rest is ffmpeg/HEIF codecs, ML Kit barcode, emoji font and Sentry." to "libgojni.so ~20 Go köprüsü içeriyor (WhatsApp, Telegram, Signal, Meta, Google Mesajlar, Discord, Slack, X, LinkedIn, WeChat, Viber, KakaoTalk…). Kalanı ffmpeg/HEIF codec'leri, ML Kit barkod, emoji fontu ve Sentry.",
     "new message" to "yeni mesaj",
-    "unlimited per network" to "ağ başına sınırsız"
+    "unlimited per network" to "ağ başına sınırsız",
+    "View-once message" to "Tek seferlik mesaj",
+    "Opened" to "Açıldı",
+    "Waiting for your phone to send it" to "Telefonunun göndermesi bekleniyor",
+    "View once" to "Tek seferlik",
+    "View once · tap to open" to "Tek seferlik · açmak için dokun",
+    "Long message" to "Uzun mesaj",
+    "%d characters" to "%d karakter",
+    "Tap to read" to "Okumak için dokun",
+    "Download failed" to "İndirilemedi",
+    "Saved to Download" to "Download klasörüne kaydedildi",
+    "Couldn't save" to "Kaydedilemedi",
+    "Read more" to "Devamını oku"
 )
 
 fun isTurkish(): Boolean = when (Prefs.v.lang) { 1 -> false; 2 -> true; else -> Locale.getDefault().language == "tr" }
