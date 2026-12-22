@@ -90,7 +90,7 @@ data class Settings(
     val customNotif: Boolean = false, // Booper's own notification layout instead of Android's conversation style
     val netRing: Boolean = false,     // white circle around the network logo in notifications
     val photoStack: Boolean = true,   // photos sent in one go show as a pile that opens into a grid
-    val quickEmojis: String = "👍 ❤️ 😂 😮 😢 🙏" // quick replies in notifications and the reaction row on messages
+    val quickEmojis: String = "👍 ❤️ 😂 😮 😢 🙏", // quick replies in notifications and the reaction row on messages
     val swipePages: Boolean = true,   // a sideways swipe on the list goes between Inbox and Archive (rows then have no swipe actions)
 ) {
     fun netMode(n: Network): Int = netVis.split(',').firstOrNull { it.startsWith(n.name + "=") }?.substringAfter('=')?.toIntOrNull() ?: 0
