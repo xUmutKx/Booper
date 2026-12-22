@@ -176,7 +176,7 @@ object Notifier {
         val canBubble = Build.VERSION.SDK_INT >= 30 && ((s.bubbles && m.bubble != 2 && !s.customNotif) || m.bubble == 1)
         val custom = s.customNotif && !canBubble
         // In groups the message author gets their own letter avatar; the group photo stays on the conversation.
-        val badged = withNetwork(avatar, acc.network.tile)
+        val badged = withNetwork(avatar, acc.network.tile, pair = custom)
         val senderIcon = if (c.group && senderName != chatTitle)
             avatarBitmap(Native.senderAvatars[senderName] ?: Native.senderAvatars[c.preview.substringBefore(": ", "")]) ?: initialsBitmap(senderName)
             else badged
@@ -200,7 +200,7 @@ object Notifier {
             old?.messages?.takeLast(6)?.forEach { style.addMessage(it) }
         }
         style.addMessage(msg)
-        shortcut(c.key, chatTitle, badged)
+        shortcut(c.key, chatTitle, if (custom) withNetwork(avatar, acc.network.tile) else badged)
         val nb = NotificationCompat.Builder(app, if (hit || (s.bypassDnd && s.showBypassDnd)) CH_KEY else CH_MSG)
             .setSmallIcon(acc.network.glyph.takeIf { it != 0 } ?: R.drawable.ic_notify)
             .setContentTitle(chatTitle)
@@ -278,7 +278,7 @@ object Notifier {
     }
 
     /** The chat picture with the network logo as a mini round badge floating over its lower left edge. */
-    private fun withNetwork(avatar: android.graphics.Bitmap, tile: Int): android.graphics.Bitmap {
+    private fun withNetwork(avatar: android.graphics.Bitmap, tile: Int, pair: Boolean = false): android.graphics.Bitmap {
         val size = 192
         val out = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
         val cv = android.graphics.Canvas(out)
@@ -286,26 +286,32 @@ object Notifier {
         val logo = if (tile == 0) null else androidx.core.content.ContextCompat.getDrawable(app, tile)
         // the picture leaves a small margin so the badge can hang over its edge
         val inset = if (logo == null) 0 else 28
-        cv.drawBitmap(avatar, null, android.graphics.Rect(inset, 0, size, size - inset), p)
+        cv.drawBitmap(avatar, null, if (pair && logo != null) android.graphics.Rect(14, 0, size - 14, size - 28) else android.graphics.Rect(inset, 0, size, size - inset), p)
         if (logo != null) {
             // a true square with the mark in its exact middle: the same gap on all four sides. Size and curve are
             // those of the app badge Android hangs on the other corner; that one reaches a little below the picture, this one cannot
-            val w = 95f; val left = 0f; val top = size - w
-            val shape = squircle(android.graphics.RectF(left, top, left + w, size.toFloat()))
-            p.color = android.graphics.Color.BLACK; cv.drawPath(shape, p)
-            cv.save(); cv.clipPath(shape)
-            // the mark itself (without the empty margin of its file) is about as tall as Booper's
-            val m = markBounds(tile, logo)
-            val k = 66f / maxOf(m.height(), m.width())
-            cv.translate(left + w / 2 - m.centerX() * k, top + w / 2 - m.centerY() * k); cv.scale(k, k)
-            logo.setBounds(0, 0, MARK, MARK); logo.draw(cv)
-            cv.restore()
-            if (Prefs.v.netRing) {
-                p.style = android.graphics.Paint.Style.STROKE; p.strokeWidth = 4f; p.color = android.graphics.Color.WHITE
-                cv.drawPath(squircle(android.graphics.RectF(left + 2f, top + 2f, left + w - 2f, size - 2f)), p)
-            }
+            badge(cv, p, 0f, tile, logo)
+            // Booper's own layout: Android adds no badge there, so Booper's is drawn here too, the exact mirror of the other
+            if (pair) androidx.core.content.ContextCompat.getDrawable(app, R.drawable.ic_notify)?.let { badge(cv, p, size - 95f, R.drawable.ic_notify, it) }
         }
         return out
+    }
+    /** One black square with a mark in its middle, standing on the lower edge of the 192 px picture. */
+    private fun badge(cv: android.graphics.Canvas, p: android.graphics.Paint, left: Float, res: Int, logo: android.graphics.drawable.Drawable) {
+        val w = 95f; val bottom = 192f; val top = bottom - w
+        val shape = squircle(android.graphics.RectF(left, top, left + w, bottom))
+        p.style = android.graphics.Paint.Style.FILL; p.color = android.graphics.Color.BLACK; cv.drawPath(shape, p)
+        // the mark itself, without the empty margin of its file
+        val m = markBounds(res, logo)
+        val k = 66f / maxOf(m.height(), m.width())
+        cv.save(); cv.clipPath(shape)
+        cv.translate(left + w / 2 - m.centerX() * k, top + w / 2 - m.centerY() * k); cv.scale(k, k)
+        logo.setBounds(0, 0, MARK, MARK); logo.draw(cv)
+        cv.restore()
+        if (Prefs.v.netRing) {
+            p.style = android.graphics.Paint.Style.STROKE; p.strokeWidth = 4f; p.color = android.graphics.Color.WHITE
+            cv.drawPath(squircle(android.graphics.RectF(left + 2f, top + 2f, left + w - 2f, bottom - 2f)), p)
+        }
     }
     /** The rounded square the launcher cuts app icons into. */
     private fun squircle(r: android.graphics.RectF) = android.graphics.Path().apply {
