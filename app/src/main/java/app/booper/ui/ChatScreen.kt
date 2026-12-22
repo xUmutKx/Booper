@@ -839,7 +839,9 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
         .size((14 + 12 * p).dp).graphicsLayer { alpha = p; scaleX = 0.6f + 0.4f * p; scaleY = 0.6f + 0.4f * p }, tint = if (p >= 1f) Color.White else Color.Gray)
     if (gIn && !grouped) {
         val nm = msg.sender.takeIf { it.isNotBlank() && !app.booper.engine.Contacts.isLid(it) } ?: "?"
-        Box(Modifier.padding(start = 6.dp, top = 14.dp).size(28.dp).clip(CircleShape).background(Color.Black).border(1.dp, nameColor(nm).copy(alpha = 0.8f), CircleShape)
+        Box(Modifier.padding(start = 6.dp, top = 14.dp).size(28.dp).clip(CircleShape).background(Color.Black)
+            // the coloured ring only stands in for a missing picture
+            .then(if (Native.senderAvatars[nm] == null) Modifier.border(1.dp, nameColor(nm).copy(alpha = 0.8f), CircleShape) else Modifier)
             .clickable { openPerson(Ui.chatKey.substringBefore('|'), nm) }, contentAlignment = Alignment.Center) {
             Text(nm.trimStart('~', '+', ' ').take(1).uppercase().ifBlank { "?" }, fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.Bold)
             Native.senderAvatars[nm]?.let { AsyncImage(it, null, Modifier.fillMaxSize().clip(CircleShape), contentScale = ContentScale.Crop) }

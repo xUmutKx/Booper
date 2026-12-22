@@ -573,8 +573,14 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
                     val mm = if (s.senderDots && !m.locked) senderRe.find(app.booper.engine.Contacts.preview(c.preview))?.takeUnless { app.booper.engine.Contacts.isLid(it.groupValues[1]) } else null
                     val shownPreview = app.booper.engine.Contacts.preview(c.preview).let { p -> senderRe.find(p)?.takeIf { app.booper.engine.Contacts.isLid(it.groupValues[1]) }?.groupValues?.get(2) ?: p }
                     Row(Modifier.weight(1f).let { if (hidden && !m.locked && Build.VERSION.SDK_INT >= 31) it.blur(6.dp) else it }, verticalAlignment = Alignment.Top) {
+                        // photos and stickers show themselves instead of their name
+                        val typing = app.booper.engine.Native.typingNow.containsKey(c.key)
+                        val pic = if (typing || hidden || m.locked) null else Store.messages.value[c.key]?.lastOrNull()?.takeIf { it.text.isBlank() }
+                            ?.media?.firstOrNull { it.type == "image" || it.type == "sticker" }?.src
+                        val thumb = if (pic != null && mv >= 0) Engine.mediaFile(pic) ?: pic.takeIf { it.startsWith("http") } else null
+                        if (pic != null && thumb == null && s.autoPhotos) LaunchedEffect(pic) { app.booper.engine.Native.downloadMedia(c.key, pic) }
                         PreviewText(if (app.booper.engine.Native.typingNow.containsKey(c.key)) L("typing…") else if (mm != null) "${mm.groupValues[1].trim()}: ${mm.groupValues[2]}" else shownPreview,
-                            m.locked, if (s.compact) 1 else 2, MaterialTheme.colorScheme.onSurface.copy(alpha = if (unread) 1f else 0.82f))
+                            m.locked, if (s.compact) 1 else 2, MaterialTheme.colorScheme.onSurface.copy(alpha = if (unread) 1f else 0.82f), thumb = thumb)
                     }
                     if (unread) Box(Modifier.padding(start = 8.dp, top = 2.dp).defaultMinSize(minWidth = 20.dp, minHeight = 20.dp).clip(CircleShape)
                         // muted chats: the count inverted, white on black, so it does not call for attention
