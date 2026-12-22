@@ -29,6 +29,7 @@ import app.booper.ui.L
 import app.booper.data.Chat
 import app.booper.data.Media
 import app.booper.data.Message
+import app.booper.data.Network
 import app.booper.data.Prefs
 import app.booper.data.Store
 import app.booper.data.strings
@@ -167,7 +168,7 @@ object Engine {
     /** Instagram has to be asked for new messages: less often while nobody is looking. */
     private fun pace(seen: Boolean) {
         val sec = if (seen || !Prefs.v.webSaver) 25 else 90
-        Store.accounts.value.filter { it.enabled && it.network == app.booper.data.Network.INSTAGRAM }.forEach { a -> io.launch { Native.interval(a.id, sec) } }
+        Store.accounts.value.filter { it.enabled && it.network == Network.INSTAGRAM }.forEach { a -> io.launch { Native.interval(a.id, sec) } }
     }
     private val io = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
 
@@ -314,7 +315,7 @@ object Engine {
     /** Opens a URL (e.g. a Discord invite) inside the account's own web client. */
     fun openUrl(accId: String, url: String) = main.post { Store.account(accId)?.let { a ->
         val w = (sessions[accId] ?: ensure(a)).web
-        if (a.network == app.booper.data.Network.DISCORD) DiscordWeb.ready { w.loadUrl(url) } else w.loadUrl(url)
+        if (a.network == Network.DISCORD) DiscordWeb.ready { w.loadUrl(url) } else w.loadUrl(url)
     } }
     /** Opens a path of the network's site in the account's own page. */
     fun openPage(accId: String, path: String) {
@@ -331,7 +332,7 @@ object Engine {
         if (Store.account(accId)?.network?.kind == Kind.NATIVE) {
             Native.logout(accId)
             // Discord's page was signed in too
-            if (Store.account(accId)?.network == app.booper.data.Network.DISCORD) main.post {
+            if (Store.account(accId)?.network == Network.DISCORD) main.post {
                 cookies(accId).removeAllCookies(null); stop(accId)
                 main.postDelayed({ if (multiProfile) runCatching { ProfileStore.getInstance().deleteProfile("acc_$accId") } }, 800)
             }
