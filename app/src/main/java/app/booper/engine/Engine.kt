@@ -87,6 +87,8 @@ object Engine {
         main.post { Store.accounts.value.filter { it.enabled && it.network.kind == Kind.WEB }.forEach { ensure(it) } }
         Native.connectAll()
     }
+    /** Web pages that are not on screen are loaded again, e.g. after the connection came back. */
+    fun reloadHidden() = main.post { sessions.values.filter { it.web.parent == null }.forEach { runCatching { it.web.reload() } } }
     private fun kind(key: String) = Store.account(key.substringBefore('|'))?.network?.kind ?: Kind.WEB
 
     fun session(accId: String): Session? = sessions[accId]
