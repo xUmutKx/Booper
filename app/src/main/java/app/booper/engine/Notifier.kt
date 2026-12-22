@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import app.booper.ui.isStoryChat
+import app.booper.ui.isStoryChat
 import android.content.Intent
 import android.os.Build
 import android.speech.tts.TextToSpeech
@@ -390,7 +391,7 @@ object Notifier {
         runCatching {
             val enabled = Store.accounts.value.filter { it.enabled }.associateBy { it.id }
             Store.chats.value.filterKeys { it in enabled }.values.flatten()
-                .filter { c -> !app.booper.ui.isStoryChat(c.id) && Store.meta(c.key).let { !it.locked && !it.hidden } }
+                .filter { c -> !isStoryChat(c.id) && Store.meta(c.key).let { !it.locked && !it.hidden } }
                 .sortedByDescending { it.order }.distinctBy { Store.meta(it.key).link.ifBlank { it.key } }.take(8)
                 // the most recent one is pushed last, so it ranks first
                 .asReversed().forEach { c ->
