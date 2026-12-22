@@ -61,6 +61,9 @@ object Native : Listener {
     /** WhatsApp-style "save incoming media to gallery". */
     private fun toGallery(key: String) {
         if (key.substringBefore('.') in voFiles) return
+        // pictures and videos of statuses stay inside Booper
+        val id = key.substringBefore('.')
+        if (Store.messages.value.any { (k, list) -> app.booper.ui.isStoryChat(k.substringAfter('|')) && list.any { m -> m.media.any { it.src.removePrefix("bm:").substringBefore('.') == id } } }) return
         if (key.endsWith(".webp")) { // stickers go to Booper's own sticker collection, never the gallery
             runCatching { File(Engine.mediaDir(), key).takeIf { it.exists() }?.copyTo(File(Engine.stickerDir(), key), overwrite = true) }
             return

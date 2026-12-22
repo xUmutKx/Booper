@@ -5,6 +5,7 @@ import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.ModeComment
 import androidx.compose.material.icons.outlined.BlurOn
 import androidx.compose.foundation.border
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.blur
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -35,6 +36,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.Icon
 import kotlinx.coroutines.launch
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -195,6 +197,7 @@ private object FeedCache {
     val src = mutableStateOf("all")
     val typed = mutableStateOf("")
     val query = mutableStateOf("")
+    val searching = mutableStateOf(false)
     val list = androidx.compose.foundation.lazy.LazyListState()
     /** Accounts, order and search the posts were loaded for. */
     var loadedFor = ""
@@ -215,6 +218,7 @@ fun FeedScreen() {
     var sort by remember { mutableStateOf(rp("redditSort").ifBlank { "best" }) }
     var typed by FeedCache.typed
     var query by FeedCache.query
+    var searching by FeedCache.searching
     var refreshing by remember { mutableStateOf(false) }
     var turn by remember { mutableStateOf(0) }
     var redditDlg by remember { mutableStateOf(false) }
@@ -276,6 +280,10 @@ fun FeedScreen() {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null) }
             Text(L("Social"), Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.Medium)
+            if (rd != null && src != "ig") IconButton({
+                searching = !searching
+                if (!searching) { typed = ""; query = "" } else scope.launch { FeedCache.list.scrollToItem(0) }
+            }) { Icon(if (searching) Icons.Outlined.Close else Icons.Outlined.Search, L("Search")) }
             IconButton({ redditDlg = true }) { Icon(Icons.Outlined.Settings, null) }
         }
         if (redditDlg) RedditKeyDialog { redditDlg = false; if (it) { rToken = ""; scope.launch { load(true) } } }
@@ -301,11 +309,19 @@ fun FeedScreen() {
         LazyColumn(Modifier.fillMaxSize().vScrollbar(state), state = state) {
             if (rd != null && src != "ig") item(key = "reddit-bar") {
                 Column(Modifier.padding(horizontal = 12.dp)) {
-                    androidx.compose.material3.OutlinedTextField(typed, { typed = it }, Modifier.fillMaxWidth(), singleLine = true, shape = CircleShape,
-                        placeholder = { Text(L("Search, or r/subreddit")) },
-                        trailingIcon = if (query.isNotBlank() || typed.isNotBlank()) ({ IconButton({ typed = ""; query = "" }) { Icon(Icons.Outlined.Close, L("Close")) } }) else null,
-                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
-                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { query = typed.trim(); if (query.isNotBlank()) src = "rd" }))
+                    // the search field opens from the button at the top
+                    if (searching || query.isNotBlank()) {
+                        val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+                        LaunchedEffect(Unit) { if (query.isBlank()) runCatching { focus.requestFocus() } }
+                        val go = { q: String -> query = q; typed = q; if (q.isNotBlank()) src = "rd" }
+                        androidx.compose.material3.OutlinedTextField(typed, { typed = it }, Modifier.fillMaxWidth().focusRequester(focus), singleLine = true, shape = CircleShape,
+                            placeholder = { Text(L("Search, or r/subreddit")) },
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { go(typed.trim()) }))
+                        // one tap goes straight into the subreddit of that name
+                        val sub = typed.trim().removePrefix("/").removePrefix("r/").replace(" ", "")
+                        if (sub.isNotBlank() && query != "r/$sub") androidx.compose.material3.TextButton({ go("r/$sub") }) { Text("r/$sub") }
+                    }
                     Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf("best" to "Best", "hot" to "Hot", "new" to "New", "top" to "Top", "rising" to "Rising").forEach { (k, name) ->
                             FilterChip(sort == k, { sort = k; rsp().edit().putString("redditSort", k).apply() }, { Text(name) })
