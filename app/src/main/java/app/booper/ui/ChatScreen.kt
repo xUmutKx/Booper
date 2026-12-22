@@ -1613,7 +1613,7 @@ private fun ViewOnceCard(msg: Message, bg: Color, fg: Color, shape: Shape, onLon
     val opened = msg.text == "vo:opened"
     val (label, sub) = when {
         opened -> L("Opened") to null
-        md == null -> L("View-once message") to L("Waiting for your phone to send it")
+        md == null -> L("View-once message") to L("Open it on your phone")
         msg.out -> (if (video) L("Video") else L("Photo")) to L("View once")
         !ready -> (if (video) L("Video") else L("Photo")) to L("Downloading…")
         else -> (if (video) L("Video") else L("Photo")) to L("View once · tap to open")

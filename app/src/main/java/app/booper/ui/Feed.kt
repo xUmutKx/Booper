@@ -288,6 +288,15 @@ fun FeedScreen() {
             if (rd != null) FilterChip(blur, { blur = !blur; revealed.clear(); sp.edit().putBoolean("feedBlur", blur).apply() }, { Icon(Icons.Outlined.BlurOn, L("Blur"), Modifier.size(20.dp)) })
         }
         val shown = posts.filter { p -> (nsfw || !p.nsfw) && p.id !in hiddenSeen && when { src == "all" -> true; src == "ig" -> p.net == Network.INSTAGRAM; else -> p.net == Network.REDDIT } }
+        // the pictures of the posts below are fetched before they are scrolled to
+        val ahead by androidx.compose.runtime.rememberUpdatedState(shown)
+        val ctx = androidx.compose.ui.platform.LocalContext.current
+        LaunchedEffect(state) {
+            snapshotFlow { (state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) to ahead.size }.collect { (at, _) ->
+                ahead.drop((at - 2).coerceAtLeast(0)).take(6).flatMap { it.media }.map { it.url.substringBefore("#v=") }.filter { it.startsWith("http") }
+                    .forEach { coil.Coil.imageLoader(ctx).enqueue(coil.request.ImageRequest.Builder(ctx).data(it).build()) }
+            }
+        }
         androidx.compose.material3.pulltorefresh.PullToRefreshBox(refreshing, { refreshing = true; scope.launch { load(true) } }, Modifier.weight(1f)) {
         LazyColumn(Modifier.fillMaxSize().vScrollbar(state), state = state) {
             if (rd != null && src != "ig") item(key = "reddit-bar") {

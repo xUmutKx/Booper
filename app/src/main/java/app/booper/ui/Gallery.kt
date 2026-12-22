@@ -122,6 +122,37 @@ private val tiktokId = Regex("tiktok\\.com/(?:embed/v2|player/v1)/(\\d+)")
 private const val TT_UA = "Mozilla/5.0 (Linux; Android 14; SM-S911B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
 
 private class TT(val url: String, val cookies: String, val images: List<String>)
+/** Addresses read a moment ago (also ahead of time, for the next videos). They expire, so they are kept briefly. */
+private val ttReady = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, TT>>()
+private fun ttCached(id: String): TT? = ttReady[id]?.takeIf { System.currentTimeMillis() - it.first < 10 * 60_000L }?.second
+private suspend fun tiktokResolve(id: String): TT? = ttCached(id)
+    ?: (withContext(Dispatchers.IO) { tiktokDirect(id) } ?: tiktokWeb(id))?.also { ttReady[id] = System.currentTimeMillis() to it }
+
+/** Videos already fetched ahead of time, and the ones being fetched right now. */
+private val fetching: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet<String>())
+private fun fetchedVideo(url: String): File? = if (url.startsWith("http")) File(Engine.mediaDir(), Engine.hash(url) + ".mp4").takeIf { it.exists() } else null
+
+/** Gets the next videos and pictures ready while the current one is on screen. */
+private suspend fun preload(ctx: Context, items: List<GalleryItem>, from: Int) {
+    val metered = ctx.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered == true
+    if (app.booper.data.Prefs.v.wifiOnly && metered) return
+    for (i in listOf(from + 1, from + 2, from + 3)) {
+        val item = items.getOrNull(i) ?: continue
+        val tt = tiktokId.find(item.src)?.groupValues?.get(1)
+        if (tt != null) {
+            // the page right next to this one reads its own address already
+            if (i > from + 1) tiktokResolve(tt)?.images?.forEach { coil.Coil.imageLoader(ctx).enqueue(coil.request.ImageRequest.Builder(ctx).data(it).build()) }
+        } else if (item.video) {
+            val url = videoUrl(item.src)
+            if (url == null) Native.downloadMedia(Ui.chatKey, item.src)
+            // whole files only for the very next one, so little data is wasted
+            else if (i == from + 1 && url.startsWith("http") && ".m3u8" !in url && fetching.add(url)) {
+                try { localCopy(item.src, true) } finally { fetching.remove(url) }
+            }
+        } else imageModel(item.src)?.let { coil.Coil.imageLoader(ctx).enqueue(coil.request.ImageRequest.Builder(ctx).data(it).build()) }
+    }
+}
+
 /** Direct mp4 (or slideshow pictures) of a TikTok id, read from the public page's embedded JSON; null if blocked. */
 private fun tiktokDirect(id: String): TT? = runCatching {
     val cn = URL("https://www.tiktok.com/@_/video/$id").openConnection() as HttpURLConnection
@@ -244,6 +275,7 @@ fun GalleryScreen(items: List<GalleryItem>, start: Int) {
     val video = remember { VideoState() }
     val mv by Engine.mediaVersion.collectAsState()
     val item = items.getOrNull(pager.currentPage) ?: return
+    LaunchedEffect(pager.settledPage) { preload(ctx, items, pager.settledPage) }
     LaunchedEffect(pager.settledPage) { zoom = 1f; off = Offset.Zero; paused = false; video.pos = 0; video.dur = 0 }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -289,7 +321,7 @@ fun GalleryScreen(items: List<GalleryItem>, start: Int) {
                         else { LaunchedEffect(it0.src) { Native.downloadMedia(Ui.chatKey, it0.src) }; CircularProgressIndicator(color = Color.White) }
                     }
                     else -> {
-                        val url = if (mv >= 0) videoUrl(it0.src) else null
+                        val url = if (mv >= 0) videoUrl(it0.src)?.let { u -> remember(u, current) { fetchedVideo(u)?.absolutePath ?: u } } else null
                         if (current && url != null) VideoPlayer(url, emptyMap(), !paused, if (fast) 2f else 1f, video, zm,
                             onError = { Toast.makeText(ctx, L("Could not play video"), Toast.LENGTH_SHORT).show() }, onEnd = { video.seek(0); paused = true; controls = true })
                         else {
@@ -349,7 +381,8 @@ private fun androidx.compose.ui.input.pointer.PointerInputChange.positionChanged
 private fun TikTokPage(id: String, src: String, current: Boolean, playing: Boolean, speed: Float, video: VideoState, modifier: Modifier) {
     var direct by remember(id) { mutableStateOf<TT?>(null) }
     var failed by remember(id) { mutableStateOf(false) }
-    LaunchedEffect(id) { direct = withContext(Dispatchers.IO) { tiktokDirect(id) } ?: tiktokWeb(id); if (direct == null) failed = true }
+    // pages next to the current one are composed too: only the shown video may open the fallback page
+    LaunchedEffect(id) { direct = tiktokResolve(id); if (direct == null) failed = true }
     val d = direct
     when {
         !current -> imageModel(src)?.let { AsyncImage(it, null, modifier, contentScale = ContentScale.Fit) }
@@ -391,7 +424,7 @@ private fun TikTokPage(id: String, src: String, current: Boolean, playing: Boole
             HorizontalPager(pg, modifier) { i -> AsyncImage(d.images[i], null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
         }
         else -> VideoPlayer(d.url, mapOf("Cookie" to d.cookies, "Referer" to "https://www.tiktok.com/", "User-Agent" to TT_UA), playing, speed, video, modifier,
-            onError = { failed = true }, onEnd = { video.seek(0); video.player?.start() })
+            onError = { ttReady.remove(id); failed = true }, onEnd = { video.seek(0); video.player?.start() })
     }
 }
 
