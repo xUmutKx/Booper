@@ -1,5 +1,7 @@
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -479,7 +481,7 @@ private fun AiSetup(accId: String) {
 
 /** Official login page for networks with no open protocol (TikTok, Messenger, Reddit, …). After login it runs hidden. */
 @Composable
-fun WebScreen(accId: String) {
+fun WebScreen(accId: String, title: String = "") {
     val acc = Store.account(accId) ?: run { Nav.pop(); return }
     val status by Store.status.collectAsState()
     val accounts by Store.accounts.collectAsState()
@@ -493,12 +495,12 @@ fun WebScreen(accId: String) {
             IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null) }
             NetTile(acc.network, 28.dp); Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
-                Text(acc.name, fontSize = 18.sp)
+                Text(title.ifBlank { acc.name }, fontSize = 18.sp, maxLines = 1)
                 Text(status[accId] ?: "", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             IconButton({ Engine.reload(accId) }) { Icon(Icons.Outlined.Refresh, null) }
         }
-        if (loggedIn) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFF16C47F)).clickable { Nav.home() }.padding(14.dp)) {
+        if (loggedIn && title.isBlank()) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFF16C47F)).clickable { Nav.home() }.padding(14.dp)) {
             Text(L("Connected — tap to go to your inbox"), color = Color.Black, fontWeight = FontWeight.SemiBold)
         }
         AndroidView({ c -> FrameLayout(c).also { it.setBackgroundColor(android.graphics.Color.BLACK); Engine.attach(accId, it, ctx) } }, Modifier.fillMaxSize().background(Color.Black))
@@ -695,12 +697,18 @@ fun NotificationsScreen() {
     SubPage(L("Notifications")) {
         item { SwitchRow(Icons.Outlined.Notifications, L("Notifications"), null, s.notifications) { v -> set { it.copy(notifications = v) } } }
         item { SwitchRow(Icons.Outlined.ChatBubbleOutline, L("Message preview"), null, s.notifPreview) { v -> set { it.copy(notifPreview = v) } } }
+        item { SwitchRow(Icons.Outlined.ViewAgenda, L("Custom notification layout"), L("Booper's own layout instead of Android's conversation style"), s.customNotif) { v -> set { it.copy(customNotif = v) } } }
+        item { SwitchRow(Icons.Outlined.RadioButtonUnchecked, L("White ring around the network logo"), null, s.netRing) { v -> set { it.copy(netRing = v) } } }
+        item {
+            var v by remember(s.quickEmojis) { mutableStateOf(s.quickEmojis) }
+            androidx.compose.material3.OutlinedTextField(v, { t -> v = t; if (t.isNotBlank()) set { it.copy(quickEmojis = t) } }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                singleLine = true, label = { Text(L("Quick emojis (space between)")) })
+        }
+        item { SwitchRow(Icons.Outlined.PhotoLibrary, L("Photo stacks"), L("Photos sent together show as one pile"), s.photoStack) { v -> set { it.copy(photoStack = v) } } }
         item { SwitchRow(Icons.Outlined.Reply, L("Quick reply popup"), L("Tapping a notification opens a floating reply window"), s.quickReply) { v -> set { it.copy(quickReply = v) } } }
         item { SwitchRow(Icons.Outlined.Keyboard, L("Inline reply in notification"), L("Off: Reply opens Booper's black reply window"), s.inlineReply) { v -> set { it.copy(inlineReply = v) } } }
         item { SwitchRow(Icons.Outlined.Sync, L("Background connection"), L("Keeps networks connected without Google services"), s.backgroundSync) { v ->
             set { it.copy(backgroundSync = v) }; if (v) SyncService.start(ctx) else SyncService.stop(ctx) } }
-        item { SwitchRow(Icons.Outlined.NotificationsActive, L("Persistent connection notification"), L("Off: shown only while connecting"), s.persistentSyncNotif) { v ->
-            set { it.copy(persistentSyncNotif = v) }; SyncService.stop(ctx); SyncService.start(ctx) } }
         item {
             Column(Modifier.padding(horizontal = 32.dp)) {
                 Text(L("Sync interval") + ": ${s.syncIntervalSec} s")

@@ -92,14 +92,27 @@ object Notifier {
             Store.chats.value[acc.id]?.firstOrNull { x -> dg.length >= 10 && x.id.substringBefore('@').filter { it.isDigit() }.takeLast(10) == dg }?.copy(id = id)
                 ?: Chat(acc.id, id, m.sender.ifBlank { Contacts.name(id.substringBefore('@')).takeUnless { Contacts.isLid(it) || it == id.substringBefore('@') && it.all { ch -> ch.isDigit() } } ?: "" }.ifBlank { Contacts.fmt(id.substringBefore('@')) })
         }
-        val body = m.text.ifBlank { if (m.media.isNotEmpty()) when (m.media[0].type) { "audio" -> L("Voice message"); "video" -> L("Video"); else -> L("Photo") } else "" }
+        val body = m.text.ifBlank { if (m.media.isNotEmpty()) when (m.media[0].type) { "audio" -> L("Voice message"); "video" -> L("Video"); "sticker" -> L("Sticker"); "file" -> L("File") + ": " + m.media[0].dur.substringBefore('|').ifBlank { "file" }; else -> L("Photo") } else "" }
         val md = m.media.firstOrNull { it.type == "image" || it.type == "video" || it.type == "sticker" }
         val preview = c.copy(preview = if (m.sender.isNotBlank()) "${m.sender}: $body" else body)
-        if (md == null || !Prefs.v.notifPreview) { message(acc, preview); return }
+        // group members' pictures are fetched when their message arrives: give that a moment too
+        val face = c.group && m.sender.isNotBlank() && Native.senderAvatars[m.sender] == null
+        if ((md == null || !Prefs.v.notifPreview) && !face) { message(acc, preview); return }
         // wait briefly for the media download so the notification can show the picture
         Thread {
+            if (face) for (i in 0 until 8) { if (Native.senderAvatars[m.sender] != null) break; Thread.sleep(250) }
+            if (md == null || !Prefs.v.notifPreview) { message(acc, preview); return@Thread }
+            // WhatsApp first stores a tiny blurry preview under the final name: give the real picture time to replace it
+            val wanted = if (md.type == "image") minOf(if (md.w > 0) md.w else 640, 640) * 3 / 4 else 0
+            fun width(f: java.io.File) = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true; android.graphics.BitmapFactory.decodeFile(f.absolutePath, this) }.outWidth
             var f: java.io.File? = null
-            repeat(16) { if (f == null) { f = Engine.mediaFile(md.src)?.takeIf { it.length() > 0 }; if (f == null) Thread.sleep(250) } }
+            for (i in 0 until 40) {
+                f = Engine.mediaFile(md.src)?.takeIf { it.length() > 0 }
+                if (f != null && width(f) >= wanted) break
+                // not fetched by itself (auto download off): ask for it, unless only Wi-Fi is allowed
+                if (i == 6 && md.type == "image" && !Prefs.v.wifiOnly) Native.downloadMedia(key, md.src)
+                Thread.sleep(250)
+            }
             message(acc, preview, f)
         }.start()
     }
@@ -127,7 +140,9 @@ object Notifier {
     private fun post(acc: Account, c: Chat, image: java.io.File? = null) {
         val m = Store.meta(c.key)
         if (Engine.visibleChat == c.key) return
-        if (m.muted || c.mutedRemote || m.hidden || m.lowPriority || isStoryChat(c.id)) return
+        if (m.hidden || m.lowPriority || isStoryChat(c.id)) return
+        // muted under any of the ids of the same person (phone number / hidden id, merged chats) counts
+        if (c.mutedRemote || Store.linked(c.key).any { Store.meta(it).muted || Store.chat(it)?.mutedRemote == true }) return
         if (m.snoozeUntil > System.currentTimeMillis()) return
         if (!canPost()) return
         val s = Prefs.v
@@ -155,9 +170,14 @@ object Notifier {
         val text = Contacts.preview(body).let { b -> if (senderName != chatTitle && b.startsWith("$senderName: ")) b.removePrefix("$senderName: ") else b }
         // Chat photo when there is one, otherwise an AMOLED circle with the first letter.
         val photo = avatarBitmap(Engine.avatarOverride(c.key) ?: c.avatar ?: Store.chat(c.key)?.avatar)
-        val avatar = withNetBadge(photo ?: initialsBitmap(chatTitle), acc.network)
+        val avatar = photo ?: initialsBitmap(chatTitle)
+        val canBubble = Build.VERSION.SDK_INT >= 30 && ((s.bubbles && m.bubble != 2 && !s.customNotif) || m.bubble == 1)
+        val custom = s.customNotif && !canBubble
         // In groups the message author gets their own letter avatar; the group photo stays on the conversation.
-        val senderIcon = if (c.group && senderName != chatTitle) initialsBitmap(senderName) else avatar
+        val badged = withNetwork(avatar, acc.network.tile)
+        val senderIcon = if (c.group && senderName != chatTitle)
+            avatarBitmap(Native.senderAvatars[senderName] ?: Native.senderAvatars[c.preview.substringBefore(": ", "")]) ?: initialsBitmap(senderName)
+            else badged
         val person = androidx.core.app.Person.Builder().setName(senderName).setKey(c.key + senderName).setImportant(true)
             .setIcon(androidx.core.graphics.drawable.IconCompat.createWithBitmap(senderIcon)).build()
         val me = androidx.core.app.Person.Builder().setName(acc.name).build()
@@ -174,84 +194,139 @@ object Notifier {
             old?.messages?.takeLast(6)?.forEach { style.addMessage(it) }
         }
         style.addMessage(msg)
-        shortcut(c.key, chatTitle, bubbleBitmap(photo ?: initialsBitmap(chatTitle), acc.network))
+        shortcut(c.key, chatTitle, badged)
         val nb = NotificationCompat.Builder(app, if (hit || (s.bypassDnd && s.showBypassDnd)) CH_KEY else CH_MSG)
             .setSmallIcon(acc.network.glyph.takeIf { it != 0 } ?: R.drawable.ic_notify)
             .setContentTitle(chatTitle)
             .setContentText(body)
-            .setSubText(acc.name)
-            .setStyle(style)
             .apply {
-                // a shortcut makes Android overlay the Booper app icon on the avatar; only attach one when bubbles need it
-                if (((Prefs.v.bubbles && m.bubble != 2) || m.bubble == 1) && Build.VERSION.SDK_INT >= 30) setShortcutId(c.key)
-                if (((Prefs.v.bubbles && m.bubble != 2) || m.bubble == 1) && Build.VERSION.SDK_INT >= 30) runCatching {
+                if (custom) return@apply
+                setStyle(style)
+                // the shortcut makes this a conversation notification: large picture, one face per sender, bubble button
+                setShortcutId(c.key)
+                if (canBubble && Build.VERSION.SDK_INT >= 30) runCatching {
                     val bi = PendingIntent.getActivity(app, id + 2, Intent(app, BubbleActivity::class.java).putExtra("chat", c.key).putExtra("bubble", true)
                         .setData(android.net.Uri.parse("booper://bubble/" + android.net.Uri.encode(c.key))), PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-                    // plain circular picture (an adaptive icon would shrink it and cut the corner badge); the badge sits inside the circle
-                    val icon = androidx.core.graphics.drawable.IconCompat.createWithBitmap(bubbleBitmap(photo ?: initialsBitmap(chatTitle), acc.network))
+                    // the bubble itself shows the plain picture, no network logo on it
+                    val icon = androidx.core.graphics.drawable.IconCompat.createWithBitmap(avatar)
                     setBubbleMetadata(NotificationCompat.BubbleMetadata.Builder(bi, icon).setDesiredHeight(640).setAutoExpandBubble(false).setSuppressNotification(false).build())
                 }
             }
-            .apply { avatar?.let { setLargeIcon(it) } }
+            .apply { if (!custom) setLargeIcon(badged) }
+            .apply {
+                if (!custom) return@apply
+                val line = (if (c.group && senderName != chatTitle) "$senderName: " else "") + text.ifBlank { L("Photo") }
+                val lines = synchronized(history) {
+                    if (app.getSystemService(NotificationManager::class.java).activeNotifications.none { it.id == id }) history.remove(c.key)
+                    history.getOrPut(c.key) { mutableListOf() }.also { if (!hidden) { it.add(line); while (it.size > 7) it.removeAt(0) } }.toList()
+                }
+                val picture = if (image != null && !hidden && !(s.obscureAll || m.obscure)) picture(image, 1080) else null
+                val thumb = if (picture != null) picture(image!!, 160) else null
+                val count = if (hidden) 0 else maxOf(c.unread, lines.size)
+                fun views(layout: Int, body2: CharSequence) = android.widget.RemoteViews(app.packageName, layout).apply {
+                    setImageViewBitmap(R.id.n_avatar, badged)
+                    setTextViewText(R.id.n_title, chatTitle)
+                    setTextViewText(R.id.n_text, body2)
+                    if (count > 1) { setTextViewText(R.id.n_count, if (count > 99) "99+" else count.toString()); setViewVisibility(R.id.n_count, android.view.View.VISIBLE) }
+                }
+                val last = bold(if (hidden) body else lines.lastOrNull() ?: body, c.group)
+                setStyle(NotificationCompat.DecoratedCustomViewStyle())
+                // closed and popping up it is one row, like a compact Android notification; opening it shows the large view
+                fun row() = android.widget.RemoteViews(app.packageName, R.layout.notif_line).apply {
+                    setImageViewBitmap(R.id.n_avatar, badged)
+                    setTextViewText(R.id.n_text, oneLine(chatTitle, last))
+                    if (thumb != null) { setImageViewBitmap(R.id.n_thumb, thumb); setViewVisibility(R.id.n_thumb, android.view.View.VISIBLE) }
+                }
+                setCustomContentView(row())
+                setCustomHeadsUpContentView(row())
+                val full = bold(if (hidden) body else lines.joinToString("\n").ifBlank { body }, c.group)
+                setCustomBigContentView(views(R.layout.notif_big, full).apply {
+                    // with a picture the text makes room so the whole picture shows
+                    if (picture != null) { setImageViewBitmap(R.id.n_picture, picture); setViewVisibility(R.id.n_picture, android.view.View.VISIBLE); setInt(R.id.n_text, "setMaxLines", 2) }
+                })
+            }
             .setColor(0xFF000000.toInt())
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(open)
             .setGroup(acc.id)
-            .addAction(if (s.inlineReply) NotificationCompat.Action.Builder(0, L("Reply"), replyPi)
-                .addRemoteInput(RemoteInput.Builder("reply").setLabel(L("Message")).build()).setAllowGeneratedReplies(true)
-                .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY).build()
-                else NotificationCompat.Action.Builder(0, L("Reply"), quickPi).setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
-                    .setShowsUserInterface(true).build())
-            .addAction(0, L("Mark read"), readPi)
+        // Android gives a notification three buttons: the first two quick emojis on the left, Reply on the right
+        s.emojis().take(2).forEachIndexed { i, e ->
+            val pi = PendingIntent.getBroadcast(app, id, Intent(app, ActionReceiver::class.java).setAction(ActionReceiver.REPLY)
+                .setData(android.net.Uri.parse("booper:emoji/$i/${android.net.Uri.encode(c.key)}")).putExtra("chat", c.key).putExtra("emoji", e),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            nb.addAction(NotificationCompat.Action.Builder(0, e, pi).setShowsUserInterface(false).build())
+        }
+        val input = RemoteInput.Builder("reply").setLabel(L("Message")).build()
+        nb.addAction(if (s.inlineReply) NotificationCompat.Action.Builder(0, L("Reply"), replyPi)
+            .addRemoteInput(input).setAllowGeneratedReplies(false)
+            .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY).build()
+            else NotificationCompat.Action.Builder(0, L("Reply"), quickPi).setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
+                .setShowsUserInterface(true).build())
+        nb.setAllowSystemGeneratedContextualActions(false)
         synchronized(threads) { threads[c.key] = nb to style }
         val n = nb.build()
         runCatching { NotificationManagerCompat.from(app).notify(id, n) }
         if (s.noisyMode && !m.locked) main.post { speak("${c.title}: ${if (s.obscureAll || m.obscure) L("new message") else c.preview}") }
     }
 
-    private val avatarCache = HashMap<String, android.graphics.Bitmap?>()
-    /** Circular avatar for conversation-style notifications (file or https). */
-    /** Network logo tile drawn in the avatar's bottom-right corner, like Beeper. */
-    private fun withNetBadge(base: android.graphics.Bitmap, n: Network): android.graphics.Bitmap = runCatching {
-        val res = n.tile.takeIf { it != 0 } ?: return base
-        val tile = android.graphics.BitmapFactory.decodeResource(app.resources, res) ?: return base
-        val out = base.copy(android.graphics.Bitmap.Config.ARGB_8888, true)
+    /** The chat picture with the network logo as a mini round badge floating over its lower left edge. */
+    private fun withNetwork(avatar: android.graphics.Bitmap, tile: Int): android.graphics.Bitmap {
+        val size = 192
+        val out = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
         val cv = android.graphics.Canvas(out)
-        val d = out.width * 0.42f; val x = 0f; val y = out.height - d
-        val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-        p.color = android.graphics.Color.BLACK; cv.drawCircle(x + d / 2, y + d / 2, d / 2 + 2f, p)
-        val clip = android.graphics.Path().apply { addCircle(x + d / 2, y + d / 2, d / 2, android.graphics.Path.Direction.CW) }
-        cv.save(); cv.clipPath(clip)
-        cv.drawBitmap(tile, zoomSrc(tile), android.graphics.RectF(x, y, x + d, y + d), p)
-        cv.restore()
-        out
-    }.getOrDefault(base)
-
-    /** Centre crop of a badge tile (the logo fills the circle, same look as in the app). */
-    private fun zoomSrc(t: android.graphics.Bitmap): android.graphics.Rect {
-        val i = (t.width * (1 - 1 / 1.45f) / 2).toInt(); val j = (t.height * (1 - 1 / 1.45f) / 2).toInt()
-        return android.graphics.Rect(i, j, t.width - i, t.height - j)
+        val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG)
+        val logo = if (tile == 0) null else androidx.core.content.ContextCompat.getDrawable(app, tile)
+        // the picture leaves a small margin so the badge can hang over its edge
+        val inset = if (logo == null) 0 else 14
+        cv.drawBitmap(avatar, null, android.graphics.Rect(inset, 0, size, size - inset), p)
+        if (logo != null) {
+            // same size and shape as the app icon Android puts on the other corner
+            val d = 100
+            val box = android.graphics.RectF(0f, (size - d).toFloat(), d.toFloat(), size.toFloat())
+            val corner = d * 0.36f
+            p.color = android.graphics.Color.BLACK; cv.drawRoundRect(box, corner, corner, p)
+            cv.save()
+            cv.clipPath(android.graphics.Path().apply { addRoundRect(box, corner, corner, android.graphics.Path.Direction.CW) })
+            logo.setBounds(0, size - d, d, size); logo.draw(cv)
+            cv.restore()
+            if (Prefs.v.netRing) {
+                p.style = android.graphics.Paint.Style.STROKE; p.strokeWidth = 4f; p.color = android.graphics.Color.WHITE
+                cv.drawRoundRect(android.graphics.RectF(box).apply { inset(2f, 2f) }, corner, corner, p)
+            }
+        }
+        return out
+    }
+    /** "Name  message" with the name in bold, for the one-row notification. */
+    private fun oneLine(title: String, message: CharSequence): CharSequence =
+        android.text.SpannableStringBuilder(title).apply { setSpan(android.text.style.StyleSpan(android.graphics.Typeface.BOLD), 0, length, 0); append("  "); append(message) }
+    /** Sender names in bold: every "name: text" line in groups, and the own replies. */
+    private fun bold(text: String, group: Boolean): CharSequence {
+        val out = android.text.SpannableString(text)
+        var at = 0
+        for (line in text.split('\n')) {
+            val colon = line.indexOf(": ")
+            if (colon in 1..39 && (group || line.startsWith(L("You") + ": ")))
+                out.setSpan(android.text.style.StyleSpan(android.graphics.Typeface.BOLD), at, at + colon + 1, 0)
+            at += line.length + 1
+        }
+        return out
     }
 
-    /** Bubble icon: the picture with the network logo tucked inside its lower-left edge. */
-    private fun bubbleBitmap(base: android.graphics.Bitmap, n: Network): android.graphics.Bitmap = runCatching {
-        val res = n.tile.takeIf { it != 0 } ?: return base
-        val tile = android.graphics.BitmapFactory.decodeResource(app.resources, res) ?: return base
-        val out = base.copy(android.graphics.Bitmap.Config.ARGB_8888, true)
-        val cv = android.graphics.Canvas(out)
-        val r = out.width / 2f; val d = out.width * 0.34f
-        val dist = r - d / 2 - 3f
-        val cx = r - dist * 0.707f; val cy = r + dist * 0.707f
-        val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-        p.color = android.graphics.Color.BLACK; cv.drawCircle(cx, cy, d / 2 + 2f, p)
-        val clip = android.graphics.Path().apply { addCircle(cx, cy, d / 2, android.graphics.Path.Direction.CW) }
-        cv.save(); cv.clipPath(clip)
-        cv.drawBitmap(tile, zoomSrc(tile), android.graphics.RectF(cx - d / 2, cy - d / 2, cx + d / 2, cy + d / 2), p)
-        cv.restore()
-        out
-    }.getOrDefault(base)
+    private val avatarCache = HashMap<String, android.graphics.Bitmap?>()
+    /** Circular avatar for conversation-style notifications (file or https). */
+    /** Lines shown so far in each custom notification. */
+    private val history = HashMap<String, MutableList<String>>()
+    /** The picture file decoded to at most [max] pixels on its longer side. */
+    private fun picture(f: java.io.File, max: Int): android.graphics.Bitmap? = runCatching {
+        val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeFile(f.absolutePath, o)
+        var ss = 1; while (maxOf(o.outWidth, o.outHeight) / (ss * 2) >= max) ss *= 2
+        val b = android.graphics.BitmapFactory.decodeFile(f.absolutePath, android.graphics.BitmapFactory.Options().apply { inSampleSize = ss })
+        val k = max.toFloat() / maxOf(b.width, b.height)
+        if (k < 1f) android.graphics.Bitmap.createScaledBitmap(b, (b.width * k).toInt().coerceAtLeast(1), (b.height * k).toInt().coerceAtLeast(1), true) else b
+    }.getOrNull()
 
     private fun avatarBitmap(src: String?): android.graphics.Bitmap? {
         if (src.isNullOrBlank()) return null
@@ -306,12 +381,30 @@ object Notifier {
     private val threads = HashMap<String, Pair<NotificationCompat.Builder, NotificationCompat.MessagingStyle>>()
     fun replied(key: String, text: String) = runCatching {
         val (b, st) = synchronized(threads) { threads[key] } ?: return@runCatching
-        st.addMessage(text, System.currentTimeMillis(), null as androidx.core.app.Person?)
-        b.setStyle(st).setOnlyAlertOnce(true)
+        val own = synchronized(history) { history[key]?.also { it.add(L("You") + ": " + text) }?.joinToString("\n") }
+        if (own != null && Prefs.v.customNotif && Store.meta(key).bubble != 1) {
+            val group = Store.chat(key)?.group == true
+            val title = Store.meta(key).nick.ifBlank { Store.chat(key)?.title.orEmpty() }
+            val row = oneLine(title, bold(own.substringAfterLast("\n"), group))
+            b.contentView?.setTextViewText(R.id.n_text, row)
+            b.headsUpContentView?.setTextViewText(R.id.n_text, row)
+            b.bigContentView?.setTextViewText(R.id.n_text, bold(own, group))
+        } else { st.addMessage(text, System.currentTimeMillis(), null as androidx.core.app.Person?); b.setStyle(st) }
+        b.setOnlyAlertOnce(true)
         NotificationManagerCompat.from(app).notify(key.hashCode(), b.build())
     }
 
     fun cancel(key: String) = NotificationManagerCompat.from(app).cancel(key.hashCode())
+
+    /** After an answer from the notification it goes away. It is updated first: Android ignores a cancel while its reply box still waits. */
+    fun answered(key: String, text: String) {
+        replied(key, text)
+        main.postDelayed({
+            cancel(key)
+            synchronized(threads) { threads.remove(key) }
+            synchronized(history) { history.remove(key) }
+        }, 700)
+    }
 
     fun speak(text: String) {
         val t = tts

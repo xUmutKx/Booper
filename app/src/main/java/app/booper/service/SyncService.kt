@@ -1,6 +1,8 @@
 package app.booper.service
 
+import android.app.AlarmManager
 import android.app.PendingIntent
+import android.net.ConnectivityManager
 import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -23,27 +25,52 @@ import app.booper.ui.MainActivity
 /** Keeps the process (and the hidden WebViews) alive so messages arrive without Google Play Services. */
 class SyncService : Service() {
     private var wake: PowerManager.WakeLock? = null
+    private var netCallback: ConnectivityManager.NetworkCallback? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
     private var notif: android.app.Notification? = null
     private val h by lazy { android.os.Handler(mainLooper) }
     private val retry = Runnable { goForeground() }
 
-    /** specialUse has no 6-hour cap (dataSync does on Android 15). If the system still refuses, keep running and retry every 5 minutes instead of stopping. */
+    /** specialUse has no time limit; dataSync (6 hours a day on Android 15) is the fallback when the system refuses it. */
     private fun goForeground() {
         h.removeCallbacks(retry)
         val n = notif ?: return
-        val type = when { Build.VERSION.SDK_INT >= 34 -> ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE; Build.VERSION.SDK_INT >= 29 -> ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC; else -> 0 }
-        val ok = runCatching { ServiceCompat.startForeground(this, 42, n, type) }.isSuccess
+        val types = when {
+            Build.VERSION.SDK_INT >= 34 -> listOf(ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            Build.VERSION.SDK_INT >= 29 -> listOf(ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            else -> listOf(0)
+        }
+        val ok = types.any { t -> runCatching { ServiceCompat.startForeground(this, 42, n, t) }.isSuccess }
         if (!ok) h.postDelayed(retry, 5 * 60_000L)
     }
 
-    // Android 15: the foreground time limit was reached -> drop and immediately start again
+    // Android 15: the dataSync time limit was reached -> switch to the other type at once (a later restart from the background would be refused)
     override fun onTimeout(startId: Int, fgsType: Int) {
-        runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
-        h.postDelayed({ goForeground() }, 1000)
+        goForeground()
     }
-    override fun onTimeout(startId: Int) { onTimeout(startId, 0) }
+    override fun onTimeout(startId: Int) { goForeground() }
+
+    /** Keeps the phone awake long enough to connect and fetch what piled up. */
+    private fun stayAwake() = runCatching { wake?.acquire(60_000L) }
+
+    override fun onCreate() {
+        super.onCreate()
+        wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "booper:sync").apply { setReferenceCounted(false) }
+        // internet back (or Wi-Fi <-> mobile): connect now instead of waiting for the next retry
+        netCallback = object : ConnectivityManager.NetworkCallback() {
+            private var current: android.net.Network? = null
+            private var lost = false
+            override fun onAvailable(network: android.net.Network) {
+                val changed = current != null && current != network
+                val back = lost
+                current = network; lost = false
+                h.post { stayAwake(); Engine.startAll(); if (back || changed) Engine.reloadHidden() }
+            }
+            override fun onLost(network: android.net.Network) { lost = true }
+        }
+        runCatching { getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(netCallback!!) }
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
@@ -52,24 +79,38 @@ class SyncService : Service() {
             .setContentText(Store.accounts.value.count { it.enabled }.let { n -> "$n " + if (n == 1) L("account syncing on this device") else L("accounts syncing on this device") })
             .setOngoing(true).setSilent(true).setColor(0xFF000000.toInt()).setContentIntent(open).setPriority(NotificationCompat.PRIORITY_MIN).build()
         notif = n
+        // the service stays in the foreground for as long as it runs: without that Android freezes the app within minutes
         goForeground()
-        if (wake == null) wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "booper:sync")
+        stayAwake()
         Engine.startAll()
-        if (!Prefs.v.persistentSyncNotif) android.os.Handler(mainLooper).postDelayed({
-            runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
-        }, 1200)
+        scheduleWake(this)
         return START_STICKY
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) { MainActivity.sessionUnlocked = false; super.onTaskRemoved(rootIntent) }
-    override fun onDestroy() { h.removeCallbacks(retry); wake?.let { if (it.isHeld) it.release() }; super.onDestroy() }
+    override fun onDestroy() {
+        h.removeCallbacks(retry)
+        netCallback?.let { runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) } }
+        wake?.let { if (it.isHeld) it.release() }
+        super.onDestroy()
+    }
 
     companion object {
+        private fun wakeIntent(c: Context) = PendingIntent.getBroadcast(c, 4242, Intent(c, BootReceiver::class.java).setAction("app.booper.KEEPALIVE"),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        /** Every 15 minutes, also while the phone dozes: starts the service again if the system killed it. */
+        fun scheduleWake(c: Context) = runCatching {
+            c.getSystemService(AlarmManager::class.java).setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + 15 * 60_000L, wakeIntent(c))
+        }
         fun start(c: Context) {
             if (!Prefs.v.backgroundSync || Store.accounts.value.isEmpty()) return
+            scheduleWake(c)
             runCatching { androidx.core.content.ContextCompat.startForegroundService(c, Intent(c, SyncService::class.java)) }
         }
-        fun stop(c: Context) = c.stopService(Intent(c, SyncService::class.java))
+        fun stop(c: Context) {
+            runCatching { c.getSystemService(AlarmManager::class.java).cancel(wakeIntent(c)) }
+            c.stopService(Intent(c, SyncService::class.java))
+        }
     }
 }
 
@@ -79,13 +120,14 @@ class ActionReceiver : BroadcastReceiver() {
         when (i.action) {
             REPLY -> {
                 val key = i.getStringExtra("chat") ?: return
-                val text = RemoteInput.getResultsFromIntent(i)?.getCharSequence("reply")?.toString()?.takeIf { it.isNotBlank() } ?: return
+                val text = i.getStringExtra("emoji") ?: RemoteInput.getResultsFromIntent(i)?.getCharSequence("reply")?.toString()?.takeIf { it.isNotBlank() } ?: return
                 val pr = goAsync()
-                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                    runCatching { Engine.send(key, text); Engine.markRead(key) }
-                    Notifier.replied(key, text); pr.finish()
-                }, 600)
+                Engine.sendFromNotification(key, text) { ok ->
+                    if (ok) Notifier.answered(key, text) else Notifier.replied(key, L("Not sent") + ": " + text)
+                    pr.finish()
+                }
             }
+            MUTE -> { val key = i.getStringExtra("chat") ?: return; Store.editMeta(key) { it.copy(muted = true) }; Notifier.cancel(key) }
             READ -> { val key = i.getStringExtra("chat") ?: return; Engine.markRead(key); Notifier.cancel(key) }
             REMIND -> {
                 val key = i.getStringExtra("x") ?: return
@@ -100,7 +142,7 @@ class ActionReceiver : BroadcastReceiver() {
         }
     }
     companion object {
-        const val REPLY = "app.booper.REPLY"; const val READ = "app.booper.READ"
+        const val REPLY = "app.booper.REPLY"; const val READ = "app.booper.READ"; const val MUTE = "app.booper.MUTE"
         const val REMIND = "app.booper.REMIND"; const val SEND_LATER = "app.booper.SEND_LATER"
     }
 }

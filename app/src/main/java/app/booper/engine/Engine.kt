@@ -87,6 +87,8 @@ object Engine {
         main.post { Store.accounts.value.filter { it.enabled && it.network.kind == Kind.WEB }.forEach { ensure(it) } }
         Native.connectAll()
     }
+    /** Web pages that are not on screen are loaded again, e.g. after the connection came back. */
+    fun reloadHidden() = main.post { sessions.values.filter { it.web.parent == null }.forEach { runCatching { it.web.reload() } } }
     private fun kind(key: String) = Store.account(key.substringBefore('|'))?.network?.kind ?: Kind.WEB
 
     fun session(accId: String): Session? = sessions[accId]
@@ -262,6 +264,13 @@ object Engine {
             main.postDelayed({ js(acc, "__booper.send(${q(text)})") }, 2500)
             main.postDelayed({ if (visibleChat != key) closeChat(key) }, 6000)
         }
+    }
+
+    /** A reply typed in the notification: goes out at once and reports whether it left. */
+    fun sendFromNotification(key: String, text: String, done: (Boolean) -> Unit) {
+        if (kind(key) == Kind.NATIVE) { Native.sendNow(key, text) { ok -> if (ok) markRead(key); main.post { done(ok) } }; return }
+        // a web page may still be starting
+        main.postDelayed({ val ok = runCatching { send(key, text); markRead(key) }.isSuccess; done(ok) }, 600)
     }
 
     fun sendFile(key: String, name: String, mime: String, bytes: ByteArray, caption: String) {

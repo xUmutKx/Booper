@@ -37,6 +37,8 @@ android {
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true; buildConfig = true }
     packaging { resources { excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "DebugProbesKt.bin", "kotlin-tooling-metadata.json") } }
+    // the Go core is 32 MB: stored compressed it makes the download less than half the size
+    packaging { jniLibs { useLegacyPackaging = true } }
     dependenciesInfo { includeInApk = false; includeInBundle = false }
 }
 dependencies {
@@ -52,6 +54,7 @@ dependencies {
     implementation("androidx.biometric:biometric:1.1.0")
     implementation("androidx.fragment:fragment-ktx:1.8.5")
     implementation("io.coil-kt:coil-compose:2.7.0")
+    implementation("io.coil-kt:coil-gif:2.7.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("com.google.android.gms:play-services-mlkit-subject-segmentation:16.0.0-beta1")
     // Go core (WhatsApp/Telegram/Instagram), built by CI with gomobile from /core
