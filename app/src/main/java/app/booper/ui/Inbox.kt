@@ -585,7 +585,8 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
                     Row(Modifier.weight(1f).let { if (hidden && !m.locked && Build.VERSION.SDK_INT >= 31) it.blur(6.dp) else it }, verticalAlignment = Alignment.Top) {
                         // photos and stickers show themselves instead of their name
                         val typing = app.booper.engine.Native.typingNow.containsKey(c.key)
-                        val pic = if (typing || hidden || m.locked) null else Store.messages.value[c.key]?.lastOrNull()?.takeIf { it.text.isBlank() }
+                        // the same newest message the row's text comes from (merged chats included); a caption does not hide the picture
+                        val pic = if (typing || hidden || m.locked) null else (listOf(c.key) + Store.linked(c.key)).distinct().flatMap { allMsgs[it].orEmpty() }.maxByOrNull { it.ts }
                             ?.media?.firstOrNull { it.type == "image" || it.type == "sticker" }?.src
                         val thumb = if (pic != null && mv >= 0) Engine.mediaFile(pic) ?: pic.takeIf { it.startsWith("http") } else null
                         if (pic != null && thumb == null && s.autoPhotos) LaunchedEffect(pic) { app.booper.engine.Native.downloadMedia(c.key, pic) }

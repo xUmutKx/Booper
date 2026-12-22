@@ -334,6 +334,8 @@ private val TR: Map<String, String> = hashMapOf(
     "Locked" to "Kilitli",
     "Locked chat" to "Kilitli sohbet",
     "Locked chats" to "Kilitli sohbetler",
+    "Hide connection notification" to "Bağlantı bildirimini gizle",
+    "Android keeps Booper connected; turn the \"Background connection\" channel off to hide its notification" to "Android Booper'ı bağlı tutar; bildirimi gizlemek için \"Arka plan bağlantısı\" kanalını kapat",
     "Number not available" to "Numara bilinmiyor",
     "Add to contacts" to "Rehbere ekle",
     "Notification sound" to "Bildirim sesi",
