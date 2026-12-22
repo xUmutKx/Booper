@@ -261,7 +261,7 @@ private fun MailSetup(done: () -> Unit) {
         OutlinedTextField(smtp, { smtp = it; manual = true }, label = { Text("SMTP") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
         if (err.isNotBlank()) Text(err, Modifier.padding(top = 10.dp), color = MaterialTheme.colorScheme.error)
         val dom = user.substringAfter('@', "").trim().lowercase()
-        val microsoft = dom.isNotBlank() && listOf("outlook.", "hotmail.", "live.", "msn.", "office365", "nku.edu").any { dom.startsWith(it) || dom == it.trimEnd('.') }
+        val microsoft = "office365" in imap || "outlook" in imap || (dom.isNotBlank() && listOf("outlook.", "hotmail.", "live.", "msn.").any { dom.startsWith(it) })
         val lctx = androidx.compose.ui.platform.LocalContext.current
         if (microsoft) Text(L("Microsoft (Outlook, Hotmail, Office 365) no longer accepts the account password over IMAP; it needs a Microsoft sign-in, which Booper does not have yet."),
             Modifier.padding(top = 10.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -398,6 +398,18 @@ private fun mailAutoconfig(domain: String): Pair<String, String> {
             fun host(kind: String, type: String): String? = Regex("<${kind}Server type=\"$type\">.*?<hostname>([^<]+)</hostname>", RegexOption.DOT_MATCHES_ALL).find(xml)?.groupValues?.get(1)?.trim()
             val i = host("incoming", "imap"); val o = host("outgoing", "smtp")
             if (i != null && o != null) return i to o
+        }
+    }
+    // the domain's own mail servers (MX) tell who really runs it: school and company addresses on Google Workspace or Microsoft 365
+    runCatching {
+        val cn = java.net.URL("https://dns.google/resolve?name=$domain&type=MX").openConnection() as java.net.HttpURLConnection
+        cn.connectTimeout = 6000; cn.readTimeout = 6000
+        val mx = org.json.JSONObject(cn.inputStream.bufferedReader().readText()).optJSONArray("Answer")?.let { a -> (0 until a.length()).joinToString(" ") { a.getJSONObject(it).optString("data").lowercase() } }.orEmpty()
+        when {
+            "google.com" in mx || "googlemail.com" in mx -> return "imap.gmail.com" to "smtp.gmail.com"
+            "outlook.com" in mx || "office365" in mx -> return "outlook.office365.com" to "smtp.office365.com"
+            "yandex" in mx -> return "imap.yandex.com" to "smtp.yandex.com"
+            "zoho" in mx -> return "imap.zoho.com" to "smtp.zoho.com"
         }
     }
     return "imap.$domain" to "smtp.$domain"
