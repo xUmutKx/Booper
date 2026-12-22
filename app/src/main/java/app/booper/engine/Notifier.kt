@@ -396,6 +396,16 @@ object Notifier {
 
     fun cancel(key: String) = NotificationManagerCompat.from(app).cancel(key.hashCode())
 
+    /** After an answer from the notification it goes away. It is updated first: Android ignores a cancel while its reply box still waits. */
+    fun answered(key: String, text: String) {
+        replied(key, text)
+        main.postDelayed({
+            cancel(key)
+            synchronized(threads) { threads.remove(key) }
+            synchronized(history) { history.remove(key) }
+        }, 700)
+    }
+
     fun speak(text: String) {
         val t = tts
         if (t == null) {
