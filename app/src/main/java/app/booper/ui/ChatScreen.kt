@@ -902,7 +902,6 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
                     if (overflow || expanded) Text(if (expanded) L("Show less") else L("Show more"), color = fg, fontSize = 15.sp, fontWeight = FontWeight.Bold,
                         modifier = Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(start = 13.dp, end = 13.dp, bottom = 8.dp, top = 4.dp))
                 }
-                if (quick && !msg.out) IconButton(onReply) { Icon(Icons.AutoMirrored.Outlined.Reply, null) }
             }
         }
         if (msg.reactions.isNotBlank() || bookmarked || (msg.time.isNotBlank() && lastOfRun)) Row(Modifier.padding(horizontal = 10.dp, vertical = 1.dp), verticalAlignment = Alignment.CenterVertically) {

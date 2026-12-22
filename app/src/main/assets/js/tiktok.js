@@ -34,9 +34,11 @@ Object.assign(B.A, {
   videoId(el) {
     const key = Object.keys(el).find(k => k.startsWith('__reactFiber'));
     let f = key && el[key];
-    for (let up = 0; f && up < 8; up++, f = f.return) {
+    for (let up = 0; f && up < 14; up++, f = f.return) {
       let json = '';
       try { json = JSON.stringify(f.memoizedProps, (k, v) => (k === 'children' || k.startsWith('_') || (v && v.nodeType)) ? undefined : v); } catch (e) {}
+      // the card's data is often JSON kept as a string: its quotes arrive escaped
+      json = (json || '').replace(/\\/g, '');
       const m = /"(?:itemId|item_id|aweme_id|videoId|awemeId)":"?(\d{15,21})/.exec(json || '') || /\/(?:video|photo)\/(\d{15,21})/.exec(json || '');
       if (m) return m;
     }
