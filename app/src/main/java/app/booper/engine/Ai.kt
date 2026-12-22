@@ -78,12 +78,54 @@ object Ai {
         }
     }
 
+    /** Writes a voice message out with the account's key; the audio is sent to that service. */
+    fun transcribe(a: Account, f: java.io.File, lang: String): String {
+        val bytes = f.readBytes()
+        fun starts(at: Int, s: String) = bytes.size > at + s.length && s.indices.all { bytes[at + it].toInt() == s[it].code }
+        val (ext, mime) = when {
+            starts(0, "OggS") -> "ogg" to "audio/ogg"
+            starts(4, "ftyp") -> "m4a" to "audio/m4a"
+            starts(0, "RIFF") -> "wav" to "audio/wav"
+            else -> "mp3" to "audio/mp3"
+        }
+        return when (a.network) {
+            Network.CHATGPT -> {
+                val edge = "booper" + UUID.randomUUID()
+                val c = URL("https://api.openai.com/v1/audio/transcriptions").openConnection() as HttpURLConnection
+                c.requestMethod = "POST"; c.doOutput = true; c.connectTimeout = 20_000; c.readTimeout = 120_000
+                c.setRequestProperty("Authorization", "Bearer ${a.key}")
+                c.setRequestProperty("Content-Type", "multipart/form-data; boundary=$edge")
+                c.outputStream.use { o ->
+                    o.write("--$edge\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\ngpt-transcribe\r\n".toByteArray())
+                    o.write("--$edge\r\nContent-Disposition: form-data; name=\"file\"; filename=\"voice.$ext\"\r\nContent-Type: $mime\r\n\r\n".toByteArray())
+                    o.write(bytes)
+                    o.write("\r\n--$edge--\r\n".toByteArray())
+                }
+                answer(c).getString("text").trim()
+            }
+            Network.GEMINI -> {
+                val ask = "Write out exactly what is said in this recording, in the language spoken (most likely ${java.util.Locale(lang).getDisplayLanguage(Locale.ENGLISH)}). Answer with the words only."
+                val parts = JSONArray().put(JSONObject().put("text", ask))
+                    .put(JSONObject().put("inline_data", JSONObject().put("mime_type", mime).put("data", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP))))
+                val r = post(a.network.url + a.model.ifBlank { a.network.defaultModel } + ":generateContent?key=" + a.key,
+                    JSONObject().put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts))), emptyMap())
+                val out = r.getJSONArray("candidates").getJSONObject(0).getJSONObject("content").getJSONArray("parts")
+                (0 until out.length()).joinToString("") { out.getJSONObject(it).optString("text") }.trim()
+            }
+            else -> error("This account cannot listen to audio")
+        }
+    }
+
     private fun post(url: String, body: JSONObject, headers: Map<String, String>): JSONObject {
         val c = URL(url).openConnection() as HttpURLConnection
         c.requestMethod = "POST"; c.doOutput = true; c.connectTimeout = 20_000; c.readTimeout = 120_000
         c.setRequestProperty("Content-Type", "application/json")
         headers.forEach { (k, v) -> c.setRequestProperty(k, v) }
         c.outputStream.use { it.write(body.toString().toByteArray()) }
+        return answer(c)
+    }
+
+    private fun answer(c: HttpURLConnection): JSONObject {
         val code = c.responseCode
         val txt = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.readText().orEmpty()
         if (code !in 200..299) {

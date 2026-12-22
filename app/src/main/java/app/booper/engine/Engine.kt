@@ -32,6 +32,7 @@ import app.booper.data.Message
 import app.booper.data.Network
 import app.booper.data.Prefs
 import app.booper.data.Store
+import app.booper.data.splitText
 import app.booper.data.strings
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONArray
@@ -373,14 +374,17 @@ object Engine {
     fun send(key: String, text: String, replyTo: String = "") {
         AutoArchive.onOutgoing(key)
         when (kind(key)) { Kind.NATIVE -> { Native.send(key, text, replyTo); return }; Kind.AI -> { Ai.send(key, text); return }; else -> {} }
-        val acc = key.substringBefore('|'); val id = key.substringAfter('|')
+        val acc = key.substringBefore('|')
         val s = sessions[acc]
-        if (s?.activeChat == key) js(acc, "__booper.send(${q(text)})")
-        else {
-            openChat(key)
-            main.postDelayed({ js(acc, "__booper.send(${q(text)})") }, 2500)
-            main.postDelayed({ if (!isOpen(key)) closeChat(key) }, 6000)
+        // too long for the network: several messages, with a moment between them
+        val parts = splitText(text, Store.account(acc)?.network?.textLimit ?: 20000)
+        val open = s?.activeChat == key
+        if (!open) openChat(key)
+        parts.forEachIndexed { i, p ->
+            val wait = (if (open) 0L else 2500L) + i * 1200L
+            if (wait == 0L) js(acc, "__booper.send(${q(p)})") else main.postDelayed({ js(acc, "__booper.send(${q(p)})") }, wait)
         }
+        if (!open) main.postDelayed({ if (!isOpen(key)) closeChat(key) }, 6000 + (parts.size - 1) * 1200L)
     }
 
     /** A reply typed in the notification: goes out at once and reports whether it left. */

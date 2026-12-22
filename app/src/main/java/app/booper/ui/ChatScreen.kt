@@ -15,6 +15,7 @@ import androidx.compose.material.icons.outlined.Poll
 import app.booper.engine.VoiceText
 import app.booper.engine.MsgTranslate
 import androidx.compose.material.icons.outlined.ClosedCaption
+import androidx.compose.material.icons.outlined.Gif
 import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -356,7 +357,9 @@ fun ChatView(key: String, quick: Boolean, bubble: Boolean = false, split: Boolea
 
 @Composable
 private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boolean, split: Boolean, onClose: () -> Unit, onVia: (String) -> Unit) {
+    val chatsAll by Store.chats.collectAsState()
     val chat = Store.chat(home) ?: Store.chat(key)
+    val readOnly = chatsAll[key.substringBefore('|')]?.firstOrNull { it.key == key }?.readOnly == true
     val acc = Store.account(key.substringBefore('|'))
     val msgsAll by Store.messages.collectAsState()
     val metaAll by Store.meta.collectAsState()
@@ -536,6 +539,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
             if (good.isNotEmpty()) { val first = pending.size; good.forEach { queue(it) }; previewAt = first }
         }
     }
+    val pickGif = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { u -> if (u != null) { queue(u, "image/gif"); previewAt = pending.size - 1 } }
     val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { l -> l.forEach { u -> queue(u, "doc:" + (ctx.contentResolver.getType(u) ?: "application/octet-stream")) } }
     val camUri = remember { FileProvider.getUriForFile(ctx, "app.booper.files", camFile) }
     val takePic = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok -> if (ok) { queue(camUri, "image/jpeg"); previewAt = pending.size - 1 } }
@@ -608,14 +612,6 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
             pending = emptyList(); text = ""; reply = null; return
         }
         if (t.isEmpty()) return
-        val limit = acc?.network?.textLimit ?: 20000
-        if (t.length > limit && acc?.network?.kind != Kind.AI) {
-            if (s.longAsFile && acc?.network != Network.INSTAGRAM) {
-                Engine.sendFile(key, "message.txt", "text/plain", t.toByteArray(), t.take(80) + "…")
-                Toast.makeText(ctx, L("Too long for this network — sent as a .txt file"), Toast.LENGTH_SHORT).show()
-            } else t.chunked(limit).forEach { Engine.send(key, it) }
-            text = ""; reply = null; return
-        }
         Engine.send(key, t, reply?.takeIf { sk(it).substringBefore('|') == key.substringBefore('|') }?.id ?: ""); replied = true
         text = ""; reply = null; Ui.setDraft(key, "")
     }
@@ -856,14 +852,16 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
         cutIn?.let { u -> VideoCutDialog(u, { cutIn = null }) { n -> pending = pending.map { if (it.first == u) n to "video/mp4" else it }; cutIn = null } }
         forward?.let { f -> val from = sk(f); ChatPicker(L("Forward"), L("Send"), onDismiss = { forward = null }) { to -> forward = null; ForwardTo.run(from, f, to) } }
         hideIn?.let { u -> HidePartsDialog(u, { hideIn = null }) { n -> pending = pending.map { if (it.first == u) n to "image/jpeg" else it }; hideIn = null } }
-        reply?.let { r ->
+        if (readOnly) Text(L("You cannot post here"), Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp).clip(RoundedCornerShape(22.dp))
+            .border(1.dp, Color(0xFF3A3A3C), RoundedCornerShape(22.dp)).padding(vertical = 12.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (!readOnly) reply?.let { r ->
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(RoundedCornerShape(16.dp)).background(Color.Black).border(1.dp, Color.White.copy(alpha = 0.7f), RoundedCornerShape(16.dp)).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.AutoMirrored.Outlined.Reply, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp))
                 Text(r.text.ifBlank { L("Photo") }, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 IconButton({ reply = null }, Modifier.size(28.dp)) { Icon(Icons.Outlined.Close, null) }
             }
         }
-        Row(Modifier.fillMaxWidth().let { if (!attach && !emojis) it.navigationBarsPadding() else it }.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (!readOnly) Row(Modifier.fillMaxWidth().let { if (!attach && !emojis) it.navigationBarsPadding() else it }.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(42.dp).clip(CircleShape).background(if (attach) Color.White else Color.Transparent).clickable { attach = !attach; emojis = false; stickers = false }, contentAlignment = Alignment.Center) {
                 Icon(if (attach) Icons.Outlined.Close else Icons.Outlined.Add, null, Modifier.size(24.dp), tint = if (attach) Color.Black else MaterialTheme.colorScheme.onSurface)
             }
@@ -911,7 +909,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                 SendButton(s.sendStyle, onLong = { schedule = true }) { send() }
             }
         }
-        if (attach) LazyRow(Modifier.navigationBarsPadding().padding(bottom = 14.dp), contentPadding = PaddingValues(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (attach && !readOnly) LazyRow(Modifier.navigationBarsPadding().padding(bottom = 14.dp), contentPadding = PaddingValues(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             item { AttachBtn(Icons.Outlined.CameraAlt, L("Camera")) { camera() } }
             item { AttachBtn(Icons.Outlined.PhotoLibrary, L("Gallery")) { attach = false; pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) } }
             item { AttachBtn(Icons.Outlined.ContentPaste, L("Paste")) {
@@ -923,14 +921,16 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                 else Toast.makeText(ctx, L("Clipboard is empty"), Toast.LENGTH_SHORT).show()
             } }
             item { AttachBtn(Icons.Outlined.Folder, L("Files")) { attach = false; pickFile.launch(arrayOf("*/*")) } }
+            if (acc?.network == Network.WHATSAPP || acc?.network == Network.TELEGRAM || acc?.network == Network.DISCORD)
+                item { AttachBtn(Icons.Outlined.Gif, L("GIF")) { attach = false; pickGif.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.SingleMimeType("image/gif"))) } }
             item { AttachBtn(Icons.Outlined.EmojiEmotions, L("Emojis")) { attach = false; emojis = true } }
             item { AttachBtn(Icons.Outlined.StickyNote2, L("Stickers")) { attach = false; stickers = true } }
             item { AttachBtn(Icons.Outlined.LocationOn, L("Location")) { attach = false; locSheet = true } }
             if (acc?.network == Network.WHATSAPP || acc?.network == Network.TELEGRAM) item { AttachBtn(Icons.Outlined.Poll, L("Poll")) { attach = false; newPoll = true } }
         }
-        if (attach) RecentMedia { uri, mime -> attach = false; queue(uri, mime) }
-        if (stickers) Box(Modifier.navigationBarsPadding()) { StickerPanel(key) { stickers = false } }
-        if (emojis) LazyRow(Modifier.navigationBarsPadding().padding(bottom = 10.dp), contentPadding = PaddingValues(horizontal = 12.dp)) {
+        if (attach && !readOnly) RecentMedia { uri, mime -> attach = false; queue(uri, mime) }
+        if (stickers && !readOnly) Box(Modifier.navigationBarsPadding()) { StickerPanel(key) { stickers = false } }
+        if (emojis && !readOnly) LazyRow(Modifier.navigationBarsPadding().padding(bottom = 10.dp), contentPadding = PaddingValues(horizontal = 12.dp)) {
             items(emojiSet) { e -> Text(e, fontSize = 30.sp, modifier = Modifier.clip(CircleShape).clickable { text += e }.padding(8.dp)) }
         }
     }
@@ -1106,7 +1106,8 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
     var reveal by remember { mutableStateOf(false) }
     var drag by remember { mutableFloatStateOf(0f) }
     val ctx = LocalContext.current
-    val gIn = group && !msg.out
+    // posts of a channel have no writer of their own
+    val gIn = group && !msg.out && !(msg.sender.isBlank() && (chatKey.endsWith("@newsletter") || Store.chat(chatKey)?.readOnly == true))
     Box(Modifier.fillMaxWidth()) {
     val far = with(androidx.compose.ui.platform.LocalDensity.current) { 46.dp.toPx() }
     val reply by androidx.compose.runtime.rememberUpdatedState(onReply)
@@ -1150,7 +1151,7 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
         if (!msg.viewOnce) msg.media.forEach { md ->
             if (md.type == "audio") {
                 VoiceBubble(msg.id, chatKey, md.src, md.dur, bg, fg, shape, onLong)
-                VoiceText.shown[msg.id]?.let { t -> if (!obscure || reveal) SideNote(t) { VoiceText.shown.remove(msg.id) } }
+                VoiceText.shown[msg.id]?.let { t -> if (!obscure || reveal) SideNote(t) { VoiceText.dismiss(msg.id) } }
             }
             else if (md.type == "file") FileCard(md, bg, fg, shape, onLong)
             else {
@@ -1203,7 +1204,6 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
             modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp).combinedClickable(onClick = {}, onLongClick = { if (s.haptics) hap.performHapticFeedback(HapticFeedbackType.LongPress); onLong() }))
         else if (poll != null) PollCard(chatKey, msg, poll, bg, fg, shape, onLong)
         else if (place != null) PlaceCard(chatKey, msg, place, bg, fg, shape, onLong)
-        else if (!msg.viewOnce && msg.text.length > LONG_TEXT) LongTextCard(msg.text, bg, fg, shape, onLong)
         else if (!msg.viewOnce && msg.text.isNotBlank()) {
             val url = if (s.linkPreviews) urlRe.find(msg.text)?.value else null
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1917,41 +1917,6 @@ fun saveToDownloads(ctx: Context, f: File, name: String): Boolean = runCatching 
     }
     true
 }.getOrDefault(false)
-
-/** Messages longer than this show as a text-file card with a preview; tap reads the whole text. */
-private const val LONG_TEXT = 1200
-
-@Composable
-private fun LongTextCard(text: String, bg: Color, fg: Color, shape: Shape, onLong: () -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Column(Modifier.padding(vertical = 2.dp).widthIn(max = 300.dp).clip(shape).background(bg)
-        .combinedClickable(onClick = { open = true }, onLongClick = onLong).padding(horizontal = 14.dp, vertical = 12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
-                Icon(Icons.Outlined.Description, null, tint = fg, modifier = Modifier.size(22.dp))
-            }
-            Spacer(Modifier.width(10.dp))
-            Column {
-                Text(L("Long message"), color = fg, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                Text("TXT · " + L("%d characters").format(text.length), color = fg.copy(alpha = 0.65f), fontSize = 12.sp)
-            }
-        }
-        Text(text.take(400), color = fg.copy(alpha = 0.85f), fontSize = 14.sp, maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
-        Text(L("Tap to read"), color = fg, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
-    }
-    if (open) androidx.compose.ui.window.Dialog({ open = false }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
-        Column(Modifier.fillMaxSize().background(Color.Black).systemBarsPadding()) {
-            Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton({ open = false }) { Icon(Icons.Outlined.Close, null, tint = Color.White) }
-                Text(L("Long message"), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-            }
-            androidx.compose.foundation.text.selection.SelectionContainer {
-                Text(linkified(text), color = Color.White, fontSize = 16.sp, lineHeight = 23.sp,
-                    modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 8.dp))
-            }
-        }
-    }
-}
 
 /** 1–5 when the message is only emoji (shown big, without a bubble), else 0. */
 fun emojiOnly(text: String): Int {

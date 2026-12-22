@@ -25,6 +25,21 @@ object Timeline {
     private fun content(m: Message): String = fileName(m)?.let { "f:$it" }
         ?: if (m.media.isNotEmpty()) "m:${m.media[0].type}:${m.text.trim()}" else "t:${m.text.trim()}"
 
+    /**
+     * Telegram messages sent from here used to be kept twice: under a made-up "local…" id and, once the history was
+     * read, under Telegram's own. The made-up one goes where the real one is here; each real one stands for one.
+     */
+    fun withoutLocalTwins(l: List<Message>): List<Message> {
+        if (l.none { it.id.startsWith("local") }) return l
+        val real = l.filter { it.out && !it.id.startsWith("local") && !it.id.startsWith("pending_") }.groupBy { it.text.trim() }
+        val taken = HashSet<String>()
+        return l.filterNot { m ->
+            if (!m.id.startsWith("local")) return@filterNot false
+            val twin = real[m.text.trim()]?.filter { it.id !in taken && kotlin.math.abs(it.ts - m.ts) < 5 * 60_000 }?.minByOrNull { kotlin.math.abs(it.ts - m.ts) }
+            twin?.also { taken.add(it.id) } != null
+        }
+    }
+
     /** Returns the messages (oldest first) and, for each message id, the chat key it comes from. */
     fun merge(lists: List<Pair<String, List<Message>>>): Pair<List<Message>, Map<String, String>> {
         val byId = LinkedHashMap<String, Pair<String, Message>>()

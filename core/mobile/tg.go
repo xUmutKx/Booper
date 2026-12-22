@@ -161,7 +161,13 @@ func (a *tgAccount) start() error {
 	})
 	d.OnChannel(func(ctx context.Context, e tg.Entities, u *tg.UpdateChannel) error {
 		a.absorb(e)
+		a.posting("h" + strconv.FormatInt(u.ChannelID, 10))
 		go a.avatars([]string{"h" + strconv.FormatInt(u.ChannelID, 10)})
+		return nil
+	})
+	d.OnChatDefaultBannedRights(func(ctx context.Context, e tg.Entities, u *tg.UpdateChatDefaultBannedRights) error {
+		a.absorb(e)
+		a.posting(peerKey(u.Peer))
 		return nil
 	})
 	d.OnMessagePoll(func(ctx context.Context, e tg.Entities, u *tg.UpdateMessagePoll) error {
@@ -468,6 +474,7 @@ func (a *tgAccount) loadDialogs(ctx context.Context) {
 	keys := make([]string, 0, len(chats))
 	for _, c := range chats {
 		keys = append(keys, c.ID)
+		a.posting(c.ID)
 	}
 	go a.avatars(keys)
 }
@@ -816,18 +823,50 @@ func (a *tgAccount) sendText(chat, text, replyTo string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	id := ""
+	// In groups and channels the answer is a list of updates, not the short form. The message has to be
+	// kept under Telegram's own number: under a made-up one the history would add it a second time.
+	mid, date := sentID(upd, req.RandomID)
 	now := time.Now()
-	if s, ok := upd.(*tg.UpdateShortSentMessage); ok {
-		id = strconv.Itoa(s.ID)
-		now = time.Unix(int64(s.Date), 0)
-	} else {
-		id = "local" + strconv.FormatInt(now.UnixNano(), 10)
+	if date > 0 {
+		now = time.Unix(int64(date), 0)
 	}
+	if mid == 0 {
+		go func() { time.Sleep(time.Second); a.history(chat, 20) }()
+		return "", nil
+	}
+	id := strconv.Itoa(mid)
 	m := jMsg{ID: id, Out: true, Text: text, Time: hm(now), Date: dmy(now), TS: now.UnixMilli()}
+	if r, err := strconv.Atoi(replyTo); err == nil && r > 0 {
+		m.QID = replyTo
+	}
 	emit("message", a.id, map[string]any{"chat": chat, "msg": m})
 	emit("chat", a.id, map[string]any{"chat": jChat{ID: chat, Preview: text, Time: clock(now), TS: m.TS}})
 	return id, nil
+}
+
+// sentID finds the number and time Telegram gave to the message that was sent with [rnd].
+func sentID(upd tg.UpdatesClass, rnd int64) (id, date int) {
+	if s, ok := upd.(*tg.UpdateShortSentMessage); ok {
+		return s.ID, s.Date
+	}
+	for _, u := range updatesOf(upd) {
+		if x, ok := u.(*tg.UpdateMessageID); ok && x.RandomID == rnd {
+			id = x.ID
+		}
+	}
+	for _, u := range updatesOf(upd) {
+		var mc tg.MessageClass
+		switch x := u.(type) {
+		case *tg.UpdateNewMessage:
+			mc = x.Message
+		case *tg.UpdateNewChannelMessage:
+			mc = x.Message
+		}
+		if m, ok := mc.(*tg.Message); ok && m.ID == id {
+			date = m.Date
+		}
+	}
+	return
 }
 
 func (a *tgAccount) sendMedia(chat, mime, name string, data []byte, caption string) (string, error) {
@@ -862,6 +901,9 @@ func (a *tgAccount) sendMediaCtx(ctx context.Context, chat, mime, name string, d
 		media = up
 	} else {
 		attrs := []tg.DocumentAttributeClass{&tg.DocumentAttributeFilename{FileName: name}}
+		if !forceDoc && mime == "image/gif" {
+			attrs = append(attrs, &tg.DocumentAttributeAnimated{})
+		}
 		if strings.HasPrefix(mime, "audio/") {
 			attrs = append(attrs, &tg.DocumentAttributeAudio{Voice: strings.Contains(mime, "ogg")})
 		}

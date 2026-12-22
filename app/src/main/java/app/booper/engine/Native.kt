@@ -9,6 +9,7 @@ import app.booper.data.Media
 import app.booper.data.Message
 import app.booper.data.Prefs
 import app.booper.data.Store
+import app.booper.data.splitText
 import app.booper.go.mobile.Listener
 import app.booper.go.mobile.Mobile
 import app.booper.ui.L
@@ -197,6 +198,7 @@ object Native : Listener {
 
     // ---- chat operations
     fun open(key: String) = io.launch {
+        runCatching { Mobile.checkPosting(key.substringBefore('|'), net(key), chatId(key)) }
         if (!Prefs.v.incognito) runCatching { Mobile.chatOpen(key.substringBefore('|'), net(key), chatId(key), true) }
         runCatching { Mobile.loadHistory(key.substringBefore('|'), net(key), chatId(key), 50L) }
         if (!Prefs.v.incognito) markRead(key)
@@ -346,22 +348,31 @@ object Native : Listener {
         }
     }
 
+    /** A text that is too long for the network goes out as several messages, one after the other. */
+    private fun parts(key: String, text: String) = splitText(text, Store.account(key.substringBefore('|'))?.network?.textLimit ?: 20000)
+    private fun sendParts(key: String, text: String, replyTo: String): Boolean {
+        parts(key, text).forEachIndexed { i, p ->
+            runCatching { Mobile.sendText(key.substringBefore('|'), net(key), chatId(key), p, if (i == 0) replyTo else "") }
+                .onFailure { Store.setStatus(key.substringBefore('|'), sendErr(key, it)); return false }
+        }
+        return true
+    }
     fun send(key: String, text: String, replyTo: String = "") = io.launch {
         AutoArchive.onOutgoing(key)
-        runCatching { Mobile.sendText(key.substringBefore('|'), net(key), chatId(key), text, replyTo) }
-            .onFailure { Store.setStatus(key.substringBefore('|'), sendErr(key, it)) }
+        sendParts(key, text, replyTo)
     }
     /** Sends right away; when the connection is still coming up it reconnects and tries again for a few seconds. */
     fun sendNow(key: String, text: String, done: (Boolean) -> Unit) = io.launch {
         AutoArchive.onOutgoing(key)
         val acc = key.substringBefore('|')
-        var ok = false
         var tries = 0
-        while (!ok && tries++ < 6) {
-            ok = runCatching { Mobile.sendText(acc, net(key), chatId(key), text, "") }.isSuccess
-            if (!ok) { connect(acc); kotlinx.coroutines.delay(1200) }
+        // what has left already is not sent a second time
+        val left = ArrayDeque(parts(key, text))
+        while (left.isNotEmpty() && tries < 6) {
+            if (runCatching { Mobile.sendText(acc, net(key), chatId(key), left.first(), "") }.isSuccess) left.removeFirst()
+            else { tries++; connect(acc); kotlinx.coroutines.delay(1200) }
         }
-        done(ok)
+        done(left.isEmpty())
     }
     private val cancelled = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     /** The ✕ on an uploading photo/video/file/voice message: aborts the upload and drops the bubble. */
@@ -370,7 +381,16 @@ object Native : Listener {
         runCatching { Mobile.cancelUpload(pid) }
         Store.removeMessage(key, pid)
     }
-    fun sendMedia(key: String, mime: String, name: String, raw: ByteArray, caption: String, wave: String = "", once: Boolean = false) = io.launch {
+    fun sendMedia(key: String, mime0: String, name0: String, raw0: ByteArray, caption0: String, wave: String = "", once: Boolean = false) = io.launch {
+        // WhatsApp has no GIF files: there an animation is a short video that plays by itself
+        val mp4 = if (mime0 == "image/gif" && net(key) == "whatsapp") Gif.toMp4(raw0) else null
+        val mime = if (mp4 != null) "video/mp4;gif" else mime0
+        val name = if (mp4 != null) name0.substringBeforeLast('.') + ".mp4" else name0
+        val raw = mp4 ?: raw0
+        // a caption the network would refuse follows as ordinary messages
+        val cap = if (net(key) == "telegram") 1024 else Store.account(key.substringBefore('|'))?.network?.textLimit ?: 20000
+        val after = if (caption0.length > cap) caption0 else ""
+        val caption = if (after.isEmpty()) caption0 else ""
         val data = if (Store.hidePlace && (mime.contains("image/") || mime.contains("video/"))) runCatching { PlaceFree.clean(raw) }.getOrDefault(raw) else raw
         AutoArchive.onOutgoing(key)
         val vo = once && (net(key) == "whatsapp" || net(key) == "telegram") && listOf("image/", "video/", "audio/").any { mime.startsWith(it) }
@@ -383,7 +403,7 @@ object Native : Listener {
         Store.mergeMessages(key, listOf(app.booper.data.Message(pid, true, caption,
             media = listOf(app.booper.data.Media(type, "bm:$pid.$ext", dur = "$name|$sz")), ts = System.currentTimeMillis())))
         runCatching { Mobile.sendMediaC(pid, key.substringBefore('|'), net(key), chatId(key), mime, name, data, wave.ifBlank { caption }, vo) }
-            .onSuccess { Store.removeMessage(key, pid) }
+            .onSuccess { Store.removeMessage(key, pid); if (after.isNotEmpty()) sendParts(key, after, "") }
             .onFailure {
                 if (pid in cancelled) { cancelled.remove(pid); Store.removeMessage(key, pid); return@onFailure }
                 Store.editMessage(key, pid) { m -> m.copy(text = "⚠ " + sendErr(key, it)) }
@@ -502,7 +522,7 @@ object Native : Listener {
                         val n = if (Engine.looking(c.key)) 0 else if (stale) p!!.unread else Store.unreadOf(c.key, c.unread, c.order)
                         if (p == null) c.copy(unread = n)
                         else c.copy(unread = n, avatar = c.avatar ?: p.avatar, title = c.title.ifBlank { p.title }, preview = if (stale) p.preview else c.preview.ifBlank { p.preview },
-                            time = if (stale) p.time else c.time.ifBlank { p.time }, order = if (stale || c.order <= 0) p.order else c.order)
+                            time = if (stale) p.time else c.time.ifBlank { p.time }, order = if (stale || c.order <= 0) p.order else c.order, readOnly = p.readOnly)
                     } + l.filter { it.id !in ids }
                 }
                 resolveLids(acc)
@@ -511,6 +531,15 @@ object Native : Listener {
                 val c = chatOf(acc, o.getJSONObject("chat"))
                 val again = c.unread < 0 && repeated.remove("${c.key}|${c.order}")
                 Store.upsertChat(if (again) c.copy(unread = Store.chat(c.key)?.unread ?: 0) else c, Engine.looking(c.key), counted = again)
+            }
+            // a WhatsApp channel that is followed: its unread number stays as counted here
+            "channel" -> {
+                val c = chatOf(acc, o.getJSONObject("chat"))
+                Store.upsertChat(c, Engine.looking(c.key), counted = true)
+            }
+            "posting" -> {
+                val key = "$acc|${o.getString("chat")}"; val ro = !o.optBoolean("can")
+                if (Store.chat(key)?.let { it.readOnly != ro } == true) Store.setChatField(key) { it.copy(readOnly = ro) }
             }
             // the last message of a chat was changed or deleted: nothing new to count
             "preview" -> {

@@ -7,7 +7,11 @@ import android.media.MediaFormat
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
+import app.booper.data.Network
+import app.booper.data.Store
+import java.util.concurrent.atomic.AtomicBoolean
 import app.booper.ui.L
 import org.json.JSONObject
 import org.vosk.Model
@@ -20,7 +24,10 @@ import java.nio.ByteOrder
 import java.security.MessageDigest
 import java.util.zip.ZipInputStream
 
-/** Writes voice messages out as text on the phone itself (Vosk). The speech model of a language is downloaded once. */
+/**
+ * Writes voice messages out as text: on the phone itself (Vosk; the speech model of a language is downloaded once),
+ * or, when chosen, by the user's own AI account.
+ */
 object VoiceText {
     class Pack(val code: String, val file: String, val mb: Int, val md5: String)
     val packs = listOf(
@@ -41,6 +48,41 @@ object VoiceText {
     private val main = Handler(Looper.getMainLooper())
 
     private fun sp() = Engine.appContext().getSharedPreferences("booper", 0)
+    /** "phone", or the AI network that does it. */
+    var engine: String
+        get() = sp().getString("sttEngine", "phone") ?: "phone"
+        set(v) { sp().edit().putString("sttEngine", v).apply() }
+    /** Accounts with a key that can listen to audio (Claude cannot). */
+    fun aiAccounts() = Store.accounts.value.filter { (it.network == Network.CHATGPT || it.network == Network.GEMINI) && it.key.isNotBlank() }
+
+    /** Language code -> megabytes that have arrived, for the models being downloaded now. */
+    val downloading = mutableStateMapOf<String, Int>()
+    /** Goes up when a model was added or removed, so lists are read again. */
+    val changed = mutableIntStateOf(0)
+    private val jobs = java.util.concurrent.ConcurrentHashMap<String, AtomicBoolean>()
+    /** Message id -> language whose model it waits for. */
+    private val waiting = java.util.concurrent.ConcurrentHashMap<String, String>()
+    fun installed(p: Pack) = File(dir(p), "ok").exists()
+
+    fun download(p: Pack) {
+        val stop = AtomicBoolean(false)
+        if (installed(p) || jobs.putIfAbsent(p.code, stop) != null) return
+        main.post { downloading[p.code] = 0 }
+        Thread {
+            val r = runCatching { fetch(p, stop) { n -> main.post { if (jobs[p.code] === stop) downloading[p.code] = n } } }
+            jobs.remove(p.code, stop)
+            main.post {
+                if (!jobs.containsKey(p.code)) downloading.remove(p.code)
+                changed.intValue++
+                val e = r.exceptionOrNull()
+                if (e != null && !stop.get()) Toast.makeText(Engine.appContext(), L("Download failed") + (e.message?.let { ": " + L(it) } ?: ""), Toast.LENGTH_LONG).show()
+            }
+        }.start()
+    }
+    fun cancel(code: String) { jobs.remove(code)?.set(true); downloading.remove(code) }
+    fun delete(p: Pack) { cancel(p.code); dir(p).deleteRecursively(); changed.intValue++ }
+    /** The note under a message is closed; while it waited for a model, that download stops too. */
+    fun dismiss(id: String) { shown.remove(id); waiting.remove(id)?.let { cancel(it) } }
     var lang: String
         get() = sp().getString("sttLang", "").orEmpty().ifBlank { java.util.Locale.getDefault().language }.takeIf { c -> packs.any { it.code == c } } ?: "tr"
         set(v) { sp().edit().putString("sttLang", v).apply() }
@@ -52,16 +94,30 @@ object VoiceText {
     fun run(id: String, f: File) {
         if (!busy.add(id)) return
         val p = packs.first { it.code == lang }
+        val ai = engine.takeIf { it != "phone" }?.let { e -> aiAccounts().firstOrNull { it.network.id == e } }
         shown[id] = L("Working…")
         worker.execute {
             val r = runCatching {
-                if (!File(dir(p), "ok").exists()) fetch(p) { n -> say(id, L("Downloading the speech model (once)") + ": $n / ${p.mb} MB") }
+                if (ai != null) {
+                    say(id, L("Listening…"))
+                    return@runCatching Ai.transcribe(ai, f, lang)
+                }
+                if (!installed(p)) {
+                    waiting[id] = p.code
+                    download(p)
+                    while (jobs.containsKey(p.code)) {
+                        say(id, L("Downloading the speech model (once)") + ": ${downloading[p.code] ?: 0} / ${p.mb} MB")
+                        Thread.sleep(300)
+                    }
+                    // closed or cancelled meanwhile: nothing more to say
+                    if (waiting.remove(id) == null || !installed(p)) return@runCatching null
+                }
                 say(id, L("Listening…"))
                 Model(dir(p).absolutePath).use { m -> listen(m, f) }
             }
             main.post {
                 busy.remove(id)
-                r.onSuccess { shown[id] = it.ifBlank { L("Nothing understandable was heard") } }.onFailure {
+                r.onSuccess { if (it == null) shown.remove(id) else shown[id] = it.ifBlank { L("Nothing understandable was heard") } }.onFailure {
                     shown.remove(id)
                     Toast.makeText(Engine.appContext(), L("Could not turn this into text") + (it.message?.let { m -> ": " + L(m) } ?: ""), Toast.LENGTH_LONG).show()
                 }
@@ -69,7 +125,7 @@ object VoiceText {
         }
     }
 
-    private fun fetch(p: Pack, step: (Int) -> Unit) {
+    private fun fetch(p: Pack, stop: AtomicBoolean, step: (Int) -> Unit) {
         val to = dir(p); val root = to.parentFile!!.apply { mkdirs() }
         val zip = File(root, p.file + ".zip"); val tmp = File(root, p.file + ".tmp")
         try {
@@ -80,6 +136,7 @@ object VoiceText {
             cn.inputStream.use { i -> zip.outputStream().use { o ->
                 val b = ByteArray(1 shl 16); var all = 0L; var last = -1
                 while (true) {
+                    if (stop.get()) throw IOException("Cancelled")
                     val n = i.read(b); if (n < 0) break
                     o.write(b, 0, n); md.update(b, 0, n); all += n
                     val mb = (all shr 20).toInt(); if (mb != last) { last = mb; step(mb) }
@@ -96,6 +153,7 @@ object VoiceText {
                     if (e.isDirectory) out.mkdirs() else { out.parentFile?.mkdirs(); out.outputStream().use { z.copyTo(it) } }
                 }
             }
+            if (stop.get()) throw IOException("Cancelled")
             File(tmp, "ok").createNewFile()
             to.deleteRecursively()
             if (!tmp.renameTo(to)) throw IOException("The download could not be saved")
