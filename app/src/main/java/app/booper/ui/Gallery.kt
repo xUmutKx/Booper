@@ -678,19 +678,34 @@ fun TextFileScreen(path: String, name: String) {
 }
 
 /** "Download" from a message's menu: waits for the file if it still has to be fetched, then saves it. */
+/** The full file of an attachment, downloaded first if it is not here yet. */
+private suspend fun messageFile(key: String, md: app.booper.data.Media): File? {
+    val video = md.type == "video"
+    if (md.src.startsWith("http") || "#v=" in md.src) return localCopy(md.src, video)
+    val src = if (video) md.src.replace(".thumb.jpg", ".mp4") else md.src
+    if (Engine.fullFile(src) == null) Native.downloadMedia(key, src)
+    var got = Engine.fullFile(src)
+    var tries = 0
+    while (got == null && tries++ < 120) { delay(500); got = Engine.fullFile(src) }
+    return got
+}
+
+/** Hands the attachments themselves to another app. */
+suspend fun shareMessageMedia(ctx: Context, key: String, msg: Message) {
+    val files = msg.media.mapNotNull { messageFile(key, it) }
+    if (files.isEmpty()) { Toast.makeText(ctx, L("Download failed"), Toast.LENGTH_SHORT).show(); return }
+    val uris = ArrayList(files.map { FileProvider.getUriForFile(ctx, "app.booper.files", it) })
+    val mime = when (msg.media.map { it.type }.distinct().singleOrNull()) { "image", "sticker" -> "image/*"; "video" -> "video/*"; "audio" -> "audio/*"; else -> "*/*" }
+    val i = Intent(if (uris.size > 1) Intent.ACTION_SEND_MULTIPLE else Intent.ACTION_SEND).setType(mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    if (uris.size > 1) i.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris) else i.putExtra(Intent.EXTRA_STREAM, uris[0])
+    i.clipData = android.content.ClipData.newRawUri(null, uris[0]).apply { uris.drop(1).forEach { addItem(android.content.ClipData.Item(it)) } }
+    ctx.startActivity(Intent.createChooser(i, null))
+}
+
 suspend fun saveMessageMedia(ctx: Context, key: String, msg: Message) {
     var saved = 0
     for (md in msg.media) {
-        val video = md.type == "video"
-        val f: File? = if (md.src.startsWith("http") || "#v=" in md.src) localCopy(md.src, video) else {
-            val src = if (video) md.src.replace(".thumb.jpg", ".mp4") else md.src
-            if (Engine.fullFile(src) == null) Native.downloadMedia(key, src)
-            var got = Engine.fullFile(src)
-            var tries = 0
-            while (got == null && tries++ < 120) { delay(500); got = Engine.fullFile(src) }
-            got
-        }
-        if (f == null) continue
+        val f = messageFile(key, md) ?: continue
         val named = if (md.type == "file") md.dur.substringBefore('|').ifBlank { "file" } else null
         val ext = when (md.type) { "video" -> "mp4"; "audio" -> "ogg"; "sticker" -> "webp"; else -> "jpg" }
         val name = named ?: "Booper_${System.currentTimeMillis()}.$ext"

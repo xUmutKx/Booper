@@ -305,7 +305,7 @@ fun MailViewScreen(folder: String, uid: Long, from: String, subject: String, dat
     var err by remember { mutableStateOf("") }
     var pics by remember { mutableStateOf(false) }
     LaunchedEffect(uid) {
-        runCatching { MailStore.run { s -> val b = s.body(folder, uid); s.flag(folder, uid, "Seen", true); b } }.onSuccess { body = it }.onFailure { err = it.message ?: "Error" }
+        runCatching { MailStore.run { s -> val b = s.body(folder, uid); s.flag(folder, uid, "Seen", true); b } }.onSuccess { body = it; if (folder == "INBOX") app.booper.engine.Notifier.mailGone("i$uid") }.onFailure { err = it.message ?: "Error" }
     }
     fun act(f: (ImapSession) -> Unit) { scope.launch { runCatching { MailStore.run(f) }; Nav.pop() } }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {

@@ -20,6 +20,7 @@ import app.booper.data.Prefs
 import app.booper.data.Store
 import app.booper.engine.Engine
 import app.booper.engine.Notifier
+import app.booper.ui.MailStore
 import app.booper.ui.MainActivity
 
 /** Keeps the process (and the hidden WebViews) alive so messages arrive without Google Play Services. */
@@ -87,6 +88,7 @@ class SyncService : Service() {
         Engine.startAll()
         scheduleWake(this)
         app.booper.engine.Updater.check()
+        app.booper.engine.MailWatch.start()
         return START_STICKY
     }
 
@@ -133,6 +135,14 @@ class ActionReceiver : BroadcastReceiver() {
             MUTE -> { val key = i.getStringExtra("chat") ?: return; Store.editMeta(key) { it.copy(muted = true) }; Notifier.cancel(key) }
             READ -> { val key = i.getStringExtra("chat") ?: return; Engine.markRead(key); Notifier.cancel(key) }
             DECLINE -> { val id = i.getStringExtra("x") ?: return; app.booper.engine.Native.declineCall(i.getStringExtra("acc") ?: return, id); Notifier.callEnd(id) }
+            MAIL_READ -> {
+                val uid = i.getLongExtra("uid", 0); val pr = goAsync()
+                Notifier.mailGone("i$uid")
+                Thread { try { runCatching {
+                    val s = app.booper.engine.ImapSession(MailStore.imap, MailStore.user, MailStore.pass)
+                    try { s.connect(); s.flag("INBOX", uid, "Seen", true) } finally { s.close() }
+                } } finally { pr.finish() } }.start()
+            }
             REMIND -> {
                 val key = i.getStringExtra("x") ?: return
                 Store.editMeta(key) { it.copy(reminderAt = 0) }
@@ -147,6 +157,7 @@ class ActionReceiver : BroadcastReceiver() {
     }
     companion object {
         const val DECLINE = "app.booper.DECLINE"; const val REPLY = "app.booper.REPLY"; const val READ = "app.booper.READ"; const val MUTE = "app.booper.MUTE"
+        const val MAIL_READ = "app.booper.MAIL_READ"
         const val REMIND = "app.booper.REMIND"; const val SEND_LATER = "app.booper.SEND_LATER"
     }
 }

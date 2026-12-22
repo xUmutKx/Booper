@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/w_root"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical"
+    android:background="@drawable/widget_bg" android:paddingStart="14dp" android:paddingEnd="14dp" android:paddingTop="10dp" android:paddingBottom="6dp">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="28dp" android:orientation="horizontal" android:gravity="center_vertical">
+        <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="@string/app_name"
+            android:textColor="#FFFFFFFF" android:textSize="16sp" android:textStyle="bold" android:maxLines="1"/>
+        <TextView android:id="@+id/w_count" android:layout_width="wrap_content" android:layout_height="18dp" android:minWidth="18dp"
+            android:paddingStart="5dp" android:paddingEnd="5dp" android:gravity="center" android:textSize="11sp" android:textStyle="bold"
+            android:textColor="#FF000000" android:background="@drawable/bg_n_count" android:visibility="gone"/>
+    </LinearLayout>
+    <TextView android:id="@+id/w_empty" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingTop="10dp"
+        android:textColor="#FF9A9A9E" android:textSize="14sp" android:visibility="gone"/>
+    <LinearLayout android:id="@+id/w_rows" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical"/>
+</LinearLayout>

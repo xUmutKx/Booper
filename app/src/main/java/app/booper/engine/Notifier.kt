@@ -42,6 +42,7 @@ object Notifier {
     /** Calls ring by themselves only when WhatsApp, which would ring anyway, is not on this phone. */
     const val CH_RING = "call_ring"
     const val CH_CALL = "call_quiet"
+    const val CH_MAIL = "mail"
 
     /** "" Booper's own sound, "default" system default, "none" silent, anything else a sound picked on the device. */
     fun soundUri(): android.net.Uri? = when (val p = soundPref()) {
@@ -63,7 +64,7 @@ object Notifier {
     fun init(c: Context) {
         app = c.applicationContext
         val nm = app.getSystemService(NotificationManager::class.java)
-        val keep = setOf(CH_MSG, CH_KEY, CH_REM, CH_SYNC, CH_RING, CH_CALL)
+        val keep = setOf(CH_MSG, CH_KEY, CH_REM, CH_SYNC, CH_RING, CH_CALL, CH_MAIL)
         nm.notificationChannels.filter { it.id !in keep }.forEach { runCatching { nm.deleteNotificationChannel(it.id) } }
         val snd = soundUri()
         val attrs = android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
@@ -73,6 +74,7 @@ object Notifier {
         })
         nm.createNotificationChannel(NotificationChannel(CH_KEY, L("Keywords / Important"), NotificationManager.IMPORTANCE_HIGH).apply { setBypassDnd(true); setSound(snd, attrs); if (Build.VERSION.SDK_INT >= 29) setAllowBubbles(true) })
         nm.createNotificationChannel(NotificationChannel(CH_REM, L("Reminders"), NotificationManager.IMPORTANCE_HIGH).apply { setSound(snd, attrs) })
+        nm.createNotificationChannel(NotificationChannel(CH_MAIL, L("New mail"), NotificationManager.IMPORTANCE_HIGH).apply { setSound(snd, attrs) })
         nm.createNotificationChannel(NotificationChannel(CH_RING, L("Incoming calls"), NotificationManager.IMPORTANCE_HIGH).apply {
             setSound(android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_RINGTONE),
                 android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION_RINGTONE).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
@@ -116,6 +118,27 @@ object Notifier {
         } }
     }
     fun callEnd(id: String) = worker.execute { runCatching { NotificationManagerCompat.from(app).cancel(callId(id)) } }
+
+    /** A new mail; [uid] is its number in the inbox, 0 when it can only be opened on the mail page. */
+    fun mail(id: String, from: String, subject: String, text: String, uid: Long, date: Long) {
+        if (!canPost()) return
+        val n = ("mail_$id").hashCode()
+        val open = PendingIntent.getActivity(app, n, Intent(app, MainActivity::class.java).putExtra("mail", true).putExtra("uid", uid).putExtra("from", from).putExtra("subject", subject).putExtra("date", date)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val show = Prefs.v.notifPreview && !Prefs.v.obscureAll
+        val b = NotificationCompat.Builder(app, CH_MAIL).setSmallIcon(R.drawable.ic_notify).setColor(0xFF000000.toInt())
+            .setContentTitle(if (show) from.ifBlank { L("New mail") } else L("New mail")).setContentText(if (show) subject else null).setSubText(L("Mail"))
+            .setCategory(NotificationCompat.CATEGORY_EMAIL).setPriority(NotificationCompat.PRIORITY_HIGH).setAutoCancel(true).setContentIntent(open)
+        if (show) b.setLargeIcon(initialsBitmap(from)).setStyle(NotificationCompat.BigTextStyle().bigText(if (text.isBlank()) subject else subject + "\n" + text))
+        if (date > 0) b.setWhen(date)
+        if (uid > 0) b.addAction(0, L("Mark as read"), PendingIntent.getBroadcast(app, n, Intent(app, ActionReceiver::class.java).setAction(ActionReceiver.MAIL_READ).putExtra("uid", uid), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+        runCatching { NotificationManagerCompat.from(app).notify(n, b.build()) }
+    }
+    fun mailGone(id: String) { runCatching { NotificationManagerCompat.from(app).cancel(("mail_$id").hashCode()) } }
+
+    /** Round picture of a chat, small enough for the home screen widget. */
+    fun face(key: String, avatar: String?, name: String): android.graphics.Bitmap =
+        android.graphics.Bitmap.createScaledBitmap(avatarBitmap(Engine.avatarOverride(key) ?: avatar) ?: initialsBitmap(name), 112, 112, true)
 
     /** A new version of Booper is out. */
     fun update(tag: String) {

@@ -3,6 +3,10 @@
 package app.booper.ui
 
 import androidx.compose.material.icons.outlined.Poll
+import app.booper.engine.VoiceText
+import app.booper.engine.MsgTranslate
+import androidx.compose.material.icons.outlined.ClosedCaption
+import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -298,20 +302,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     var callDlg by remember { mutableStateOf(false) }
     if (callDlg) CallDialog(key) { callDlg = false }
     var stickers by remember { mutableStateOf(false) }
-    var infoMsg by remember { mutableStateOf<Message?>(null) }
     var previewAt by remember { mutableStateOf<Int?>(null) }
-    infoMsg?.let { im ->
-        val (d, r) = Native.receiptTimes[im.id] ?: (0L to 0L)
-        val f = java.text.SimpleDateFormat("dd.MM.yyyy HH:mm", java.util.Locale.getDefault())
-        fun t(x: Long, known: Boolean) = if (x > 0) f.format(java.util.Date(x)) else if (known) "✓" else "—"
-        AlertDialog(onDismissRequest = { infoMsg = null }, confirmButton = { TextButton({ infoMsg = null }) { Text(L("Close")) } }, title = { Text(L("Message info")) }, text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row { Ticks(false, Color.Gray); Spacer(Modifier.width(10.dp)); Text(L("Sent") + ": " + t(im.ts, true)) }
-                Row { Ticks(true, Color(0xFF6B6B70)); Spacer(Modifier.width(10.dp)); Text(L("Delivered") + ": " + t(d, im.delivered)) }
-                Row { Ticks(true, Color.White); Spacer(Modifier.width(10.dp)); Text(L("Read") + ": " + t(r, im.seen)) }
-            }
-        })
-    }
     burst?.let { EmojiBurst(it) { burst = null } }
     var emojis by remember { mutableStateOf(false) }
     var schedule by remember { mutableStateOf(false) }
@@ -771,7 +762,14 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                     if (msg.text.isNotBlank() || pm == null) Box(Modifier.padding(top = if (pm != null) 6.dp else 0.dp).widthIn(max = 330.dp).clip(RoundedCornerShape(22.dp)).background(Color.Black).border(1.dp, Color(0xFF3A3A3C), RoundedCornerShape(22.dp)).padding(horizontal = 14.dp, vertical = 9.dp)) {
                         Text(shortText(msg.text).ifBlank { if (msg.media.isNotEmpty()) L("Attachment") else "" }, maxLines = 8, overflow = TextOverflow.Ellipsis, fontSize = s.msgFontSize.sp, lineHeight = (s.msgFontSize * 1.25f).sp, color = Color.White)
                     }
-                    Text(listOf(if (msg.date.isNotBlank()) dateLabel(msg.date) else "", msg.time).filter { it.isNotBlank() }.joinToString(" "), Modifier.padding(horizontal = 6.dp, vertical = 4.dp), fontSize = 11.sp, color = Color.White.copy(alpha = 0.85f), letterSpacing = 0.3.sp)
+                    var info by remember(msg.id) { mutableStateOf(false) }
+                    Box {
+                        Row(if (msg.out) Modifier.clip(RoundedCornerShape(10.dp)).clickable { info = true } else Modifier, verticalAlignment = Alignment.CenterVertically) {
+                            Text(listOf(if (msg.date.isNotBlank()) dateLabel(msg.date) else "", msg.time).filter { it.isNotBlank() }.joinToString(" "), Modifier.padding(horizontal = 6.dp, vertical = 4.dp), fontSize = 11.sp, color = Color.White.copy(alpha = 0.85f), letterSpacing = 0.3.sp)
+                            if (msg.out) { Ticks(msg.seen || msg.delivered, if (msg.seen) Color.White else Color(0xFF6B6B70)); Spacer(Modifier.width(6.dp)) }
+                        }
+                        ReceiptMenu(msg, info) { info = false }
+                    }
                     Row(Modifier.clip(RoundedCornerShape(24.dp)).background(Color.Black).padding(horizontal = 6.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                         s.emojis().forEach { e ->
                             Text(e, fontSize = 22.sp, modifier = Modifier.clip(CircleShape).clickable { Engine.react(sk(msg), msg.id, e); burst = e; close() }.padding(horizontal = 5.dp, vertical = 4.dp))
@@ -792,10 +790,15 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                             PopRow(Icons.Outlined.DeleteOutline, L("Delete for me"), danger = true) { Native.deleteMsg(sk(msg), msg.id, false); close() }
                             PopRow(Icons.Outlined.Close, L("Cancel")) { delMenu = false }
                         } else {
-                            PopRow(Icons.AutoMirrored.Outlined.Reply, L("Reply")) { reply = msg; close() }
+                            // replying is a swipe; the row is only there for those who turned the swipe off
+                            if (!s.swipeReply) PopRow(Icons.AutoMirrored.Outlined.Reply, L("Reply")) { reply = msg; close() }
                             if (msg.out && native && acc?.network != Network.INSTAGRAM && msg.text.isNotBlank() && pollOf(msg.text) == null && placeOf(msg.text) == null) PopRow(Icons.Outlined.Edit, L("Edit")) { editing = msg; text = msg.text; close() }
                             if (msg.media.isNotEmpty()) PopRow(Icons.Outlined.Download, L("Download")) { val k = sk(msg); close(); scope.launch { saveMessageMedia(ctx, k, msg) } }
                             if (msg.text.isNotBlank()) PopRow(Icons.Outlined.ContentCopy, L("Copy")) { clip.setText(AnnotatedString(msg.text)); close() }
+                            if (msg.text.isNotBlank() && !msg.viewOnce && placeOf(msg.text) == null) {
+                                if (msg.id in MsgTranslate.shown) PopRow(Icons.Outlined.Translate, L("Hide translation")) { MsgTranslate.shown.remove(msg.id); close() }
+                                else PopRow(Icons.Outlined.Translate, L("Translate")) { MsgTranslate.run(msg.id, msg.text); close() }
+                            }
                             PopRow(Icons.AutoMirrored.Outlined.Forward, L("Forward")) { Ui.share = ShareData(msg.text, emptyList()); close(); onClose() }
                             PopRow(Icons.Outlined.Delete, L("Delete"), danger = true) { delMenu = true }
                             PopRow(Icons.Outlined.MarkChatUnread, L("Mark as Unread")) { Store.editMeta(key) { it.copy(markedUnread = true) }; close(); onClose() }
@@ -808,8 +811,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                             PopRow(if (msg.id in m.bookmarks) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder, if (msg.id in m.bookmarks) L("Remove bookmark") else L("Bookmark")) {
                                 Store.editMeta(key) { if (msg.id in it.bookmarks) it.copy(bookmarks = it.bookmarks - msg.id) else it.copy(bookmarks = it.bookmarks + msg.id) }; close()
                             }
-                            if (msg.out) PopRow(Icons.Outlined.Info, L("Info")) { infoMsg = msg; close() }
-                            PopRow(Icons.Outlined.Share, L("Share")) { ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, msg.text), null)); close() }
+                            if (msg.media.isNotEmpty() && !msg.viewOnce) PopRow(Icons.Outlined.Share, L("Share")) { val k = sk(msg); close(); scope.launch { shareMessageMedia(ctx, k, msg) } }
                         }
                     }
                 }
@@ -904,7 +906,10 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
     val ctx = LocalContext.current
     val gIn = group && !msg.out
     Box(Modifier.fillMaxWidth()) {
-    val p = (kotlin.math.abs(drag) / 300f).coerceIn(0f, 1f)
+    val far = with(androidx.compose.ui.platform.LocalDensity.current) { 46.dp.toPx() }
+    val reply by androidx.compose.runtime.rememberUpdatedState(onReply)
+    val back = rememberCoroutineScope()
+    val p = (kotlin.math.abs(drag) / far).coerceIn(0f, 1f)
     if (p > 0.05f) Icon(Icons.AutoMirrored.Outlined.Reply, null, Modifier.align(if (msg.out) Alignment.CenterEnd else Alignment.CenterStart).padding(horizontal = 14.dp)
         .size((14 + 12 * p).dp).graphicsLayer { alpha = p; scaleX = 0.6f + 0.4f * p; scaleY = 0.6f + 0.4f * p }, tint = if (p >= 1f) Color.White else Color.Gray)
     if (gIn && !grouped) {
@@ -921,8 +926,14 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
         .offset { IntOffset(drag.roundToInt(), 0) }
         .let { mod ->
             if (s.swipeReply) mod.pointerInput(msg.id) {
-                detectHorizontalDragGestures(onDragEnd = { if (kotlin.math.abs(drag) > 130f) { if (s.haptics) hap.performHapticFeedback(HapticFeedbackType.LongPress); onReply() }; drag = 0f },
-                    onDragCancel = { drag = 0f }) { _, d -> drag = (drag + d * 0.5f).coerceIn(if (msg.out) -320f else 0f, if (msg.out) 0f else 320f) }
+                var home: kotlinx.coroutines.Job? = null
+                fun release() { home = back.launch { androidx.compose.animation.core.animate(drag, 0f) { v, _ -> drag = v } } }
+                // drag the message towards the middle: past the mark it buzzes, and letting go there replies to it
+                detectHorizontalDragGestures(onDragStart = { home?.cancel() }, onDragEnd = { if (kotlin.math.abs(drag) >= far) reply(); release() }, onDragCancel = { release() }) { _, d ->
+                    val was = kotlin.math.abs(drag) >= far
+                    drag = (drag + d * 0.6f).coerceIn(if (msg.out) -far * 1.6f else 0f, if (msg.out) 0f else far * 1.6f)
+                    if (!was && kotlin.math.abs(drag) >= far && s.haptics) hap.performHapticFeedback(HapticFeedbackType.LongPress)
+                }
             } else mod
         },
         horizontalAlignment = if (msg.out) Alignment.End else Alignment.Start) {
@@ -935,7 +946,10 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
         Column(horizontalAlignment = if (msg.out) Alignment.End else Alignment.Start) {
         if (msg.viewOnce) ViewOnceCard(chatKey, msg, bg, fg, shape, onLong)
         if (!msg.viewOnce) msg.media.forEach { md ->
-            if (md.type == "audio") VoiceBubble(msg.id, md.src, md.dur, bg, fg, shape, onLong)
+            if (md.type == "audio") {
+                VoiceBubble(msg.id, md.src, md.dur, bg, fg, shape, onLong)
+                VoiceText.shown[msg.id]?.let { t -> if (!obscure || reveal) SideNote(t) { VoiceText.shown.remove(msg.id) } }
+            }
             else if (md.type == "file") FileCard(md, bg, fg, shape, onLong)
             else {
                 val model = mediaModel(md.src)
@@ -1014,12 +1028,20 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
                 }
             }
         }
+        if (!msg.viewOnce && (!obscure || reveal)) MsgTranslate.shown[msg.id]?.let { t -> SideNote(t.ifEmpty { L("Translating…") }) { MsgTranslate.shown.remove(msg.id) } }
         if (msg.reactions.isNotBlank() || bookmarked || (msg.time.isNotBlank() && lastOfRun)) Row(Modifier.padding(horizontal = 10.dp, vertical = 1.dp), verticalAlignment = Alignment.CenterVertically) {
             if (bookmarked) Icon(Icons.Outlined.Bookmark, null, Modifier.size(13.dp), tint = MaterialTheme.colorScheme.primary)
             if (msg.reactions.isNotBlank()) Text(msg.reactions, fontSize = 15.sp, modifier = Modifier.padding(end = 6.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 6.dp))
             if (msg.time.isNotBlank() && lastOfRun) {
-                Text(msg.time, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (msg.out) Ticks(msg.seen || msg.delivered, if (msg.seen) Color.White else Color(0xFF6B6B70))
+                // a tap on the ticks tells when it was delivered and read
+                var info by remember(msg.id) { mutableStateOf(false) }
+                Box {
+                    Row(if (msg.out) Modifier.clip(RoundedCornerShape(10.dp)).clickable { info = true }.padding(vertical = 3.dp) else Modifier, verticalAlignment = Alignment.CenterVertically) {
+                        Text(msg.time, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (msg.out) Ticks(msg.seen || msg.delivered, if (msg.seen) Color.White else Color(0xFF6B6B70))
+                    }
+                    if (msg.out) ReceiptMenu(msg, info) { info = false }
+                }
             }
         }
     }
@@ -1075,6 +1097,8 @@ private fun VoiceBubble(id: String, src: String, dur: String, bg: Color, fg: Col
         Text(if (active && left > 0) "%d:%02d".format(left / 60000, left / 1000 % 60) else dur.ifBlank { "--:--" }, color = fg, fontSize = 15.sp)
         if (active) Text("${Voice.speed.let { if (it == 1.5f) "1.5" else it.toInt().toString() }}x", color = fg, fontSize = 13.sp, fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(start = 8.dp).clip(RoundedCornerShape(10.dp)).background(fg.copy(alpha = 0.18f)).clickable { Voice.cycleSpeed() }.padding(horizontal = 8.dp, vertical = 4.dp))
+        // writes the message out as text
+        if (f != null) Icon(Icons.Outlined.ClosedCaption, L("Voice to text"), Modifier.padding(start = 6.dp).clip(CircleShape).clickable { VoiceText.run(id, f) }.padding(3.dp).size(22.dp), tint = fg)
     }
 }
 
@@ -1748,6 +1772,31 @@ internal fun openFile(ctx: Context, f: File, name: String) {
 }
 
 /** WhatsApp-style drawn check marks: one for sent, two overlapping for delivered/read. */
+/** Black popup at the ticks: when a message was sent, delivered and read. */
+@Composable
+private fun ReceiptMenu(msg: Message, open: Boolean, onClose: () -> Unit) {
+    DropdownMenu(open, onClose, shape = RoundedCornerShape(20.dp), containerColor = Color.Black, tonalElevation = 0.dp, border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF3A3A3C))) {
+        val (d, r) = Native.receiptTimes[msg.id] ?: (0L to 0L)
+        val f = java.text.SimpleDateFormat("dd.MM.yyyy HH:mm", java.util.Locale.getDefault())
+        fun t(x: Long, known: Boolean) = if (x > 0) f.format(java.util.Date(x)) else if (known) L("time not known") else "—"
+        Column(Modifier.padding(horizontal = 18.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            listOf(Triple(L("Sent at"), t(msg.ts, true), 0), Triple(L("Delivered at"), t(d, msg.delivered || msg.seen), 1), Triple(L("Read at"), t(r, msg.seen), 2)).forEach { (label, time, n) ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.width(26.dp)) { Ticks(n > 0, if (n == 2) Color.White else Color(0xFF8E8E93)) }
+                    Text(label, Modifier.width(92.dp), fontSize = 14.sp, color = Color(0xFFB0B0B4)); Text(time, fontSize = 14.sp, color = Color.White)
+                }
+            }
+        }
+    }
+}
+
+/** A translation or the words of a voice message, under the message it belongs to; a tap takes it away. */
+@Composable
+private fun SideNote(text: String, onClose: () -> Unit) {
+    Text(text, Modifier.padding(top = 3.dp).widthIn(max = 330.dp).clip(RoundedCornerShape(16.dp)).background(Color.Black).border(1.dp, Color(0xFF3A3A3C), RoundedCornerShape(16.dp))
+        .clickable(onClick = onClose).padding(horizontal = 13.dp, vertical = 8.dp), fontSize = 14.sp, lineHeight = 19.sp, color = Color.White)
+}
+
 @Composable
 fun Ticks(double: Boolean, color: Color) {
     val w = if (double) 17.dp else 12.dp

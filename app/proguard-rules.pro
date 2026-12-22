@@ -4,3 +4,8 @@
 -keep class go.** { *; }
 -keep class app.booper.go.** { *; }
 -keep class app.booper.engine.Native { *; }
+# Vosk speaks to its library through JNA, which looks classes and fields up by name
+-keep class com.sun.jna.** { *; }
+-keep class * extends com.sun.jna.** { *; }
+-keep class org.vosk.** { *; }
+-dontwarn java.awt.**

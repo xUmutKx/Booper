@@ -35,11 +35,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Mail
+import androidx.compose.material.icons.outlined.Widgets
+import androidx.compose.material.icons.outlined.ClosedCaption
+import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Archive
@@ -627,6 +632,13 @@ fun CustomizeScreen() {
                 }
             }
         }
+        item {
+            val wctx = LocalContext.current
+            MenuRow(Icons.Outlined.Widgets, L("Home screen widget"), sub = L("Your newest chats on the home screen")) {
+                val ok = runCatching { android.appwidget.AppWidgetManager.getInstance(wctx).requestPinAppWidget(android.content.ComponentName(wctx, app.booper.service.ChatWidget::class.java), null, null) }.getOrDefault(false)
+                if (!ok) Toast.makeText(wctx, L("Add it from your home screen: long-press, Widgets, Booper"), Toast.LENGTH_LONG).show()
+            }
+        }
         item { Header(L("Inbox visibility per network")) }
         Network.entries.filter { it.kind != Kind.AI }.forEach { n ->
             item(key = "nv" + n.name) {
@@ -645,6 +657,18 @@ fun CustomizeScreen() {
         item { SwitchRow(Icons.Outlined.Link, L("Link previews"), null, s.linkPreviews) { v -> set { it.copy(linkPreviews = v) } } }
         item { SwitchRow(Icons.Outlined.Event, L("Date separators"), null, s.timeSeparators) { v -> set { it.copy(timeSeparators = v) } } }
         item { SwitchRow(Icons.Outlined.Reply, L("Swipe message to reply"), null, s.swipeReply) { v -> set { it.copy(swipeReply = v) } } }
+        item {
+            var pick by remember { mutableStateOf(false) }
+            var cur by remember { mutableStateOf(app.booper.engine.MsgTranslate.target) }
+            MenuRow(Icons.Outlined.Translate, L("Translate messages into"), sub = if (cur.isBlank()) L("Phone's language") else app.booper.engine.MsgTranslate.name(cur)) { pick = true }
+            if (pick) LanguageDialog(L("Translate messages into"), listOf("" to L("Phone's language")) + app.booper.engine.MsgTranslate.languages(), cur, { pick = false }) { app.booper.engine.MsgTranslate.target = it; cur = it; pick = false }
+        }
+        item {
+            var pick by remember { mutableStateOf(false) }
+            var cur by remember { mutableStateOf(app.booper.engine.VoiceText.lang) }
+            MenuRow(Icons.Outlined.ClosedCaption, L("Language of voice messages (for voice to text)"), sub = app.booper.engine.MsgTranslate.name(cur)) { pick = true }
+            if (pick) LanguageDialog(L("Voice to text"), app.booper.engine.VoiceText.packs.map { it.code to app.booper.engine.MsgTranslate.name(it.code) + " (${it.mb} MB)" }, cur, { pick = false }) { app.booper.engine.VoiceText.lang = it; cur = it; pick = false }
+        }
         item { SwitchRow(Icons.Outlined.TextFields, L("Send long texts as .txt"), L("When a message exceeds the network's limit"), s.longAsFile) { v -> set { it.copy(longAsFile = v) } } }
         item {
             Column(Modifier.padding(horizontal = 32.dp, vertical = 8.dp)) {
@@ -667,6 +691,16 @@ fun CustomizeScreen() {
                 Icon(actionIcon(a), null, tint = actionColor(a)); Spacer(Modifier.width(14.dp)); Text(actionLabel(a), fontSize = 17.sp)
             } } }
         })
+}
+
+@Composable
+private fun LanguageDialog(title: String, options: List<Pair<String, String>>, current: String, onDismiss: () -> Unit, onPick: (String) -> Unit) {
+    AlertDialog(onDismissRequest = onDismiss, containerColor = Color.Black, title = { Text(title) }, confirmButton = { TextButton(onDismiss) { Text(L("Close")) } }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            options.forEach { (code, name) -> Text(name, Modifier.fillMaxWidth().clickable { onPick(code) }.padding(vertical = 12.dp), fontSize = 16.sp,
+                fontWeight = if (code == current) FontWeight.Bold else FontWeight.Normal, color = if (code == current) Color.White else Color(0xFFB0B0B4)) }
+        }
+    })
 }
 
 @Composable
@@ -723,6 +757,10 @@ fun NotificationsScreen() {
         item { MenuRow(Icons.Outlined.NotificationsOff, L("Hide connection notification"), L("Android keeps Booper connected; turn the \"Background connection\" channel off to hide its notification")) {
             ctx.startActivity(Intent(SysSettings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(SysSettings.EXTRA_APP_PACKAGE, ctx.packageName).putExtra(SysSettings.EXTRA_CHANNEL_ID, Notifier.CH_SYNC)) } }
         item { MenuRow(Icons.Outlined.MusicNote, L("Notification sound"), sub = Notifier.soundLabel(sound)) { soundDlg = true } }
+        item {
+            var on by remember { mutableStateOf(app.booper.engine.MailWatch.enabled) }
+            SwitchRow(Icons.Outlined.Mail, L("New mail"), L("Checked every few minutes. Works with an app password or Gmail's own page."), on) { v -> on = v; app.booper.engine.MailWatch.enabled = v }
+        }
         item { MenuRow(Icons.Outlined.Key, L("Notification keywords"), sub = s.keywords.ifBlank { L("None") }) { kw = true } }
         item { SwitchRow(Icons.Outlined.RecordVoiceOver, L("Noisy mode"), L("Read notifications out loud"), s.noisyMode) { v -> set { it.copy(noisyMode = v) } } }
         if (s.showBypassDnd) item { SwitchRow(Icons.Outlined.DoNotDisturbOn, L("Bypass Do Not Disturb"), null, s.bypassDnd) { v -> set { it.copy(bypassDnd = v) } } }

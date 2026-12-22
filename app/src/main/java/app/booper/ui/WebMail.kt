@@ -61,7 +61,7 @@ internal val webMails = listOf(
     "iCloud" to "https://www.icloud.com/mail",
 )
 
-private const val MAIL_PROFILE = "mail"
+internal const val MAIL_PROFILE = "mail"
 
 /** Mailto links and links to other apps leave; everything a sign-in may go through (a school's own login page too) stays. */
 private fun openOutside(c: Context, u: Uri) = runCatching { c.startActivity(Intent(Intent.ACTION_VIEW, u).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }

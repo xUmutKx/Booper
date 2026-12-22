@@ -28,6 +28,7 @@ class BooperApp : Application(), coil.ImageLoaderFactory {
             Thread { val cut = System.currentTimeMillis() - d * 86_400_000L; Engine.mediaDir().listFiles()?.filter { it.lastModified() < cut }?.forEach { it.delete() } }.start()
         }
         SyncService.start(this)
+        app.booper.service.ChatWidget.watch(this)
         app.booper.engine.Updater.check()
     }
 }
