@@ -1,5 +1,6 @@
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import android.content.ComponentName
 import android.content.Intent
@@ -698,6 +699,7 @@ fun NotificationsScreen() {
         item { SwitchRow(Icons.Outlined.ChatBubbleOutline, L("Message preview"), null, s.notifPreview) { v -> set { it.copy(notifPreview = v) } } }
         item { SwitchRow(Icons.Outlined.ViewAgenda, L("Custom notification layout"), L("Network logo on the left. Bubbles then only for chats set to Bubble: Always"), s.customNotif) { v -> set { it.copy(customNotif = v) } } }
         item { SwitchRow(Icons.Outlined.RadioButtonUnchecked, L("White ring around the network logo"), null, s.netRing) { v -> set { it.copy(netRing = v) } } }
+        item { SwitchRow(Icons.Outlined.PhotoLibrary, L("Photo stacks"), L("Photos sent together show as one pile"), s.photoStack) { v -> set { it.copy(photoStack = v) } } }
         item { SwitchRow(Icons.Outlined.Reply, L("Quick reply popup"), L("Tapping a notification opens a floating reply window"), s.quickReply) { v -> set { it.copy(quickReply = v) } } }
         item { SwitchRow(Icons.Outlined.Keyboard, L("Inline reply in notification"), L("Off: Reply opens Booper's black reply window"), s.inlineReply) { v -> set { it.copy(inlineReply = v) } } }
         item { SwitchRow(Icons.Outlined.Sync, L("Background connection"), L("Keeps networks connected without Google services"), s.backgroundSync) { v ->

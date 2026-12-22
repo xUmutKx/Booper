@@ -91,6 +91,7 @@ sealed class Screen {
     data class Gallery(val items: List<GalleryItem>, val start: Int) : Screen()
     data class TextFile(val path: String, val name: String) : Screen()
     data class ChatMedia(val key: String) : Screen()
+    data class PhotoStack(val items: List<GalleryItem>) : Screen()
     data class Person(val accId: String, val name: String, val id: String, val phone: String, val group: String, val admin: Boolean, val iAmAdmin: Boolean, val chatKey: String) : Screen()
 }
 

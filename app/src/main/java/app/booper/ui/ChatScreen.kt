@@ -485,6 +485,10 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
         val shown = if (search.isNullOrBlank()) msgs else msgs.filter { it.text.contains(search!!, true) }
         val rev = shown.asReversed()
         // "New" sits above the oldest unread *incoming* message; never on my own messages, and gone once I've replied
+        // photos that came together are one entry (not while searching: every hit has to show)
+        val (rows, stacks) = remember(rev, s.photoStack, search) {
+            if (s.photoStack && search == null) photoStacks(rev) { sk(it).substringBefore('|') } else rev to emptyMap<String, List<Message>>()
+        }
         val newDividerAt = remember(firstUnread, rev.size) {
             if (firstUnread <= 0 || rev.firstOrNull()?.out != false) null
             else {
@@ -497,16 +501,20 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
             if (Native.typingNow.containsKey(key)) item(key = "typing") {
                 Box(Modifier.padding(top = 8.dp).clip(RoundedCornerShape(18.dp)).background(s.bubbleIn.color()).padding(horizontal = 16.dp, vertical = 13.dp)) { TypingDots(s.bubbleInText.color().copy(alpha = 0.8f)) }
             }
-            val keyed = rev.let { l -> val seen = HashMap<String, Int>(); l.map { x -> val c = (seen[x.id] ?: 0) + 1; seen[x.id] = c; x.id + "#" + c } }
-            itemsIndexed(rev, key = { i, _ -> keyed[i] }) { i, msg ->
-                val older = rev.getOrNull(i + 1)
+            // a stack keeps the key of its first picture, so it stays put while more arrive
+            val keyed = rows.let { l -> val seen = HashMap<String, Int>(); l.map { x -> val id = stacks[x.id]?.first()?.id ?: x.id; val c = (seen[id] ?: 0) + 1; seen[id] = c; id + "#" + c } }
+            itemsIndexed(rows, key = { i, _ -> keyed[i] }) { i, msg ->
+                val older = rows.getOrNull(i + 1)
                 val grouped = older != null && older.out == msg.out && older.sender == msg.sender && (msg.ts - older.ts) < 5 * 60_000
                 val fresh = remember { msg.out && i == 0 && System.currentTimeMillis() - msg.ts < 2500 }
                 val pop = remember { androidx.compose.animation.core.Animatable(if (fresh) 0f else 1f) }
                 LaunchedEffect(Unit) { if (fresh) pop.animateTo(1f, tween(320, easing = FastOutSlowInEasing)) }
                 Box(Modifier.graphicsLayer { alpha = pop.value; translationY = (1f - pop.value) * 70.dp.toPx(); val sc = 0.88f + 0.12f * pop.value; scaleX = sc; scaleY = sc; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, 1f) }
-                    .animateItem(fadeInSpec = tween(320), fadeOutSpec = tween(180), placementSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow))) { Bubble(msg, m, s, grouped, rev.getOrNull(i - 1).let { nw -> nw == null || nw.out != msg.out || nw.sender != msg.sender || (nw.ts - msg.ts) >= 5 * 60_000 }, chat?.group == true, msg.id in m.bookmarks, quick, mv, onLong = { selected = msg }, onReply = { reply = msg }, net = Store.account(sk(msg).substringBefore('|'))?.network) }
-                if (msg.id == newDividerAt) NewDivider()
+                    .animateItem(fadeInSpec = tween(320), fadeOutSpec = tween(180), placementSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow))) {
+                    val stack = stacks[msg.id]
+                    if (stack != null) PhotoStack(stack, msg.out, chat?.group == true && !msg.out, msg.sender.takeIf { chat?.group == true && !msg.out && !app.booper.engine.Contacts.isLid(it) }.orEmpty(), mv, s.obscureAll || m.obscure, key, msg.time, { selected = msg }) { reply = msg }
+                    else Bubble(msg, m, s, grouped, rows.getOrNull(i - 1).let { nw -> nw == null || nw.out != msg.out || nw.sender != msg.sender || (nw.ts - msg.ts) >= 5 * 60_000 }, chat?.group == true, msg.id in m.bookmarks, quick, mv, onLong = { selected = msg }, onReply = { reply = msg }, net = Store.account(sk(msg).substringBefore('|'))?.network) }
+                if (msg.id == newDividerAt || stacks[msg.id]?.any { it.id == newDividerAt } == true) NewDivider()
                 if (s.timeSeparators && msg.date.isNotBlank() && (older == null || older.date != msg.date)) DateHeader(dateLabel(msg.date))
                 val from = Store.account(sk(msg).substringBefore('|'))
                 if (channels.size > 1 && (older == null || Store.account(sk(older).substringBefore('|'))?.network != from?.network)) from?.let { a ->

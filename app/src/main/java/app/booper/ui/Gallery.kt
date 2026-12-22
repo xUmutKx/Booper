@@ -396,6 +396,12 @@ private suspend fun localCopy(src: String, video: Boolean): File? = withContext(
 }
 
 private suspend fun downloadMedia(ctx: Context, item: GalleryItem) {
+    val ok = saveItem(ctx, item)
+    Toast.makeText(ctx, if (ok) L("Saved to gallery") else L("Could not save"), Toast.LENGTH_SHORT).show()
+}
+
+/** Saves one photo or video to the gallery, fetching it first if needed. */
+suspend fun saveItem(ctx: Context, item: GalleryItem): Boolean {
     val video = item.video || tiktokId.containsMatchIn(item.src)
     val f = localCopy(item.src, video)
     val ok = f != null && withContext(Dispatchers.IO) {
@@ -409,7 +415,7 @@ private suspend fun downloadMedia(ctx: Context, item: GalleryItem) {
         }
         saveFile(ctx, f, "Booper_${System.currentTimeMillis()}.$ext", mime)
     }
-    Toast.makeText(ctx, if (ok) L("Saved to gallery") else L("Could not save"), Toast.LENGTH_SHORT).show()
+    return ok
 }
 
 fun mimeOf(name: String): String = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream"
@@ -436,7 +442,10 @@ fun saveFile(ctx: Context, f: File, name: String, mime: String = mimeOf(name)): 
 
 /** Send a photo, video, post or story to a chat in Booper, or hand it to another app. */
 @Composable
-fun ShareMediaDialog(item: GalleryItem, onDismiss: () -> Unit) {
+fun ShareMediaDialog(item: GalleryItem, onDismiss: () -> Unit) = ShareMediaDialog(listOf(item), onDismiss)
+
+@Composable
+fun ShareMediaDialog(items: List<GalleryItem>, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
@@ -444,14 +453,19 @@ fun ShareMediaDialog(item: GalleryItem, onDismiss: () -> Unit) {
         if (busy) return
         busy = true
         scope.launch {
-            val f = if (item.link.isBlank()) localCopy(item.src, item.video) else null
-            if (item.link.isBlank() && f == null) { Toast.makeText(ctx, L("Failed"), Toast.LENGTH_SHORT).show(); onDismiss(); return@launch }
-            val uri = f?.let { FileProvider.getUriForFile(ctx, "app.booper.files", it) }
-            if (inside) { Ui.share = ShareData(item.link, listOfNotNull(uri)); onDismiss(); Nav.home() }
+            val link = items.singleOrNull()?.link.orEmpty()
+            val uris = if (link.isNotBlank()) emptyList() else items.mapNotNull { localCopy(it.src, it.video) }.map { FileProvider.getUriForFile(ctx, "app.booper.files", it) }
+            if (link.isBlank() && uris.isEmpty()) { Toast.makeText(ctx, L("Failed"), Toast.LENGTH_SHORT).show(); onDismiss(); return@launch }
+            if (inside) { Ui.share = ShareData(link, uris); onDismiss(); Nav.home() }
             else {
-                val i = Intent(Intent.ACTION_SEND)
-                if (uri == null) i.setType("text/plain").putExtra(Intent.EXTRA_TEXT, item.link)
-                else { i.setType(if (item.video) "video/*" else "image/*").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION); i.clipData = ClipData.newRawUri("", uri) }
+                val i = Intent(if (uris.size > 1) Intent.ACTION_SEND_MULTIPLE else Intent.ACTION_SEND)
+                if (uris.isEmpty()) i.setType("text/plain").putExtra(Intent.EXTRA_TEXT, link)
+                else {
+                    i.setType(if (items.all { it.video }) "video/*" else if (items.none { it.video }) "image/*" else "*/*")
+                    if (uris.size > 1) i.putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris)) else i.putExtra(Intent.EXTRA_STREAM, uris[0])
+                    i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    i.clipData = ClipData.newRawUri("", uris[0]).apply { uris.drop(1).forEach { addItem(ClipData.Item(it)) } }
+                }
                 ctx.startActivity(Intent.createChooser(i, null)); onDismiss()
             }
         }

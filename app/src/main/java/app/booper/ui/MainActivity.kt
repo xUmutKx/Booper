@@ -244,6 +244,7 @@ fun Root(stack: androidx.compose.runtime.snapshots.SnapshotStateList<Screen> = N
             is Screen.Gallery -> GalleryScreen(s.items, s.start)
             is Screen.TextFile -> TextFileScreen(s.path, s.name)
             is Screen.ChatMedia -> ChatMediaScreen(s.key)
+            is Screen.PhotoStack -> PhotoStackScreen(s.items)
             is Screen.Person -> PersonScreen(s)
             is Screen.Web -> WebScreen(s.accId)
             is Screen.Login -> LoginScreen(s.accId, s.fresh)
