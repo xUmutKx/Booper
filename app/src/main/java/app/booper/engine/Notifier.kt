@@ -294,7 +294,7 @@ object Notifier {
             cv.save()
             cv.clipPath(android.graphics.Path().apply { addRoundRect(box, corner, corner, android.graphics.Path.Direction.CW) })
             // centred in its square; the drawable has its own empty margin, so its bounds are wider than the square
-            val half = 53; val cx = d / 2; val cy = size - d / 2
+            val half = 56; val cx = d / 2; val cy = size - d / 2
             logo.setBounds(cx - half, cy - half, cx + half, cy + half); logo.draw(cv)
             cv.restore()
             if (Prefs.v.netRing) {
