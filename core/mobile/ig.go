@@ -79,6 +79,8 @@ type igAccount struct {
 	every   time.Duration
 	backoff time.Duration     // extra wait after Instagram throttles us
 	hdPic   map[string]string // pk -> high-res profile picture
+	hdOf    map[string]string // user -> file name of the picture that hdPic belongs to
+	pics    map[string]string // chat -> file name of its picture
 	hdSeen  map[string]bool
 	other   map[string]string // thread with one person -> that person
 }
@@ -465,6 +467,10 @@ func (a *igAccount) poll(first bool) error {
 		if us := arr(th["users"]); first && th["is_group"] != true && len(us) == 1 {
 			hdJobs = append(hdJobs, [3]string{str(obj(us[0])["pk"]), c.ID, ""})
 		}
+		// a new profile picture has another file name; the rest of the address changes all the time
+		if a.newPic(c.ID, c.Avatar) && !first && !changed {
+			emit("avatar", a.id, map[string]any{"chat": c.ID, "url": c.Avatar})
+		}
 		if changed && !first {
 			for _, m := range msgs {
 				if m.TS > 0 {
@@ -522,7 +528,19 @@ func (a *igAccount) thread(th map[string]any) (jChat, []jMsg, bool) {
 	group := th["is_group"] == true
 	if !group && len(users) == 1 {
 		a.mu.Lock()
-		if hd := a.hdPic[str(obj(users[0])["pk"])]; hd != "" {
+		pk := str(obj(users[0])["pk"])
+		// the large one belongs to an older picture: ask for it again
+		if a.hdOf == nil {
+			a.hdOf = map[string]string{}
+		}
+		if f := picName(avatar); a.hdOf[pk] != f {
+			if a.hdOf[pk] != "" {
+				delete(a.hdPic, pk)
+				delete(a.hdSeen, pk)
+			}
+			a.hdOf[pk] = f
+		}
+		if hd := a.hdPic[pk]; hd != "" {
 			avatar = hd
 		}
 		a.mu.Unlock()
@@ -1364,6 +1382,25 @@ func igSharedMedia(md map[string]any) *jMedia {
 }
 
 // fetchHD swaps the 150px thumbnails for the full-size profile pictures, slowly (one lookup every ~1.5s, 30 at most).
+// picName is the part of a picture's address that stays the same as long as the picture does.
+func picName(url string) string {
+	url, _, _ = strings.Cut(url, "?")
+	return url[strings.LastIndexByte(url, '/')+1:]
+}
+
+// newPic remembers the picture of a chat and tells whether it is another one than last time.
+func (a *igAccount) newPic(chat, url string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.pics == nil {
+		a.pics = map[string]string{}
+	}
+	f := picName(url)
+	old, had := a.pics[chat]
+	a.pics[chat] = f
+	return had && old != f && f != ""
+}
+
 func (a *igAccount) fetchHD(jobs [][3]string, chats map[string]jChat) {
 	n := 0
 	for _, j := range jobs {

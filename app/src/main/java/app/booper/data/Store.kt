@@ -430,6 +430,7 @@ object Store {
     fun addLabel(name: String, color: Long): Label {
         val l = Label(UUID.randomUUID().toString().take(6), name, color); labels.value = labels.value + l; save(); return l
     }
+    fun renameLabel(id: String, name: String) { labels.value = labels.value.map { if (it.id == id) it.copy(name = name) else it }; save() }
     fun removeLabel(id: String) {
         labels.value = labels.value.filterNot { it.id == id }
         meta.value = meta.value.mapValues { (_, m) -> m.copy(labels = m.labels - id) }; save()

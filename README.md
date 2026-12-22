@@ -72,7 +72,7 @@ Multiple accounts per network are supported (each account is fully isolated: own
 - **Swipe actions**: pull a chat to the right (default Pin), a favorite up (Call) or down (Locked chats); with the Inbox/Archive swipe off a chat has an action on both sides. Choices: archive, mute, pin, read/unread, call, video call, chat info, low priority, snooze, none
 - **Calls**: WhatsApp and Telegram calls start at once in their own app when the number is in the contacts
 - **Per chat**: bubble colors, background color or picture, private note, several photos per person, statistics; bookmarks of all networks in one list
-- **Before sending**: trim a voice message, hide faces or plates in a photo; **car mode** reads messages out and takes spoken answers; chat as PDF; "on this day"; reminders of people not written with for long; own language per chat; continue where a chat was left
+- **Before sending**: draw and write on a photo, trim and shrink a video, trim a voice message, hide faces or plates in a photo; forward to several chats on several networks; folders above the inbox; a button to the messages that mention you; two chats on the screen at once; changed profile pictures come by themselves; **car mode** reads messages out and takes spoken answers; chat as PDF; "on this day"; reminders of people not written with for long; own language per chat; continue where a chat was left
 - **Privacy**: photo and video location is removed before sending, a decoy PIN opens an empty vault
 - Spaces drawer: Inbox, Archive, Create Label, Reminders, Send Later, Requests, Low Priority, one Space per account, custom labels, Snoozed, Locked chats, "New Space" FAB
 - Bottom bar: unread filter · Inbox · Archive · new label · compact/expanded · search · **settings**

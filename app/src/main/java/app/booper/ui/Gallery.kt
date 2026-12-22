@@ -679,7 +679,7 @@ fun TextFileScreen(path: String, name: String) {
 
 /** "Download" from a message's menu: waits for the file if it still has to be fetched, then saves it. */
 /** The full file of an attachment, downloaded first if it is not here yet. */
-private suspend fun messageFile(key: String, md: app.booper.data.Media): File? {
+internal suspend fun messageFile(key: String, md: app.booper.data.Media): File? {
     val video = md.type == "video"
     if (md.src.startsWith("http") || "#v=" in md.src) return localCopy(md.src, video)
     val src = if (video) md.src.replace(".thumb.jpg", ".mp4") else md.src

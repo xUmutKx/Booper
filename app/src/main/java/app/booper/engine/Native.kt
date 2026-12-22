@@ -480,6 +480,12 @@ object Native : Listener {
                         val ids = Store.chats.value[acc].orEmpty().filter { it.avatar == null && it.id.isNotBlank() }.map { it.id }
                         if (ids.isNotEmpty()) runCatching { Mobile.fetchAvatars(acc, "whatsapp", ids.joinToString(",")) }
                     }
+                    // pictures changed while Booper was not connected: once a day the chats of the last time are looked through
+                    val sp = Engine.appContext().getSharedPreferences("booper", 0)
+                    if (System.currentTimeMillis() - sp.getLong("picsAt_$acc", 0L) > 20 * 3600_000L) {
+                        val ids = Store.chats.value[acc].orEmpty().filter { it.avatar != null && it.id.isNotBlank() }.sortedByDescending { it.order }.take(150).map { it.id }
+                        if (ids.isNotEmpty()) { sp.edit().putLong("picsAt_$acc", System.currentTimeMillis()).apply(); runCatching { Mobile.refreshPictures(acc, "whatsapp", ids.joinToString(",")) } }
+                    }
                 }
             }
             "status" -> Store.setStatus(acc, L(o.optString("text")))
@@ -560,7 +566,7 @@ object Native : Listener {
             }
             "media" -> { Engine.mediaVersion.value++; io.launch { videoCover(o.optString("key")); toGallery(o.optString("key")) } }
             "senderAvatar" -> { val n = o.optString("name"); val u = o.optString("url"); if (n.isNotBlank() && u.isNotBlank()) { senderAvatars[Contacts.name(n)] = u; senderAvatars[n] = u } }
-            "avatar" -> Store.setChatField("$acc|${o.getString("chat")}") { it.copy(avatar = o.getString("url")) }
+            "avatar" -> Store.setChatField("$acc|${o.getString("chat")}") { it.copy(avatar = o.getString("url").ifBlank { null }) }
             "title" -> o.optString("title").takeIf { it.isNotBlank() }?.let { t -> Store.setChatField("$acc|${o.getString("chat")}") { it.copy(title = t) } }
             "alias" -> Store.addAlias("$acc|${o.getString("lid")}", "$acc|${o.getString("pn")}")
             "names" -> {

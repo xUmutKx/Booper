@@ -405,6 +405,9 @@ func (a *waAccount) handle(evt any) {
 		if e.Name != nil && e.Name.Name != "" {
 			emit("title", a.id, map[string]any{"chat": e.JID.String(), "title": e.Name.Name})
 		}
+	case *events.Picture:
+		// someone (or a group) has a new picture, or none any more
+		a.pictureChanged(e)
 	case *events.PushName:
 		// contact names update lazily on next message
 	}

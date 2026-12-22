@@ -377,6 +377,13 @@ func FetchAvatars(acc, network, ids string) {
 	}
 }
 
+// RefreshPictures looks for changed profile pictures of chats that have one already (WhatsApp; the others tell by themselves).
+func RefreshPictures(acc, network, ids string) {
+	if network == "whatsapp" {
+		go waEnsure(acc).refreshPics(strings.Split(ids, ","))
+	}
+}
+
 // LeaveChat leaves a group or channel.
 func LeaveChat(acc, network, chat string) {
 	if network == "telegram" {

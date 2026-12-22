@@ -153,6 +153,17 @@ func (a *tgAccount) start() error {
 		a.presence(u.UserID, u.Status)
 		return nil
 	})
+	// a person, group or channel changed: perhaps its picture
+	d.OnUser(func(ctx context.Context, e tg.Entities, u *tg.UpdateUser) error {
+		a.absorb(e)
+		go a.avatars([]string{"u" + strconv.FormatInt(u.UserID, 10)})
+		return nil
+	})
+	d.OnChannel(func(ctx context.Context, e tg.Entities, u *tg.UpdateChannel) error {
+		a.absorb(e)
+		go a.avatars([]string{"h" + strconv.FormatInt(u.ChannelID, 10)})
+		return nil
+	})
 	d.OnMessagePoll(func(ctx context.Context, e tg.Entities, u *tg.UpdateMessagePoll) error {
 		a.pollUpdate(u)
 		return nil
@@ -472,12 +483,15 @@ func (a *tgAccount) avatars(keys []string) {
 			continue
 		}
 		var pid int64
+		gone := false // it had a picture and has none now
 		a.mu.Lock()
 		switch k[0] {
 		case 'u':
 			if u, ok := a.users[id]; ok {
 				if p, ok := u.Photo.(*tg.UserProfilePhoto); ok {
 					pid = p.PhotoID
+				} else {
+					gone = !u.Min
 				}
 			}
 		case 'c':
@@ -495,6 +509,9 @@ func (a *tgAccount) avatars(keys []string) {
 		}
 		a.mu.Unlock()
 		if pid == 0 {
+			if gone {
+				emit("avatar", a.id, map[string]any{"chat": k, "url": ""})
+			}
 			continue
 		}
 		peer, err := a.inputPeer(k)

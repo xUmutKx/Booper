@@ -50,12 +50,15 @@ object Engine {
     /** chatKey currently on screen (no notification for it) */
     /** Screens of Booper that can be seen now; with none, the open chat is not being read. */
     val front = kotlinx.coroutines.flow.MutableStateFlow(0)
-    @Volatile private var openedChat: String? = null
+    // more than one when two chats stand side by side; the one opened last is at the end
+    private val opened = java.util.concurrent.CopyOnWriteArrayList<String>()
     /** The chat that is being looked at, null while the app is in the background. */
-    var visibleChat: String? get() = openedChat.takeIf { front.value > 0 }; set(v) { openedChat = v }
+    var visibleChat: String? get() = opened.lastOrNull()?.takeIf { front.value > 0 }; set(v) { if (v != null) { opened.remove(v); opened.add(v) } }
     /** The chat is on the screen, under this or another id of the same person. */
-    fun looking(key: String): Boolean = visibleChat?.let { v -> v == key || key in Store.linked(v) } == true
-    fun leftChat(key: String) { if (openedChat == key) openedChat = null }
+    fun looking(key: String): Boolean = front.value > 0 && opened.any { v -> v == key || key in Store.linked(v) }
+    /** The chat itself is on the screen. */
+    fun isOpen(key: String): Boolean = front.value > 0 && key in opened
+    fun leftChat(key: String) { opened.remove(key) }
     /** The chat was looked at: its messages are read under every id of the person. */
     fun seen(key: String, keepNotice: Boolean = false) {
         val told = !Prefs.v.incognito
@@ -342,7 +345,7 @@ object Engine {
         else {
             openChat(key)
             main.postDelayed({ js(acc, "__booper.send(${q(text)})") }, 2500)
-            main.postDelayed({ if (visibleChat != key) closeChat(key) }, 6000)
+            main.postDelayed({ if (!isOpen(key)) closeChat(key) }, 6000)
         }
     }
 

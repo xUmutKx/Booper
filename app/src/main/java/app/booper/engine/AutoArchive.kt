@@ -22,7 +22,7 @@ object AutoArchive {
         if (m.pinned || m.archived || m.lowPriority) return
         scope.launch {
             delay(Prefs.v.autoArchiveMin * 60_000L)
-            if (Engine.visibleChat == key) return@launch
+            if (Engine.isOpen(key)) return@launch
             val last = Store.messages.value[key]?.lastOrNull()
             if (last != null && !last.out && mode == 2) return@launch // they wrote again after our reply
             Store.linked(key).forEach { k -> Store.editMeta(k) { it.copy(archived = true) } }

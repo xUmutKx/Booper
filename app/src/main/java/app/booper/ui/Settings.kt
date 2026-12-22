@@ -1,5 +1,6 @@
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.PhotoLibrary
@@ -637,6 +638,7 @@ fun CustomizeScreen() {
         item { SwitchRow(Icons.Outlined.HorizontalRule, L("Dividers"), null, s.dividers) { v -> set { it.copy(dividers = v) } } }
         item { SwitchRow(Icons.Outlined.Badge, L("Network badges on avatars"), null, s.netBadges) { v -> set { it.copy(netBadges = v) } } }
         item { SwitchRow(Icons.Outlined.Person, L("Sender dots in previews"), null, s.senderDots) { v -> set { it.copy(senderDots = v) } } }
+        item { SwitchRow(Icons.Outlined.Folder, L("Folders above the inbox"), L("Work, family, school… Hold a folder to choose its chats"), s.folderBar) { v -> set { it.copy(folderBar = v) } } }
         item { SwitchRow(Icons.Outlined.RestartAlt, L("Continue where I left off"), L("A chat opens at the place you were reading; the arrow at the bottom right goes to the newest message"), s.keepPlace) { v -> set { it.copy(keepPlace = v) } } }
         item {
             var skip by remember { mutableStateOf(app.booper.engine.Silence.skip) }

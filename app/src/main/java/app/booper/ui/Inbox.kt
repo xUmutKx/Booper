@@ -2,6 +2,7 @@
 
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.AlternateEmail
 import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Bookmark
@@ -316,6 +317,7 @@ fun InboxScreen() {
     LaunchedEffect(Unit) { while (true) { delay(30_000); now = System.currentTimeMillis() } }
     val enabledIds = accounts.filter { it.enabled }.map { it.id }.toSet()
     val all = chatsMap.filterKeys { it in enabledIds }.values.flatten()
+    val folders by Store.labels.collectAsState()
     // a search and picking whom to send to look at everything, inbox and archive together
     val everywhere = Ui.query.isNotBlank() || Ui.share != null
     val list = filterChats(if (Ui.share != null) "all" else Ui.space, all, meta, now, !everywhere && (Ui.filter == "unread" || Ui.filter == "unanswered"), Ui.query).let { l ->
@@ -350,6 +352,8 @@ fun InboxScreen() {
                 Text(L("Cancel"), color = Color.White, modifier = Modifier.clickable { Ui.share = null })
             }
         }
+        if (s.folderBar && Ui.share == null && !Ui.searching && accounts.isNotEmpty() && (Ui.space == "inbox" || Ui.space.startsWith("label:")))
+            FolderBar(all, meta, folders)
         accounts.filter { it.enabled && !it.loggedIn && it.network.kind != Kind.AI && (it.network.kind != Kind.WEB || app.booper.engine.Engine.gaveUp(it.id)) }.forEach { a ->
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(18.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant).clickable { Nav.push(Screen.Login(a.id)) }.padding(14.dp),
@@ -648,7 +652,7 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
     val av = if (s.compact) 46.dp else s.avatarSize.dp
     val mv by Engine.mediaVersion.collectAsState()
     // an unsent text shows in the row, except while its chat is open next to the list
-    val draft = Ui.drafts[c.key]?.takeIf { it.isNotBlank() && Engine.visibleChat != c.key }
+    val draft = Ui.drafts[c.key]?.takeIf { it.isNotBlank() && !Engine.isOpen(c.key) }
     Row(
         Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)
             .combinedClickable(onClick = { if (Ui.selected.isNotEmpty()) Ui.toggle(c.key) else Nav.openChat(c.key) },
@@ -711,6 +715,11 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
                         else PreviewText(if (app.booper.engine.Native.typingNow.containsKey(c.key)) L("typing…") else if (mm != null) "${mm.groupValues[1].trim()}: ${mm.groupValues[2]}" else if (reacted && thumb != null && about?.text.isNullOrBlank()) shownPreview.substringBeforeLast(" · ") else shownPreview,
                             m.locked, if (s.compact) 1 else 2, MaterialTheme.colorScheme.onSurface.copy(alpha = if (unread) 1f else 0.82f), thumb = thumb, video = md?.type == "video", after = reacted)
                     }
+                    // someone called me by name in a group, and it is not read yet
+                    if (c.group && c.unread > 0 && !m.locked && remember(allMsgs[c.key], c.unread) { waitingMentions(allMsgs[c.key].orEmpty(), c.unread).isNotEmpty() })
+                        Box(Modifier.padding(start = 8.dp, top = 2.dp).size(20.dp).clip(CircleShape).border(1.dp, MaterialTheme.colorScheme.onSurface, CircleShape), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Outlined.AlternateEmail, L("You were mentioned"), Modifier.size(13.dp), tint = MaterialTheme.colorScheme.onSurface)
+                        }
                     if (unread) Box(Modifier.padding(start = 8.dp, top = 2.dp).defaultMinSize(minWidth = 20.dp, minHeight = 20.dp).clip(CircleShape)
                         // muted chats: the count inverted, white on black, so it does not call for attention
                         .background(if (m.muted) Color.Black else MaterialTheme.colorScheme.onSurface).then(if (m.muted) Modifier.border(1.dp, Color.Gray.copy(alpha = 0.6f), CircleShape) else Modifier).padding(horizontal = 5.dp), contentAlignment = Alignment.Center) {

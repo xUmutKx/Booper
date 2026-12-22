@@ -395,8 +395,8 @@ private fun OnePane(stack: androidx.compose.runtime.snapshots.SnapshotStateList<
     }
 }
 
-/** Pictures, videos and maps cover both panes. */
-private fun covers(s: Screen) = s is Screen.MediaView || s is Screen.Gallery || s is Screen.Video || s is Screen.PhotoStack || s is Screen.Place
+/** Pictures, videos, maps and two chats at once cover both panes. */
+private fun covers(s: Screen) = s is Screen.MediaView || s is Screen.Gallery || s is Screen.Video || s is Screen.PhotoStack || s is Screen.Place || s is Screen.Split
 
 /** The inbox beside whatever is open, with a bar between them that can be dragged. */
 @Composable
@@ -440,6 +440,7 @@ private fun ScreenOf(s: Screen) {
         Screen.Spaces -> SpacesScreen()
         is Screen.Discord -> DiscordScreen(s.accId)
         is Screen.Chat -> ChatScreen(s.key)
+        is Screen.Split -> SplitScreen(s.a, s.b)
         is Screen.ChatInfo -> ChatInfoScreen(s.key)
         is Screen.MediaView -> GalleryScreen(listOf(GalleryItem(s.src, false)), 0)
         is Screen.Gallery -> GalleryScreen(s.items, s.start)

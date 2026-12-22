@@ -59,6 +59,10 @@ dependencies {
     implementation("com.google.android.gms:play-services-mlkit-subject-segmentation:16.0.0-beta1")
     // voice-to-text on the device; the speech model of a language is downloaded on first use
     implementation("com.alphacephei:vosk-android:0.3.75")
+    // cutting and shrinking a video before it is sent, with the codecs of the phone
+    implementation("androidx.media3:media3-transformer:1.5.1")
+    implementation("androidx.media3:media3-effect:1.5.1")
+    implementation("androidx.media3:media3-common:1.5.1")
     // Go core (WhatsApp/Telegram/Instagram), built by CI with gomobile from /core
     implementation(files("libs/core.aar"))
 }

@@ -89,6 +89,8 @@ sealed class Screen {
     /** This day in earlier years. */
     data object Past : Screen()
     data object Car : Screen()
+    /** Two chats at once. */
+    data class Split(val a: String, val b: String) : Screen()
     /** A location sent in a chat; [text] is what it was when opened. */
     data class Place(val key: String, val id: String, val text: String) : Screen()
     data object Stories : Screen()
