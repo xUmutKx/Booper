@@ -288,7 +288,7 @@ object Native : Listener {
     }
     fun editMsg(key: String, id: String, text: String) = io.launch {
         runCatching { Mobile.editMessage(key.substringBefore('|'), net(key), chatId(key), id, text) }
-        Store.editMessage(key, id) { it.copy(text = text) }
+        Store.rewrite(key, id, text)
     }
     /** Phone number (digits) behind a WhatsApp LID id, or "". */
     fun lidPhone(acc: String, id: String): String {
@@ -462,12 +462,26 @@ object Native : Listener {
                 else if (m.ts == 0L || System.currentTimeMillis() - m.ts < 10 * 60_000L) AutoArchive.onOutgoing(key)
             }
             // a poll with new votes, an edited text, a live location that moved
-            "poll", "edited" -> Store.editMessage("$acc|${o.getString("chat")}", o.getString("id")) { if (it.viewOnce) it else it.copy(text = o.getString("text")) }
+            "edited" -> Store.rewrite("$acc|${o.getString("chat")}", o.getString("id"), o.getString("text"))
+            "revoked" -> {
+                val a = o.getJSONArray("ids"); val ids = (0 until a.length()).map { a.getString(it) }
+                val chat = o.optString("chat")
+                if (chat.isBlank()) Store.revokedAnywhere(acc, ids.toSet())
+                else ids.forEach { id -> val k = "$acc|$chat"; Store.revoked(k, id, o.optBoolean("mine") || (account.network.id == "telegram" && Store.messages.value[k]?.firstOrNull { it.id == id }?.out == true)) }
+            }
+            "poll" -> Store.editMessage("$acc|${o.getString("chat")}", o.getString("id")) { if (it.viewOnce) it else it.copy(text = o.getString("text")) }
             "call" -> if (o.optBoolean("on")) { if (!o.optBoolean("muted")) Notifier.call(account, "$acc|${o.getString("chat")}", o.getString("id"), o.optString("who"), o.optBoolean("video"), o.optBoolean("group")) }
                 else Notifier.callEnd(o.getString("id"))
             "messages" -> {
                 val a = o.getJSONArray("msgs")
-                Store.mergeMessages("$acc|${o.getString("chat")}", (0 until a.length()).map { msgOf(a.getJSONObject(it)) })
+                val key = "$acc|${o.getString("chat")}"
+                val list = (0 until a.length()).map { msgOf(a.getJSONObject(it)) }
+                // Instagram does not tell about deletions: a message missing from the middle of what it lists was taken back
+                if (account.network.id == "instagram" && list.size > 1) {
+                    val ids = list.map { it.id }.toHashSet(); val from = list.minOf { it.ts }; val to = list.maxOf { it.ts }
+                    Store.messages.value[key].orEmpty().filter { it.ts > from && it.ts < to && it.id !in ids && !it.deleted && !it.id.startsWith("pending_") }.forEach { Store.revoked(key, it.id, it.out) }
+                }
+                Store.mergeMessages(key, list)
             }
             "media" -> { Engine.mediaVersion.value++; io.launch { videoCover(o.optString("key")); toGallery(o.optString("key")) } }
             "senderAvatar" -> { val n = o.optString("name"); val u = o.optString("url"); if (n.isNotBlank() && u.isNotBlank()) { senderAvatars[Contacts.name(n)] = u; senderAvatars[n] = u } }

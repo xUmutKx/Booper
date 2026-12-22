@@ -12,8 +12,13 @@ object Backup {
     private fun roots(c: Context) = listOf("files" to c.filesDir, "shared_prefs" to File(c.applicationInfo.dataDir, "shared_prefs"), "databases" to File(c.applicationInfo.dataDir, "databases"))
 
     fun export(c: Context, uri: Uri) {
-        c.contentResolver.openOutputStream(uri)!!.use { os ->
-            ZipOutputStream(os.buffered()).use { z ->
+        c.contentResolver.openOutputStream(uri)!!.use { os -> write(c, os.buffered()) }
+    }
+
+    /** Writes the whole backup as a zip; [os] is flushed but left open. */
+    fun write(c: Context, os: java.io.OutputStream) {
+        run {
+            ZipOutputStream(os).let { z ->
                 for ((name, dir) in roots(c)) {
                     if (!dir.exists()) continue
                     dir.walkTopDown().filter { it.isFile }.forEach { f ->
@@ -22,13 +27,27 @@ object Backup {
                         z.closeEntry()
                     }
                 }
+                z.finish(); z.flush()
             }
         }
     }
 
-    fun import(c: Context, uri: Uri) {
+    fun encrypted(c: Context, uri: Uri): Boolean = c.contentResolver.openInputStream(uri)!!.use { Vault.isVault(it) }
+
+    /** Restores an encrypted backup: it is opened and checked completely before anything is replaced. */
+    fun import(c: Context, uri: Uri, password: String) {
+        val tmp = File(c.noBackupFilesDir, "restore.zip")
+        try {
+            c.contentResolver.openInputStream(uri)!!.buffered().use { i -> tmp.outputStream().buffered().use { Vault.open(i, password, it) } }
+            unpack(c, tmp.inputStream())
+        } finally { tmp.delete() }
+    }
+
+    fun import(c: Context, uri: Uri) = unpack(c, c.contentResolver.openInputStream(uri)!!)
+
+    private fun unpack(c: Context, from: java.io.InputStream) {
         val map = roots(c).toMap()
-        c.contentResolver.openInputStream(uri)!!.use { ins ->
+        from.use { ins ->
             ZipInputStream(ins.buffered()).use { z ->
                 var e = z.nextEntry
                 while (e != null) {

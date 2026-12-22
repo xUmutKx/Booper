@@ -132,6 +132,15 @@ func (a *tgAccount) start() error {
 		}
 		return nil
 	})
+	// outside channels only the message numbers are given, they are unique per account
+	d.OnDeleteMessages(func(ctx context.Context, e tg.Entities, u *tg.UpdateDeleteMessages) error {
+		a.revoked("", u.Messages)
+		return nil
+	})
+	d.OnDeleteChannelMessages(func(ctx context.Context, e tg.Entities, u *tg.UpdateDeleteChannelMessages) error {
+		a.revoked("h"+strconv.FormatInt(u.ChannelID, 10), u.Messages)
+		return nil
+	})
 	d.OnMessagePoll(func(ctx context.Context, e tg.Entities, u *tg.UpdateMessagePoll) error {
 		a.pollUpdate(u)
 		return nil

@@ -148,7 +148,20 @@ object Ui {
     /** The next photo, video or voice message can be opened only once. */
     var viewOnce by mutableStateOf(false)
     var createGroup by mutableStateOf(false)
-    val drafts = androidx.compose.runtime.mutableStateMapOf<String, String>()
+    /** Unsent texts, chat -> text; on disk too, so they are still there after the app was closed. */
+    private fun draftPrefs() = Engine.appContext().getSharedPreferences("drafts", 0)
+    val draftAt = androidx.compose.runtime.mutableStateMapOf<String, Long>()
+    val drafts: androidx.compose.runtime.snapshots.SnapshotStateMap<String, String> by lazy {
+        androidx.compose.runtime.mutableStateMapOf<String, String>().apply {
+            draftPrefs().all.forEach { (k, v) -> (v as? String)?.split('\u0001', limit = 2)?.takeIf { it.size == 2 }?.let { put(k, it[1]); draftAt[k] = it[0].toLongOrNull() ?: 0L } }
+        }
+    }
+    fun setDraft(key: String, text: String) {
+        if (text == drafts[key].orEmpty()) return
+        if (text.isBlank()) { drafts.remove(key); draftAt.remove(key); draftPrefs().edit().remove(key).apply(); return }
+        val t = System.currentTimeMillis()
+        drafts[key] = text; draftAt[key] = t; draftPrefs().edit().putString(key, "$t\u0001$text").apply()
+    }
     var replyTo by androidx.compose.runtime.mutableStateOf<app.booper.data.Message?>(null)
     val listState = androidx.compose.foundation.lazy.LazyListState()
     var query by mutableStateOf("")
@@ -551,6 +564,12 @@ private fun SwipeRow(c: Chat, m: ChatMeta, s: Settings) {
 
 private val senderRe = Regex("""^([^:\n]{1,28}):\s+(.+)$""", RegexOption.DOT_MATCHES_ALL)
 
+private fun draftTime(t: Long): String {
+    if (t <= 0) return ""
+    val today = android.text.format.DateUtils.isToday(t)
+    return java.text.SimpleDateFormat(if (today) "HH:mm" else "dd.MM.yyyy", java.util.Locale.getDefault()).format(java.util.Date(t))
+}
+
 @Composable
 fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
     val acc = Store.account(c.accountId)
@@ -558,6 +577,8 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
     val hap = LocalHapticFeedback.current
     val av = if (s.compact) 46.dp else s.avatarSize.dp
     val mv by Engine.mediaVersion.collectAsState()
+    // an unsent text shows in the row, except while its chat is open next to the list
+    val draft = Ui.drafts[c.key]?.takeIf { it.isNotBlank() && Engine.visibleChat != c.key }
     Row(
         Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)
             .combinedClickable(onClick = { if (Ui.selected.isNotEmpty()) Ui.toggle(c.key) else Nav.openChat(c.key) },
@@ -584,7 +605,7 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
                     if (m.muted || c.mutedRemote) Icon(Icons.Outlined.NotificationsOff, null, Modifier.padding(start = 8.dp).size(17.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (m.locked) Icon(Icons.Outlined.Lock, null, Modifier.padding(start = 6.dp).size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Text(c.time, fontSize = 12.sp, letterSpacing = 0.3.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (unread) 1f else 0.85f))
+                    Text(if (draft != null) draftTime(Ui.draftAt[c.key] ?: 0L) else c.time, fontSize = 12.sp, letterSpacing = 0.3.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (unread) 1f else 0.85f))
                 }
                 Spacer(Modifier.height(3.dp))
                 Row(verticalAlignment = Alignment.Top) {
@@ -611,7 +632,10 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
                             ?.media?.firstOrNull { it.type == "image" || it.type == "sticker" }?.src
                         val thumb = if (pic != null && mv >= 0) Engine.mediaFile(pic) ?: pic.takeIf { it.startsWith("http") } else null
                         if (pic != null && thumb == null && s.autoPhotos && !Engine.tapToLoad(c.key)) LaunchedEffect(pic) { app.booper.engine.Native.downloadMedia(c.key, pic) }
-                        PreviewText(if (app.booper.engine.Native.typingNow.containsKey(c.key)) L("typing…") else if (mm != null) "${mm.groupValues[1].trim()}: ${mm.groupValues[2]}" else shownPreview,
+                        if (draft != null && !typing && !m.locked) Text(androidx.compose.ui.text.buildAnnotatedString {
+                            pushStyle(androidx.compose.ui.text.SpanStyle(color = Color(0xFF25D366), fontWeight = FontWeight.Medium)); append(L("Draft") + ": "); pop(); append(draft.trim())
+                        }, fontSize = 14.sp, lineHeight = 19.sp, maxLines = if (s.compact) 1 else 2, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.82f))
+                        else PreviewText(if (app.booper.engine.Native.typingNow.containsKey(c.key)) L("typing…") else if (mm != null) "${mm.groupValues[1].trim()}: ${mm.groupValues[2]}" else shownPreview,
                             m.locked, if (s.compact) 1 else 2, MaterialTheme.colorScheme.onSurface.copy(alpha = if (unread) 1f else 0.82f), thumb = thumb)
                     }
                     if (unread) Box(Modifier.padding(start = 8.dp, top = 2.dp).defaultMinSize(minWidth = 20.dp, minHeight = 20.dp).clip(CircleShape)

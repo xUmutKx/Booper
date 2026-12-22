@@ -89,7 +89,11 @@ data class Message(
     val seen: Boolean = false,
     val delivered: Boolean = false,
     /** WhatsApp view-once: opens one time, then the file is deleted. */
-    val viewOnce: Boolean = false
+    val viewOnce: Boolean = false,
+    /** The sender took it back; it is kept here and marked. */
+    val deleted: Boolean = false,
+    /** What an edited message said before, oldest first. */
+    val edits: List<String> = emptyList()
 )
 
 /** Local-only per-chat state (pin, archive, labels, snooze…). */

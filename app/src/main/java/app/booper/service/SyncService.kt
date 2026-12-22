@@ -89,6 +89,7 @@ class SyncService : Service() {
         scheduleWake(this)
         app.booper.engine.Updater.check()
         app.booper.engine.MailWatch.start()
+        app.booper.engine.AutoBackup.check()
         return START_STICKY
     }
 

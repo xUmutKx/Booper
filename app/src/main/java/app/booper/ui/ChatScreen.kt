@@ -296,7 +296,6 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     var text by remember { mutableStateOf(Ui.drafts[key] ?: "") }
     // a chat that is sliding out must not take this back
     SideEffect { if (Engine.visibleChat == null || Engine.visibleChat == key) Ui.chatKey = key }
-    DisposableEffect(key) { onDispose { if (text.isNotBlank()) Ui.drafts[key] = text else Ui.drafts.remove(key) } }
     var attach by remember { mutableStateOf(false) }
     var burst by remember { mutableStateOf<String?>(null) }
     var callDlg by remember { mutableStateOf(false) }
@@ -311,6 +310,9 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     // "Reply" pressed in the photo/video viewer
     LaunchedEffect(Ui.replyTo) { Ui.replyTo?.let { reply = it; Ui.replyTo = null } }
     var editing by remember { mutableStateOf<Message?>(null) }
+    // the unsent text is kept while typing already, so it survives the app being closed; an edit of an old message is no draft
+    LaunchedEffect(text, editing) { if (editing == null) { kotlinx.coroutines.delay(400); Ui.setDraft(key, text) } }
+    DisposableEffect(key) { onDispose { if (editing == null) Ui.setDraft(key, text) } }
     var pending by remember { mutableStateOf(listOf<Pair<Uri, String?>>()) }
     var hd by remember { mutableStateOf(true) }
     var search by remember { mutableStateOf<String?>(null) }
@@ -494,7 +496,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
             text = ""; reply = null; return
         }
         Engine.send(key, t, reply?.takeIf { sk(it).substringBefore('|') == key.substringBefore('|') }?.id ?: ""); replied = true
-        text = ""; reply = null; Ui.drafts.remove(key)
+        text = ""; reply = null; Ui.setDraft(key, "")
     }
 
     val focus = remember { FocusRequester() }
@@ -795,7 +797,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                             if (msg.out && native && acc?.network != Network.INSTAGRAM && msg.text.isNotBlank() && pollOf(msg.text) == null && placeOf(msg.text) == null) PopRow(Icons.Outlined.Edit, L("Edit")) { editing = msg; text = msg.text; close() }
                             if (msg.media.isNotEmpty()) PopRow(Icons.Outlined.Download, L("Download")) { val k = sk(msg); close(); scope.launch { saveMessageMedia(ctx, k, msg) } }
                             if (msg.text.isNotBlank()) PopRow(Icons.Outlined.ContentCopy, L("Copy")) { clip.setText(AnnotatedString(msg.text)); close() }
-                            if (msg.text.isNotBlank() && !msg.viewOnce && placeOf(msg.text) == null) {
+                            if (MsgTranslate.enabled && msg.text.isNotBlank() && !msg.viewOnce && placeOf(msg.text) == null) {
                                 if (msg.id in MsgTranslate.shown) PopRow(Icons.Outlined.Translate, L("Hide translation")) { MsgTranslate.shown.remove(msg.id); close() }
                                 else PopRow(Icons.Outlined.Translate, L("Translate")) { MsgTranslate.run(msg.id, msg.text); close() }
                             }
@@ -1029,6 +1031,24 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
             }
         }
         if (!msg.viewOnce && (!obscure || reveal)) MsgTranslate.shown[msg.id]?.let { t -> SideNote(t.ifEmpty { L("Translating…") }) { MsgTranslate.shown.remove(msg.id) } }
+        if (msg.deleted || msg.edits.isNotEmpty()) Row(Modifier.padding(horizontal = 10.dp, vertical = 1.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (msg.deleted) Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.DeleteOutline, null, Modifier.size(14.dp), tint = Color(0xFFF2A7A7))
+                Text(L("Deleted by the sender"), Modifier.padding(start = 3.dp), fontSize = 11.sp, color = Color(0xFFF2A7A7))
+            }
+            if (msg.edits.isNotEmpty()) {
+                var before by remember(msg.id) { mutableStateOf(false) }
+                Box {
+                    Text(L("Edited"), Modifier.clip(RoundedCornerShape(10.dp)).clickable { before = true }.padding(vertical = 3.dp), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    DropdownMenu(before && (!obscure || reveal), { before = false }, shape = RoundedCornerShape(20.dp), containerColor = Color.Black, tonalElevation = 0.dp, border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF3A3A3C))) {
+                        Column(Modifier.widthIn(max = 300.dp).padding(horizontal = 18.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(L("Before the edit"), fontSize = 12.sp, color = Color(0xFFB0B0B4))
+                            msg.edits.forEach { old -> Text(old, fontSize = 14.sp, lineHeight = 19.sp, color = Color.White) }
+                        }
+                    }
+                }
+            }
+        }
         if (msg.reactions.isNotBlank() || bookmarked || (msg.time.isNotBlank() && lastOfRun)) Row(Modifier.padding(horizontal = 10.dp, vertical = 1.dp), verticalAlignment = Alignment.CenterVertically) {
             if (bookmarked) Icon(Icons.Outlined.Bookmark, null, Modifier.size(13.dp), tint = MaterialTheme.colorScheme.primary)
             if (msg.reactions.isNotBlank()) Text(msg.reactions, fontSize = 15.sp, modifier = Modifier.padding(end = 6.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 6.dp))

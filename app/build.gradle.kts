@@ -57,9 +57,7 @@ dependencies {
     implementation("io.coil-kt:coil-gif:2.7.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("com.google.android.gms:play-services-mlkit-subject-segmentation:16.0.0-beta1")
-    // on-device translation and voice-to-text; their language files are downloaded on first use
-    implementation("com.google.mlkit:translate:17.0.3")
-    implementation("com.google.mlkit:language-id:17.0.6")
+    // voice-to-text on the device; the speech model of a language is downloaded on first use
     implementation("com.alphacephei:vosk-android:0.3.75")
     // Go core (WhatsApp/Telegram/Instagram), built by CI with gomobile from /core
     implementation(files("libs/core.aar"))

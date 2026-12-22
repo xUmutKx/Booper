@@ -123,7 +123,14 @@ object Store {
     fun mergeMessages(key: String, list: List<Message>) {
         val old = messages.value[key].orEmpty()
         val ids = list.map { it.id }.toHashSet()
-        val merged = (old.filterNot { it.id in ids } + list).sortedBy { it.ts }.takeLast(3000)
+        val had = old.filter { it.id in ids }.associateBy { it.id }
+        val where = net(key)
+        // a message that is fetched again keeps what is only known here: that it was deleted, and what it said before
+        val fresh = list.map { n -> had[n.id]?.let { o ->
+            val changed = (where == Network.INSTAGRAM || where == Network.TELEGRAM) && rewritten(o, n.text)
+            n.copy(deleted = o.deleted && where != Network.INSTAGRAM, edits = if (changed) o.edits + o.text else o.edits)
+        } ?: n }
+        val merged = (old.filterNot { it.id in ids } + fresh).sortedBy { it.ts }.takeLast(3000)
         messages.value = messages.value + (key to merged); save()
     }
     fun removeMessage(key: String, id: String) {
@@ -133,6 +140,29 @@ object Store {
     fun editMessage(key: String, id: String, f: (Message) -> Message) {
         val l = messages.value[key] ?: return
         messages.value = messages.value + (key to l.map { if (it.id == id) f(it) else it }); save()
+    }
+    /** Whether [text] is a real edit; polls and live locations change by themselves. */
+    private fun rewritten(o: Message, text: String) = !o.viewOnce && o.text.isNotBlank() && text.isNotBlank() && o.text.trim() != text.trim() &&
+        app.booper.ui.pollOf(o.text) == null && app.booper.ui.placeOf(o.text) == null
+    /** The chat that holds message [id]: [key] itself or another id of the same person. */
+    private fun holder(key: String, id: String): String? = (listOf(key) + linked(key)).firstOrNull { k -> messages.value[k]?.any { it.id == id } == true }
+    fun rewrite(key: String, id: String, text: String) {
+        val k = holder(key, id) ?: return
+        editMessage(k, id) { if (it.viewOnce) it else it.copy(text = text, edits = if (rewritten(it, text)) (it.edits + it.text).takeLast(20) else it.edits) }
+    }
+    private fun flags() = app.booper.engine.Engine.appContext().getSharedPreferences("booper", 0)
+    var keepDeleted: Boolean get() = flags().getBoolean("keepDeleted", true); set(v) { flags().edit().putBoolean("keepDeleted", v).apply() }
+    /** Someone took a message back. What I deleted myself on another device goes away here as well. */
+    fun revoked(key: String, id: String, mine: Boolean) {
+        val k = holder(key, id) ?: return
+        if (mine || !keepDeleted || app.booper.ui.isStoryChat(k.substringAfter('|'))) removeMessage(k, id)
+        else editMessage(k, id) { it.copy(deleted = true) }
+    }
+    /** Telegram names only the message: its numbers are unique over all chats except channels. */
+    fun revokedAnywhere(acc: String, ids: Set<String>) {
+        messages.value.forEach { (k, l) ->
+            if (k.startsWith("$acc|") && !k.startsWith("$acc|h")) l.filter { it.id in ids }.forEach { revoked(k, it.id, it.out) }
+        }
     }
     // ---------- the latest reaction of each chat, for its inbox row
     class Reaction(val ts: Long, val msgId: String, val text: String)
@@ -343,6 +373,7 @@ object Store {
 
     fun msgJson(m: Message) = JSONObject().put("id", m.id).put("out", m.out).put("text", m.text).put("time", m.time)
         .put("sender", m.sender).put("react", m.reactions).put("quote", m.quoted).put("date", m.date).put("ts", m.ts).put("seen", m.seen).put("dl", m.delivered).put("vo", m.viewOnce)
+        .apply { if (m.deleted) put("del", true); if (m.edits.isNotEmpty()) put("ed", JSONArray(m.edits)) }
         .put("media", JSONArray(m.media.map { JSONObject().put("type", it.type).put("src", it.src).put("local", it.local ?: "").put("w", it.w).put("h", it.h).put("dur", it.dur) }))
     fun msgsFrom(a: JSONArray): List<Message> = (0 until a.length()).map { i ->
         val o = a.getJSONObject(i)
@@ -352,7 +383,7 @@ object Store {
             if (med == null) emptyList() else (0 until med.length()).map { j ->
                 val m = med.getJSONObject(j); Media(m.optString("type", "image"), m.optString("src"), m.optString("local").ifBlank { null }, m.optInt("w"), m.optInt("h"), m.optString("dur"))
             },
-            o.optString("react"), o.optString("quote"), o.optString("date"), o.optLong("ts"), o.optBoolean("seen"), o.optBoolean("dl"), o.optBoolean("vo")
+            o.optString("react"), o.optString("quote"), o.optString("date"), o.optLong("ts"), o.optBoolean("seen"), o.optBoolean("dl"), o.optBoolean("vo"), o.optBoolean("del"), o.optJSONArray("ed").strings()
         )
     }
 }

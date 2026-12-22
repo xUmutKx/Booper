@@ -330,6 +330,14 @@ func (a *waAccount) handle(evt any) {
 			a.pollVote(e)
 			return
 		}
+		if pm := e.Message.GetProtocolMessage(); pm != nil {
+			a.changed(e, pm)
+			return
+		}
+		if e.Message.GetSecretEncryptedMessage() != nil {
+			a.sealedEdit(e)
+			return
+		}
 		m, ok := a.toMsg(e)
 		if !ok {
 			return

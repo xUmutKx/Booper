@@ -199,13 +199,18 @@ fun SettingsScreen() {
         if (u != null) Thread { val r = runCatching { app.booper.engine.Backup.export(ctx, u) }
             android.os.Handler(android.os.Looper.getMainLooper()).post { Toast.makeText(ctx, if (r.isSuccess) L("Backup saved") else r.exceptionOrNull()?.message, Toast.LENGTH_LONG).show() } }.start()
     }
-    val backupIn = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u ->
-        if (u != null) Thread { val r = runCatching { app.booper.engine.Backup.import(ctx, u) }
+    var lockedFile by remember { mutableStateOf<Uri?>(null) }
+    fun restore(u: Uri, pass: String?) {
+        Thread { val r = runCatching { if (pass == null) app.booper.engine.Backup.import(ctx, u) else app.booper.engine.Backup.import(ctx, u, pass) }
             android.os.Handler(android.os.Looper.getMainLooper()).post {
-                Toast.makeText(ctx, if (r.isSuccess) L("Backup restored, restarting") else r.exceptionOrNull()?.message, Toast.LENGTH_LONG).show()
+                Toast.makeText(ctx, if (r.isSuccess) L("Backup restored, restarting") else L(r.exceptionOrNull()?.message ?: "Error"), Toast.LENGTH_LONG).show()
                 if (r.isSuccess) { ctx.startActivity(ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)!!.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK)); Runtime.getRuntime().exit(0) }
             } }.start()
     }
+    val backupIn = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u ->
+        if (u != null) { if (runCatching { app.booper.engine.Backup.encrypted(ctx, u) }.getOrDefault(false)) lockedFile = u else restore(u, null) }
+    }
+    lockedFile?.let { u -> BackupPasswordDialog({ lockedFile = null }) { p -> lockedFile = null; restore(u, p) } }
     var q by remember { mutableStateOf("") }
     val index = remember(s.lang) { settingsIndex() }
     SubPage(L("Settings")) {
@@ -231,6 +236,7 @@ fun SettingsScreen() {
         item { MenuRow(Icons.Outlined.Upload, L("Export settings")) { export.launch("booper-settings.json") } }
         item { MenuRow(Icons.Outlined.Download, L("Import settings")) { importer.launch(arrayOf("application/json", "*/*")) } }
         item { MenuRow(Icons.Outlined.Upload, L("Back up all data"), sub = L("Accounts, sessions, chats and settings (.zip)")) { backupOut.launch("booper-backup.zip") } }
+        item { AutoBackupRow() }
         item { MenuRow(Icons.Outlined.Download, L("Restore backup")) { backupIn.launch(arrayOf("application/zip", "*/*")) } }
         item { MenuRow(Icons.Outlined.BugReport, L("Crash log"), sub = L("View, copy or share error logs")) { Nav.push(Screen.CrashLog) } }
         item { MenuRow(Icons.Outlined.Info, L("About"), sub = "Booper ${BuildConfig.VERSION_NAME} · GPL-3.0") { Nav.push(Screen.About) } }
@@ -658,10 +664,18 @@ fun CustomizeScreen() {
         item { SwitchRow(Icons.Outlined.Event, L("Date separators"), null, s.timeSeparators) { v -> set { it.copy(timeSeparators = v) } } }
         item { SwitchRow(Icons.Outlined.Reply, L("Swipe message to reply"), null, s.swipeReply) { v -> set { it.copy(swipeReply = v) } } }
         item {
+            var on by remember { mutableStateOf(app.booper.engine.MsgTranslate.enabled) }
+            var service by remember { mutableStateOf(app.booper.engine.MsgTranslate.service) }
             var pick by remember { mutableStateOf(false) }
             var cur by remember { mutableStateOf(app.booper.engine.MsgTranslate.target) }
-            MenuRow(Icons.Outlined.Translate, L("Translate messages into"), sub = if (cur.isBlank()) L("Phone's language") else app.booper.engine.MsgTranslate.name(cur)) { pick = true }
+            Column {
+            SwitchRow(Icons.Outlined.Translate, L("Translate messages"), L("Online: a message you translate is sent to the service chosen here"), on) { v -> on = v; app.booper.engine.MsgTranslate.enabled = v }
+            if (on) Row(Modifier.padding(horizontal = 32.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("Google", "MyMemory").forEachIndexed { i, n -> Pill(n, service == i) { service = i; app.booper.engine.MsgTranslate.service = i } }
+            }
+            if (on) MenuRow(Icons.Outlined.Translate, L("Translate messages into"), sub = if (cur.isBlank()) L("Phone's language") else app.booper.engine.MsgTranslate.name(cur)) { pick = true }
             if (pick) LanguageDialog(L("Translate messages into"), listOf("" to L("Phone's language")) + app.booper.engine.MsgTranslate.languages(), cur, { pick = false }) { app.booper.engine.MsgTranslate.target = it; cur = it; pick = false }
+            }
         }
         item {
             var pick by remember { mutableStateOf(false) }
@@ -812,6 +826,10 @@ fun PrivacyScreen() {
         item { SwitchRow(Icons.Outlined.VisibilityOff, L("Incognito mode"), L("No read receipts until you mark a chat read"), s.incognito) { v -> set { it.copy(incognito = v) } } }
         item { SwitchRow(Icons.Outlined.Contrast, L("Blur all messages"), null, s.obscureAll) { v -> set { it.copy(obscureAll = v) } } }
         item { SwitchRow(Icons.Outlined.Screenshot, L("Block screenshots"), null, s.secureScreen) { v -> set { it.copy(secureScreen = v) } } }
+        item {
+            var keep by remember { mutableStateOf(Store.keepDeleted) }
+            SwitchRow(Icons.Outlined.Delete, L("Keep deleted messages"), L("What others take back stays here, marked as deleted"), keep) { v -> keep = v; Store.keepDeleted = v }
+        }
         item { MenuRow(Icons.Outlined.VisibilityOff, L("Reddit filter"), sub = L("Blocked words and people; opens with your lock")) { Nav.auth(L("Reddit filter")) { Nav.push(Screen.RedditFilter) } } }
     }
 }

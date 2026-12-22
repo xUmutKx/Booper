@@ -275,3 +275,11 @@ func (a *tgAccount) viewed(id string) error {
 	_, err = a.api.MessagesReadMessageContents(a.ctx, []int{n})
 	return err
 }
+
+func (a *tgAccount) revoked(chat string, ids []int) {
+	l := make([]string, 0, len(ids))
+	for _, id := range ids {
+		l = append(l, strconv.Itoa(id))
+	}
+	emit("revoked", a.id, map[string]any{"chat": chat, "ids": l})
+}

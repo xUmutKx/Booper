@@ -42,7 +42,7 @@ import coil.compose.AsyncImage
 import kotlinx.coroutines.launch
 
 /** A message that is nothing but photos or videos can go into a stack with its neighbours. */
-private fun Message.onlyMedia() = text.isBlank() && quoted.isBlank() && media.isNotEmpty() && media.all { it.type == "image" || it.type == "video" }
+private fun Message.onlyMedia() = !deleted && text.isBlank() && quoted.isBlank() && media.isNotEmpty() && media.all { it.type == "image" || it.type == "video" }
 
 /**
  * Photos sent in one go (same person, at most a minute apart) become one entry. [rev] is newest first.
