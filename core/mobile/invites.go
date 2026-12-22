@@ -47,6 +47,13 @@ func (a *waAccount) invitePreview(link string) (invitePreview, error) {
 	if err := a.init(); err != nil {
 		return invitePreview{}, err
 	}
+	if strings.Contains(link, waChannelLink) {
+		n, err := a.client.GetNewsletterInfoWithInvite(context.Background(), channelCode(link))
+		if err != nil {
+			return invitePreview{}, err
+		}
+		return invitePreview{Name: n.ThreadMeta.Name.Text, Description: n.ThreadMeta.Description.Text, Members: n.ThreadMeta.SubscriberCount, Channel: true}, nil
+	}
 	code := link
 	if i := strings.LastIndex(link, "/"); i >= 0 {
 		code = link[i+1:]

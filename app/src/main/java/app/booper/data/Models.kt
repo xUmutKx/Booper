@@ -41,11 +41,27 @@ enum class Network(
     GEMINI("gemini", "Gemini", "https://generativelanguage.googleapis.com/v1beta/models/", 0xFF4285F4, Kind.AI, "G");
 
     val native get() = kind == Kind.NATIVE
-    /** Max characters per text message; longer texts are sent as a .txt file. */
+    /** Max characters per text message; longer texts go out as several messages. */
     val textLimit get() = when (this) { WHATSAPP -> 60000; TELEGRAM -> 4096; INSTAGRAM -> 1000; TIKTOK -> 6000; TWITTER -> 10000; DISCORD -> 2000; else -> 20000 }
     val defaultModel get() = when (this) { CHATGPT -> "gpt-5-mini"; CLAUDE -> "claude-sonnet-5-5"; GEMINI -> "gemini-2.5-flash"; else -> "" }
 
     companion object { fun of(id: String) = entries.firstOrNull { it.id == id } ?: WHATSAPP }
+}
+
+/** [text] in pieces of at most [limit] characters, cut between paragraphs, lines or words where one is near enough. */
+fun splitText(text: String, limit: Int): List<String> {
+    val out = ArrayList<String>()
+    var rest = text
+    while (rest.length > limit) {
+        val head = rest.substring(0, limit + 1)
+        var cut = listOf("\n\n", "\n", " ").firstNotNullOfOrNull { s -> head.lastIndexOf(s).takeIf { it > limit / 2 } } ?: limit
+        // an emoji is never cut in half
+        if (rest[cut - 1].isHighSurrogate()) cut--
+        out += rest.substring(0, cut).trimEnd()
+        rest = rest.substring(cut).trimStart()
+    }
+    if (rest.isNotEmpty()) out += rest
+    return out
 }
 
 data class Account(val id: String, val network: Network, val name: String, val enabled: Boolean = true, val loggedIn: Boolean = false,
@@ -68,7 +84,9 @@ data class Chat(
     val avatar: String? = null,
     val mutedRemote: Boolean = false,
     val group: Boolean = false,
-    val order: Long = 0
+    val order: Long = 0,
+    /** Channels and admin-only groups where the user may not write. */
+    val readOnly: Boolean = false
 ) {
     val key get() = "$accountId|$id"
 }

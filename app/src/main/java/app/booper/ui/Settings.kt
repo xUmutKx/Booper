@@ -698,12 +698,10 @@ fun CustomizeScreen() {
             }
         }
         item {
-            var pick by remember { mutableStateOf(false) }
-            var cur by remember { mutableStateOf(app.booper.engine.VoiceText.lang) }
-            MenuRow(Icons.Outlined.ClosedCaption, L("Language of voice messages (for voice to text)"), sub = app.booper.engine.MsgTranslate.name(cur)) { pick = true }
-            if (pick) LanguageDialog(L("Voice to text"), app.booper.engine.VoiceText.packs.map { it.code to app.booper.engine.MsgTranslate.name(it.code) + " (${it.mb} MB)" }, cur, { pick = false }) { app.booper.engine.VoiceText.lang = it; cur = it; pick = false }
+            var open by remember { mutableStateOf(false) }
+            MenuRow(Icons.Outlined.ClosedCaption, L("Voice to text"), sub = L("Language, speech models and who writes it out")) { open = true }
+            if (open) VoiceTextDialog { open = false }
         }
-        item { SwitchRow(Icons.Outlined.TextFields, L("Send long texts as .txt"), L("When a message exceeds the network's limit"), s.longAsFile) { v -> set { it.copy(longAsFile = v) } } }
         item {
             Column(Modifier.padding(horizontal = 32.dp, vertical = 8.dp)) {
                 Text(L("Collapse long messages after") + ": " + if (s.collapseLines == 0) L("Never") else "${s.collapseLines} " + L("lines"))

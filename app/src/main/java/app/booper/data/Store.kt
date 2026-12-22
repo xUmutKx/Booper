@@ -50,7 +50,7 @@ object Store {
         }
         runCatching {
             readObj("messages")?.let { o ->
-                messages.value = o.keys().asSequence().associateWith { k -> msgsFrom(o.getJSONArray(k)) }
+                messages.value = o.keys().asSequence().associateWith { k -> Timeline.withoutLocalTwins(msgsFrom(o.getJSONArray(k))) }
             }
         }
         loadStars()
@@ -206,7 +206,7 @@ object Store {
             val changed = (where == Network.INSTAGRAM || where == Network.TELEGRAM || where == Network.DISCORD) && rewritten(o, n.text)
             n.copy(deleted = o.deleted && where != Network.INSTAGRAM, edits = if (changed) o.edits + o.text else o.edits)
         } ?: n }
-        val merged = (old.filterNot { it.id in ids } + fresh).sortedBy { it.ts }.takeLast(3000)
+        val merged = Timeline.withoutLocalTwins((old.filterNot { it.id in ids } + fresh).sortedBy { it.ts }).takeLast(3000)
         messages.value = messages.value + (key to merged); save()
     }
     fun removeMessage(key: String, id: String) {
@@ -379,7 +379,7 @@ object Store {
         save()
     }
 
-    private fun isPerson(c: Chat) = !c.group && !c.id.endsWith("@status") && c.id != "status@broadcast"
+    private fun isPerson(c: Chat) = !c.group && !c.id.endsWith("@newsletter") && !c.id.endsWith("@status") && c.id != "status@broadcast"
     private fun isNumber(t: String) = t.all { it.isDigit() || it in "+ -()" }
     /** Last ten digits of the chat's phone number, from a phone-number id or a number used as the title. */
     private fun phoneOf(c: Chat): String? {
@@ -469,9 +469,9 @@ object Store {
     private fun readObj(name: String): JSONObject? = File(dir, "$name.json").takeIf { it.exists() }?.let { JSONObject(Safe.read(it)) }
 
     fun chatJson(c: Chat) = JSONObject().put("id", c.id).put("t", c.title).put("p", c.preview).put("tm", c.time).put("u", c.unread)
-        .put("av", c.avatar ?: "").put("m", c.mutedRemote).put("g", c.group).put("o", c.order)
+        .put("av", c.avatar ?: "").put("m", c.mutedRemote).put("g", c.group).put("o", c.order).apply { if (c.readOnly) put("ro", true) }
     fun chatFrom(acc: String, o: JSONObject) = Chat(acc, o.getString("id"), o.optString("t"), o.optString("p"), o.optString("tm"),
-        o.optInt("u"), o.optString("av").ifBlank { null }, o.optBoolean("m"), o.optBoolean("g"), o.optLong("o"))
+        o.optInt("u"), o.optString("av").ifBlank { null }, o.optBoolean("m"), o.optBoolean("g"), o.optLong("o"), o.optBoolean("ro"))
 
     fun msgJson(m: Message) = JSONObject().put("id", m.id).put("out", m.out).put("text", m.text).put("time", m.time)
         .put("sender", m.sender).put("react", m.reactions).put("quote", m.quoted).put("date", m.date).put("ts", m.ts).put("seen", m.seen).put("dl", m.delivered).put("vo", m.viewOnce)

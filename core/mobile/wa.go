@@ -40,6 +40,10 @@ type waAccount struct {
 	learned map[string]bool
 	oldest  map[string]types.MessageInfo // chat -> oldest message seen (anchor for on-demand history)
 
+	chanName  map[string]string // channel id -> name
+	chanMute  map[string]bool
+	serverIDs map[string]types.MessageServerID // channel message id -> its number there
+
 	polls    map[string]*waPoll // message id -> poll and its votes
 	pollSave *time.Timer
 	calls    map[string]*waCall // calls ringing right now
@@ -308,6 +312,7 @@ func (a *waAccount) handle(evt any) {
 		state(a.id, true, "Connected", name)
 		go a.contactsToChats()
 		go a.watchAgain()
+		go a.channels()
 	case *events.Presence:
 		p := map[string]any{"chat": a.canon(e.From, types.EmptyJID).String(), "on": !e.Unavailable, "seen": int64(0)}
 		if !e.LastSeen.IsZero() {
@@ -355,7 +360,8 @@ func (a *waAccount) handle(evt any) {
 			return
 		}
 		chat := e.Info.Chat.String()
-		emit("message", a.id, map[string]any{"chat": chat, "msg": m, "muted": a.muted(asSent, e.Info.Chat)})
+		_, quiet := a.channelInfo(e.Info.Chat)
+		emit("message", a.id, map[string]any{"chat": chat, "msg": m, "muted": quiet || a.muted(asSent, e.Info.Chat)})
 		c := jChat{ID: chat, Title: a.chatName(e.Info.Chat, e.Info.PushName, e.Info.IsFromMe), Preview: a.senderPrefix(e, preview(m)),
 			Time: clock(e.Info.Timestamp), Group: e.Info.IsGroup, TS: e.Info.Timestamp.UnixMilli()}
 		if !e.Info.IsFromMe {
@@ -405,7 +411,15 @@ func (a *waAccount) handle(evt any) {
 		a.callEnd(e.CallID, false)
 	case *events.CallTerminate:
 		a.callEnd(e.CallID, !takenElsewhere(e.Reason))
+	case *events.NewsletterJoin:
+		n := e.NewsletterMetadata
+		a.channel(&n)
+		go a.channelHistory(n.ID, 30)
 	case *events.GroupInfo:
+		// who may write changed
+		if e.Announce != nil || len(e.Promote) > 0 || len(e.Demote) > 0 {
+			go a.posting(e.JID.String())
+		}
 		// a group renamed on another device: show the new name
 		if e.Name != nil && e.Name.Name != "" {
 			emit("title", a.id, map[string]any{"chat": e.JID.String(), "title": e.Name.Name})
@@ -532,6 +546,16 @@ func (a *waAccount) senderName(sender, alt types.JID, push string) string {
 
 func (a *waAccount) chatName(jid types.JID, pushName string, fromMe bool) string {
 	ctx := context.Background()
+	if jid.Server == types.NewsletterServer {
+		if n, _ := a.channelInfo(jid); n != "" {
+			return n
+		}
+		if n, err := a.client.GetNewsletterInfo(ctx, jid); err == nil && n != nil {
+			a.channel(n)
+			return n.ThreadMeta.Name.Text
+		}
+		return ""
+	}
 	if jid.Server == types.GroupServer {
 		if info, err := a.client.GetGroupInfo(ctx, jid); err == nil && info.Name != "" {
 			a.learnParticipants(info)
@@ -701,6 +725,12 @@ func (a *waAccount) toMsg(e *events.Message) (jMsg, bool) {
 	}
 	a.mu.Lock()
 	a.senders[e.Info.ID] = e.Info.Sender
+	if e.Info.ServerID != 0 {
+		if a.serverIDs == nil {
+			a.serverIDs = map[string]types.MessageServerID{}
+		}
+		a.serverIDs[e.Info.ID] = e.Info.ServerID
+	}
 	if !e.Info.IsFromMe {
 		a.last[e.Info.Chat.String()] = [2]string{e.Info.ID, e.Info.Sender.String()}
 	}
@@ -886,6 +916,9 @@ func (a *waAccount) sendMediaCtx(ctx context.Context, chat, mime, name string, d
 	kind := "document"
 	forceDoc := strings.HasPrefix(mime, "doc:")
 	mime = strings.TrimPrefix(mime, "doc:")
+	// an animation made from a GIF
+	gif := strings.HasSuffix(mime, ";gif")
+	mime = strings.TrimSuffix(mime, ";gif")
 	switch {
 	case forceDoc:
 	case strings.HasPrefix(mime, "image/"):
@@ -896,7 +929,12 @@ func (a *waAccount) sendMediaCtx(ctx context.Context, chat, mime, name string, d
 		kind = "audio"
 	}
 	mt := map[string]whatsmeow.MediaType{"image": whatsmeow.MediaImage, "video": whatsmeow.MediaVideo, "audio": whatsmeow.MediaAudio, "document": whatsmeow.MediaDocument}[kind]
-	up, err := a.client.Upload(ctx, data, mt)
+	channel := jid.Server == types.NewsletterServer
+	upload := a.client.Upload
+	if channel {
+		upload = a.client.UploadNewsletter
+	}
+	up, err := upload(ctx, data, mt)
 	if err != nil {
 		return "", err
 	}
@@ -907,7 +945,7 @@ func (a *waAccount) sendMediaCtx(ctx context.Context, chat, mime, name string, d
 			MediaKey: up.MediaKey, FileEncSHA256: up.FileEncSHA256, FileSHA256: up.FileSHA256, FileLength: ln, ViewOnce: proto.Bool(viewOnce)}}
 	case "video":
 		msg = &waE2E.Message{VideoMessage: &waE2E.VideoMessage{Caption: proto.String(caption), Mimetype: proto.String(mime), URL: &up.URL, DirectPath: &up.DirectPath,
-			MediaKey: up.MediaKey, FileEncSHA256: up.FileEncSHA256, FileSHA256: up.FileSHA256, FileLength: ln, ViewOnce: proto.Bool(viewOnce)}}
+			MediaKey: up.MediaKey, FileEncSHA256: up.FileEncSHA256, FileSHA256: up.FileSHA256, FileLength: ln, ViewOnce: proto.Bool(viewOnce), GifPlayback: proto.Bool(gif)}}
 	case "audio":
 		ptt := strings.Contains(mime, "ogg") || strings.Contains(mime, "opus")
 		am := &waE2E.AudioMessage{Mimetype: proto.String(mime), PTT: proto.Bool(ptt), URL: &up.URL, DirectPath: &up.DirectPath,
@@ -929,7 +967,11 @@ func (a *waAccount) sendMediaCtx(ctx context.Context, chat, mime, name string, d
 		msg = &waE2E.Message{DocumentMessage: &waE2E.DocumentMessage{Caption: proto.String(caption), FileName: proto.String(name), Title: proto.String(name), Mimetype: proto.String(mime),
 			URL: &up.URL, DirectPath: &up.DirectPath, MediaKey: up.MediaKey, FileEncSHA256: up.FileEncSHA256, FileSHA256: up.FileSHA256, FileLength: ln}}
 	}
-	resp, err := a.client.SendMessage(ctx, jid, msg)
+	var extra []whatsmeow.SendRequestExtra
+	if channel {
+		extra = []whatsmeow.SendRequestExtra{{MediaHandle: up.Handle}}
+	}
+	resp, err := a.client.SendMessage(ctx, jid, msg, extra...)
 	if err != nil {
 		return "", err
 	}
@@ -978,6 +1020,12 @@ func (a *waAccount) react(chat, msgID, emoji string) {
 	if err != nil {
 		return
 	}
+	if jid.Server == types.NewsletterServer {
+		if n := a.channelServerID(msgID); n != 0 {
+			fail(a.id, "react", a.client.NewsletterSendReaction(context.Background(), jid, n, emoji, ""))
+		}
+		return
+	}
 	a.mu.Lock()
 	sender, ok := a.senders[msgID]
 	a.mu.Unlock()
@@ -990,6 +1038,10 @@ func (a *waAccount) react(chat, msgID, emoji string) {
 
 func (a *waAccount) history(chat string, limit int) {
 	if a.init() != nil {
+		return
+	}
+	if jid, err := parseJID(chat); err == nil && jid.Server == types.NewsletterServer {
+		a.channelHistory(jid, max(30, min(limit, 100)))
 		return
 	}
 	a.mu.Lock()
@@ -1049,6 +1101,9 @@ func (a *waAccount) join(link string) (string, error) {
 	if err := a.init(); err != nil {
 		return "", err
 	}
+	if strings.Contains(link, waChannelLink) {
+		return a.followChannel(link)
+	}
 	code := link
 	if i := strings.LastIndex(link, "/"); i >= 0 {
 		code = link[i+1:]
@@ -1107,6 +1162,10 @@ func (a *waAccount) leave(chat string) {
 	}
 	jid, err := parseJID(chat)
 	if err != nil {
+		return
+	}
+	if jid.Server == types.NewsletterServer {
+		fail(a.id, "leave", a.client.UnfollowNewsletter(context.Background(), jid))
 		return
 	}
 	fail(a.id, "leave", a.client.LeaveGroup(context.Background(), jid))

@@ -62,7 +62,7 @@ data class Settings(
     val timeSeparators: Boolean = true,
     val swipeReply: Boolean = true,
     val collapseLines: Int = 5,        // 0 = never collapse long messages
-    val longAsFile: Boolean = true,    // too long for the network → send as .txt
+    val longAsFile: Boolean = true,    // not used any more: long texts are split into several messages
     val igUserAgent: String = "",
     // media & storage
     val saveToGallery: Boolean = false,
