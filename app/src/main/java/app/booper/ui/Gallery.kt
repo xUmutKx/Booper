@@ -140,10 +140,10 @@ private fun tiktokDirect(id: String): TT? = runCatching {
 }.getOrNull()
 
 /** Turns the video of a TikTok page into the whole screen and keeps it playing or paused. */
-private fun ttStage(playing: Boolean, speed: Float) = """(function(){var v=document.querySelector('video');if(!v)return;
+private fun ttStage(playing: Boolean, speed: Float) = """(function(){var v=document.querySelector('video');if(!v)return '';
 v.style.cssText='position:fixed;left:0;top:0;width:100vw;height:100vh;object-fit:contain;background:#000;z-index:2147483647';
 var p=v.parentElement;while(p){p.style.transform='none';p.style.filter='none';p.style.zIndex='2147483647';p=p.parentElement;}
-v.muted=false;v.loop=true;v.playbackRate=$speed;if($playing){v.play().catch(function(){})}else{v.pause()}})()"""
+v.muted=false;v.loop=true;v.playbackRate=$speed;if($playing){v.play().catch(function(){})}else{v.pause()};return 'ok'})()"""
 
 /** The real video page in a hidden WebView: a browser gets the file where a plain request is refused. */
 @android.annotation.SuppressLint("SetJavaScriptEnabled")
@@ -353,19 +353,38 @@ private fun TikTokPage(id: String, src: String, current: Boolean, playing: Boole
     val d = direct
     when {
         !current -> imageModel(src)?.let { AsyncImage(it, null, modifier, contentScale = ContentScale.Fit) }
-        failed -> AndroidView(factory = { c ->
-            // last resort: the video page itself, showing only its video (the embeddable player no longer plays)
-            android.webkit.WebView(c).also { w ->
-                w.settings.javaScriptEnabled = true; w.settings.domStorageEnabled = true; w.settings.mediaPlaybackRequiresUserGesture = false
-                w.settings.userAgentString = TT_UA
-                w.setBackgroundColor(android.graphics.Color.BLACK)
-                w.webViewClient = WebOnlyClient()
-                w.webChromeClient = android.webkit.WebChromeClient()
-                w.loadUrl("https://www.tiktok.com/@_/video/$id")
-                val tick = object : Runnable { override fun run() { val t = w.tag as? String ?: return; w.evaluateJavascript(t, null); w.postDelayed(this, 700) } }
-                w.tag = ttStage(true, 1f); w.postDelayed(tick, 700)
+        failed -> {
+            // last resort: the video page itself, shown through a black cover until its video is found, so the website never shows
+            var ready by remember(id) { mutableStateOf(false) }
+            var late by remember(id) { mutableStateOf(false) }
+            LaunchedEffect(id) { delay(15000); late = true }
+            val ctx = LocalContext.current
+            Box(Modifier.fillMaxSize().background(Color.Black)) {
+                AndroidView(factory = { c ->
+                    android.webkit.WebView(c).also { w ->
+                        w.settings.javaScriptEnabled = true; w.settings.domStorageEnabled = true; w.settings.mediaPlaybackRequiresUserGesture = false
+                        w.settings.userAgentString = TT_UA
+                        w.setBackgroundColor(android.graphics.Color.BLACK)
+                        w.webViewClient = TtClient()
+                        w.webChromeClient = android.webkit.WebChromeClient()
+                        w.loadUrl("https://www.tiktok.com/@_/video/$id")
+                        val tick = object : Runnable { override fun run() { val t = w.tag as? String ?: return; w.evaluateJavascript(t) { r -> if (r != null && r.contains("ok")) ready = true }; w.postDelayed(this, 700) } }
+                        w.tag = ttStage(true, 1f); w.postDelayed(tick, 700)
+                    }
+                }, update = { it.tag = ttStage(playing, speed) }, onRelease = { it.tag = null; it.destroy() }, modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(top = 60.dp, bottom = 90.dp))
+                if (!ready) Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        if (!late) { CircularProgressIndicator(color = Color.White); Text(L("Loading video…"), color = Color.White, modifier = Modifier.padding(top = 14.dp)) }
+                        else {
+                            Text(L("Could not play video"), color = Color.White, fontSize = 16.sp)
+                            androidx.compose.material3.TextButton({ runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://www.tiktok.com/@_/video/$id"))) } }) {
+                                Text(L("Open in browser"), color = Color.White)
+                            }
+                        }
+                    }
+                }
             }
-        }, update = { it.tag = ttStage(playing, speed) }, onRelease = { it.tag = null; it.destroy() }, modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(top = 60.dp, bottom = 90.dp))
+        }
         d == null -> CircularProgressIndicator(color = Color.White)
         d.images.isNotEmpty() -> {
             val pg = rememberPagerState { d.images.size }
@@ -538,4 +557,13 @@ suspend fun saveMessageMedia(ctx: Context, key: String, msg: Message) {
 private class WebOnlyClient : android.webkit.WebViewClient() {
     override fun shouldOverrideUrlLoading(view: android.webkit.WebView, request: android.webkit.WebResourceRequest): Boolean =
         request.url.scheme?.lowercase() !in listOf("http", "https", "about", "data", "blob")
+}
+
+/** Fallback TikTok page: stays on the video page, never hands over to an app, and shows white-on-black text if loading fails. */
+private class TtClient : android.webkit.WebViewClient() {
+    override fun shouldOverrideUrlLoading(view: android.webkit.WebView, request: android.webkit.WebResourceRequest): Boolean {
+        val u = request.url
+        if (u.scheme?.lowercase() !in listOf("http", "https")) return true
+        return request.isForMainFrame && !(u.path.orEmpty().contains("/video/") || u.path.orEmpty().contains("/photo/"))
+    }
 }

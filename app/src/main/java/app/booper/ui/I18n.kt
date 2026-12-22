@@ -85,6 +85,8 @@ private val TR: Map<String, String> = hashMapOf(
     "Reddit username" to "Reddit kullanıcı adı",
     "Reddit password" to "Reddit şifresi",
     "Could not play video" to "Video oynatılamadı",
+    "Loading video…" to "Video yükleniyor…",
+    "Open in browser" to "Tarayıcıda aç",
     "Sent as file" to "Dosya olarak gönderilir",
     "Add a caption" to "Açıklama ekle",
     "All" to "Tümü",
