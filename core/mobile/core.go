@@ -76,6 +76,7 @@ type jMsg struct {
 	Quote  string   `json:"quote"`
 	React  string   `json:"react"`
 	TS     int64    `json:"ts"`
+	VO     bool     `json:"vo,omitempty"`
 }
 
 func emit(typ, acc string, payload map[string]any) {
@@ -346,6 +347,14 @@ func CreateGroup(acc, network, name, members string) (string, error) {
 }
 
 // Typing tells the other side that the user is (not) typing.
+// ChatOpen is called when a chat is opened (on=true) or left. WhatsApp only sends "typing…"
+// to a linked device that is online and subscribed to the contact, like WhatsApp Web does.
+func ChatOpen(acc, network, chat string, on bool) {
+	if network == "whatsapp" {
+		go waEnsure(acc).chatOpen(chat, on)
+	}
+}
+
 func Typing(acc, network, chat string, on bool) {
 	if network == "whatsapp" {
 		go waEnsure(acc).typing(chat, on)

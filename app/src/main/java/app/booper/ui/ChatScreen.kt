@@ -2,6 +2,10 @@
 
 package app.booper.ui
 
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import android.Manifest
 import android.content.ClipData
@@ -325,6 +329,10 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     var replied by remember(key) { mutableStateOf(false) }
     val camFile = remember { File(Engine.mediaDir(), "camera_${System.currentTimeMillis()}.jpg") }
     val recFile = remember { File(Engine.mediaDir(), "voice_${System.currentTimeMillis()}.ogg") }
+    val recWave = remember { androidx.compose.runtime.mutableStateListOf<Float>() }
+    var recStart by remember { mutableStateOf(0L) }
+    var voiceDraft by remember { mutableStateOf<File?>(null) }
+    var voiceSecs by remember { mutableStateOf(0L) }
 
     // a Claude chat that could not be read after a while: show Claude's own page instead of an empty screen
     LaunchedEffect(key) {
@@ -352,7 +360,15 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
             if (!quick && !bubble) app.booper.engine.AutoArchive.onLeave(key, replied)
         }
     }
-    LaunchedEffect(msgs.size) { if (list.firstVisibleItemIndex < 3) list.animateScrollToItem(0) }
+    var newBelow by remember { mutableStateOf(0) }
+    var lastSize by remember { mutableStateOf(msgs.size) }
+    LaunchedEffect(msgs.size) {
+        val added = msgs.size - lastSize; lastSize = msgs.size
+        if (list.firstVisibleItemIndex < 3) { newBelow = 0; list.animateScrollToItem(0) }
+        else if (added in 1..3 && msgs.lastOrNull()?.out == true) { newBelow = 0; list.animateScrollToItem(0) }
+        else if (added in 1..50 && msgs.lastOrNull()?.out == false) newBelow += added
+    }
+    LaunchedEffect(list) { androidx.compose.runtime.snapshotFlow { list.firstVisibleItemIndex }.collect { if (it < 2) newBelow = 0 } }
     LaunchedEffect(mv, msgs.size, m.gallery) { if (m.gallery) withContext(Dispatchers.IO) { exportChatMedia(ctx, home) } }
     LaunchedEffect(list.canScrollForward, msgs.size) { if (!list.canScrollForward && msgs.size >= 20) Engine.loadMore(key) }
 
@@ -421,11 +437,14 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     val micPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     fun toggleRecord() {
         val r = recording
+        // stop ends the recording into a preview (play / delete / send); nothing goes out until send
         if (r != null) {
             runCatching { r.stop() }; r.release(); recording = null
-            if (recFile.length() > 1000) Engine.sendFile(key, "voice.ogg", "audio/ogg; codecs=opus", recFile.readBytes(), "")
+            voiceSecs = ((System.currentTimeMillis() - recStart) / 1000).coerceAtLeast(1)
+            voiceDraft = if (recFile.length() > 1000) recFile else null
             return
         }
+        voiceDraft = null; recWave.clear(); recStart = System.currentTimeMillis()
         if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) { micPerm.launch(Manifest.permission.RECORD_AUDIO); return }
         runCatching {
             val rec = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(ctx) else @Suppress("DEPRECATION") MediaRecorder()
@@ -434,7 +453,18 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
             else { rec.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4); rec.setAudioEncoder(MediaRecorder.AudioEncoder.AAC) }
             rec.setAudioSamplingRate(48000); rec.setAudioEncodingBitRate(32000)
             rec.setOutputFile(recFile.absolutePath); rec.prepare(); rec.start(); recording = rec
+            scope.launch { while (recording === rec) { recWave.add((runCatching { rec.maxAmplitude }.getOrDefault(0) / 32767f).coerceIn(0f, 1f)); kotlinx.coroutines.delay(80) } }
         }.onFailure { Toast.makeText(ctx, it.message, Toast.LENGTH_SHORT).show() }
+    }
+    fun cancelVoice() {
+        recording?.let { runCatching { it.stop() }; it.release() }; recording = null
+        Voice.stop(); voiceDraft = null; recWave.clear()
+    }
+    fun sendVoice() {
+        val f = voiceDraft ?: return
+        Voice.stop()
+        Engine.sendFile(key, "voice.ogg", "audio/ogg; codecs=opus", f.readBytes(), "")
+        voiceDraft = null; recWave.clear()
     }
 
     fun send() {
@@ -505,7 +535,8 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                 at
             }
         }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth().vScrollbar(list).let { if (quick) it else it.bgAnimation(s.bgAnim) }, state = list, reverseLayout = true, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+        LazyColumn(Modifier.fillMaxSize().vScrollbar(list).let { if (quick) it else it.bgAnimation(s.bgAnim) }, state = list, reverseLayout = true, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
             if (Native.typingNow.containsKey(key)) item(key = "typing") {
                 Box(Modifier.padding(top = 8.dp).clip(RoundedCornerShape(18.dp)).background(s.bubbleIn.color()).padding(horizontal = 16.dp, vertical = 13.dp)) { TypingDots(s.bubbleInText.color().copy(alpha = 0.8f)) }
             }
@@ -536,6 +567,18 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                     Modifier.fillMaxWidth().padding(40.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+        }
+        // scrolled up: new messages don't pull the chat down; this button does, with how many came in
+        val away by remember { androidx.compose.runtime.derivedStateOf { list.firstVisibleItemIndex > 2 } }
+        if (away) Box(Modifier.align(Alignment.BottomEnd).padding(end = 14.dp, bottom = 12.dp)) {
+            Box(Modifier.size(46.dp).clip(CircleShape).background(Color(0xFF1C1C1E)).border(0.8.dp, Color.White.copy(alpha = 0.15f), CircleShape)
+                .clickable { scope.launch { list.animateScrollToItem(0) } }, contentAlignment = Alignment.Center) {
+                Icon(Icons.Outlined.KeyboardArrowDown, null, tint = Color.White, modifier = Modifier.size(28.dp))
+            }
+            if (newBelow > 0) Box(Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-6).dp).clip(CircleShape).background(Color.White).padding(horizontal = 6.dp, vertical = 1.dp)) {
+                Text(if (newBelow > 99) "99+" else "$newBelow", color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            }
+        }
         }
         if (pending.isNotEmpty()) LazyRow(Modifier.fillMaxWidth().padding(top = 6.dp), contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(pending.size) { i ->
@@ -631,8 +674,8 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                     }
                 }
             }
-            if (recording != null) {
-                Text("● " + L("Recording… tap stop to send"), Modifier.weight(1f).padding(start = 12.dp), color = Color(0xFFFF5A5A), fontSize = 17.sp)
+            if (recording != null || voiceDraft != null) {
+                VoiceComposer(recording != null, recWave, recStart, voiceSecs, voiceDraft, Modifier.weight(1f), onCancel = { cancelVoice() })
             } else PasteTarget(::queue, Modifier.weight(1f)) { TextField(text, { text = it; Native.typing(key, it.isNotBlank()) }, Modifier.fillMaxWidth().heightIn(max = 170.dp).focusRequester(focus),
                 placeholder = { Text(L("Send a %s message").format(acc?.network?.title ?: ""), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 15.sp) },
                 colors = TextFieldDefaults.colors(focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
@@ -641,7 +684,11 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                 maxLines = 6,
                 keyboardOptions = KeyboardOptions(imeAction = if (s.enterToSend) ImeAction.Send else ImeAction.Default),
                 keyboardActions = KeyboardActions(onSend = { send() })) }
-            if (text.isBlank() && pending.isEmpty()) {
+            if (voiceDraft != null && recording == null) {
+                Box(Modifier.size(44.dp).clip(CircleShape).background(Color.White).clickable { sendVoice() }, contentAlignment = Alignment.Center) {
+                    Icon(Icons.Outlined.ArrowUpward, null, tint = Color.Black, modifier = Modifier.size(24.dp))
+                }
+            } else if (text.isBlank() && pending.isEmpty()) {
                 if (s.cameraButton && recording == null) IconButton({ camera() }) { Icon(Icons.Outlined.PhotoCamera, null, Modifier.size(22.dp)) }
                 IconButton({ toggleRecord() }) { Icon(if (recording != null) Icons.Outlined.Stop else Icons.Outlined.Mic, null, Modifier.size(22.dp)) }
                 if (s.archiveInComposer && !quick) IconButton({ Store.editMeta(key) { it.copy(archived = true) }; onClose() }) { Icon(Icons.Outlined.Archive, null) }
@@ -863,7 +910,8 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
         val upl = msg.id.startsWith("pending_") && !msg.text.startsWith("⚠")
         Box(contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = if (msg.out) Alignment.End else Alignment.Start) {
-        msg.media.forEach { md ->
+        if (msg.viewOnce) ViewOnceCard(msg, bg, fg, shape, onLong)
+        if (!msg.viewOnce) msg.media.forEach { md ->
             if (md.type == "audio") VoiceBubble(msg.id, md.src, md.dur, bg, fg, shape, onLong)
             else if (md.type == "file") FileCard(md, bg, fg, shape, onLong)
             else {
@@ -873,8 +921,11 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
                         if (obscure && !reveal) { reveal = true }
                         else openChatMedia(Ui.chatKey, md.src)
                     }, onLongClick = onLong)) {
-                    if (model != null && mv >= 0) AsyncImage(model, null, Modifier.widthIn(max = 300.dp).heightIn(max = if (md.type == "sticker") 170.dp else 440.dp)
-                        .let { if (obscure && !reveal && Build.VERSION.SDK_INT >= 31) it.blur(24.dp) else it }, contentScale = ContentScale.Fit)
+                    // photos and videos get their real shape up front: WhatsApp's small preview would otherwise show tiny
+                    val sized = md.type != "sticker" && (md.type == "video" || (md.w > 0 && md.h > 0))
+                    val ratio = if (md.w > 0 && md.h > 0) (md.w.toFloat() / md.h).coerceIn(0.56f, 1.9f) else 0.75f
+                    if (model != null && mv >= 0) AsyncImage(model, null, (if (sized) Modifier.width(260.dp).aspectRatio(ratio) else Modifier.widthIn(max = 300.dp).heightIn(max = if (md.type == "sticker") 170.dp else 440.dp))
+                        .let { if (obscure && !reveal && Build.VERSION.SDK_INT >= 31) it.blur(24.dp) else it }, contentScale = if (sized) ContentScale.Crop else ContentScale.Fit)
                     else Row(Modifier.background(MaterialTheme.colorScheme.surfaceVariant).clickable {
                         Native.downloadMedia(Ui.chatKey, md.src)
                     }.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -896,7 +947,11 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
             Icon(Icons.Outlined.Close, null, tint = Color.White, modifier = Modifier.size(22.dp))
         }
         }
-        if (msg.text.isNotBlank()) {
+        val emojis = if (msg.viewOnce || msg.quoted.isNotBlank()) 0 else emojiOnly(msg.text)
+        if (emojis > 0) Text(msg.text.trim(), fontSize = when (emojis) { 1 -> 64.sp; 2, 3 -> 48.sp; else -> 38.sp }, lineHeight = when (emojis) { 1 -> 72.sp; 2, 3 -> 56.sp; else -> 46.sp },
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp).combinedClickable(onClick = {}, onLongClick = { if (s.haptics) hap.performHapticFeedback(HapticFeedbackType.LongPress); onLong() }))
+        else if (!msg.viewOnce && msg.text.length > LONG_TEXT) LongTextCard(msg.text, bg, fg, shape, onLong)
+        else if (!msg.viewOnce && msg.text.isNotBlank()) {
             val url = if (s.linkPreviews) urlRe.find(msg.text)?.value else null
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.widthIn(max = 330.dp).clip(shape).background(bg).let { if (s.bubbleBorder) it.border(0.8.dp, Color.White.copy(alpha = 0.28f), shape) else it }
@@ -1191,8 +1246,16 @@ fun ChatInfoScreen(key: String) {
                     }
                     // everyone can read, select/copy and tap links in the description
                     if (gDesc.isBlank()) Text(L("Add a group description"), Modifier.padding(top = 4.dp).clickable { gEdit = "topic" }, fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    else androidx.compose.foundation.text.selection.SelectionContainer {
-                        Text(linkified(gDesc), Modifier.padding(top = 4.dp), fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurface)
+                    else {
+                        // 3 lines first, "Read more" for the whole description
+                        var full by remember(gDesc) { mutableStateOf(false) }
+                        var cut by remember(gDesc) { mutableStateOf(false) }
+                        androidx.compose.foundation.text.selection.SelectionContainer {
+                            Text(linkified(gDesc), Modifier.padding(top = 4.dp), fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = if (full) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis, onTextLayout = { if (!full) cut = it.hasVisualOverflow })
+                        }
+                        if (cut || full) Text(if (full) L("Show less") else L("Read more"), Modifier.padding(top = 4.dp).clickable { full = !full },
+                            fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
                     }
                 }
             }
@@ -1406,23 +1469,194 @@ private fun RecentMedia(onPick: (Uri, String) -> Unit) {
 @Composable
 private fun FileCard(md: app.booper.data.Media, bg: Color, fg: Color, shape: Shape, onLong: () -> Unit) {
     val ctx = LocalContext.current
+    val mv by Engine.mediaVersion.collectAsState()
     val name = md.dur.substringBefore('|').ifBlank { "file" }
     val size = md.dur.substringAfter('|', "")
     val ext = name.substringAfterLast('.', "").lowercase()
-    val f = Engine.mediaFile(md.src)
-    Row(Modifier.padding(vertical = 2.dp).widthIn(max = 300.dp).clip(shape).background(bg)
+    // read again whenever a download lands, so the card knows the file is here
+    val f = remember(md.src, mv) { Engine.mediaFile(md.src)?.takeIf { it.length() > 0 } }
+    var waiting by remember(md.src) { mutableStateOf(false) }
+    var openAfter by remember(md.src) { mutableStateOf(false) }
+    val thumb = remember(md.src, mv, f != null) { fileThumb(md.src, f, ext) }
+    LaunchedEffect(f != null, waiting) {
+        if (f != null) { waiting = false; if (openAfter) { openAfter = false; openFile(ctx, f, name) } }
+        else if (waiting) { kotlinx.coroutines.delay(120_000); if (waiting) { waiting = false; Toast.makeText(ctx, L("Download failed"), Toast.LENGTH_SHORT).show() } }
+    }
+    fun fetch(thenOpen: Boolean) { waiting = true; openAfter = thenOpen; Native.downloadMedia(Ui.chatKey, md.src) }
+    Column(Modifier.padding(vertical = 2.dp).widthIn(max = 300.dp).clip(shape).background(bg)
+        .combinedClickable(onClick = { if (f != null) openFile(ctx, f, name) else if (!waiting) fetch(true) }, onLongClick = onLong)) {
+        if (thumb != null) androidx.compose.foundation.Image(thumb, null, Modifier.fillMaxWidth().heightIn(max = 170.dp).background(Color.White), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
+                if (waiting) androidx.compose.material3.CircularProgressIndicator(Modifier.size(24.dp), color = fg, strokeWidth = 2.5.dp)
+                else Icon(Icons.Outlined.Description, null, tint = fg, modifier = Modifier.size(24.dp))
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f, fill = false)) {
+                Text(name, color = fg, fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+                Text(if (waiting) L("Downloading…") + (if (size.isNotBlank()) " · $size" else "")
+                    else listOf(ext.uppercase().ifBlank { null }, size.ifBlank { null }).filterNotNull().joinToString(" · "), color = fg.copy(alpha = 0.65f), fontSize = 13.sp)
+            }
+            Spacer(Modifier.width(6.dp))
+            // save to the phone's Download folder
+            IconButton({
+                if (f == null) { if (!waiting) fetch(false) }
+                else { val ok = saveToDownloads(ctx, f, name); Toast.makeText(ctx, if (ok) L("Saved to Download") else L("Couldn't save"), Toast.LENGTH_SHORT).show() }
+            }, Modifier.size(36.dp)) { Icon(Icons.Outlined.Download, null, tint = fg, modifier = Modifier.size(22.dp)) }
+        }
+    }
+}
+
+private fun fileThumb(src: String, f: File?, ext: String): androidx.compose.ui.graphics.ImageBitmap? = runCatching {
+    val tf = File(Engine.mediaDir(), src.removePrefix("bm:") + ".thumb.jpg")
+    if (!tf.exists() && f != null && ext == "pdf") {
+        android.os.ParcelFileDescriptor.open(f, android.os.ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+            android.graphics.pdf.PdfRenderer(pfd).use { r ->
+                r.openPage(0).use { pg ->
+                    val w = 600; val h = (w.toFloat() * pg.height / pg.width).toInt().coerceAtMost(1200)
+                    val b = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+                    b.eraseColor(android.graphics.Color.WHITE)
+                    pg.render(b, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    tf.outputStream().use { b.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, it) }
+                }
+            }
+        }
+    }
+    if (tf.exists()) android.graphics.BitmapFactory.decodeFile(tf.absolutePath)?.asImageBitmap() else null
+}.getOrNull()
+
+/** Copies a received file into the phone's Download folder. */
+fun saveToDownloads(ctx: Context, f: File, name: String): Boolean = runCatching {
+    val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream"
+    if (Build.VERSION.SDK_INT >= 29) {
+        val cv = android.content.ContentValues().apply {
+            put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mime)
+            put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS)
+        }
+        val uri = ctx.contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv) ?: return false
+        ctx.contentResolver.openOutputStream(uri)?.use { out -> f.inputStream().use { it.copyTo(out) } } ?: return false
+    } else {
+        @Suppress("DEPRECATION") val dir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS).apply { mkdirs() }
+        f.copyTo(File(dir, name), overwrite = true)
+    }
+    true
+}.getOrDefault(false)
+
+/** Messages longer than this show as a text-file card with a preview; tap reads the whole text. */
+private const val LONG_TEXT = 1200
+
+@Composable
+private fun LongTextCard(text: String, bg: Color, fg: Color, shape: Shape, onLong: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Column(Modifier.padding(vertical = 2.dp).widthIn(max = 300.dp).clip(shape).background(bg)
+        .combinedClickable(onClick = { open = true }, onLongClick = onLong).padding(horizontal = 14.dp, vertical = 12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
+                Icon(Icons.Outlined.Description, null, tint = fg, modifier = Modifier.size(22.dp))
+            }
+            Spacer(Modifier.width(10.dp))
+            Column {
+                Text(L("Long message"), color = fg, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Text("TXT · " + L("%d characters").format(text.length), color = fg.copy(alpha = 0.65f), fontSize = 12.sp)
+            }
+        }
+        Text(text.take(400), color = fg.copy(alpha = 0.85f), fontSize = 14.sp, maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
+        Text(L("Tap to read"), color = fg, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
+    }
+    if (open) androidx.compose.ui.window.Dialog({ open = false }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        Column(Modifier.fillMaxSize().background(Color.Black).systemBarsPadding()) {
+            Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton({ open = false }) { Icon(Icons.Outlined.Close, null, tint = Color.White) }
+                Text(L("Long message"), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            }
+            androidx.compose.foundation.text.selection.SelectionContainer {
+                Text(linkified(text), color = Color.White, fontSize = 16.sp, lineHeight = 23.sp,
+                    modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 8.dp))
+            }
+        }
+    }
+}
+
+/** 1–5 when the message is only emoji (shown big, without a bubble), else 0. */
+fun emojiOnly(text: String): Int {
+    val t = text.trim()
+    if (t.isEmpty() || t.length > 60) return 0
+    val bi = java.text.BreakIterator.getCharacterInstance(); bi.setText(t)
+    var n = 0; var st = bi.first(); var en = bi.next()
+    while (en != java.text.BreakIterator.DONE) {
+        val g = t.substring(st, en)
+        if (g.isBlank()) { st = en; en = bi.next(); continue }
+        val cp = g.codePointAt(0)
+        val emoji = cp in 0x1F000..0x1FAFF || cp in 0x2600..0x27BF || cp in 0x2B00..0x2BFF || cp in 0x2190..0x21FF || cp in 0x2300..0x23FF ||
+            cp == 0x00A9 || cp == 0x00AE || cp == 0x203C || cp == 0x2049 || cp == 0x2122 || cp == 0x3030 || cp == 0x303D || g.contains('\uFE0F') || g.contains('\u20E3')
+        if (!emoji) return 0
+        if (++n > 5) return 0
+        st = en; en = bi.next()
+    }
+    return n
+}
+
+/** WhatsApp view-once: one tap opens it, then it's gone. */
+@Composable
+private fun ViewOnceCard(msg: Message, bg: Color, fg: Color, shape: Shape, onLong: () -> Unit) {
+    val ctx = LocalContext.current
+    val mv by Engine.mediaVersion.collectAsState()
+    val md = msg.media.firstOrNull()
+    val video = md?.type == "video"
+    val full = md?.let { if (video) it.src.replace(".thumb.jpg", ".mp4") else it.src }
+    val ready = remember(full, mv) { full != null && (Engine.mediaFile(full)?.length() ?: 0) > (if (video) 0 else 15_000) }
+    val opened = msg.text == "vo:opened"
+    val (label, sub) = when {
+        opened -> L("Opened") to null
+        md == null -> L("View-once message") to L("Waiting for your phone to send it")
+        msg.out -> (if (video) L("Video") else L("Photo")) to L("View once")
+        !ready -> (if (video) L("Video") else L("Photo")) to L("Downloading…")
+        else -> (if (video) L("Video") else L("Photo")) to L("View once · tap to open")
+    }
+    LaunchedEffect(md?.src) { if (md != null && !msg.out && !ready) Native.downloadMedia(Ui.chatKey, md.src) }
+    Row(Modifier.padding(vertical = 2.dp).clip(shape).background(bg)
         .combinedClickable(onClick = {
-            if (f == null) { Native.downloadMedia(Ui.chatKey, md.src); return@combinedClickable }
-            openFile(ctx, f, name)
-        }, onLongClick = onLong).padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
-            Icon(Icons.Outlined.Description, null, tint = fg, modifier = Modifier.size(24.dp))
+            if (md != null && !msg.out && !opened) {
+                if (!ready) { Native.downloadMedia(Ui.chatKey, md.src); Toast.makeText(ctx, L("Downloading…"), Toast.LENGTH_SHORT).show() }
+                else Native.openViewOnce(Ui.chatKey, msg) { if (video) openVideo(ctx, full!!) else Nav.push(Screen.MediaView(full!!)) }
+            }
+        }, onLongClick = onLong).padding(horizontal = 14.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(30.dp).clip(CircleShape).border(1.6.dp, fg.copy(alpha = if (opened) 0.4f else 1f), CircleShape), contentAlignment = Alignment.Center) {
+            if (md != null && !msg.out && !ready && !opened) androidx.compose.material3.CircularProgressIndicator(Modifier.size(18.dp), color = fg, strokeWidth = 2.dp)
+            else Text("1", color = fg.copy(alpha = if (opened) 0.4f else 1f), fontSize = 13.sp, fontWeight = FontWeight.Bold)
         }
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f, fill = false)) {
-            Text(name, color = fg, fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
-            Text(listOf(ext.uppercase().ifBlank { null }, size.ifBlank { null }).filterNotNull().joinToString(" · "), color = fg.copy(alpha = 0.65f), fontSize = 13.sp)
+        Spacer(Modifier.width(10.dp))
+        Column {
+            Text(label, color = fg.copy(alpha = if (opened) 0.6f else 1f), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            if (sub != null) Text(sub, color = fg.copy(alpha = 0.6f), fontSize = 12.sp)
         }
+    }
+}
+
+/** Recorder bar: live waveform + timer while recording; then play / length / delete before sending. */
+@Composable
+private fun VoiceComposer(rec: Boolean, wave: List<Float>, start: Long, secs: Long, file: File?, mod: Modifier, onCancel: () -> Unit) {
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(rec) { while (rec) { now = System.currentTimeMillis(); kotlinx.coroutines.delay(200) } }
+    val el = if (rec) (now - start) / 1000 else secs
+    val playing = Voice.playing == "draft"
+    Row(mod.padding(start = 6.dp).clip(RoundedCornerShape(24.dp)).background(Color(0xFF1C1C1E)).padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onCancel, Modifier.size(36.dp)) { Icon(Icons.Outlined.Close, null, tint = Color.White) }
+        if (!rec && file != null) IconButton({ Voice.toggle("draft", file) }, Modifier.size(36.dp)) {
+            Icon(if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, null, tint = Color.White)
+        } else Box(Modifier.padding(horizontal = 8.dp).size(10.dp).clip(CircleShape).background(Color(0xFFFF4D4D)))
+        androidx.compose.foundation.Canvas(Modifier.weight(1f).height(30.dp).padding(horizontal = 4.dp)) {
+            val bars = (size.width / 5.dp.toPx()).toInt().coerceAtLeast(8)
+            val src = if (rec) wave.takeLast(bars) else List(bars) { i -> wave.getOrElse(i * wave.size / bars) { 0.1f } }
+            val bw = 2.6.dp.toPx(); val gap = size.width / bars
+            src.forEachIndexed { i, a ->
+                val h = (kotlin.math.sqrt(a) * size.height).coerceAtLeast(3.dp.toPx())
+                drawRoundRect(Color.White.copy(alpha = if (rec) 0.9f else 0.75f), topLeft = androidx.compose.ui.geometry.Offset(i * gap, (size.height - h) / 2),
+                    size = androidx.compose.ui.geometry.Size(bw, h), cornerRadius = androidx.compose.ui.geometry.CornerRadius(bw / 2))
+            }
+        }
+        Text("%d:%02d".format(el / 60, el % 60), color = Color.White, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 6.dp))
     }
 }
 

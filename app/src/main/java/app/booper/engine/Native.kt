@@ -60,6 +60,7 @@ object Native : Listener {
 
     /** WhatsApp-style "save incoming media to gallery". */
     private fun toGallery(key: String) {
+        if (key.substringBefore('.') in voFiles) return
         if (key.endsWith(".webp")) { // stickers go to Booper's own sticker collection, never the gallery
             runCatching { File(Engine.mediaDir(), key).takeIf { it.exists() }?.copyTo(File(Engine.stickerDir(), key), overwrite = true) }
             return
@@ -148,6 +149,7 @@ object Native : Listener {
 
     // ---- chat operations
     fun open(key: String) = io.launch {
+        if (!Prefs.v.incognito) runCatching { Mobile.chatOpen(key.substringBefore('|'), net(key), chatId(key), true) }
         runCatching { Mobile.loadHistory(key.substringBefore('|'), net(key), chatId(key), 50L) }
         if (!Prefs.v.incognito) markRead(key)
     }
@@ -297,7 +299,35 @@ object Native : Listener {
         val med = o.optJSONArray("media") ?: JSONArray()
         return Message(o.getString("id"), o.optBoolean("out"), o.optString("text"), o.optString("time"), Contacts.name(o.optString("sender")),
             (0 until med.length()).map { i -> med.getJSONObject(i).let { Media(it.optString("type"), it.optString("src"), null, it.optInt("w"), it.optInt("h"), it.optString("dur")) } },
-            o.optString("react"), o.optString("quote"), o.optString("date"), o.optLong("ts"))
+            o.optString("react"), o.optString("quote"), o.optString("date"), o.optLong("ts"), viewOnce = o.optBoolean("vo"))
+            .also { m -> if (m.viewOnce) m.media.forEach { md -> voFiles.add(md.src.removePrefix("bm:").substringBefore('.')) } }
+            .let { m -> if (m.viewOnce && m.id in voOpened()) m.copy(media = emptyList(), text = "vo:opened") else m }
+    }
+    private fun voOpened(): Set<String> = appCtx.getSharedPreferences("booper", 0).getStringSet("vo_opened", emptySet()) ?: emptySet()
+    /** View-once files never go to the gallery. */
+    val voFiles: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
+    /** Opens a view-once photo/video one time; the file is deleted shortly after (an open video keeps playing). */
+    fun openViewOnce(key: String, m: Message, open: () -> Unit) {
+        open()
+        Store.editMessage(key, m.id) { it.copy(media = emptyList(), text = "vo:opened") }
+        runCatching { val p = appCtx.getSharedPreferences("booper", 0); p.edit().putStringSet("vo_opened", (voOpened() + m.id).toList().takeLast(500).toSet()).apply() }
+        io.launch {
+            kotlinx.coroutines.delay(20_000)
+            m.media.forEach { md -> val n = md.src.removePrefix("bm:").substringBefore('.')
+                Engine.mediaDir().listFiles()?.filter { it.name.startsWith(n) }?.forEach { it.delete() } }
+            Engine.mediaVersion.value++
+        }
+    }
+    /** WhatsApp only sends "typing…" while this device is online in the chat. */
+    fun close(key: String) = io.launch { if (!Prefs.v.incognito) runCatching { Mobile.chatOpen(key.substringBefore('|'), net(key), chatId(key), false) } }
+    /** Once a video is here, its first frame replaces WhatsApp's tiny blurry preview. */
+    private fun videoCover(key: String) = runCatching {
+        if (!key.endsWith(".mp4")) return@runCatching
+        val f = File(Engine.mediaDir(), key); val t = File(Engine.mediaDir(), key.removeSuffix(".mp4") + ".thumb.jpg")
+        if (!f.exists() || (t.exists() && t.length() > 12_000)) return@runCatching
+        val r = android.media.MediaMetadataRetriever(); r.setDataSource(f.absolutePath)
+        val b = r.getFrameAtTime(300_000) ?: r.frameAtTime; r.release()
+        if (b != null) { t.outputStream().use { b.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, it) }; Engine.mediaVersion.value++ }
     }
 
     private fun handle(o: JSONObject) {
@@ -344,9 +374,10 @@ object Native : Listener {
                 val a = o.getJSONArray("msgs")
                 Store.mergeMessages("$acc|${o.getString("chat")}", (0 until a.length()).map { msgOf(a.getJSONObject(it)) })
             }
-            "media" -> { Engine.mediaVersion.value++; io.launch { toGallery(o.optString("key")) } }
+            "media" -> { Engine.mediaVersion.value++; io.launch { videoCover(o.optString("key")); toGallery(o.optString("key")) } }
             "senderAvatar" -> { val n = o.optString("name"); val u = o.optString("url"); if (n.isNotBlank() && u.isNotBlank()) { senderAvatars[Contacts.name(n)] = u; senderAvatars[n] = u } }
             "avatar" -> Store.setChatField("$acc|${o.getString("chat")}") { it.copy(avatar = o.getString("url")) }
+            "title" -> o.optString("title").takeIf { it.isNotBlank() }?.let { t -> Store.setChatField("$acc|${o.getString("chat")}") { it.copy(title = t) } }
             "alias" -> Store.addAlias("$acc|${o.getString("lid")}", "$acc|${o.getString("pn")}")
             "names" -> {
                 val n = o.getJSONObject("names")
