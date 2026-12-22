@@ -6,9 +6,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 
+	"github.com/gotd/td/telegram/uploader"
 	"github.com/gotd/td/tg"
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/types"
@@ -117,6 +119,14 @@ func (a *waAccount) groupAction(chat, action, arg string) (string, error) {
 		return "ok", a.client.SetGroupName(ctx, jid, arg)
 	case "topic":
 		return "ok", a.client.SetGroupTopic(ctx, jid, "", "", arg)
+	case "photo":
+		// arg is a JPEG file the app made
+		b, err := os.ReadFile(arg)
+		if err != nil {
+			return "", err
+		}
+		_, err = a.client.SetGroupPhoto(ctx, jid, b)
+		return "ok", err
 	case "add":
 		return change(whatsmeow.ParticipantChangeAdd)
 	case "remove":
@@ -278,6 +288,19 @@ func (a *tgAccount) groupAction(chat, action, arg string) (string, error) {
 		return "ok", err
 	case "topic":
 		_, err = a.api.MessagesEditChatAbout(a.ctx, &tg.MessagesEditChatAboutRequest{Peer: peer, About: arg})
+		return "ok", err
+	case "photo":
+		f, err := uploader.NewUploader(a.api).FromPath(a.ctx, arg)
+		if err != nil {
+			return "", err
+		}
+		up := &tg.InputChatUploadedPhoto{}
+		up.SetFile(f)
+		if ch != nil {
+			_, err = a.api.ChannelsEditPhoto(a.ctx, &tg.ChannelsEditPhotoRequest{Channel: ch, Photo: up})
+		} else {
+			_, err = a.api.MessagesEditChatPhoto(a.ctx, &tg.MessagesEditChatPhotoRequest{ChatID: chatID, Photo: up})
+		}
 		return "ok", err
 	case "invite", "revoke":
 		inv, err := a.api.MessagesExportChatInvite(a.ctx, &tg.MessagesExportChatInviteRequest{Peer: peer, LegacyRevokePermanent: action == "revoke"})

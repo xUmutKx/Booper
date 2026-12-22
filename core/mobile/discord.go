@@ -1897,7 +1897,7 @@ func (a *dcAccount) createGroup(name, members string) (string, error) {
 		a.mu.Lock()
 		for id, nick := range a.friends {
 			u := a.users[id]
-			if n == strings.ToLower(u.Name) || n == strings.ToLower(u.Global) || n == strings.ToLower(nick) {
+			if n == id || n == strings.ToLower(u.Name) || n == strings.ToLower(u.Global) || n == strings.ToLower(nick) {
 				found = id
 				break
 			}

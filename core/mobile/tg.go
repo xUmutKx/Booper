@@ -1036,24 +1036,33 @@ func (a *tgAccount) createGroup(title, members string) (string, error) {
 		return "", err
 	}
 	var users []tg.InputUserClass
-	for _, u := range strings.Split(members, ",") {
-		u = strings.TrimPrefix(strings.TrimSpace(u), "@")
-		if u == "" {
+	for _, m := range strings.Split(members, ",") {
+		if strings.TrimSpace(m) == "" {
 			continue
 		}
-		res, err := a.api.ContactsResolveUsername(a.ctx, &tg.ContactsResolveUsernameRequest{Username: u})
+		u, err := a.tgUser(m)
 		if err != nil {
 			return "", err
 		}
-		for _, x := range res.Users {
-			if us, ok := x.(*tg.User); ok {
-				users = append(users, &tg.InputUser{UserID: us.ID, AccessHash: us.AccessHash})
-			}
-		}
+		users = append(users, u)
 	}
 	if len(users) == 0 {
 		return "", fmt.Errorf("no valid members")
 	}
-	_, err := a.api.MessagesCreateChat(a.ctx, &tg.MessagesCreateChatRequest{Users: users, Title: title})
-	return "ok", err
+	res, err := a.api.MessagesCreateChat(a.ctx, &tg.MessagesCreateChatRequest{Users: users, Title: title})
+	if err != nil {
+		return "", err
+	}
+	if up, ok := res.Updates.(*tg.Updates); ok {
+		a.absorbLists(up.Users, up.Chats)
+		for _, x := range up.Chats {
+			if c, ok := x.(*tg.Chat); ok {
+				id := "c" + strconv.FormatInt(c.ID, 10)
+				now := time.Now()
+				emit("chat", a.id, map[string]any{"chat": jChat{ID: id, Title: title, Group: true, Time: clock(now), TS: now.UnixMilli()}})
+				return id, nil
+			}
+		}
+	}
+	return "", nil
 }

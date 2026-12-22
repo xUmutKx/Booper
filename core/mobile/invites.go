@@ -149,6 +149,19 @@ func (a *igAccount) createGroup(title, members string) (string, error) {
 		if u == "" {
 			continue
 		}
+		// a person picked from the private chats: the chat says who it is with
+		if t, ok := strings.CutPrefix(u, "thread:"); ok {
+			res, _, err := a.do("GET", "direct_v2/threads/"+url.PathEscape(t)+"/?limit=1", nil)
+			if err != nil {
+				return "", err
+			}
+			us := arr(obj(res["thread"])["users"])
+			if len(us) != 1 || str(obj(us[0])["pk"]) == "" {
+				return "", fmt.Errorf("member not found")
+			}
+			ids = append(ids, str(obj(us[0])["pk"]))
+			continue
+		}
 		res, _, err := a.do("GET", "users/"+url.PathEscape(u)+"/usernameinfo/", nil)
 		if err != nil {
 			return "", fmt.Errorf("%s: %v", u, err)

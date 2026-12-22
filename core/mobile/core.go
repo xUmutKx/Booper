@@ -412,7 +412,8 @@ func DownloadMedia(acc, network, name string) {
 	}
 }
 
-// CreateGroup creates a group; members are comma separated phone numbers (WhatsApp) or @usernames (Telegram).
+// CreateGroup creates a group and returns its chat id; members are comma separated phone numbers (WhatsApp),
+// @usernames or u<id> (Telegram), usernames or thread:<id> of a private chat (Instagram), friends' names or ids (Discord).
 func CreateGroup(acc, network, name, members string) (string, error) {
 	switch network {
 	case "whatsapp":
