@@ -920,24 +920,33 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
             else if (md.type == "file") FileCard(md, bg, fg, shape, onLong)
             else {
                 val model = mediaModel(md.src)
+                // groups: a blurred preview until it is tapped
+                val low = remember(md.src, mv) { md.type == "image" && Engine.isPreview(md.src) }
+                var loading by remember(md.src, low) { mutableStateOf(false) }
+                if (loading) LaunchedEffect(md.src) { kotlinx.coroutines.delay(30_000); loading = false }
                 Box(Modifier.padding(vertical = 2.dp).widthIn(max = 300.dp).clip(RoundedCornerShape(s.bubbleRadius.dp))
                     .combinedClickable(onClick = {
                         if (obscure && !reveal) { reveal = true }
+                        else if (low) { if (!loading) { loading = true; Native.downloadMedia(Ui.chatKey, md.src) } }
                         else openChatMedia(Ui.chatKey, md.src)
                     }, onLongClick = onLong)) {
                     // photos and videos get their real shape up front: WhatsApp's small preview would otherwise show tiny
                     val sized = md.type != "sticker" && (md.type == "video" || (md.w > 0 && md.h > 0))
                     val ratio = if (md.w > 0 && md.h > 0) (md.w.toFloat() / md.h).coerceIn(0.56f, 1.9f) else 0.75f
-                    if (model != null && mv >= 0) AsyncImage(model, null, (if (sized) Modifier.width(260.dp).aspectRatio(ratio) else Modifier.widthIn(max = 300.dp).heightIn(max = if (md.type == "sticker") 170.dp else 440.dp))
-                        .let { if (obscure && !reveal && Build.VERSION.SDK_INT >= 31) it.blur(24.dp) else it }, contentScale = if (sized) ContentScale.Crop else ContentScale.Fit)
+                    if (model != null && mv >= 0) androidx.compose.runtime.key(low) { AsyncImage(model, null, (if (sized) Modifier.width(260.dp).aspectRatio(ratio) else Modifier.widthIn(max = 300.dp).heightIn(max = if (md.type == "sticker") 170.dp else 440.dp))
+                        .let { if (obscure && !reveal && Build.VERSION.SDK_INT >= 31) it.blur(24.dp) else if (low && Build.VERSION.SDK_INT >= 31) it.blur(8.dp) else it }, contentScale = if (sized) ContentScale.Crop else ContentScale.Fit) }
                     else Row(Modifier.background(MaterialTheme.colorScheme.surfaceVariant).clickable {
                         Native.downloadMedia(Ui.chatKey, md.src)
                     }.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         // pictures and stickers fetch themselves when they scroll into view (no toast); the preview replaces this chip when ready
                         var asked by remember(md.src) { mutableStateOf(false) }
-                        LaunchedEffect(md.src, mv) { if (!asked && md.type != "video" && s.autoPhotos && !md.src.startsWith("bm:pending_")) { asked = true; Native.downloadMedia(Ui.chatKey, md.src) } }
+                        LaunchedEffect(md.src, mv) { if (!asked && md.type != "video" && s.autoPhotos && (md.type == "sticker" || !Engine.tapToLoad(Ui.chatKey)) && !md.src.startsWith("bm:pending_")) { asked = true; Native.downloadMedia(Ui.chatKey, md.src) } }
                         if (asked) androidx.compose.material3.CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp) else Icon(Icons.Outlined.Download, null, Modifier.size(24.dp))
                         Text(when (md.type) { "video" -> L("Video"); "sticker" -> L("Sticker"); else -> L("Photo") }, Modifier.padding(start = 10.dp), fontSize = 15.sp)
+                    }
+                    if (low) Box(Modifier.align(Alignment.Center).size(48.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.6f)), contentAlignment = Alignment.Center) {
+                        if (loading) androidx.compose.material3.CircularProgressIndicator(Modifier.size(26.dp), color = Color.White, strokeWidth = 2.dp)
+                        else Icon(Icons.Outlined.Download, L("Download"), tint = Color.White, modifier = Modifier.size(26.dp))
                     }
                     if (md.type == "video") Box(Modifier.align(Alignment.Center).size(56.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
                         Icon(Icons.Outlined.PlayArrow, null, tint = Color.White, modifier = Modifier.size(36.dp))

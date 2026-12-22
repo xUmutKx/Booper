@@ -59,6 +59,12 @@ object Store {
             flags.edit().putBoolean("lowpMuted", true).apply()
             save()
         }
+        if (!flags.getBoolean("groupGalleryOff", false)) {
+            // media visibility goes off in every group once; it can be turned on again per group
+            meta.value = meta.value.mapValues { (k, m) -> if (m.gallery && isCrowd(k)) m.copy(gallery = false) else m }
+            flags.edit().putBoolean("groupGalleryOff", true).apply()
+            save()
+        }
         if (!flags.getBoolean("remerged", false)) {
             // links inside a single account were made automatically by the old rule: drop them, autoMerge redoes the right ones
             val old = meta.value.entries.filter { it.value.link.isNotBlank() }.groupBy { it.value.link }
@@ -176,6 +182,8 @@ object Store {
 
     // ---------- meta
     fun meta(key: String) = meta.value[key] ?: ChatMeta()
+    /** Groups and channels, as opposed to one person. */
+    fun isCrowd(key: String) = key.endsWith("@g.us") || key.endsWith("@newsletter") || chat(key)?.group == true
     fun editMeta(key: String, f: (ChatMeta) -> ChatMeta) {
         val old = meta(key); var new = f(old)
         // going to Low Priority mutes the chat, coming back unmutes it

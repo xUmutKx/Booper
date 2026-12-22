@@ -267,6 +267,20 @@ func SetAutoDownload(photos, videos, audio bool) {
 	autoPhotos, autoVideos, autoAudio = photos, videos, audio
 }
 
+// autoGroups: photos and videos of groups are downloaded without a tap too. Off: only a small preview is shown.
+var autoGroups = false
+
+// SetAutoGroups controls whether photos and videos of groups download automatically.
+func SetAutoGroups(on bool) { autoGroups = on }
+
+// previewOnly tells whether a file of a group chat waits for a tap.
+func previewOnly(name string, group bool) bool {
+	return group && !autoGroups && (strings.HasSuffix(name, ".jpg") || strings.HasSuffix(name, ".mp4"))
+}
+
+// lowMark names the empty file that says "name holds only the small preview so far".
+func lowMark(name string) string { return mediaPath(name + ".lq") }
+
 func autoFor(name string) bool {
 	switch {
 	case strings.HasSuffix(name, ".mp4"):

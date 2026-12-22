@@ -44,6 +44,7 @@ object Native : Listener {
             val cm = Engine.appContext().getSystemService(android.net.ConnectivityManager::class.java)
             !cm.isActiveNetworkMetered
         }.getOrDefault(true)
+        Mobile.setAutoGroups(Prefs.v.autoGroups)
         Prefs.v.let { Mobile.setAutoDownload(ok && it.autoPhotos, ok && it.autoVideos, ok && it.autoAudio) }
     }
     private var netWatch = false
@@ -61,14 +62,17 @@ object Native : Listener {
     /** WhatsApp-style "save incoming media to gallery". */
     private fun toGallery(key: String) {
         if (key.substringBefore('.') in voFiles) return
-        // pictures and videos of statuses stay inside Booper
-        val id = key.substringBefore('.')
-        if (Store.messages.value.any { (k, list) -> app.booper.ui.isStoryChat(k.substringAfter('|')) && list.any { m -> m.media.any { it.src.removePrefix("bm:").substringBefore('.') == id } } }) return
+        if (Engine.isPreview("bm:$key")) return
         if (key.endsWith(".webp")) { // stickers go to Booper's own sticker collection, never the gallery
             runCatching { File(Engine.mediaDir(), key).takeIf { it.exists() }?.copyTo(File(Engine.stickerDir(), key), overwrite = true) }
             return
         }
         if (!Prefs.v.saveToGallery || key.startsWith("camera_") || key.startsWith("voice_") || key.endsWith(".ogg") || key.contains(".thumb")) return
+        // only what one person sent on WhatsApp: groups, channels, statuses and the other networks stay inside Booper
+        val id = key.substringBefore('.')
+        fun owner() = Store.messages.value.entries.firstOrNull { (_, list) -> list.any { m -> m.media.any { it.src.removePrefix("bm:").substringBefore('.') == id } } }?.key
+        val from = owner() ?: run { Thread.sleep(3000); owner() } ?: return
+        if (net(from) != "whatsapp" || Store.isCrowd(from) || app.booper.ui.isStoryChat(from.substringAfter('|'))) return
         val f = File(Engine.mediaDir(), key).takeIf { it.exists() } ?: return
         val video = key.endsWith(".mp4")
         runCatching {

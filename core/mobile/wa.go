@@ -649,16 +649,17 @@ func (a *waAccount) toMsg(e *events.Message) (jMsg, bool) {
 		a.senderAvatarLater(e.Info.Sender, m.Sender)
 	}
 	key := "wa_" + safe(e.Info.ID)
+	crowd := e.Info.Chat.Server == types.GroupServer || e.Info.Chat.Server == types.NewsletterServer
 	switch {
 	case msg.GetImageMessage() != nil:
 		im := msg.GetImageMessage()
 		m.Text = im.GetCaption()
 		m.Media = []jMedia{{Type: "image", Src: "bm:" + key + ".jpg", W: int(im.GetWidth()), H: int(im.GetHeight())}}
-		a.fetch(key+".jpg", im, im.GetJPEGThumbnail())
+		a.fetch(key+".jpg", im, im.GetJPEGThumbnail(), crowd)
 	case msg.GetStickerMessage() != nil:
 		st := msg.GetStickerMessage()
 		m.Media = []jMedia{{Type: "sticker", Src: "bm:" + key + ".webp", W: int(st.GetWidth()), H: int(st.GetHeight())}}
-		a.fetch(key+".webp", st, nil)
+		a.fetch(key+".webp", st, nil, crowd)
 	case msg.GetVideoMessage() != nil:
 		v := msg.GetVideoMessage()
 		m.Text = v.GetCaption()
@@ -667,12 +668,12 @@ func (a *waAccount) toMsg(e *events.Message) (jMsg, bool) {
 			_ = os.WriteFile(mediaPath(key+".thumb.jpg"), th, 0o600)
 		}
 		if v.GetFileLength() < 100<<20 {
-			a.fetch(key+".mp4", v, nil)
+			a.fetch(key+".mp4", v, nil, crowd)
 		}
 	case msg.GetAudioMessage() != nil:
 		au := msg.GetAudioMessage()
 		m.Media = []jMedia{{Type: "audio", Src: "bm:" + key + ".ogg", Dur: durStr(int(au.GetSeconds()))}}
-		a.fetch(key+".ogg", au, nil)
+		a.fetch(key+".ogg", au, nil, crowd)
 	case msg.GetDocumentMessage() != nil:
 		d := msg.GetDocumentMessage()
 		nm := d.GetFileName()
@@ -692,7 +693,7 @@ func (a *waAccount) toMsg(e *events.Message) (jMsg, bool) {
 			}
 		}
 		if d.GetFileLength() < 100<<20 {
-			a.fetch(key+ext, d, nil)
+			a.fetch(key+ext, d, nil, crowd)
 		}
 	case msg.GetLocationMessage() != nil:
 		l := msg.GetLocationMessage()
@@ -739,12 +740,13 @@ func (a *waAccount) toMsg(e *events.Message) (jMsg, bool) {
 }
 
 // fetch downloads media in the background; Kotlin re-renders on "media".
-func (a *waAccount) fetch(name string, dl whatsmeow.DownloadableMessage, thumb []byte) {
+func (a *waAccount) fetch(name string, dl whatsmeow.DownloadableMessage, thumb []byte, group bool) {
 	p := mediaPath(name)
 	if _, err := os.Stat(p); err == nil {
 		return
 	}
 	if len(thumb) > 0 {
+		_ = os.WriteFile(lowMark(name), nil, 0o600)
 		_ = os.WriteFile(p, thumb, 0o600)
 	}
 	if pm, ok := dl.(proto.Message); ok {
@@ -752,7 +754,7 @@ func (a *waAccount) fetch(name string, dl whatsmeow.DownloadableMessage, thumb [
 			_ = os.WriteFile(p+".pb", b, 0o600)
 		}
 	}
-	if !autoFor(name) {
+	if !autoFor(name) || previewOnly(name, group) {
 		return
 	}
 	go func() {
@@ -771,6 +773,7 @@ func (a *waAccount) fetch(name string, dl whatsmeow.DownloadableMessage, thumb [
 		tmp := p + ".part"
 		if os.WriteFile(tmp, data, 0o600) == nil {
 			_ = os.Rename(tmp, p)
+			_ = os.Remove(lowMark(name))
 			emit("media", a.id, map[string]any{"key": name})
 		}
 	}()
@@ -1100,6 +1103,7 @@ func (a *waAccount) downloadStored(name string) {
 	tmp := p + ".part"
 	if os.WriteFile(tmp, data, 0o600) == nil {
 		_ = os.Rename(tmp, p)
+		_ = os.Remove(lowMark(name))
 		emit("media", a.id, map[string]any{"key": name})
 	}
 }

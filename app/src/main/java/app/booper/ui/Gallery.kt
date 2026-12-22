@@ -317,7 +317,13 @@ fun GalleryScreen(items: List<GalleryItem>, start: Int) {
                     tt != null -> TikTokPage(tt, it0.src, current, !paused, if (fast) 2f else 1f, video, zm)
                     !it0.video -> {
                         val model = imageModel(it0.src)
-                        if (model != null && mv >= 0) AsyncImage(model, null, zm, contentScale = ContentScale.Fit)
+                        // a preview shows at once, the real picture takes its place when it is here
+                        val low = remember(it0.src, mv) { Engine.isPreview(it0.src) }
+                        if (low && current) LaunchedEffect(it0.src) { Native.downloadMedia(Ui.chatKey, it0.src) }
+                        if (model != null && mv >= 0) {
+                            androidx.compose.runtime.key(low) { AsyncImage(model, null, zm, contentScale = ContentScale.Fit) }
+                            if (low) CircularProgressIndicator(color = Color.White)
+                        }
                         else { LaunchedEffect(it0.src) { Native.downloadMedia(Ui.chatKey, it0.src) }; CircularProgressIndicator(color = Color.White) }
                     }
                     else -> {
@@ -434,6 +440,11 @@ private suspend fun localCopy(src: String, video: Boolean): File? = withContext(
         val url = if (video) videoUrl(src) else src.substringBefore("#v=")
         val tt = tiktokId.find(src)?.groupValues?.get(1)
         if (url != null && url.startsWith("/")) return@runCatching File(url)
+        if (!video && url!!.startsWith("bm:")) {
+            // only the preview is here: load the real picture first
+            if (Engine.fullFile(url) == null) { Native.downloadMedia(Ui.chatKey, url); var n = 0; while (Engine.fullFile(url) == null && n++ < 60) delay(500) }
+            return@runCatching Engine.fullFile(url)!!
+        }
         if (!video) Engine.mediaFile(url!!)?.let { return@runCatching it }
         val direct = tt?.let { tiktokDirect(it) ?: tiktokWeb(it) }
         val from = if (tt != null) (direct?.url?.takeIf { it.isNotBlank() } ?: direct?.images?.firstOrNull())!! else url!!
@@ -571,10 +582,10 @@ suspend fun saveMessageMedia(ctx: Context, key: String, msg: Message) {
         val video = md.type == "video"
         val f: File? = if (md.src.startsWith("http") || "#v=" in md.src) localCopy(md.src, video) else {
             val src = if (video) md.src.replace(".thumb.jpg", ".mp4") else md.src
-            if (Engine.mediaFile(src) == null) Native.downloadMedia(key, src)
-            var got = Engine.mediaFile(src)
+            if (Engine.fullFile(src) == null) Native.downloadMedia(key, src)
+            var got = Engine.fullFile(src)
             var tries = 0
-            while (got == null && tries++ < 120) { delay(500); got = Engine.mediaFile(src) }
+            while (got == null && tries++ < 120) { delay(500); got = Engine.fullFile(src) }
             got
         }
         if (f == null) continue

@@ -609,7 +609,7 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
                         val pic = if (typing || hidden || m.locked || reacted) null else (listOf(c.key) + Store.linked(c.key)).distinct().flatMap { allMsgs[it].orEmpty() }.maxByOrNull { it.ts }
                             ?.media?.firstOrNull { it.type == "image" || it.type == "sticker" }?.src
                         val thumb = if (pic != null && mv >= 0) Engine.mediaFile(pic) ?: pic.takeIf { it.startsWith("http") } else null
-                        if (pic != null && thumb == null && s.autoPhotos) LaunchedEffect(pic) { app.booper.engine.Native.downloadMedia(c.key, pic) }
+                        if (pic != null && thumb == null && s.autoPhotos && !Engine.tapToLoad(c.key)) LaunchedEffect(pic) { app.booper.engine.Native.downloadMedia(c.key, pic) }
                         PreviewText(if (app.booper.engine.Native.typingNow.containsKey(c.key)) L("typing…") else if (mm != null) "${mm.groupValues[1].trim()}: ${mm.groupValues[2]}" else shownPreview,
                             m.locked, if (s.compact) 1 else 2, MaterialTheme.colorScheme.onSurface.copy(alpha = if (unread) 1f else 0.82f), thumb = thumb)
                     }

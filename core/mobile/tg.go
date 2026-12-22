@@ -492,12 +492,13 @@ func (a *tgAccount) toMsg(m *tg.Message, download bool) jMsg {
 		}
 	}
 	key := "tg_" + safe(a.id) + "_" + k + "_" + jm.ID
+	group := !strings.HasPrefix(k, "u")
 	switch md := m.Media.(type) {
 	case *tg.MessageMediaPhoto:
 		if p, ok := md.Photo.(*tg.Photo); ok {
 			jm.Media = []jMedia{{Type: "image", Src: "bm:" + key + ".jpg"}}
 			if download {
-				a.fetch(key+".jpg", &tg.InputPhotoFileLocation{ID: p.ID, AccessHash: p.AccessHash, FileReference: p.FileReference, ThumbSize: bestSize(p)})
+				a.fetch(key+".jpg", &tg.InputPhotoFileLocation{ID: p.ID, AccessHash: p.AccessHash, FileReference: p.FileReference, ThumbSize: bestSize(p)}, group)
 			}
 		}
 	case *tg.MessageMediaDocument:
@@ -520,13 +521,13 @@ func (a *tgAccount) toMsg(m *tg.Message, download bool) jMsg {
 			case "audio":
 				jm.Media = []jMedia{{Type: "audio", Src: "bm:" + key + ".ogg", Dur: durStr(dur)}}
 				if download && doc.Size < 15<<20 {
-					a.fetch(key+".ogg", loc)
+					a.fetch(key+".ogg", loc, group)
 				}
 			case "sticker":
 				if strings.Contains(doc.MimeType, "webp") {
 					jm.Media = []jMedia{{Type: "sticker", Src: "bm:" + key + ".webp"}}
 					if download {
-						a.fetch(key+".webp", loc)
+						a.fetch(key+".webp", loc, group)
 					}
 				} else if jm.Text == "" {
 					jm.Text = "Sticker"
@@ -534,7 +535,7 @@ func (a *tgAccount) toMsg(m *tg.Message, download bool) jMsg {
 			case "video":
 				jm.Media = []jMedia{{Type: "video", Src: "bm:" + key + ".mp4", Dur: durStr(dur)}}
 				if download && doc.Size < 25<<20 {
-					a.fetch(key+".mp4", loc)
+					a.fetch(key+".mp4", loc, group)
 				}
 			default:
 				ext := ".bin"
@@ -546,7 +547,7 @@ func (a *tgAccount) toMsg(m *tg.Message, download bool) jMsg {
 				}
 				jm.Media = []jMedia{{Type: "file", Src: "bm:" + key + ext, Dur: name + "|" + fileSize(doc.Size)}}
 				if download && doc.Size < 25<<20 {
-					a.fetch(key+ext, loc)
+					a.fetch(key+ext, loc, group)
 				}
 			}
 		}
@@ -589,7 +590,7 @@ func bestSize(p *tg.Photo) string {
 	return best
 }
 
-func (a *tgAccount) fetch(name string, loc tg.InputFileLocationClass) {
+func (a *tgAccount) fetch(name string, loc tg.InputFileLocationClass, group bool) {
 	p := mediaPath(name)
 	a.mu.Lock()
 	if a.locs == nil {
@@ -598,6 +599,15 @@ func (a *tgAccount) fetch(name string, loc tg.InputFileLocationClass) {
 	a.locs[name] = loc
 	a.mu.Unlock()
 	if _, err := os.Stat(p); err == nil || !autoFor(name) {
+		return
+	}
+	if previewOnly(name, group) {
+		// groups: only the small size of a photo, the real one comes with a tap
+		if ph, ok := loc.(*tg.InputPhotoFileLocation); ok && ph.ThumbSize != "m" {
+			small := *ph
+			small.ThumbSize = "m"
+			a.getPreview(name, &small)
+		}
 		return
 	}
 	a.get(name, loc)
@@ -615,12 +625,32 @@ func (a *tgAccount) downloadStored(name string) {
 	a.get(name, loc)
 }
 
+// getPreview stores the small size of a photo under the photo's own name, marked as a preview.
+func (a *tgAccount) getPreview(name string, loc tg.InputFileLocationClass) {
+	p := mediaPath(name)
+	go func() {
+		tmp := p + ".small"
+		if _, err := downloader.NewDownloader().Download(a.api, loc).ToPath(a.ctx, tmp); err != nil {
+			_ = os.Remove(tmp)
+			return
+		}
+		if _, err := os.Stat(p); err == nil { // the real one was faster
+			_ = os.Remove(tmp)
+			return
+		}
+		_ = os.WriteFile(lowMark(name), nil, 0o600)
+		_ = os.Rename(tmp, p)
+		emit("media", a.id, map[string]any{"key": name})
+	}()
+}
+
 func (a *tgAccount) get(name string, loc tg.InputFileLocationClass) {
 	p := mediaPath(name)
 	go func() {
 		tmp := p + ".part"
 		if _, err := downloader.NewDownloader().Download(a.api, loc).ToPath(a.ctx, tmp); err == nil {
 			_ = os.Rename(tmp, p)
+			_ = os.Remove(lowMark(name))
 			emit("media", a.id, map[string]any{"key": name})
 		}
 	}()

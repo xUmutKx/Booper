@@ -129,7 +129,7 @@ fun ChatMediaScreen(key: String) {
                         when (tab) {
                             1 -> scope.launch {
                                 val md = m.media.first { it.type == "file" }
-                                val f = Engine.mediaFile(md.src)
+                                val f = Engine.fullFile(md.src)
                                 if (f == null) { Native.downloadMedia(source(m), md.src); Toast.makeText(ctx, L("Downloading…"), Toast.LENGTH_SHORT).show() }
                                 else openFile(ctx, f, label.ifBlank { "file" })
                             }
@@ -220,7 +220,7 @@ fun exportChatMedia(ctx: android.content.Context, key: String) {
     Store.linked(key).flatMap { Store.messages.value[it].orEmpty() }.forEach { m ->
         m.media.filter { it.type == "image" || it.type == "video" || it.type == "file" }.forEach { md ->
             if (m.out || md.src in done) return@forEach
-            val f = Engine.mediaFile(if (md.type == "video") md.src.substringBefore("#v=").replace(".thumb.jpg", ".mp4") else md.src) ?: return@forEach
+            val f = Engine.fullFile(if (md.type == "video") md.src.substringBefore("#v=").replace(".thumb.jpg", ".mp4") else md.src) ?: return@forEach
             val name = if (md.type == "file") md.dur.substringBefore('|').ifBlank { "file" } else "Booper_${m.ts}_${done.size}." + if (md.type == "video") "mp4" else "jpg"
             if (saveFile(ctx, f, name, mimeOf(name))) { done.add(md.src); changed = true }
         }

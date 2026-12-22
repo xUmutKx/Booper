@@ -76,7 +76,7 @@ fun stackItems(messages: List<Message>) = messages.flatMap { m -> m.media.map { 
 @Composable
 fun PhotoStack(messages: List<Message>, out: Boolean, indent: Boolean, sender: String, mv: Int, obscure: Boolean, chatKey: String, time: String, onLong: () -> Unit, onReply: () -> Unit) {
     val items = stackItems(messages)
-    items.forEach { LaunchedEffect(it.src, mv) { if (!it.video && model(it.src) == null) Native.downloadMedia(chatKey, it.src) } }
+    items.forEach { LaunchedEffect(it.src, mv) { if (!it.video && model(it.src) == null && !Engine.tapToLoad(chatKey)) Native.downloadMedia(chatKey, it.src) } }
     var drag by remember { mutableFloatStateOf(0f) }
     val reply by rememberUpdatedState(onReply)
     Column(Modifier.fillMaxWidth().padding(start = if (indent) 40.dp else 0.dp, top = 6.dp)
@@ -98,7 +98,8 @@ fun PhotoStack(messages: List<Message>, out: Boolean, indent: Boolean, sender: S
             items.take(3).withIndex().reversed().forEach { (i, it) ->
                 Box(Modifier.fillMaxSize().graphicsLayer { rotationZ = when (i) { 1 -> -6f; 2 -> 6f; else -> 0f } }
                     .clip(RoundedCornerShape(20.dp)).background(Color.Black).border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(20.dp)), contentAlignment = Alignment.Center) {
-                    AsyncImage(model(it.src), null, Modifier.fillMaxSize().then(if (obscure) Modifier.blur(24.dp) else Modifier), contentScale = ContentScale.Crop)
+                    val low = remember(it.src, mv) { Engine.isPreview(it.src) }
+                    key(low) { AsyncImage(model(it.src), null, Modifier.fillMaxSize().then(if (obscure) Modifier.blur(24.dp) else if (low) Modifier.blur(8.dp) else Modifier), contentScale = ContentScale.Crop) }
                     if (i == 0 && it.video) Icon(Icons.Outlined.PlayArrow, null, Modifier.size(48.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)), tint = Color.White)
                 }
             }

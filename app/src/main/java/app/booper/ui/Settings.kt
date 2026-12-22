@@ -901,9 +901,10 @@ fun StorageScreen() {
         item { SwitchRow(Icons.Outlined.Photo, L("Photos"), null, st.autoPhotos) { v -> set { it.copy(autoPhotos = v) } } }
         item { SwitchRow(Icons.Outlined.Movie, L("Videos"), null, st.autoVideos) { v -> set { it.copy(autoVideos = v) } } }
         item { SwitchRow(Icons.Outlined.Mic, L("Voice messages"), null, st.autoAudio) { v -> set { it.copy(autoAudio = v) } } }
+        item { SwitchRow(Icons.Outlined.Groups, L("Photos and videos in groups"), L("Off: a blurred preview, tap to load it in full quality"), st.autoGroups) { v -> set { it.copy(autoGroups = v) } } }
         item { SwitchRow(Icons.Outlined.Wifi, L("Only on Wi-Fi"), L("Don't auto-download on mobile data"), st.wifiOnly) { v -> set { it.copy(wifiOnly = v) } } }
         item { Header(L("Media visibility")) }
-        item { SwitchRow(Icons.Outlined.Image, L("Save to gallery"), L("Incoming photos and videos are copied to Pictures/Booper and Movies/Booper"), st.saveToGallery) { v -> set { it.copy(saveToGallery = v) } } }
+        item { SwitchRow(Icons.Outlined.Image, L("Save to gallery"), L("Only what people send you on WhatsApp; groups stay out unless you turn it on in the group"), st.saveToGallery) { v -> set { it.copy(saveToGallery = v) } } }
         item { Header(L("Per account")) }
         items(accounts, key = { it.id }) { a ->
             MenuRow(Icons.Outlined.Cloud, a.name, sub = a.network.title, trailing = {

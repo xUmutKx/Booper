@@ -63,6 +63,12 @@ object Engine {
         src.startsWith("av:") -> File(avatarDir(), src.drop(3)).takeIf { it.exists() }
         else -> null
     }
+    /** True while the file of a picture is only its small preview (groups: the real one comes with a tap). */
+    fun isPreview(src: String) = src.startsWith("bm:") && File(mediaDir(), src.drop(3) + ".lq").exists()
+    /** Like [mediaFile], but never a preview: for saving, sending on and the gallery. */
+    fun fullFile(src: String): File? = if (isPreview(src)) null else mediaFile(src)
+    /** Photos and videos of this chat wait for a tap. */
+    fun tapToLoad(key: String) = !Prefs.v.autoGroups && Store.isCrowd(key)
     fun avatarDir() = File(app.filesDir, "avatars").apply { mkdirs() }
     /** Saved sticker collection (kept out of the gallery). */
     fun stickerDir() = File(app.filesDir, "stickers").apply { mkdirs() }

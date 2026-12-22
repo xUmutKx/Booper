@@ -286,21 +286,21 @@ object Notifier {
         val inset = if (logo == null) 0 else 28
         cv.drawBitmap(avatar, null, android.graphics.Rect(inset, 0, size, size - inset), p)
         if (logo != null) {
-            // measured against the app badge Android hangs on the other corner: same width, same top, same curve. Only its
-            // lowest few pixels are out of reach, because that badge reaches below the picture and this one is part of it
-            val w = 95f; val top = 105.5f
-            val shape = squircle(android.graphics.RectF(0f, top, w, size.toFloat()))
+            // a true square with the mark in its exact middle: the same gap on all four sides. Size and curve are
+            // those of the app badge Android hangs on the other corner; that one reaches a little below the picture, this one cannot
+            val w = 95f; val left = 0f; val top = size - w
+            val shape = squircle(android.graphics.RectF(left, top, left + w, size.toFloat()))
             p.color = android.graphics.Color.BLACK; cv.drawPath(shape, p)
             cv.save(); cv.clipPath(shape)
-            // the mark itself (without the empty margin of its file) is as tall as Booper's and level with it
+            // the mark itself (without the empty margin of its file) is about as tall as Booper's
             val m = markBounds(tile, logo)
-            val k = minOf(66f / m.height(), 68f / m.width())
-            cv.translate(w / 2 - m.centerX() * k, 150.8f - m.centerY() * k); cv.scale(k, k)
+            val k = 66f / maxOf(m.height(), m.width())
+            cv.translate(left + w / 2 - m.centerX() * k, top + w / 2 - m.centerY() * k); cv.scale(k, k)
             logo.setBounds(0, 0, MARK, MARK); logo.draw(cv)
             cv.restore()
             if (Prefs.v.netRing) {
                 p.style = android.graphics.Paint.Style.STROKE; p.strokeWidth = 4f; p.color = android.graphics.Color.WHITE
-                cv.drawPath(squircle(android.graphics.RectF(2f, top + 2f, w - 2f, size - 2f)), p)
+                cv.drawPath(squircle(android.graphics.RectF(left + 2f, top + 2f, left + w - 2f, size - 2f)), p)
             }
         }
         return out
