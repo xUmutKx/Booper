@@ -205,6 +205,8 @@ fun filterChats(space: String, all: List<Chat>, meta: Map<String, ChatMeta>, now
                 app.booper.engine.Contacts.name(c.title).contains(q, true) || c.id.contains(q, true) ||
                 (q.count { it.isDigit() } >= 4 && normDigits(q).let { nq -> nq.isNotEmpty() && (normDigits(c.title).contains(nq) || normDigits(c.id.substringBefore('@')).contains(nq)) }))
     }.toList().map { it to (if (it.time.isBlank() && it.order <= 0L) 0L else if (it.order > 1_000_000_000_000L) it.order else timeRank(it.time, it.order)) }
+        // the archive: whatever was archived or wrote last is on top
+        .map { p -> if (space == "archive") p.first to maxOf(p.second, m(p.first).archivedAt) else p }
         .sortedWith(compareByDescending<Pair<Chat, Long>> { m(it.first).pinned }.thenByDescending { it.second }.thenBy { it.first.title }).map { it.first }
         .let { l ->
             // merged chats: one row per person, newest network on top, unread summed

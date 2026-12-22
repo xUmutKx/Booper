@@ -24,9 +24,8 @@ Object.assign(B.A, {
     if (m && m[1]) out.push({ type: 'image', src: m[1].replace(/&amp;/g, '&') });
     const lk = (v.closest('[data-e2e="dm-new-chat-item"]') || v).querySelector('a[href*="/video/"], a[href*="/photo/"]');
     const idm = (lk && /\/(?:video|photo)\/(\d+)/.exec(lk.href)) || this.videoId(v);
-    const live = v.querySelector('video');
-    // a blob: address only plays inside the page, so the public player is used unless there is a real one
-    if (idm && !(live && /^https:/.test(live.currentSrc || live.src))) { out.length = 0; out.push({ type: 'video', src: (m && m[1] ? m[1].replace(/&amp;/g, '&') : '') + '#v=https://www.tiktok.com/embed/v2/' + idm[1] }); return out; }
+    // the page's own video address is temporary and tied to the page, so the id is kept whenever there is one
+    if (idm) { out.length = 0; out.push({ type: 'video', src: (m && m[1] ? m[1].replace(/&amp;/g, '&') : '') + '#v=https://www.tiktok.com/embed/v2/' + idm[1] }); return out; }
     const vid = v.querySelector('video'); if (vid && /^https:/.test(vid.currentSrc || vid.src || '')) out.push({ type: 'video', src: (m ? m[1] + '#v=' : '#v=') + (vid.currentSrc || vid.src) });
     return out;
   },

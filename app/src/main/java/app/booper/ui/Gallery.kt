@@ -278,7 +278,9 @@ fun GalleryScreen(items: List<GalleryItem>, start: Int) {
                         onPress = { tryAwaitRelease(); fast = false })
                 }, contentAlignment = Alignment.Center) {
                 val zm = Modifier.fillMaxSize().graphicsLayer { if (current) { scaleX = zoom; scaleY = zoom; translationX = off.x; translationY = off.y } }
+                // older messages may only hold a dead address: the link written in the message still names the video
                 val tt = tiktokId.find(it0.src)?.groupValues?.get(1)
+                    ?: it0.msg?.text?.takeIf { _ -> it0.video }?.let { t -> Regex("tiktok\\.com/\\S*?/video/(\\d+)").find(t)?.groupValues?.get(1) }
                 when {
                     tt != null -> TikTokPage(tt, it0.src, current, !paused, if (fast) 2f else 1f, video, zm)
                     !it0.video -> {

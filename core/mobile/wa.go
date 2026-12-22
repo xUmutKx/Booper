@@ -222,6 +222,7 @@ func (a *waAccount) resolveLids(ids string) string {
 	if a.client == nil || a.client.Store == nil {
 		return ""
 	}
+	a.lookupLids(strings.Split(ids, ","))
 	var out []string
 	for _, id := range strings.Split(ids, ",") {
 		j, err := types.ParseJID(strings.TrimSpace(id))
@@ -233,6 +234,39 @@ func (a *waAccount) resolveLids(ids string) string {
 		}
 	}
 	return strings.Join(out, ",")
+}
+
+// lookupLids asks WhatsApp for the hidden id of numbers it is not known for yet, so that both ids end up in one chat.
+func (a *waAccount) lookupLids(ids []string) {
+	if a.client.Store.LIDs == nil || !a.client.IsLoggedIn() {
+		return
+	}
+	ctx := context.Background()
+	var ask []types.JID
+	for _, id := range ids {
+		j, err := types.ParseJID(strings.TrimSpace(id))
+		if err != nil || j.Server != types.DefaultUserServer {
+			continue
+		}
+		if lid, err := a.client.Store.LIDs.GetLIDForPN(ctx, j); err == nil && !lid.IsEmpty() {
+			continue
+		}
+		a.mu.Lock()
+		seen := a.aliased[j.User]
+		a.aliased[j.User] = true
+		a.mu.Unlock()
+		if !seen {
+			ask = append(ask, j)
+		}
+	}
+	for len(ask) > 0 {
+		n := min(len(ask), 50)
+		// the call itself remembers the mappings it gets
+		if _, err := a.client.GetUserInfo(ctx, ask[:n]); err != nil {
+			return
+		}
+		ask = ask[n:]
+	}
 }
 
 // muted reports whether the chat is muted on the phone, under any of its ids.
@@ -272,9 +306,9 @@ func (a *waAccount) handle(evt any) {
 	case *events.Message:
 		asSent := e.Info.Chat
 		if !e.Info.IsGroup {
-			alt := types.EmptyJID
-			if !e.Info.IsFromMe {
-				alt = e.Info.SenderAlt
+			alt := e.Info.SenderAlt
+			if e.Info.IsFromMe {
+				alt = e.Info.RecipientAlt // written from another device: the other side's number
 			}
 			e.Info.Chat = a.canon(e.Info.Chat, alt)
 		}
@@ -492,7 +526,8 @@ func (a *waAccount) historySync(e *events.HistorySync) {
 		if err != nil || jid.Server == types.BroadcastServer {
 			continue
 		}
-		jid = a.canon(jid, types.EmptyJID)
+		pnJID, _ := types.ParseJID(conv.GetPnJID())
+		jid = a.canon(jid, pnJID)
 		var msgs []jMsg
 		for _, hm := range conv.GetMessages() {
 			evt, err := a.client.ParseWebMessage(jid, hm.GetMessage())
