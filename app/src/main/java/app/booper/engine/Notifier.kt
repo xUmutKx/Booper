@@ -286,24 +286,52 @@ object Notifier {
         val inset = if (logo == null) 0 else 28
         cv.drawBitmap(avatar, null, android.graphics.Rect(inset, 0, size, size - inset), p)
         if (logo != null) {
-            // a square centred on the mark, level with the mark of the app icon Android puts on the other corner (which hangs
-            // lower than the picture can draw, so this square is a little smaller); the picture sits up and right of it
-            val d = 80
-            val box = android.graphics.RectF(7f, (size - d).toFloat(), 7f + d, size.toFloat())
-            val corner = d * 0.3f
-            p.color = android.graphics.Color.BLACK; cv.drawRoundRect(box, corner, corner, p)
-            cv.save()
-            cv.clipPath(android.graphics.Path().apply { addRoundRect(box, corner, corner, android.graphics.Path.Direction.CW) })
-            // centred in its square; the drawable has its own empty margin, so its bounds are wider than the square
-            val half = 56; val cx = 7 + d / 2; val cy = size - d / 2
-            logo.setBounds(cx - half, cy - half, cx + half, cy + half); logo.draw(cv)
+            // measured against the app badge Android hangs on the other corner: same width, same top, same curve. Only its
+            // lowest few pixels are out of reach, because that badge reaches below the picture and this one is part of it
+            val w = 95f; val top = 105.5f
+            val shape = squircle(android.graphics.RectF(0f, top, w, size.toFloat()))
+            p.color = android.graphics.Color.BLACK; cv.drawPath(shape, p)
+            cv.save(); cv.clipPath(shape)
+            // the mark itself (without the empty margin of its file) is as tall as Booper's and level with it
+            val m = markBounds(tile, logo)
+            val k = minOf(66f / m.height(), 68f / m.width())
+            cv.translate(w / 2 - m.centerX() * k, 150.8f - m.centerY() * k); cv.scale(k, k)
+            logo.setBounds(0, 0, MARK, MARK); logo.draw(cv)
             cv.restore()
             if (Prefs.v.netRing) {
                 p.style = android.graphics.Paint.Style.STROKE; p.strokeWidth = 4f; p.color = android.graphics.Color.WHITE
-                cv.drawRoundRect(android.graphics.RectF(box).apply { inset(2f, 2f) }, corner, corner, p)
+                cv.drawPath(squircle(android.graphics.RectF(2f, top + 2f, w - 2f, size - 2f)), p)
             }
         }
         return out
+    }
+    /** The rounded square the launcher cuts app icons into. */
+    private fun squircle(r: android.graphics.RectF) = android.graphics.Path().apply {
+        fun part(v: Double) = Math.signum(v) * Math.pow(Math.abs(v), 2 / 2.7)
+        for (i in 0 until 120) {
+            val t = i * Math.PI / 60
+            val x = r.centerX() + (r.width() / 2 * part(Math.cos(t))).toFloat(); val y = r.centerY() + (r.height() / 2 * part(Math.sin(t))).toFloat()
+            if (i == 0) moveTo(x, y) else lineTo(x, y)
+        }
+        close()
+    }
+    private const val MARK = 160
+    private val markCache = java.util.concurrent.ConcurrentHashMap<Int, android.graphics.RectF>()
+    /** Where the white mark sits inside a network tile drawn at [MARK] pixels. */
+    private fun markBounds(tile: Int, logo: android.graphics.drawable.Drawable): android.graphics.RectF = markCache.getOrPut(tile) {
+        val b = android.graphics.Bitmap.createBitmap(MARK, MARK, android.graphics.Bitmap.Config.ARGB_8888)
+        logo.setBounds(0, 0, MARK, MARK); logo.draw(android.graphics.Canvas(b))
+        val px = IntArray(MARK * MARK); b.getPixels(px, 0, MARK, 0, 0, MARK, MARK); b.recycle()
+        var l = MARK; var t = MARK; var r = -1; var d = -1
+        for (i in px.indices) {
+            val c = px[i]
+            if (android.graphics.Color.alpha(c) > 128 && maxOf(android.graphics.Color.red(c), android.graphics.Color.green(c), android.graphics.Color.blue(c)) > 110) {
+                val x = i % MARK; val y = i / MARK
+                if (x < l) l = x; if (x > r) r = x; if (y < t) t = y; if (y > d) d = y
+            }
+        }
+        if (r - l < 20 || d - t < 20) android.graphics.RectF(MARK * 0.2f, MARK * 0.2f, MARK * 0.8f, MARK * 0.8f)
+        else android.graphics.RectF(l.toFloat(), t.toFloat(), r + 1f, d + 1f)
     }
     /** "Name  message" with the name in bold, for the one-row notification. */
     private fun oneLine(title: String, message: CharSequence): CharSequence =
