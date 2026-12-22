@@ -294,7 +294,7 @@ object Notifier {
             cv.save()
             cv.clipPath(android.graphics.Path().apply { addRoundRect(box, corner, corner, android.graphics.Path.Direction.CW) })
             // the mark is drawn a little larger than its square and a touch lower, so it matches the app's own mark
-            val half = 45; val cx = d / 2; val cy = size - d / 2 + d / 20
+            val half = 45; val cx = d / 2; val cy = size - d / 2 + d * 13 / 100
             logo.setBounds(cx - half, cy - half, cx + half, cy + half); logo.draw(cv)
             cv.restore()
             if (Prefs.v.netRing) {

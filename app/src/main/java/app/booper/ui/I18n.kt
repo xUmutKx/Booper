@@ -506,6 +506,7 @@ private val TR: Map<String, String> = hashMapOf(
     "Opened" to "Açıldı",
     "Waiting for your phone to send it" to "Telefonunun göndermesi bekleniyor",
     "Open it on your phone" to "Telefonundan aç",
+    "Save contact" to "Rehbere ekle",
     "View once" to "Tek seferlik",
     "View once · tap to open" to "Tek seferlik · açmak için dokun",
     "Long message" to "Uzun mesaj",

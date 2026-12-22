@@ -1226,6 +1226,13 @@ fun ChatInfoScreen(key: String) {
                 Column(Modifier.clickable { dlg = "info" }, horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(Icons.Outlined.AccountCircle, null, Modifier.size(24.dp)); Spacer(Modifier.height(8.dp)); Text(L("Info"), fontSize = 13.sp)
                 }
+                // saved or not, the system editor lets you add the number as a new contact or to an existing one
+                if (chatPhone(c) != null) {
+                    val cx = LocalContext.current
+                    Column(Modifier.clickable { c?.let { addToContacts(cx, it) } }, horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Outlined.PersonAdd, null, Modifier.size(24.dp)); Spacer(Modifier.height(8.dp)); Text(L("Save contact"), fontSize = 13.sp)
+                    }
+                }
             }
         }
         if (groupOk) {
@@ -1292,7 +1299,6 @@ fun ChatInfoScreen(key: String) {
                 }
             }
         }
-        unsavedPhone(c)?.let { ph -> item { val cx = LocalContext.current; MenuRow(Icons.Outlined.PersonAdd, L("Add to contacts"), sub = ph) { c?.let { addToContacts(cx, it) } } } }
         item { MenuRow(Icons.Outlined.Search, L("Search & Media")) { Nav.push(Screen.ChatMedia(key)) } }
         if (c?.group == true) item { MenuRow(Icons.Outlined.Groups, L("Group icon")) { dlg = "icon" } }
         item {
