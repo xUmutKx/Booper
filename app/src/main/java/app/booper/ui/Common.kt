@@ -331,7 +331,7 @@ fun Modifier.vScrollbar(state: androidx.compose.foundation.lazy.LazyListState): 
     val vis = info.visibleItemsInfo
     if (total > 0 && vis.isNotEmpty() && vis.size < total) {
         val h = size.height
-        val barH = (h * vis.size / total).coerceIn(48f, h)
+        val barH = (h * vis.size / total).coerceIn(minOf(48f, h), h)
         val y = ((h - barH) * (state.firstVisibleItemIndex.toFloat() / (total - vis.size).coerceAtLeast(1))).coerceIn(0f, h - barH)
         drawRoundRect(Color.White.copy(alpha = 0.35f), Offset(size.width - 6f, y), Size(4f, barH), CornerRadius(2f, 2f))
     }
