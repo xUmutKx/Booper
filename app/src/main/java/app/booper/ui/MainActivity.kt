@@ -272,6 +272,8 @@ fun Root(stack: androidx.compose.runtime.snapshots.SnapshotStateList<Screen> = N
             Screen.Stories -> StoriesScreen()
             Screen.Blast -> BlastScreen()
             Screen.Feed -> FeedScreen()
+            is Screen.IgProfile -> IgProfileScreen(s.accId, s.user)
+            is Screen.IgPost -> IgPostScreen(s.accId, s.id)
             Screen.Mail -> MailScreen()
             is Screen.MailView -> MailViewScreen(s.folder, s.uid, s.from, s.subject, s.date)
             is Screen.MailCompose -> MailComposeScreen(s.to, s.cc, s.subject, s.body, s.replyId)

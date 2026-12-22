@@ -183,9 +183,14 @@ object Engine {
         s.web.evaluateJavascript(js, null)
     }
 
-    fun cookies(s: Session): CookieManager =
-        if (multiProfile) runCatching { ProfileStore.getInstance().getProfile("acc_${s.account.id}")!!.cookieManager }.getOrElse { CookieManager.getInstance() }
+    fun cookies(s: Session): CookieManager = cookies(s.account.id)
+    /** Cookies of an account's own web profile (main thread). */
+    fun cookies(accId: String): CookieManager =
+        if (multiProfile) runCatching { ProfileStore.getInstance().getProfile("acc_$accId")!!.cookieManager }.getOrElse { CookieManager.getInstance() }
         else CookieManager.getInstance()
+
+    /** Puts a new, still unused WebView into an account's web profile, so it is signed in like the account's own page. */
+    fun useProfile(w: WebView, accId: String) { if (multiProfile) runCatching { ProfileStore.getInstance().getOrCreateProfile("acc_$accId"); WebViewCompat.setProfile(w, "acc_$accId") } }
 
     // ---------- visible mode (login / full web view)
     fun attach(accId: String, parent: ViewGroup, activity: Context) {

@@ -207,6 +207,10 @@ object Native : Listener {
     fun igFeed(acc: String, maxId: String): String = Mobile.igFeed(acc, maxId)
     fun igStories(acc: String): String = runCatching { Mobile.igStories(acc) }.getOrDefault("[]")
     fun igMedia(acc: String, id: String): String = Mobile.igMedia(acc, id)
+    fun igSearch(acc: String, q: String): String = Mobile.igSearch(acc, q)
+    fun igProfile(acc: String, user: String): String = Mobile.igProfile(acc, user)
+    fun igUserPosts(acc: String, id: String, maxId: String): String = Mobile.igUserPosts(acc, id, maxId)
+    fun igStoryLike(acc: String, media: String, on: Boolean) = Mobile.igStoryLike(acc, media, on)
     fun communities(acc: String): String = runCatching { Mobile.communities(acc, Store.account(acc)?.network?.id ?: "") }.getOrDefault("[]")
     fun groupDetails(key: String): String = runCatching { Mobile.groupDetails(key.substringBefore('|'), net(key), chatId(key)) }.getOrDefault("{}")
     /** Group management; returns "ok"/invite link, or throws with the network's error. */

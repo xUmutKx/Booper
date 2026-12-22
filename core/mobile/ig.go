@@ -1010,6 +1010,9 @@ type igStoryItem struct {
 	TS   int64  `json:"ts"`
 	ID   string `json:"id"`
 	Post string `json:"post"` // id of the post/reel shared into the story, "" for none
+	// Media is the full id ("item_owner") a like needs
+	Media string `json:"media"`
+	Liked bool   `json:"liked"`
 }
 
 func igStoryItems(list []any) []igStoryItem {
@@ -1037,9 +1040,214 @@ func igStoryItems(list []any) []igStoryItem {
 				}
 			}
 		}
-		out = append(out, igStoryItem{u, typ, num(it["taken_at"]) * 1000, str(it["pk"]), post})
+		out = append(out, igStoryItem{u, typ, num(it["taken_at"]) * 1000, str(it["pk"]), post, str(it["id"]), igYes(it["has_liked"])})
 	}
 	return out
+}
+
+type igPostMedia struct {
+	URL  string `json:"url"`
+	Type string `json:"type"`
+}
+
+type igPost struct {
+	ID      string        `json:"id"`
+	User    string        `json:"user"`
+	Pic     string        `json:"pic"`
+	Caption string        `json:"caption"`
+	Likes   int64         `json:"likes"`
+	TS      int64         `json:"ts"`
+	Media   []igPostMedia `json:"media"`
+	Link    string        `json:"link"`
+}
+
+// igPostOf maps a post of any Instagram list; false when there is nothing to show.
+func igPostOf(m map[string]any) (igPost, bool) {
+	one := func(m map[string]any) *igPostMedia {
+		if v := arr(m["video_versions"]); len(v) > 0 {
+			th := ""
+			if c := arr(obj(m["image_versions2"])["candidates"]); len(c) > 0 {
+				th = str(obj(c[0])["url"])
+			}
+			return &igPostMedia{th + "#v=" + str(obj(v[0])["url"]), "video"}
+		}
+		if c := arr(obj(m["image_versions2"])["candidates"]); len(c) > 0 {
+			return &igPostMedia{str(obj(c[0])["url"]), "image"}
+		}
+		return nil
+	}
+	u := obj(m["user"])
+	p := igPost{ID: str(m["pk"]), User: str(u["username"]), Pic: str(u["profile_pic_url"]), Likes: num(m["like_count"]), TS: num(m["taken_at"]) * 1000}
+	if p.ID == "" {
+		p.ID = str(m["id"])
+	}
+	p.Caption = str(obj(m["caption"])["text"])
+	if code := str(m["code"]); code != "" {
+		p.Link = "https://www.instagram.com/p/" + code + "/"
+	}
+	if cm := arr(m["carousel_media"]); len(cm) > 0 {
+		for _, c := range cm {
+			if x := one(obj(c)); x != nil {
+				p.Media = append(p.Media, *x)
+			}
+		}
+	} else if x := one(m); x != nil {
+		p.Media = append(p.Media, *x)
+	}
+	return p, len(p.Media) > 0 && p.User != ""
+}
+
+// igPerson is one account in a search or on its profile page.
+type igPerson struct {
+	ID        string `json:"id"`
+	User      string `json:"user"`
+	Name      string `json:"name"`
+	Pic       string `json:"pic"`
+	Private   bool   `json:"private"`
+	Verified  bool   `json:"verified"`
+	Following bool   `json:"following"`
+	Requested bool   `json:"requested"`
+	FollowsMe bool   `json:"followsMe"`
+	Bio       string `json:"bio"`
+	Link      string `json:"link"`
+	Posts     int64  `json:"posts"`
+	Followers int64  `json:"followers"`
+	Follows   int64  `json:"follows"`
+}
+
+func igYes(v any) bool { return str(v) == "true" }
+
+func igPersonOf(u map[string]any) igPerson {
+	id := str(u["pk"])
+	if id == "" {
+		id = str(u["id"])
+	}
+	p := igPerson{ID: id, User: str(u["username"]), Name: str(u["full_name"]), Pic: str(u["profile_pic_url"]), Private: igYes(u["is_private"]), Verified: igYes(u["is_verified"]),
+		Bio: str(u["biography"]), Link: str(u["external_url"]), Posts: num(u["media_count"]), Followers: num(u["follower_count"]), Follows: num(u["following_count"])}
+	if hd := str(obj(u["hd_profile_pic_url_info"])["url"]); hd != "" {
+		p.Pic = hd
+	}
+	p.friendship(obj(u["friendship_status"]))
+	return p
+}
+
+func (p *igPerson) friendship(f map[string]any) {
+	if f == nil {
+		return
+	}
+	p.Following, p.Requested, p.FollowsMe = igYes(f["following"]), igYes(f["outgoing_request"]), igYes(f["followed_by"])
+}
+
+func (a *igAccount) ask(method, path string, form url.Values) (map[string]any, error) {
+	if a.s.Auth == "" {
+		return nil, fmt.Errorf("instagram: not signed in")
+	}
+	res, code, err := a.do(method, path, form)
+	if err != nil {
+		return nil, err
+	}
+	if code >= 400 || str(res["status"]) == "fail" {
+		m := str(res["message"])
+		if m == "" {
+			m = strconv.Itoa(code)
+		}
+		return nil, fmt.Errorf("instagram: %s", m)
+	}
+	return res, nil
+}
+
+// IGSearch finds accounts by name; each says whether the user follows it.
+func IGSearch(acc, query string) (string, error) {
+	a := igEnsure(acc)
+	res, err := a.ask("GET", "users/search/?"+url.Values{"q": {query}, "count": {"30"}, "search_surface": {"user_search_page"}}.Encode(), nil)
+	if err != nil {
+		return "[]", err
+	}
+	out := []igPerson{}
+	ids := []string{}
+	for _, x := range arr(res["users"]) {
+		if p := igPersonOf(obj(x)); p.User != "" {
+			out = append(out, p)
+			ids = append(ids, p.ID)
+		}
+	}
+	if len(ids) > 0 {
+		if fr, err := a.ask("POST", "friendships/show_many/", url.Values{"user_ids": {strings.Join(ids, ",")}, "_uuid": {a.s.UUID}}); err == nil {
+			st := obj(fr["friendship_statuses"])
+			for i := range out {
+				if f := obj(st[out[i].ID]); f != nil {
+					out[i].friendship(f)
+				}
+			}
+		}
+	}
+	b, _ := json.Marshal(out)
+	return string(b), nil
+}
+
+// IGProfile returns an account's page and its running stories, without marking anything as seen:
+// {"person":{..},"story":{"user","pic","close","items":[..]}}
+func IGProfile(acc, username string) (string, error) {
+	a := igEnsure(acc)
+	res, err := a.ask("GET", "users/"+url.PathEscape(username)+"/usernameinfo/", nil)
+	if err != nil {
+		return "{}", err
+	}
+	u := obj(res["user"])
+	if u == nil {
+		return "{}", fmt.Errorf("instagram: account not found")
+	}
+	p := igPersonOf(u)
+	if f, err := a.ask("GET", "friendships/show/"+p.ID+"/", nil); err == nil {
+		p.friendship(f)
+	}
+	out := map[string]any{"person": p}
+	if st, err := a.ask("GET", "feed/user/"+p.ID+"/story/", nil); err == nil {
+		if items := igStoryItems(arr(obj(st["reel"])["items"])); len(items) > 0 {
+			out["story"] = map[string]any{"user": p.User, "pic": p.Pic, "close": igYes(obj(st["reel"])["has_besties_media"]), "items": items}
+		}
+	}
+	b, _ := json.Marshal(out)
+	return string(b), nil
+}
+
+// IGUserPosts returns one page of an account's posts, in the shape of IGFeed.
+func IGUserPosts(acc, userID, maxID string) (string, error) {
+	a := igEnsure(acc)
+	q := url.Values{"count": {"24"}}
+	if maxID != "" {
+		q.Set("max_id", maxID)
+	}
+	res, err := a.ask("GET", "feed/user/"+url.PathEscape(userID)+"/?"+q.Encode(), nil)
+	if err != nil {
+		return `{"posts":[]}`, err
+	}
+	posts := []igPost{}
+	for _, x := range arr(res["items"]) {
+		if p, ok := igPostOf(obj(x)); ok {
+			posts = append(posts, p)
+		}
+	}
+	next := ""
+	if igYes(res["more_available"]) {
+		next = str(res["next_max_id"])
+	}
+	b, _ := json.Marshal(map[string]any{"next": next, "posts": posts})
+	return string(b), nil
+}
+
+// IGStoryLike likes a story item, or takes the like back. mediaID is "<item>_<owner>".
+func IGStoryLike(acc, mediaID string, on bool) error {
+	a := igEnsure(acc)
+	verb := "send"
+	if !on {
+		verb = "unsend"
+	}
+	_, err := a.ask("POST", "story_interactions/"+verb+"_story_like/", signed(map[string]any{
+		"media_id": mediaID, "_uid": a.s.UserID, "_uuid": a.s.UUID, "device_id": a.s.AndroidID, "radio_type": "wifi-none",
+		"container_module": "reel_feed_timeline", "tray_session_id": uuid4(), "viewer_session_id": uuid4(),
+	}))
+	return err
 }
 
 // IGFeed returns one page of the home timeline (posts of people you follow, ads dropped).
@@ -1066,58 +1274,13 @@ func IGFeed(acc, maxID string) (string, error) {
 	if code >= 400 {
 		return `{"posts":[]}`, fmt.Errorf("instagram feed: %s", str(res["message"]))
 	}
-	type media struct {
-		URL  string `json:"url"`
-		Type string `json:"type"`
-	}
-	type post struct {
-		ID      string  `json:"id"`
-		User    string  `json:"user"`
-		Pic     string  `json:"pic"`
-		Caption string  `json:"caption"`
-		Likes   int64   `json:"likes"`
-		TS      int64   `json:"ts"`
-		Media   []media `json:"media"`
-		Link    string  `json:"link"`
-	}
-	one := func(m map[string]any) *media {
-		if v := arr(m["video_versions"]); len(v) > 0 {
-			th := ""
-			if c := arr(obj(m["image_versions2"])["candidates"]); len(c) > 0 {
-				th = str(obj(c[0])["url"])
-			}
-			return &media{th + "#v=" + str(obj(v[0])["url"]), "video"}
-		}
-		if c := arr(obj(m["image_versions2"])["candidates"]); len(c) > 0 {
-			return &media{str(obj(c[0])["url"]), "image"}
-		}
-		return nil
-	}
-	var posts []post
+	posts := []igPost{}
 	for _, fi := range arr(res["feed_items"]) {
 		m := obj(obj(fi)["media_or_ad"])
 		if m == nil || m["ad_id"] != nil || m["injected"] != nil {
 			continue
 		}
-		u := obj(m["user"])
-		p := post{ID: str(m["pk"]), User: str(u["username"]), Pic: str(u["profile_pic_url"]), Likes: num(m["like_count"]), TS: num(m["taken_at"]) * 1000}
-		if p.ID == "" {
-			p.ID = str(m["id"])
-		}
-		p.Caption = str(obj(m["caption"])["text"])
-		if code := str(m["code"]); code != "" {
-			p.Link = "https://www.instagram.com/p/" + code + "/"
-		}
-		if cm := arr(m["carousel_media"]); len(cm) > 0 {
-			for _, c := range cm {
-				if x := one(obj(c)); x != nil {
-					p.Media = append(p.Media, *x)
-				}
-			}
-		} else if x := one(m); x != nil {
-			p.Media = append(p.Media, *x)
-		}
-		if len(p.Media) > 0 && p.User != "" {
+		if p, ok := igPostOf(m); ok {
 			posts = append(posts, p)
 		}
 	}
@@ -1138,6 +1301,7 @@ func IGMedia(acc, id string) (string, error) {
 		return "{}", fmt.Errorf("instagram: post is not available")
 	}
 	m := obj(its[0])
+	post, _ := igPostOf(m)
 	media := []map[string]string{}
 	for _, x := range a.sharedMedias(m) {
 		media = append(media, map[string]string{"url": x.Src, "type": x.Type})
@@ -1146,7 +1310,7 @@ func IGMedia(acc, id string) (string, error) {
 	if c := str(m["code"]); c != "" {
 		link = "https://www.instagram.com/p/" + c + "/"
 	}
-	b, _ := json.Marshal(map[string]any{"user": str(obj(m["user"])["username"]), "caption": str(obj(m["caption"])["text"]), "link": link, "media": media})
+	b, _ := json.Marshal(map[string]any{"user": str(obj(m["user"])["username"]), "caption": str(obj(m["caption"])["text"]), "link": link, "media": media, "post": post})
 	return string(b), nil
 }
 

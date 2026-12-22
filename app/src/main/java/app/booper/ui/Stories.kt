@@ -38,6 +38,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Favorite
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material3.Icon
@@ -73,7 +75,10 @@ fun isStoryChat(id: String) = id == "status@broadcast" || id.endsWith("@status")
 
 /** One person's stories across networks. */
 /** Extra facts about an Instagram story item: its own link and the post shared into it. */
-private val storyExtra = java.util.concurrent.ConcurrentHashMap<String, Triple<String, String, String>>() // id -> (account, link, post id)
+private class StoryExtra(val acc: String, val link: String, val post: String, val media: String)
+private val storyExtra = java.util.concurrent.ConcurrentHashMap<String, StoryExtra>()
+/** Story items liked, by Instagram's id. */
+private val storyLikes = androidx.compose.runtime.mutableStateMapOf<String, Boolean>()
 
 data class StoryGroup(val who: String, val net: String, val items: List<Message>, val pic: String? = null, val close: Boolean = false) {
     val network get() = app.booper.data.Network.entries.firstOrNull { it.title == net }
@@ -89,21 +94,25 @@ fun toggleHiddenStory(who: String) { val s = hiddenStories(); storyPrefs().edit(
 fun igStoryGroups(): List<StoryGroup> = Store.accounts.value.filter { it.enabled && it.network == app.booper.data.Network.INSTAGRAM }.flatMap { a ->
     runCatching {
         val arr = org.json.JSONArray(app.booper.engine.Native.igStories(a.id))
-        (0 until arr.length()).map { i ->
-            val o = arr.getJSONObject(i); val its = o.getJSONArray("items"); val who = o.optString("user")
+        (0 until arr.length()).mapNotNull { i -> igStoryGroup(a.id, arr.getJSONObject(i)) }
+    }.getOrDefault(emptyList())
+}
+
+/** The running stories of one Instagram account, null when all of them ran out. */
+fun igStoryGroup(accId: String, o: org.json.JSONObject): StoryGroup? {
+            val its = o.getJSONArray("items"); val who = o.optString("user")
             // Instagram also hands out stories that already ran out: only the last 24 hours are shown
             val live = (0 until its.length()).filter { its.getJSONObject(it).optLong("ts").let { t -> t == 0L || t > System.currentTimeMillis() - 24 * 3600_000L } }
-            if (live.isEmpty()) return@map null
-            StoryGroup(who, "Instagram", live.map { k ->
+            if (live.isEmpty()) return null
+            return StoryGroup(who, "Instagram", live.map { k ->
                 val it = its.getJSONObject(k); val ts = it.optLong("ts")
                 val mid = "ig_${who}_$k"
                 val pk = it.optString("id")
-                storyExtra[mid] = Triple(a.id, if (pk.isBlank()) "" else "https://www.instagram.com/stories/$who/$pk/", it.optString("post"))
+                storyExtra[mid] = StoryExtra(accId, if (pk.isBlank()) "" else "https://www.instagram.com/stories/$who/$pk/", it.optString("post"), it.optString("media"))
+                it.optString("media").let { m -> if (m.isNotBlank() && it.optBoolean("liked") && m !in storyLikes) storyLikes[m] = true }
                 Message(mid, false, "", java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(ts)), who,
                     media = listOf(app.booper.data.Media(it.optString("type"), it.optString("url"))), ts = ts)
             }, o.optString("pic").ifBlank { null }, o.optBoolean("close"))
-        }.filterNotNull()
-    }.getOrDefault(emptyList())
 }
 
 fun storyGroups(): List<StoryGroup> {
@@ -180,14 +189,13 @@ fun StoryViewer(groups: List<StoryGroup>, start: Int, onClose: () -> Unit) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     var held by remember { mutableStateOf(false) }
     var sharing by remember { mutableStateOf(false) }
-    var opening by remember { mutableStateOf(false) }
     val video = remember(gi, ii) { VideoState() }
     val progress = remember(gi, ii) { Animatable(0f) }
     val md = m.media.firstOrNull()
     val isVideo = md != null && (md.type == "video" || "#v=" in md.src)
     val vsrc = md?.src?.let { if (!isVideo) null else if ("#v=" in it) it.substringAfter("#v=") else Engine.mediaFile(it.replace(".thumb.jpg", ".mp4"))?.absolutePath }
     val extra = storyExtra[m.id]
-    val paused = held || sharing || opening
+    val paused = held || sharing
     var clean by remember { mutableStateOf(false) }
     LaunchedEffect(held) { if (held) kotlinx.coroutines.delay(220); clean = held }
     LaunchedEffect(gi, ii, paused) {
@@ -231,26 +239,27 @@ fun StoryViewer(groups: List<StoryGroup>, start: Int, onClose: () -> Unit) {
                         }
                     }
                     Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        StoryRing(g.who, 34, g.pic, false, g.network, g.close); Spacer(Modifier.width(10.dp))
-                        Column(Modifier.weight(1f)) { Text(g.who, color = Color.White, fontWeight = FontWeight.SemiBold); Text(m.time, color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp) }
+                        // the picture and the name open the person's profile
+                        val person = if (extra != null) Modifier.clickable { onClose(); Nav.push(Screen.IgProfile(extra.acc, g.who)) } else Modifier
+                        Box(person) { StoryRing(g.who, 34, g.pic, false, g.network, g.close) }; Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f).then(person)) { Text(g.who, color = Color.White, fontWeight = FontWeight.SemiBold); Text(m.time, color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp) }
+                        if (extra != null && extra.media.isNotBlank()) {
+                            val liked = storyLikes[extra.media] == true
+                            IconButton({
+                                storyLikes[extra.media] = !liked
+                                scope.launch {
+                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { app.booper.engine.Native.igStoryLike(extra.acc, extra.media, !liked) } }
+                                        .onFailure { storyLikes[extra.media] = liked; android.widget.Toast.makeText(ctx, it.message, android.widget.Toast.LENGTH_SHORT).show() }
+                                }
+                            }) { Icon(if (liked) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder, L("Like"), tint = if (liked) Color(0xFFFF3B5C) else Color.White) }
+                        }
                         if (md != null) IconButton({ sharing = true }) { Icon(Icons.Outlined.Share, L("Share"), tint = Color.White) }
                         IconButton(onClose) { Icon(Icons.Outlined.Close, null, tint = Color.White) }
                     }
                 }
-                if (extra != null && extra.third.isNotBlank()) Text(if (opening) "…" else L("View post"), color = Color.Black, fontWeight = FontWeight.SemiBold,
+                if (extra != null && extra.post.isNotBlank()) Text(L("View post"), color = Color.Black, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 28.dp).clip(RoundedCornerShape(22.dp)).background(Color.White)
-                        .clickable(enabled = !opening) {
-                            opening = true
-                            scope.launch {
-                                val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { org.json.JSONObject(app.booper.engine.Native.igMedia(extra.first, extra.third)) } }
-                                opening = false
-                                r.onSuccess { o ->
-                                    val a = o.optJSONArray("media") ?: return@onSuccess
-                                    val items = (0 until a.length()).map { i -> a.getJSONObject(i).let { GalleryItem(it.optString("url"), it.optString("type") == "video", link = o.optString("link")) } }
-                                    if (items.isNotEmpty()) { onClose(); Nav.push(Screen.Gallery(items, 0)) }
-                                }.onFailure { android.widget.Toast.makeText(ctx, it.message, android.widget.Toast.LENGTH_SHORT).show() }
-                            }
-                        }.padding(horizontal = 22.dp, vertical = 11.dp))
+                        .clickable { onClose(); Nav.push(Screen.IgPost(extra.acc, extra.post)) }.padding(horizontal = 22.dp, vertical = 11.dp))
             }
         }
         if (sharing && md != null) ShareMediaDialog(GalleryItem(md.src, isVideo, link = "")) { sharing = false }

@@ -174,7 +174,7 @@ fun SubPage(title: String, actions: @Composable () -> Unit = {}, content: LazyLi
 }
 
 @Composable
-private fun Header(t: String) = Text(t, Modifier.padding(start = 30.dp, top = 22.dp, bottom = 4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+internal fun Header(t: String) = Text(t, Modifier.padding(start = 30.dp, top = 22.dp, bottom = 4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
 
 private fun set(f: (Settings) -> Settings) = Prefs.update(f)
 

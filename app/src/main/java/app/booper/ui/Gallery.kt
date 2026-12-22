@@ -288,10 +288,15 @@ fun GalleryScreen(items: List<GalleryItem>, start: Int) {
                     // two fingers zoom (up to 8x), one finger pans while zoomed; otherwise swiping belongs to the pager
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false)
+                        // the slight shake of a tap is not a drag: taking it would cancel the double tap that zooms out
+                        var moved = false
+                        var way = Offset.Zero
                         do {
                             val ev = awaitPointerEvent()
                             val down = ev.changes.count { it.pressed }
-                            if (down >= 2 || zoom > 1.01f) {
+                            way += ev.calculatePan()
+                            if (down >= 2 || way.getDistance() > viewConfiguration.touchSlop) moved = true
+                            if (moved && (down >= 2 || zoom > 1.01f)) {
                                 if (down >= 2) zoom = (zoom * ev.calculateZoom()).coerceIn(1f, 8f)
                                 off = if (zoom > 1f) off + ev.calculatePan() else Offset.Zero
                                 ev.changes.forEach { if (it.positionChanged()) it.consume() }
