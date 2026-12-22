@@ -1,0 +1,206 @@
+@file:OptIn(ExperimentalMaterial3Api::class)
+
+package app.booper.ui
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ColorLens
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.RestartAlt
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.booper.data.ChatMeta
+import app.booper.data.Store
+import app.booper.engine.Engine
+import coil.compose.AsyncImage
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** A setting of the person, not of one id: it goes to every merged chat. */
+fun editPerson(key: String, f: (ChatMeta) -> ChatMeta) = Store.linked(key).forEach { Store.editMeta(it, f) }
+
+/** [ink] on [paper], or black or white where that could not be read. */
+fun readable(ink: Color, paper: Color): Color {
+    val a = ink.luminance(); val b = paper.luminance()
+    if ((maxOf(a, b) + 0.05f) / (minOf(a, b) + 0.05f) >= 3f) return ink
+    return if (b > 0.18f) Color.Black else Color.White
+}
+
+@Composable
+private fun Sheet(title: String, onDismiss: () -> Unit, body: @Composable () -> Unit) =
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Color(0xFF0B0B0B), contentColor = Color.White, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 22.dp).padding(bottom = 18.dp)) {
+            Text(title, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 16.dp))
+            body()
+        }
+    }
+
+@Composable
+private fun SaveRow(left: String?, onLeft: () -> Unit, onSave: () -> Unit) = Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    if (left != null) OutlinedButton(onLeft, Modifier.weight(1f).height(48.dp)) { Text(left, color = Color.White, maxLines = 1) }
+    Button(onSave, Modifier.weight(1f).height(48.dp), colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)) { Text(L("Save"), maxLines = 1) }
+}
+
+@Composable
+fun NickSheet(key: String, current: String, original: String, onDismiss: () -> Unit) {
+    val start = current.ifBlank { original }
+    var t by remember { mutableStateOf(TextFieldValue(start, TextRange(0, start.length))) }
+    val fr = remember { FocusRequester() }
+    LaunchedEffect(Unit) { kotlinx.coroutines.delay(250); runCatching { fr.requestFocus() } }
+    fun save() { val n = t.text.trim(); editPerson(key) { it.copy(nick = if (n == original) "" else n) }; onDismiss() }
+    Sheet(L("Nickname"), onDismiss) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Avatar(Store.chat(key)?.avatarSrc(), t.text.ifBlank { original }, 52.dp, badge = false)
+            OutlinedTextField(t, { t = it }, Modifier.weight(1f).padding(start = 14.dp).focusRequester(fr), singleLine = true, shape = RoundedCornerShape(16.dp), placeholder = { Text(original) },
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { save() }),
+                trailingIcon = { if (t.text.isNotEmpty()) IconButton({ t = TextFieldValue("") }) { Icon(Icons.Outlined.Close, L("Clear"), Modifier.size(20.dp)) } })
+        }
+        Text(L("Only you see this name. Original: %s").format(original), Modifier.padding(top = 12.dp), fontSize = 13.sp, color = Color(0xFFAAAAAA))
+        SaveRow(if (current.isNotBlank()) L("Use original") else L("Cancel"), { if (current.isNotBlank()) editPerson(key) { it.copy(nick = "") }; onDismiss() }) { save() }
+    }
+}
+
+@Composable
+fun NoteSheet(key: String, current: String, onDismiss: () -> Unit) {
+    var t by remember { mutableStateOf(current) }
+    Sheet(L("Private note"), onDismiss) {
+        OutlinedTextField(t, { t = it.take(4000) }, Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 320.dp), shape = RoundedCornerShape(16.dp), placeholder = { Text(L("For example what they owe you, or a birthday")) },
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences))
+        Text(L("Stays encrypted on this phone, nobody else sees it"), Modifier.padding(top = 10.dp), fontSize = 13.sp, color = Color(0xFFAAAAAA))
+        SaveRow(if (current.isNotBlank()) L("Delete") else L("Cancel"), { if (current.isNotBlank()) editPerson(key) { it.copy(note = "") }; onDismiss() }) { editPerson(key) { it.copy(note = t.trim()) }; onDismiss() }
+    }
+}
+
+/** Several photos for one person: one is in use, the others are seen by swiping when the photo is opened. */
+@Composable
+fun PhotosSheet(key: String, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val mv by Engine.mediaVersion.collectAsState()
+    val mine = remember(mv) { Engine.photos(key) }
+    var pick by remember { mutableStateOf("") }
+    val add = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(20)) { l ->
+        scope.launch(Dispatchers.IO) { l.forEach { u -> runCatching { ctx.contentResolver.openInputStream(u)?.use { it.readBytes() } }.getOrNull()?.let { Engine.addPhoto(key, it) } } }
+    }
+    val chosen = pick.takeIf { it in mine } ?: mine.firstOrNull().orEmpty()
+    Sheet(L("Photos"), onDismiss) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.size(84.dp).clip(CircleShape).background(Color(0xFF1C1C1E)).clickable { add.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, contentAlignment = Alignment.Center) {
+                Icon(Icons.Outlined.Add, L("Add photos"), Modifier.size(28.dp))
+            }
+            mine.forEach { src -> AsyncImage(Engine.mediaFile(src), null, Modifier.size(84.dp).clip(CircleShape).border(if (src == chosen) 3.dp else 0.dp, if (src == chosen) Color.White else Color.Transparent, CircleShape).clickable { pick = src }, contentScale = ContentScale.Crop) }
+        }
+        Text(if (mine.isEmpty()) L("Choose one or more photos. Only you see them.") else L("The first one is in use. Open the photo to swipe through all of them."), Modifier.padding(top = 14.dp), fontSize = 13.sp, color = Color(0xFFAAAAAA))
+        if (chosen.isNotEmpty()) Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (chosen != mine.first()) Pill(L("Use this one"), true) { val x = chosen; pick = ""; scope.launch(Dispatchers.IO) { runCatching { Engine.usePhoto(key, x) } } }
+            Pill(L("Remove"), false) { val x = chosen; pick = ""; scope.launch(Dispatchers.IO) { runCatching { Engine.dropPhoto(key, x) } } }
+        }
+    }
+}
+
+/** Colours and background of one chat; what is not set follows the settings of all chats. */
+@Composable
+fun LookSheet(key: String, m: ChatMeta, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var pick by remember { mutableStateOf("") }
+    fun drop(name: String) { if (name.isNotBlank()) File(ctx.filesDir, name).delete() }
+    val photo = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { u ->
+        if (u != null) scope.launch {
+            val name = "wall_${System.currentTimeMillis()}.jpg"
+            val ok = withContext(Dispatchers.IO) { runCatching { ctx.contentResolver.openInputStream(u)!!.use { i -> File(ctx.filesDir, name).outputStream().use { i.copyTo(it) } } }.isSuccess }
+            if (ok) { val old = Store.meta(key).wallImage; editPerson(key) { it.copy(wallImage = name) }; drop(old) } else drop(name)
+        }
+    }
+    Sheet(L("Look of this chat"), onDismiss) {
+        LookRow(L("My bubbles"), m.bubbleColor) { pick = "out" }
+        LookRow(L("Their bubbles"), m.bubbleIn) { pick = "in" }
+        LookRow(L("Background color"), m.wall) { pick = "wall" }
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable { photo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.Image, null, Modifier.size(24.dp))
+            Text(L("Background picture"), Modifier.weight(1f).padding(start = 16.dp), fontSize = 16.sp)
+            if (m.wallImage.isNotBlank()) {
+                AsyncImage(File(ctx.filesDir, m.wallImage), null, Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)), contentScale = ContentScale.Crop)
+                IconButton({ val old = m.wallImage; editPerson(key) { it.copy(wallImage = "") }; drop(old) }) { Icon(Icons.Outlined.Close, L("Remove"), Modifier.size(20.dp)) }
+            }
+        }
+        if (m.bubbleColor != 0L || m.bubbleIn != 0L || m.wall != 0L || m.wallImage.isNotBlank()) Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable {
+            val old = m.wallImage; editPerson(key) { it.copy(bubbleColor = 0, bubbleIn = 0, wall = 0, wallImage = "") }; drop(old)
+        }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.RestartAlt, null, Modifier.size(24.dp)); Text(L("Like the other chats"), Modifier.padding(start = 16.dp), fontSize = 16.sp)
+        }
+        Spacer(Modifier.height(8.dp))
+    }
+    when (pick) {
+        "out" -> ColorPickDialog(L("My bubbles"), m.bubbleColor, { pick = "" }) { c -> editPerson(key) { it.copy(bubbleColor = c) } }
+        "in" -> ColorPickDialog(L("Their bubbles"), m.bubbleIn, { pick = "" }) { c -> editPerson(key) { it.copy(bubbleIn = c) } }
+        "wall" -> ColorPickDialog(L("Background color"), m.wall, { pick = "" }) { c -> editPerson(key) { it.copy(wall = c) } }
+    }
+}
+
+@Composable
+private fun LookRow(name: String, color: Long, onClick: () -> Unit) = Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+    Icon(Icons.Outlined.ColorLens, null, Modifier.size(24.dp))
+    Text(name, Modifier.weight(1f).padding(start = 16.dp), fontSize = 16.sp)
+    if (color != 0L) Box(Modifier.size(28.dp).clip(CircleShape).background(color.color()).border(1.dp, Color.White.copy(alpha = 0.4f), CircleShape))
+    else Text(L("Default"), fontSize = 14.sp, color = Color(0xFFAAAAAA))
+}

@@ -1,5 +1,7 @@
 package app.booper.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.PhoneMissed
 import androidx.compose.material.icons.outlined.Poll
 import androidx.compose.foundation.layout.fillMaxSize
@@ -79,10 +81,16 @@ fun attachmentOf(text: String): Attachment? {
 
 /** A chat-list preview line; [locked] replaces the content. */
 @Composable
-fun PreviewText(text: String, locked: Boolean, maxLines: Int, color: Color, modifier: Modifier = Modifier, thumb: Any? = null) {
+fun PreviewText(text: String, locked: Boolean, maxLines: Int, color: Color, modifier: Modifier = Modifier, thumb: Any? = null, video: Boolean = false, after: Boolean = false) {
     val sender = Regex("^([^:\n]{1,32}): ").find(text)?.takeIf { attachmentOf(text) == null }
     val body = if (sender != null) text.substring(sender.range.last + 1) else text
     val a = if (locked) Attachment(Icons.Outlined.Lock, L("Locked chat")) else attachmentOf(body)
+    // a reaction: the text, then the picture it is about
+    if (after && thumb != null && !locked) {
+        val pic = mapOf("p" to InlineTextContent(Placeholder(2.6.em, 2.6.em, PlaceholderVerticalAlign.TextCenter)) { Thumb(thumb, null, video) })
+        Text(buildAnnotatedString { append(text.trimEnd() + " "); appendInlineContent("p", " ") }, modifier, inlineContent = pic, fontSize = 14.sp, lineHeight = 38.sp, maxLines = maxLines, overflow = TextOverflow.Ellipsis, color = color)
+        return
+    }
     if (a == null) { Text(text, modifier, fontSize = 14.sp, lineHeight = 19.sp, maxLines = maxLines, overflow = TextOverflow.Ellipsis, color = color); return }
     val line = buildAnnotatedString {
         if (sender != null && !locked) append(sender.value)
@@ -94,11 +102,17 @@ fun PreviewText(text: String, locked: Boolean, maxLines: Int, color: Color, modi
     val width = if (picture != null) 2.6.em else if (a.icon == null) 2.3.em else 1.15.em
     val height = if (picture != null) 2.6.em else 1.15.em
     val inline = mapOf("i" to InlineTextContent(Placeholder(width, height, PlaceholderVerticalAlign.TextCenter)) {
-        if (picture != null) coil.compose.AsyncImage(picture, a.label, Modifier.fillMaxSize().clip(RoundedCornerShape(6.dp)), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+        if (picture != null) Thumb(picture, a.label, video)
         else if (a.icon != null) Icon(a.icon, null, Modifier.size(16.dp), tint = color)
         else Box(Modifier.border(1.dp, color, RoundedCornerShape(3.dp)), contentAlignment = Alignment.Center) {
             Text("PDF", fontSize = 9.sp, lineHeight = 13.sp, fontWeight = FontWeight.Bold, color = color, maxLines = 1)
         }
     })
     Text(line, modifier, inlineContent = inline, fontSize = 14.sp, lineHeight = if (picture != null) 38.sp else 19.sp, maxLines = maxLines, overflow = TextOverflow.Ellipsis, color = color)
+}
+
+@Composable
+private fun Thumb(model: Any, label: String?, video: Boolean) = Box(Modifier.fillMaxSize().clip(RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
+    coil.compose.AsyncImage(model, label, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+    if (video) Icon(Icons.Outlined.PlayArrow, null, Modifier.size(20.dp).background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(10.dp)), tint = Color.White)
 }

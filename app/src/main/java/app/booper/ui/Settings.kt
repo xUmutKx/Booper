@@ -621,9 +621,14 @@ fun CustomizeScreen() {
     var swipe by remember { mutableStateOf("") }
     SubPage(L("Customize")) {
         item { Header(L("Swipe actions")) }
-        item { SwitchRow(Icons.Outlined.Swipe, L("Swipe between Inbox and Archive"), L("The two actions below work only when this is off"), s.swipePages) { v -> Prefs.update { it.copy(swipePages = v) } } }
-        item { MenuRow(Icons.Outlined.Swipe, L("Swipe right"), sub = actionLabel(s.swipeRight)) { swipe = "r" } }
-        item { MenuRow(Icons.Outlined.Swipe, L("Swipe left"), sub = actionLabel(s.swipeLeft)) { swipe = "l" } }
+        item { SwitchRow(Icons.Outlined.Swipe, L("Swipe between Inbox and Archive"), L("Off: a chat has an action on both sides"), s.swipePages) { v -> Prefs.update { it.copy(swipePages = v) } } }
+        if (s.swipePages) item { MenuRow(Icons.Outlined.Swipe, L("Swipe right"), sub = actionLabel(s.rowRight)) { swipe = "rr" } }
+        else {
+            item { MenuRow(Icons.Outlined.Swipe, L("Swipe right"), sub = actionLabel(s.swipeRight)) { swipe = "r" } }
+            item { MenuRow(Icons.Outlined.Swipe, L("Swipe left"), sub = actionLabel(s.swipeLeft)) { swipe = "l" } }
+        }
+        item { MenuRow(Icons.Outlined.Swipe, L("Favorite pulled up"), sub = actionLabel(s.favUp)) { swipe = "fu" } }
+        item { MenuRow(Icons.Outlined.Swipe, L("Favorite pulled down"), sub = actionLabel(s.favDown)) { swipe = "fd" } }
         item { Header(L("Inbox")) }
         item { SwitchRow(Icons.Outlined.FavoriteBorder, L("Favorites row"), L("Pinned chats as big avatars on top"), s.showFavorites) { v -> set { it.copy(showFavorites = v) } } }
         if (s.showFavorites) item { SwitchRow(Icons.Outlined.ViewAgenda, L("Favorites in one row"), L("Off: two rows when there are more than 4"), s.favRows == 1) { v -> set { it.copy(favRows = if (v) 1 else 0) } } }
@@ -632,6 +637,10 @@ fun CustomizeScreen() {
         item { SwitchRow(Icons.Outlined.HorizontalRule, L("Dividers"), null, s.dividers) { v -> set { it.copy(dividers = v) } } }
         item { SwitchRow(Icons.Outlined.Badge, L("Network badges on avatars"), null, s.netBadges) { v -> set { it.copy(netBadges = v) } } }
         item { SwitchRow(Icons.Outlined.Person, L("Sender dots in previews"), null, s.senderDots) { v -> set { it.copy(senderDots = v) } } }
+        item {
+            var skip by remember { mutableStateOf(app.booper.engine.Silence.skip) }
+            SwitchRow(Icons.Outlined.MusicNote, L("Skip silence"), L("Long pauses in voice messages are jumped over"), skip) { v -> skip = v; app.booper.engine.Silence.skip = v }
+        }
         item { Header(L("Auto-archive")) }
         item {
             Column(Modifier.padding(horizontal = 32.dp, vertical = 6.dp)) {
@@ -707,8 +716,8 @@ fun CustomizeScreen() {
         }
     }
     if (swipe.isNotEmpty()) AlertDialog(onDismissRequest = { swipe = "" }, confirmButton = { TextButton({ swipe = "" }) { Text(L("Close")) } },
-        title = { Text(if (swipe == "r") L("Swipe right") else L("Swipe left")) }, text = {
-            Column { swipeActions.forEach { a -> Row(Modifier.fillMaxWidth().clickable { set { if (swipe == "r") it.copy(swipeRight = a) else it.copy(swipeLeft = a) }; swipe = "" }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        title = { Text(when (swipe) { "l" -> L("Swipe left"); "fu" -> L("Favorite pulled up"); "fd" -> L("Favorite pulled down"); else -> L("Swipe right") }) }, text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) { (if (swipe.startsWith("f")) favActions else swipeActions).forEach { a -> Row(Modifier.fillMaxWidth().clickable { val w = swipe; set { when (w) { "r" -> it.copy(swipeRight = a); "l" -> it.copy(swipeLeft = a); "rr" -> it.copy(rowRight = a); "fu" -> it.copy(favUp = a); else -> it.copy(favDown = a) } }; swipe = "" }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(actionIcon(a), null, tint = actionColor(a)); Spacer(Modifier.width(14.dp)); Text(actionLabel(a), fontSize = 17.sp)
             } } }
         })
@@ -840,6 +849,10 @@ fun PrivacyScreen() {
         item {
             var keep by remember { mutableStateOf(Store.keepDeleted) }
             SwitchRow(Icons.Outlined.Delete, L("Keep deleted messages"), L("What others take back stays here, marked as deleted"), keep) { v -> keep = v; Store.keepDeleted = v }
+        }
+        item {
+            var place by remember { mutableStateOf(Store.hidePlace) }
+            SwitchRow(Icons.Outlined.VisibilityOff, L("Remove location from photos"), L("Where a photo or video was taken is not sent along"), place) { v -> place = v; Store.hidePlace = v }
         }
         item { MenuRow(Icons.Outlined.Lock, L("Hidden vault"), sub = L("Chats that appear nowhere and send no notifications; opens with its own PIN")) { HiddenVault.ask = "" } }
         item { MenuRow(Icons.Outlined.Key, L("Encryption"), sub = L("On. Messages, sessions and passwords are stored encrypted; the key is in the phone's secure hardware.")) { enc = true } }
@@ -1163,7 +1176,7 @@ private fun settingsIndex(): List<Triple<String, String, Screen>> {
         Triple(L("Notifications"), no, Screen.Notifications), Triple(L("Quick reply popup"), no, Screen.Notifications), Triple(L("Notification keywords"), no, Screen.Notifications),
         Triple(L("Noisy mode"), no, Screen.Notifications), Triple(L("Background connection"), no, Screen.Notifications), Triple(L("Sync interval"), no, Screen.Notifications),
         Triple(L("App lock"), pr, Screen.Privacy), Triple(L("Chat lock"), pr, Screen.Privacy), Triple(L("Incognito mode"), pr, Screen.Privacy),
-        Triple(L("Hidden vault"), pr, Screen.Privacy), Triple(L("Encryption"), pr, Screen.Privacy), Triple(L("Blur all messages"), pr, Screen.Privacy), Triple(L("Block screenshots"), pr, Screen.Privacy),
+        Triple(L("Hidden vault"), pr, Screen.Privacy), Triple(L("Remove location from photos"), pr, Screen.Privacy), Triple(L("Skip silence"), cu, Screen.Customize), Triple(L("Favorite pulled up"), cu, Screen.Customize), Triple(L("Favorite pulled down"), cu, Screen.Customize), Triple(L("Bookmarks"), L("Spaces"), Screen.Starred("")), Triple(L("Encryption"), pr, Screen.Privacy), Triple(L("Blur all messages"), pr, Screen.Privacy), Triple(L("Block screenshots"), pr, Screen.Privacy),
         Triple(L("Storage"), st, Screen.Storage), Triple(L("Clear media cache"), st, Screen.Storage),
         Triple(L("Advanced haptic feedback"), lb, Screen.Labs), Triple(L("Enter to send"), lb, Screen.Labs), Triple(L("Archive in composer"), lb, Screen.Labs),
         Triple(L("Send Later"), L("Spaces"), Screen.SendLater), Triple(L("About"), L("Settings"), Screen.About)

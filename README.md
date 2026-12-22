@@ -69,7 +69,10 @@ Multiple accounts per network are supported (each account is fully isolated: own
 **Inbox & organisation**
 - Unified inbox across all accounts, sorted by real message time
 - Favorites row (pinned chats as big avatars), network badges, mute/lock icons, unread pills, group sender dots
-- **Swipe actions** (default: swipe right = Archive, swipe left = Mute; configurable: archive, mute, pin, read/unread, low priority, snooze, none)
+- **Swipe actions**: pull a chat to the right (default Pin), a favorite up (Call) or down (Locked chats); with the Inbox/Archive swipe off a chat has an action on both sides. Choices: archive, mute, pin, read/unread, call, video call, chat info, low priority, snooze, none
+- **Calls**: WhatsApp and Telegram calls start at once in their own app when the number is in the contacts
+- **Per chat**: bubble colors, background color or picture, private note, several photos per person, statistics; bookmarks of all networks in one list
+- **Privacy**: photo and video location is removed before sending, a decoy PIN opens an empty vault
 - Spaces drawer: Inbox, Archive, Create Label, Reminders, Send Later, Requests, Low Priority, one Space per account, custom labels, Snoozed, Locked chats, "New Space" FAB
 - Bottom bar: unread filter · Inbox · Archive · new label · compact/expanded · search · **settings**
 - Long-press sheet: pin, read/unread, archive, mute, low priority, snooze (1h/3h/tonight/tomorrow/next week), remind me, labels, lock, hide

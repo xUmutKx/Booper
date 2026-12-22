@@ -34,6 +34,9 @@ object HiddenVault {
     /** What the PIN is asked for: "" to look into the vault, "hide:<chat>" to put a chat in, or a chat to open. */
     var ask by mutableStateOf<String?>(null)
     private fun sp() = Engine.appContext().getSharedPreferences("booper", 0)
+    /** Opened with the second PIN: the vault looks empty. */
+    var decoy by mutableStateOf(false)
+    var askDecoy by mutableStateOf(false)
     val hasPin: Boolean get() = !sp().getString("vaultHash", "").isNullOrEmpty()
 
     fun setPin(pin: String) {
@@ -44,11 +47,23 @@ object HiddenVault {
     fun waitSeconds(): Long = ((sp().getLong("vaultWait", 0) - System.currentTimeMillis()) / 1000).coerceIn(0, 3600)
     fun check(pin: String): Boolean {
         if (waitSeconds() > 0) return false
-        val salt = Base64.decode(sp().getString("vaultSalt", ""), Base64.NO_WRAP); val want = Base64.decode(sp().getString("vaultHash", ""), Base64.NO_WRAP)
-        if (java.security.MessageDigest.isEqual(Vault.key(pin, salt), want)) { sp().edit().putInt("vaultFails", 0).apply(); return true }
+        val real = matches(pin, "vault"); val other = matches(pin, "decoy")
+        if (real || other) { decoy = !real; sp().edit().putInt("vaultFails", 0).apply(); return true }
         val n = sp().getInt("vaultFails", 0) + 1
         sp().edit().putInt("vaultFails", n).apply { if (n >= 5) putLong("vaultWait", System.currentTimeMillis() + (30_000L shl (n - 5).coerceAtMost(6))) }.apply()
         return false
+    }
+    private fun matches(pin: String, which: String): Boolean {
+        val want = sp().getString(which + "Hash", "").orEmpty(); if (want.isEmpty()) return false
+        return java.security.MessageDigest.isEqual(Vault.key(pin, Base64.decode(sp().getString(which + "Salt", ""), Base64.NO_WRAP)), Base64.decode(want, Base64.NO_WRAP))
+    }
+    /** False when it is the real PIN. Inside the empty vault it only looks as if something was saved. */
+    fun setDecoy(pin: String): Boolean {
+        if (decoy) return true
+        if (matches(pin, "vault")) return false
+        val salt = Vault.random(16)
+        sp().edit().putString("decoyHash", b64(Vault.key(pin, salt))).putString("decoySalt", b64(salt)).apply()
+        return true
     }
     private fun b64(b: ByteArray) = Base64.encodeToString(b, Base64.NO_WRAP)
 
@@ -66,6 +81,7 @@ object HiddenVault {
         when {
             what.startsWith("hide:") -> hide(what.drop(5), true)
             what.isEmpty() -> { Nav.home(); Ui.searching = false; Ui.query = ""; Ui.filter = "all"; Ui.space = SPACE }
+            decoy -> { Nav.home(); Ui.space = SPACE }
             else -> { Ui.space = SPACE; Nav.openChat(what) }
         }
     }
@@ -73,6 +89,7 @@ object HiddenVault {
 
 @Composable
 fun VaultDialog() {
+    if (HiddenVault.askDecoy) DecoyDialog()
     val what = HiddenVault.ask ?: return
     val make = remember(what) { !HiddenVault.hasPin }
     var pin by remember(what) { mutableStateOf("") }
@@ -101,6 +118,30 @@ fun VaultDialog() {
         }
     }, confirmButton = { TextButton({ go() }, enabled = pin.isNotEmpty() && !busy) { Text(if (busy) L("Working…") else if (make) L("Save") else L("Open")) } },
         dismissButton = { TextButton({ HiddenVault.ask = null }) { Text(L("Cancel")) } })
+}
+
+@Composable
+private fun DecoyDialog() {
+    var pin by remember { mutableStateOf("") }
+    var again by remember { mutableStateOf("") }
+    var err by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val close = { HiddenVault.askDecoy = false }
+    AlertDialog(onDismissRequest = close, title = { Text(L("Decoy PIN")) }, text = {
+        Column {
+            Text(L("Entering this PIN opens a vault that looks empty. Use it when someone makes you open the vault."), fontSize = 14.sp)
+            PinField(pin, L("PIN")) { pin = it; err = "" }
+            PinField(again, L("PIN again")) { again = it; err = "" }
+            if (err.isNotEmpty()) Text(err, Modifier.padding(top = 8.dp), color = Color(0xFFFF6B6B), fontSize = 13.sp)
+        }
+    }, confirmButton = { TextButton({
+        if (pin.length < 4) err = L("At least 4 digits") else if (pin != again) err = L("The two PINs are different")
+        else { busy = true; scope.launch {
+            val ok = withContext(Dispatchers.Default) { HiddenVault.setDecoy(pin) }
+            busy = false; if (ok) close() else err = L("Choose another PIN")
+        } }
+    }, enabled = pin.isNotEmpty() && !busy) { Text(L("Save")) } }, dismissButton = { TextButton(close) { Text(L("Cancel")) } })
 }
 
 @Composable

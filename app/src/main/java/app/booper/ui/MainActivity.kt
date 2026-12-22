@@ -117,13 +117,13 @@ object Nav {
     fun openWebChat(key: String, accId: String) {
         app.booper.engine.Engine.openChat(key)
         if (key.substringAfter('|').startsWith("/")) app.booper.engine.Engine.openPage(accId, key.substringAfter('|'))
-        Store.setChatField(key) { it.copy(unread = 0) }
+        app.booper.engine.Engine.seen(key)
         push(Screen.Web(accId, Store.chat(key)?.title.orEmpty()))
     }
 
     fun openChat(key: String) {
         // a chat of the hidden vault, from wherever it is opened, wants the vault's PIN first
-        if (Store.meta(key).hidden && Ui.space != HiddenVault.SPACE && HiddenVault.hasPin) { HiddenVault.ask = key; return }
+        if (Store.meta(key).hidden && (Ui.space != HiddenVault.SPACE || HiddenVault.decoy) && HiddenVault.hasPin) { HiddenVault.ask = key; return }
         // Claude's Code sessions cannot be read as messages: they open as Claude's own page inside Booper
         val web = Store.account(key.substringBefore('|'))?.takeIf { it.network == app.booper.data.Network.CLAUDE_WEB && key.substringAfter('|').startsWith("/code/") }
         val go = { if (web != null) openWebChat(key, web.id) else push(Screen.Chat(key)) }
@@ -232,9 +232,10 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    override fun onStop() { super.onStop(); if (!Nav.authing) stoppedAt = SystemClock.elapsedRealtime(); app.booper.engine.Notifier.publishShare() }
+    override fun onStop() { super.onStop(); app.booper.engine.Engine.front.value--; if (!Nav.authing) stoppedAt = SystemClock.elapsedRealtime(); app.booper.engine.Notifier.publishShare() }
     override fun onStart() {
         super.onStart()
+        app.booper.engine.Engine.front.value++
         val s = Prefs.v
         // away for a minute: the vault is closed again
         if (stoppedAt != 0L && SystemClock.elapsedRealtime() - stoppedAt > 60_000 && !Nav.authing) HiddenVault.close()
@@ -294,6 +295,8 @@ fun Root(stack: androidx.compose.runtime.snapshots.SnapshotStateList<Screen> = N
 /** Floating quick-reply window opened from notifications . */
 class QuickReplyActivity : FragmentActivity() {
     private val stack = mutableStateListOf<Screen>()
+    override fun onStart() { super.onStart(); app.booper.engine.Engine.front.value++ }
+    override fun onStop() { super.onStop(); app.booper.engine.Engine.front.value-- }
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean { Nav.host = stack; return super.dispatchTouchEvent(ev) }
     override fun onDestroy() { if (Nav.host === stack) Nav.host = Nav.mainStack; super.onDestroy() }
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -323,6 +326,8 @@ class QuickReplyActivity : FragmentActivity() {
 /** Chat inside an Android conversation bubble (no lock prompt unless enabled in Labs). */
 class BubbleActivity : FragmentActivity() {
     private val stack = mutableStateListOf<Screen>()
+    override fun onStart() { super.onStart(); app.booper.engine.Engine.front.value++ }
+    override fun onStop() { super.onStop(); app.booper.engine.Engine.front.value-- }
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean { Nav.host = stack; return super.dispatchTouchEvent(ev) }
     override fun onResume() { super.onResume(); Nav.host = stack }
     override fun onDestroy() { if (Nav.host === stack) Nav.host = Nav.mainStack; super.onDestroy() }
@@ -467,6 +472,8 @@ private fun ScreenOf(s: Screen) {
         Screen.About -> AboutScreen()
         Screen.CrashLog -> CrashLogScreen()
         Screen.RedditFilter -> RedditFilterScreen()
+        is Screen.Starred -> StarredScreen(s.key)
+        is Screen.ChatStats -> ChatStatsScreen(s.key)
         is Screen.Place -> PlaceScreen(s.key, s.id, s.text)
     }
 }

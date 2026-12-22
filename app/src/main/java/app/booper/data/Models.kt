@@ -127,20 +127,26 @@ data class ChatMeta(
     val mentions: Boolean = false,   // group: notify only when I am named or answered
     val sound: String = "",          // "" like the other chats, "none", "default", "booper" or the address of a sound
     val vibrate: Int = 0             // 0 like the other chats, 1 short, 2 long, 3 three times, 4 off
+    val note: String = "",           // a private remark about this person or group
+    val bubbleIn: Long = 0,          // own look of this chat: their bubbles, background colour and picture (a file in filesDir)
+    val wall: Long = 0,
+    val wallImage: String = ""
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("p", pinned).put("a", archived).put("lp", lowPriority).put("m", muted).put("s", snoozeUntil)
         .put("l", locked).put("o", obscure).put("h", hidden).put("lb", JSONArray(labels.toList()))
         .put("bc", bubbleColor).put("r", reminderAt).put("mu", markedUnread).put("bm", JSONArray(bookmarks.toList()))
         .put("ls", lastSeenMsg).put("nk", nick).put("po", pinOrder).put("bu", bubble).put("lk", link).put("nm", noMerge).put("gv", gallery).put("aat", archivedAt)
-        .apply { if (watch) put("wt", true); if (mentions) put("mo", true); if (sound.isNotEmpty()) put("sd", sound); if (vibrate != 0) put("vb", vibrate) }
+        .apply { if (watch) put("wt", true); if (mentions) put("mo", true); if (sound.isNotEmpty()) put("sd", sound); if (vibrate != 0) put("vb", vibrate)
+            if (note.isNotEmpty()) put("nt", note); if (bubbleIn != 0L) put("bbi", bubbleIn); if (wall != 0L) put("wc", wall); if (wallImage.isNotEmpty()) put("wi", wallImage) }
 
     companion object {
         fun from(o: JSONObject) = ChatMeta(
             o.optBoolean("p"), o.optBoolean("a"), o.optBoolean("lp"), o.optBoolean("m"), o.optLong("s"),
             o.optBoolean("l"), o.optBoolean("o"), o.optBoolean("h"), o.optJSONArray("lb").strings().toSet(),
             o.optLong("bc"), o.optLong("r"), o.optBoolean("mu"), o.optJSONArray("bm").strings().toSet(), o.optString("ls"), o.optString("nk"), o.optLong("po"), o.optInt("bu"), o.optString("lk"), o.optBoolean("nm"), o.optLong("aat"), o.optBoolean("gv"),
-            o.optBoolean("wt"), o.optBoolean("mo"), o.optString("sd"), o.optInt("vb")
+            o.optBoolean("wt"), o.optBoolean("mo"), o.optString("sd"), o.optInt("vb"),
+            o.optString("nt"), o.optLong("bbi"), o.optLong("wc"), o.optString("wi")
         )
     }
 }

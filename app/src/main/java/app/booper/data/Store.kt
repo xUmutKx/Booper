@@ -1,5 +1,6 @@
 package app.booper.data
 
+import kotlinx.coroutines.flow.update
 import app.booper.engine.Safe
 import android.content.Context
 import kotlinx.coroutines.CoroutineScope
@@ -54,6 +55,7 @@ object Store {
                 messages.value = o.keys().asSequence().associateWith { k -> msgsFrom(o.getJSONArray(k)) }
             }
         }
+        loadStars()
         // the key could not be opened this time: nothing was read, so nothing may be concluded or written
         if (Safe.locked) return
         // files from before the encryption are written again, encrypted
@@ -69,6 +71,9 @@ object Store {
                 save()
             }
             flags.edit().putBoolean("discordNative", true).apply()
+        }
+        if (!flags.getBoolean("unreadRepaired", false)) {
+            repairUnread(); flags.edit().putBoolean("unreadRepaired", true).apply(); save()
         }
         if (!flags.getBoolean("lowpMuted", false)) {
             meta.value = meta.value.mapValues { (_, m) -> if (m.lowPriority) m.copy(muted = true) else m }
@@ -114,17 +119,68 @@ object Store {
     fun account(id: String) = accounts.value.firstOrNull { it.id == id }
 
     // ---------- chats/messages (from engine)
-    fun setChats(accountId: String, list: List<Chat>) { chats.value = chats.value + (accountId to list.map { it.copy(unread = sinceCleared(it.key, it.unread)) }); save() }
+    /** A chat list as a web page shows it: its unread numbers are the page's own. */
+    fun setChats(accountId: String, list: List<Chat>) { val l = list.map { it.copy(unread = unreadOf(it.key, it.unread, 0L)) }; chats.update { it + (accountId to l) }; save() }
+    /** Changes the list in place; the unread numbers in it are ours already. */
+    fun editChats(accountId: String, f: (List<Chat>) -> List<Chat>) { chats.update { it + (accountId to f(it[accountId].orEmpty())) }; save() }
 
-    // Archiving reads a chat here only, the server keeps counting the old messages: remember how many were put away
-    private fun clearedPrefs() = app.booper.engine.Engine.appContext().getSharedPreferences("clearedUnread", 0)
-    /** The server's unread count without what was already there when the chat was archived. */
-    fun sinceCleared(key: String, server: Int): Int {
-        val base = clearedPrefs().getInt(key, 0)
-        if (base <= 0) return server
-        // the server's count fell below it: the chat was read elsewhere, so it counts normally again
-        if (server < base) { clearedPrefs().edit().remove(key).apply(); return server }
-        return server - base
+    // ---------- what was read here
+    // Networks keep counting messages that were read only here (archived, incognito) and send old numbers again after a
+    // reconnect. So it is remembered up to when a chat was read, and how many of the network's unread ones are old.
+    private class Mark(val ts: Long, val base: Int)
+    private val marks = java.util.concurrent.ConcurrentHashMap<String, Mark>()
+    private fun markPrefs() = app.booper.engine.Engine.appContext().getSharedPreferences("readMarks", 0)
+    private fun mark(key: String): Mark = marks.getOrPut(key) {
+        val p = markPrefs().getString(key, null)?.split('|')
+        if (p != null) Mark(p[0].toLongOrNull() ?: 0L, p.getOrNull(1)?.toIntOrNull() ?: 0)
+        // from before: only the number was kept
+        else Mark(meta(key).archivedAt, app.booper.engine.Engine.appContext().getSharedPreferences("clearedUnread", 0).getInt(key, 0))
+    }
+    private fun setMark(key: String, ts: Long, base: Int) { marks[key] = Mark(ts, base); markPrefs().edit().putString(key, "$ts|$base").apply() }
+
+    /** How many are really unread when the network says [server]; [last] is the time of the chat's newest message, 0 when unknown. */
+    fun unreadOf(key: String, server: Int, last: Long): Int {
+        val m = mark(key)
+        if (server <= 0) { if (m.base > 0) setMark(key, m.ts, 0); return 0 }
+        val known = last > 1_000_000_000_000L
+        if (known && m.ts > 0 && last <= m.ts) { if (m.base > 0 && m.base != server) setMark(key, m.ts, server); return 0 }
+        if (m.base <= 0) return server
+        // the number fell below the old ones: the chat was read on another device, so it counts normally again
+        if (server < m.base) { setMark(key, m.ts, 0); return server }
+        return (server - m.base).coerceAtLeast(if (known) 1 else 0)
+    }
+    /** [keys] were read here. [told]: the network hears about it as well. */
+    fun markSeen(keys: List<String>, told: Boolean) = keys.forEach { k ->
+        val c = chat(k); val m = mark(k)
+        val ts = maxOf(m.ts, c?.order?.takeIf { it > 1_000_000_000_000L } ?: 0L, messages.value[k]?.lastOrNull()?.ts ?: 0L)
+        val base = if (told) 0 else m.base + (c?.unread ?: 0).coerceAtLeast(0)
+        if (ts != m.ts || base != m.base) setMark(k, ts, base)
+        if (c != null && c.unread != 0) setChatField(k) { it.copy(unread = 0) }
+    }
+    /** All ids of a person on the network of [key]. */
+    fun sameNet(key: String): List<String> = linked(key).filter { net(it) == net(key) }
+    /** Read (or answered) on another device up to [ts]; [ids] are the messages that were read, [left] how many still wait (-1: count them). */
+    fun readElsewhere(key: String, ts: Long, ids: Set<String> = emptySet(), left: Int = -1): Int {
+        val keys = sameNet(key)
+        val all = keys.flatMap { messages.value[it].orEmpty() }
+        val to = all.filter { it.id in ids }.maxOfOrNull { it.ts } ?: if (ts > 0) ts else if (left == 0) (all.maxOfOrNull { it.ts } ?: 0L) else 0L
+        val rest = if (left >= 0) left else all.filter { !it.out && it.ts > to }.distinctBy { it.id }.size
+        keys.forEach { k ->
+            val m = mark(k)
+            if (to > m.ts || m.base > 0) setMark(k, maxOf(m.ts, to), 0)
+            chat(k)?.let { c -> if (c.unread > rest) setChatField(k) { it.copy(unread = minOf(it.unread, rest)) } }
+        }
+        if (rest == 0) linked(key).forEach { k -> if (meta(k).markedUnread) editMeta(k) { it.copy(markedUnread = false) } }
+        return rest
+    }
+    /** Once: numbers that were counted wrongly before. After my own last message only what came later can be unread. */
+    private fun repairUnread() {
+        chats.value = chats.value.mapValues { (_, l) -> l.map { c ->
+            if (c.unread <= 0) return@map c
+            val all = sameNet(c.key).flatMap { messages.value[it].orEmpty() }
+            val mine = all.filter { it.out }.maxOfOrNull { it.ts } ?: return@map c
+            c.copy(unread = minOf(c.unread, all.filter { !it.out && it.ts > mine }.distinctBy { it.id }.size))
+        } }
     }
     fun setMessages(key: String, list: List<Message>) {
         val old = messages.value[key].orEmpty()
@@ -167,6 +223,8 @@ object Store {
         editMessage(k, id) { if (it.viewOnce) it else it.copy(text = text, edits = if (rewritten(it, text)) (it.edits + it.text).takeLast(20) else it.edits) }
     }
     private fun flags() = app.booper.engine.Engine.appContext().getSharedPreferences("booper", 0)
+    /** The place where a photo or video was made is taken out before it is sent. */
+    var hidePlace: Boolean get() = flags().getBoolean("hidePlace", true); set(v) { flags().edit().putBoolean("hidePlace", v).apply() }
     var keepDeleted: Boolean get() = flags().getBoolean("keepDeleted", true); set(v) { flags().edit().putBoolean("keepDeleted", v).apply() }
     /** Someone took a message back. What I deleted myself on another device goes away here as well. */
     fun revoked(key: String, id: String, mine: Boolean) {
@@ -206,19 +264,23 @@ object Store {
     /** Native core: insert or update one chat; unread = -1 means "one more". */
     fun upsertChat(c: Chat, visible: Boolean) {
         val acc = c.accountId
-        val list = chats.value[acc].orEmpty()
-        val old = list.firstOrNull { it.id == c.id }
-        val merged = if (old == null) c.copy(unread = if (c.unread < 0) (if (visible) 0 else 1) else sinceCleared(c.key, c.unread), title = c.title.ifBlank { c.id })
-        else old.copy(
-            title = c.title.ifBlank { old.title }, preview = c.preview.ifBlank { old.preview }, time = c.time.ifBlank { old.time },
-            unread = when { visible -> 0; c.unread < 0 -> old.unread + 1; else -> sinceCleared(c.key, c.unread) },
-            avatar = c.avatar ?: old.avatar, order = if (c.order > 0) c.order else old.order, group = c.group || old.group, mutedRemote = c.mutedRemote || old.mutedRemote
-        )
-        chats.value = chats.value + (acc to (listOf(merged) + list.filterNot { it.id == c.id })); save()
+        chats.update { all ->
+            val list = all[acc].orEmpty()
+            val old = list.firstOrNull { it.id == c.id }
+            val n = when { visible -> 0; c.unread < 0 -> (old?.unread ?: 0) + 1; else -> unreadOf(c.key, c.unread, c.order) }
+            val merged = if (old == null) c.copy(unread = n, title = c.title.ifBlank { c.id })
+            else old.copy(
+                title = c.title.ifBlank { old.title }, preview = c.preview.ifBlank { old.preview }, time = c.time.ifBlank { old.time }, unread = n,
+                avatar = c.avatar ?: old.avatar, order = if (c.order > 0) c.order else old.order, group = c.group || old.group, mutedRemote = c.mutedRemote || old.mutedRemote
+            )
+            all + (acc to (listOf(merged) + list.filterNot { it.id == c.id }))
+        }
+        save()
     }
     fun setChatField(key: String, f: (Chat) -> Chat) {
         val acc = key.substringBefore('|')
-        chats.value[acc]?.let { l -> chats.value = chats.value + (acc to l.map { if (it.key == key) f(it) else it }); save() }
+        chats.update { all -> all[acc]?.let { l -> all + (acc to l.map { if (it.key == key) f(it) else it }) } ?: all }
+        save()
     }
 
     fun chat(key: String): Chat? {
@@ -230,7 +292,7 @@ object Store {
     fun meta(key: String) = meta.value[key] ?: ChatMeta()
     /** Groups and channels, as opposed to one person. */
     fun isCrowd(key: String) = key.endsWith("@g.us") || key.endsWith("@newsletter") || chat(key)?.group == true
-    fun editMeta(key: String, f: (ChatMeta) -> ChatMeta) {
+    @Synchronized fun editMeta(key: String, f: (ChatMeta) -> ChatMeta) {
         val old = meta(key); var new = f(old)
         // going to Low Priority mutes the chat, coming back unmutes it
         if (new.lowPriority != old.lowPriority) new = new.copy(muted = new.lowPriority)
@@ -242,11 +304,25 @@ object Store {
         all.drop(1).forEach { k -> meta.value = meta.value + (k to meta(k).let { if (new.archived) it.copy(archived = true, archivedAt = new.archivedAt) else it.copy(archived = false) }) }
         save()
         // archiving reads the chat here only (nothing is sent to WhatsApp): the next message counts from 1
-        if (new.archived) all.forEach { k ->
-            chat(k)?.takeIf { it.unread > 0 }?.let { c -> clearedPrefs().edit().putInt(k, clearedPrefs().getInt(k, 0) + c.unread).apply() }
-            setChatField(k) { it.copy(unread = 0) }
-            runCatching { app.booper.engine.Notifier.cancel(k) }
+        if (new.archived) { markSeen(all, told = false); all.forEach { k -> runCatching { app.booper.engine.Notifier.cancel(k) } } }
+    }
+
+    // ---------- bookmarked messages, kept whole: a chat keeps only its newest messages on the phone
+    class Star(val key: String, val msg: Message, val at: Long)
+    val stars = MutableStateFlow<List<Star>>(emptyList())
+    fun star(key: String, m: Message) {
+        val on = stars.value.none { it.key == key && it.msg.id == m.id }
+        stars.update { l -> if (on) l + Star(key, m, System.currentTimeMillis()) else l.filterNot { it.key == key && it.msg.id == m.id } }
+        editMeta(key) { it.copy(bookmarks = if (on) it.bookmarks + m.id else it.bookmarks - m.id) }
+    }
+    private fun loadStars() {
+        runCatching {
+            read("stars")?.let { a -> stars.value = (0 until a.length()).map { i -> a.getJSONObject(i).let { o -> Star(o.getString("k"), msgsFrom(JSONArray().put(o.getJSONObject("m"))).first(), o.optLong("at")) } } }
         }
+        // bookmarks from before there was a list
+        val have = stars.value.map { it.key to it.msg.id }.toHashSet()
+        val more = meta.value.flatMap { (k, m) -> m.bookmarks.filter { (k to it) !in have }.mapNotNull { id -> linked(k).firstNotNullOfOrNull { x -> messages.value[x]?.firstOrNull { it.id == id } }?.let { Star(k, it, it.ts) } } }
+        if (more.isNotEmpty()) stars.value = stars.value + more
     }
 
     // ---------- merged chats (same person across networks)
@@ -368,6 +444,7 @@ object Store {
             runCatching { autoMerge() }
             write("accounts", JSONArray(accounts.value.map { it.toJson() }))
             write("meta", JSONObject().apply { meta.value.forEach { (k, v) -> put(k, v.toJson()) } })
+            write("stars", JSONArray(stars.value.map { JSONObject().put("k", it.key).put("m", msgJson(it.msg)).put("at", it.at) }))
             write("labels", JSONArray(labels.value.map { JSONObject().put("id", it.id).put("n", it.name).put("c", it.color) }))
             write("scheduled", JSONArray(scheduled.value.map { it.toJson() }))
             write("chats", JSONObject().apply { chats.value.forEach { (k, v) -> put(k, JSONArray(v.map(::chatJson))) } })

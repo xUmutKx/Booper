@@ -360,10 +360,20 @@ func (a *waAccount) handle(evt any) {
 		a.avatarLater(e.Info.Chat)
 	case *events.ChatPresence:
 		emit("typing", a.id, map[string]any{"chat": a.canon(e.Chat, types.EmptyJID).String(), "on": e.State == types.ChatPresenceComposing})
+	case *events.MarkChatAsRead:
+		// marked on the phone; the full list that comes after linking tells about the past
+		if !e.FromFullSync && e.Action.GetRead() {
+			emit("read", a.id, map[string]any{"chat": a.canon(e.JID, types.EmptyJID).String(), "ts": e.Timestamp.UnixMilli()})
+		}
 	case *events.Receipt:
+		// I read it on another device
+		if e.Type == types.ReceiptTypeReadSelf || (e.Type == types.ReceiptTypeRead && e.IsFromMe) {
+			emit("read", a.id, map[string]any{"chat": a.canon(e.Chat, types.EmptyJID).String(), "ids": e.MessageIDs, "ts": e.Timestamp.UnixMilli()})
+			return
+		}
 		switch e.Type {
-		case types.ReceiptTypeRead, types.ReceiptTypeReadSelf:
-			emit("receipt", a.id, map[string]any{"chat": a.canon(e.Chat, types.EmptyJID).String(), "ids": e.MessageIDs, "self": e.Type == types.ReceiptTypeReadSelf, "level": "read"})
+		case types.ReceiptTypeRead:
+			emit("receipt", a.id, map[string]any{"chat": a.canon(e.Chat, types.EmptyJID).String(), "ids": e.MessageIDs, "self": false, "level": "read"})
 		case types.ReceiptTypeDelivered:
 			emit("receipt", a.id, map[string]any{"chat": a.canon(e.Chat, types.EmptyJID).String(), "ids": e.MessageIDs, "self": false, "level": "delivered"})
 		}

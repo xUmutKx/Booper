@@ -2,6 +2,13 @@
 
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.Bookmark
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Videocam
+import androidx.compose.material.icons.outlined.Call
+import androidx.compose.foundation.gestures.horizontalDrag
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import android.os.Build
@@ -148,6 +155,8 @@ object Ui {
     var chatKey = ""
     /** The next photo, video or voice message can be opened only once. */
     var viewOnce by mutableStateOf(false)
+    /** A message the next chat that opens scrolls to. */
+    var jump by mutableStateOf("")
     var createGroup by mutableStateOf(false)
     /** Unsent texts, chat -> text; on disk too, so they are still there after the app was closed. */
     private fun draftPrefs() = Engine.appContext().getSharedPreferences("drafts", 0)
@@ -206,7 +215,7 @@ fun filterChats(space: String, all: List<Chat>, meta: Map<String, ChatMeta>, now
         if (isStoryChat(c.id)) return@filter false
         val searching = q.isNotBlank()
         // what is in the vault is seen in the vault only
-        if (x.hidden != (space == HiddenVault.SPACE)) return@filter false
+        if (x.hidden != (space == HiddenVault.SPACE) || (space == HiddenVault.SPACE && HiddenVault.decoy)) return@filter false
         val base = searching || when {
             space == "inbox" -> !x.archived && !x.lowPriority && !snoozed && !x.hidden && (Store.account(c.accountId)?.network?.let { n -> app.booper.data.Prefs.v.netMode(n) } ?: 0).let { v -> v == 0 || (v == 1 && !c.group) }
             space == "archive" -> x.archived && !x.lowPriority
@@ -251,18 +260,20 @@ fun filterChats(space: String, all: List<Chat>, meta: Map<String, ChatMeta>, now
 }
 
 /** Swipe / quick actions. */
-val swipeActions = listOf("archive", "mute", "pin", "read", "lowp", "snooze", "none")
+val swipeActions = listOf("archive", "mute", "pin", "read", "call", "video", "info", "lowp", "snooze", "none")
+val favActions = listOf("call", "video", "info", "read", "mute", "pin", "archive", "locked", "none")
 fun actionLabel(a: String) = when (a) {
     "archive" -> L("Archive"); "mute" -> L("Mute"); "pin" -> L("Pin"); "read" -> L("Read / unread")
-    "lowp" -> L("Low Priority"); "snooze" -> L("Snooze 3 hours"); else -> L("None")
+    "lowp" -> L("Low Priority"); "snooze" -> L("Snooze 3 hours"); "call" -> L("Call"); "video" -> L("Video call"); "info" -> L("Chat info"); "locked" -> L("Locked chats"); else -> L("None")
 }
 fun actionIcon(a: String): ImageVector = when (a) {
     "archive" -> Icons.Outlined.Archive; "mute" -> Icons.Outlined.NotificationsOff; "pin" -> Icons.Outlined.PushPin
-    "read" -> Icons.Outlined.MarkEmailRead; "lowp" -> Icons.Outlined.KeyboardDoubleArrowDown; "snooze" -> Icons.Outlined.Bedtime; else -> Icons.Outlined.Close
+    "read" -> Icons.Outlined.MarkEmailRead; "lowp" -> Icons.Outlined.KeyboardDoubleArrowDown; "snooze" -> Icons.Outlined.Bedtime
+    "call" -> Icons.Outlined.Call; "video" -> Icons.Outlined.Videocam; "info" -> Icons.Outlined.Info; "locked" -> Icons.Outlined.Lock; else -> Icons.Outlined.Close
 }
 fun actionColor(a: String) = when (a) {
     "archive" -> Color(0xFF2E7D5B); "mute" -> Color(0xFF5E5CE6); "pin" -> Color(0xFFB8860B); "read" -> Color(0xFF2E5BFF)
-    "lowp" -> Color(0xFF6B6B70); "snooze" -> Color(0xFF8E44AD); else -> Color.DarkGray
+    "lowp" -> Color(0xFF6B6B70); "snooze" -> Color(0xFF8E44AD); "call", "video" -> Color(0xFF25A65B); "info", "locked" -> Color(0xFF6B6B70); else -> Color.DarkGray
 }
 fun runAction(a: String, c: Chat) {
     val k = c.key
@@ -271,15 +282,22 @@ fun runAction(a: String, c: Chat) {
         "mute" -> Store.editMeta(k) { it.copy(muted = !it.muted) }
         "pin" -> Store.editMeta(k) { it.copy(pinned = !it.pinned) }
         "read" -> {
-            val m = Store.meta(k)
-            if (c.unread > 0 || m.markedUnread) {
-                Store.editMeta(k) { it.copy(markedUnread = false) }
-                Store.setChatField(k) { it.copy(unread = 0) }
-                if (c.unread > 0 && !Prefs.v.incognito) Engine.markRead(k); Notifier.cancel(k)
+            // a merged person is read under every id; this is the "mark as read" that also counts in incognito mode
+            val l = Store.linked(k)
+            if (c.unread > 0 || l.any { Store.meta(it).markedUnread || (Store.chat(it)?.unread ?: 0) > 0 }) {
+                l.forEach { x ->
+                    if (Store.meta(x).markedUnread) Store.editMeta(x) { it.copy(markedUnread = false) }
+                    if ((Store.chat(x)?.unread ?: 0) > 0) Engine.markRead(x)
+                    Notifier.cancel(x)
+                }
+                Store.markSeen(l, true)
             } else Store.editMeta(k) { it.copy(markedUnread = true) }
         }
         "lowp" -> Store.editMeta(k) { it.copy(lowPriority = !it.lowPriority, archived = false) }
         "snooze" -> Store.editMeta(k) { it.copy(snoozeUntil = System.currentTimeMillis() + 3 * 3_600_000L) }
+        "call", "video" -> app.booper.engine.Calls.start(Nav.activity ?: Engine.appContext(), k, a == "video")
+        "info" -> { val go = { Nav.push(Screen.ChatInfo(k)) }; if (Store.meta(k).locked && Prefs.v.chatLock) Nav.auth(L("Locked chat")) { go() } else go() }
+        "locked" -> Nav.auth(L("Locked chats")) { Ui.space = "locked" }
     }
 }
 
@@ -382,21 +400,14 @@ fun InboxScreen() {
                 }
             } }
         }, state = Ui.listState, contentPadding = PaddingValues(bottom = 12.dp)) {
+            if (Ui.space == HiddenVault.SPACE && Ui.query.isBlank()) item { MenuRow(Icons.Outlined.Lock, L("Decoy PIN"), sub = L("A second PIN that opens an empty vault")) { HiddenVault.askDecoy = true } }
             if (pinned.isNotEmpty()) item {
                 val rows = if (s.favRows == 1 || pinned.size <= 4) 1 else 2
                 val onMoveFav: (Int, Int) -> Unit = { from, to ->
                     val l = pinned.toMutableList(); val it2 = l.removeAt(from); l.add(to.coerceIn(0, l.size), it2)
                     l.forEachIndexed { i, x -> Store.editMeta(x.key) { m -> m.copy(pinOrder = i + 1L) } }
                 }
-                // swiping the favorites up or down opens the locked chats (after unlocking)
-                Box(Modifier.pointerInput(Unit) {
-                    var tot = 0f
-                    detectVerticalDragGestures(
-                        onDragStart = { tot = 0f },
-                        onDragEnd = { if (Math.abs(tot) > 110f) Nav.auth(L("Locked chats")) { Ui.space = "locked" } },
-                        onDragCancel = { tot = 0f },
-                        onVerticalDrag = { ch, d -> ch.consume(); tot += d })
-                }) {
+                Box {
                     if (rows == 1) LazyRow(contentPadding = PaddingValues(horizontal = 22.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         items(pinned, key = { it.key }) { c -> Favorite(c, meta[c.key] ?: ChatMeta(), s, pinned.indexOf(c), 1, onMoveFav) }
                     } else androidx.compose.foundation.lazy.grid.LazyHorizontalGrid(androidx.compose.foundation.lazy.grid.GridCells.Fixed(2),
@@ -508,9 +519,24 @@ private fun Favorite(c: Chat, m: ChatMeta, s: Settings, index: Int, rows: Int, o
     var off by remember { mutableStateOf(0f) }
     var dragging by remember { mutableStateOf(false) }
     val stepPx = with(androidx.compose.ui.platform.LocalDensity.current) { 98.dp.toPx() }
+    val hap = LocalHapticFeedback.current
+    // pulled up or down: an action each way, only when pulled far enough
+    var pull by remember { mutableStateOf(0f) }
+    val farPx = stepPx * 0.75f
+    val act = if (pull < 0) s.favUp else s.favDown
+    val cNow by androidx.compose.runtime.rememberUpdatedState(c)
     Column(Modifier.width(84.dp).zIndex(if (dragging) 1f else 0f)
-        .graphicsLayer { translationX = off; scaleX = if (dragging) 1.1f else 1f; scaleY = if (dragging) 1.1f else 1f; alpha = if (dragging) 0.9f else 1f }
+        .graphicsLayer { translationX = off; translationY = (pull * 0.35f).coerceIn(-40f, 40f); scaleX = if (dragging) 1.1f else 1f; scaleY = if (dragging) 1.1f else 1f; alpha = if (dragging) 0.9f else 1f }
         .clickable { Nav.openChat(c.key) }
+        .pointerInput(c.key, s.favUp, s.favDown) {
+            detectVerticalDragGestures(onDragStart = { pull = 0f }, onDragCancel = { pull = 0f }, onDragEnd = {
+                val a = if (pull < 0) s.favUp else s.favDown; val go = Math.abs(pull) >= farPx
+                pull = 0f; if (go) runAction(a, cNow)
+            }) { ch, d ->
+                ch.consume(); val was = Math.abs(pull) >= farPx; pull += d
+                if (!was && Math.abs(pull) >= farPx && s.haptics) hap.performHapticFeedback(HapticFeedbackType.LongPress)
+            }
+        }
         .pointerInput(c.key, index) {
             detectDragGesturesAfterLongPress(
                 onDragStart = { dragging = true },
@@ -528,17 +554,24 @@ private fun Favorite(c: Chat, m: ChatMeta, s: Settings, index: Int, rows: Int, o
             if (c.group && c.avatarSrc() == null) GroupDefault(80.dp) else Avatar(c.avatarSrc(), c.name(), 80.dp, null, m.locked)
             if (c.unread > 0 || m.markedUnread) Box(Modifier.align(Alignment.TopEnd).size(22.dp).clip(CircleShape).background(MaterialTheme.colorScheme.background).padding(3.dp).clip(CircleShape).background(if (m.muted) Color.Black else MaterialTheme.colorScheme.onSurface).then(if (m.muted) Modifier.border(1.dp, Color.Gray, CircleShape) else Modifier))
             if (acc != null && s.netBadges) NetBadge(acc.network, Modifier.align(Alignment.BottomEnd), 24.dp, acc.id)
+            val p = (Math.abs(pull) / farPx).coerceIn(0f, 1f)
+            if (p > 0.15f && act != "none") Box(Modifier.size(80.dp).clip(CircleShape).background(if (p >= 1f) actionColor(act) else Color.Black.copy(alpha = 0.7f * p)), contentAlignment = Alignment.Center) {
+                Icon(actionIcon(act), actionLabel(act), Modifier.size((22 + 12 * p).dp).graphicsLayer { alpha = p }, tint = Color.White)
+            }
         }
         Spacer(Modifier.height(6.dp))
-        Text(c.name(), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp)
+        Text(if (Math.abs(pull) >= farPx) actionLabel(act) else c.name(), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp)
     }
 }
 
 @Composable
 private fun SwipeRow(c: Chat, m: ChatMeta, s: Settings) {
-    // the sideways swipe is taken by Inbox / Archive; the actions stay in the long-press menu
-    if (s.swipePages) { ChatRow(c, m, s); return }
     val hap = LocalHapticFeedback.current
+    // to the left goes to the archive (and back from it to the right); to the right is free in every other list
+    if (s.swipePages) {
+        if (Ui.space == "archive" || s.rowRight == "none") ChatRow(c, m, s) else PullRow(c, m, s)
+        return
+    }
     val state = rememberSwipeToDismissBoxState(confirmValueChange = { v ->
         when (v) {
             SwipeToDismissBoxValue.StartToEnd -> { runAction(s.swipeRight, c); if (s.haptics) hap.performHapticFeedback(HapticFeedbackType.LongPress) }
@@ -564,6 +597,37 @@ private fun SwipeRow(c: Chat, m: ChatMeta, s: Settings) {
                 }
             }
         }) { ChatRow(c, m, s) }
+}
+
+/** A row that is pulled to the right for its action; a swipe to the left is left to the list. */
+@Composable
+private fun PullRow(c: Chat, m: ChatMeta, s: Settings) {
+    val hap = LocalHapticFeedback.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var dx by remember { mutableStateOf(0f) }
+    val far = with(androidx.compose.ui.platform.LocalDensity.current) { 96.dp.toPx() }
+    val cNow by androidx.compose.runtime.rememberUpdatedState(c)
+    Box(Modifier.pointerInput(c.key, s.rowRight) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            val st = awaitHorizontalTouchSlopOrCancellation(down.id) { ch, over -> if (over > 0 && Ui.selected.isEmpty()) { ch.consume(); dx = over } }
+            if (st != null) {
+                val ok = horizontalDrag(st.id) { ch ->
+                    val was = dx >= far
+                    dx = (dx + ch.position.x - ch.previousPosition.x).coerceIn(0f, far * 1.5f); ch.consume()
+                    if (!was && dx >= far && s.haptics) hap.performHapticFeedback(HapticFeedbackType.LongPress)
+                }
+                if (ok && dx >= far) runAction(s.rowRight, cNow)
+                scope.launch { androidx.compose.animation.core.animate(dx, 0f) { v, _ -> dx = v } }
+            }
+        }
+    }) {
+        val p = (dx / far).coerceIn(0f, 1f)
+        if (dx > 0f) Row(Modifier.matchParentSize().background(if (p >= 1f) actionColor(s.rowRight) else Color.Black).padding(start = 22.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(actionIcon(s.rowRight), actionLabel(s.rowRight), Modifier.size((20 + 8 * p).dp).graphicsLayer { alpha = p }, tint = Color.White)
+        }
+        Box(Modifier.graphicsLayer { translationX = dx }) { ChatRow(c, m, s) }
+    }
 }
 
 private val senderRe = Regex("""^([^:\n]{1,28}):\s+(.+)$""", RegexOption.DOT_MATCHES_ALL)
@@ -632,15 +696,18 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
                         // photos and stickers show themselves instead of their name
                         val typing = app.booper.engine.Native.typingNow.containsKey(c.key)
                         // the same newest message the row's text comes from (merged chats included); a caption does not hide the picture
-                        val pic = if (typing || hidden || m.locked || reacted) null else (listOf(c.key) + Store.linked(c.key)).distinct().flatMap { allMsgs[it].orEmpty() }.maxByOrNull { it.ts }
-                            ?.media?.firstOrNull { it.type == "image" || it.type == "sticker" }?.src
+                        // a reaction shows the picture or video it is about
+                        val about = if (typing || hidden || m.locked) null else (listOf(c.key) + Store.linked(c.key)).distinct().flatMap { allMsgs[it].orEmpty() }
+                            .let { l -> if (reacted) l.firstOrNull { it.id == note?.msgId } else l.maxByOrNull { it.ts } }?.takeIf { !it.viewOnce && !it.deleted }
+                        val md = about?.media?.firstOrNull { it.type == "image" || it.type == "sticker" || it.type == "video" }
+                        val pic = md?.src?.substringBefore("#v=")
                         val thumb = if (pic != null && mv >= 0) Engine.mediaFile(pic) ?: pic.takeIf { it.startsWith("http") } else null
-                        if (pic != null && thumb == null && s.autoPhotos && !Engine.tapToLoad(c.key)) LaunchedEffect(pic) { app.booper.engine.Native.downloadMedia(c.key, pic) }
+                        if (pic != null && md?.type != "video" && thumb == null && s.autoPhotos && !Engine.tapToLoad(c.key)) LaunchedEffect(pic) { app.booper.engine.Native.downloadMedia(c.key, pic) }
                         if (draft != null && !typing && !m.locked) Text(androidx.compose.ui.text.buildAnnotatedString {
                             pushStyle(androidx.compose.ui.text.SpanStyle(color = Color(0xFF25D366), fontWeight = FontWeight.Medium)); append(L("Draft") + ": "); pop(); append(draft.trim())
                         }, fontSize = 14.sp, lineHeight = 19.sp, maxLines = if (s.compact) 1 else 2, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.82f))
-                        else PreviewText(if (app.booper.engine.Native.typingNow.containsKey(c.key)) L("typing…") else if (mm != null) "${mm.groupValues[1].trim()}: ${mm.groupValues[2]}" else shownPreview,
-                            m.locked, if (s.compact) 1 else 2, MaterialTheme.colorScheme.onSurface.copy(alpha = if (unread) 1f else 0.82f), thumb = thumb)
+                        else PreviewText(if (app.booper.engine.Native.typingNow.containsKey(c.key)) L("typing…") else if (mm != null) "${mm.groupValues[1].trim()}: ${mm.groupValues[2]}" else if (reacted && thumb != null && about?.text.isNullOrBlank()) shownPreview.substringBeforeLast(" · ") else shownPreview,
+                            m.locked, if (s.compact) 1 else 2, MaterialTheme.colorScheme.onSurface.copy(alpha = if (unread) 1f else 0.82f), thumb = thumb, video = md?.type == "video", after = reacted)
                     }
                     if (unread) Box(Modifier.padding(start = 8.dp, top = 2.dp).defaultMinSize(minWidth = 20.dp, minHeight = 20.dp).clip(CircleShape)
                         // muted chats: the count inverted, white on black, so it does not call for attention
@@ -903,7 +970,8 @@ fun SpacesScreen() {
     var edit by remember { mutableStateOf(false) }
     var menuFor by remember { mutableStateOf<String?>(null) }
     fun go(s: String) { Ui.space = s; Nav.pop() }
-    fun unread(pred: (Chat) -> Boolean) = chatsMap.values.flatten().count { pred(it) && it.unread > 0 && meta[it.key]?.hidden != true }
+    fun unread(pred: (Chat) -> Boolean) = chatsMap.values.flatten().filter { pred(it) && (it.unread > 0 || meta[it.key]?.markedUnread == true) && meta[it.key]?.hidden != true && !isStoryChat(it.id) }
+        .distinctBy { c -> meta[c.key]?.link?.ifBlank { null } ?: c.key }.size
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 130.dp)) {
             item {
@@ -918,6 +986,7 @@ fun SpacesScreen() {
             item { MenuRow(Icons.Outlined.Inbox, L("Inbox"), selected = Ui.space == "inbox", trailing = { Count(unread { meta[it.key]?.archived != true }) }) { go("inbox") } }
             item { MenuRow(Icons.Outlined.Archive, L("Archive"), selected = Ui.space == "archive") { go("archive") } }
             item { MenuRow(Icons.Outlined.AutoStories, L("Stories")) { Nav.replace(Screen.Stories) } }
+            item { MenuRow(Icons.Outlined.Bookmark, L("Bookmarks")) { Nav.replace(Screen.Starred("")) } }
             item { MenuRow(Icons.Outlined.AddBox, L("Create Label")) { Ui.labelDialog = true; Nav.pop() } }
             item { MenuRow(Icons.Outlined.AccessTime, L("Reminders"), selected = Ui.space == "reminders") { go("reminders") } }
             item { MenuRow(Icons.Outlined.Update, L("Send Later"), trailing = { Count(sched.count { meta[it.chatKey]?.hidden != true }) }) { Nav.replace(Screen.SendLater) } }

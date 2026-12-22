@@ -134,7 +134,7 @@ class ActionReceiver : BroadcastReceiver() {
                 }
             }
             MUTE -> { val key = i.getStringExtra("chat") ?: return; Store.editMeta(key) { it.copy(muted = true) }; Notifier.cancel(key) }
-            READ -> { val key = i.getStringExtra("chat") ?: return; Engine.markRead(key); Notifier.cancel(key) }
+            READ -> { val key = i.getStringExtra("chat") ?: return; Store.linked(key).let { l -> l.forEach { Engine.markRead(it); Notifier.cancel(it) }; Store.markSeen(l, true) } }
             DECLINE -> { val id = i.getStringExtra("x") ?: return; app.booper.engine.Native.declineCall(i.getStringExtra("acc") ?: return, id); Notifier.callEnd(id) }
             MAIL_READ -> {
                 val uid = i.getLongExtra("uid", 0); val pr = goAsync()

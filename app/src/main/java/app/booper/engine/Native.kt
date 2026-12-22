@@ -370,7 +370,8 @@ object Native : Listener {
         runCatching { Mobile.cancelUpload(pid) }
         Store.removeMessage(key, pid)
     }
-    fun sendMedia(key: String, mime: String, name: String, data: ByteArray, caption: String, wave: String = "", once: Boolean = false) = io.launch {
+    fun sendMedia(key: String, mime: String, name: String, raw: ByteArray, caption: String, wave: String = "", once: Boolean = false) = io.launch {
+        val data = if (Store.hidePlace && (mime.contains("image/") || mime.contains("video/"))) runCatching { PlaceFree.clean(raw) }.getOrDefault(raw) else raw
         AutoArchive.onOutgoing(key)
         val vo = once && (net(key) == "whatsapp" || net(key) == "telegram") && listOf("image/", "video/", "audio/").any { mime.startsWith(it) }
         // Show the message right away with an "Uploading…" label; the real one replaces it when the server confirms.
@@ -483,20 +484,35 @@ object Native : Listener {
             "chats" -> {
                 val a = o.getJSONArray("chats")
                 val incoming = (0 until a.length()).map { chatOf(acc, a.getJSONObject(it)) }
-                val old = Store.chats.value[acc].orEmpty().associateBy { it.id }
-                val merged = incoming.map { c -> old[c.id]?.let { p -> c.copy(avatar = c.avatar ?: p.avatar, title = c.title.ifBlank { p.title }, preview = c.preview.ifBlank { p.preview }, time = c.time.ifBlank { p.time }, order = if (c.order > 0) c.order else p.order) } ?: c }
-                val ids = merged.map { it.id }.toHashSet()
-                Store.setChats(acc, merged + old.values.filter { it.id !in ids })
+                val ids = incoming.map { it.id }.toHashSet()
+                Store.editChats(acc) { l ->
+                    val old = l.associateBy { it.id }
+                    incoming.map { c ->
+                        val p = old[c.id]
+                        // WhatsApp hands over its history in pieces: an older piece must not bring old numbers back
+                        val stale = p != null && account.network.id == "whatsapp" && c.order > 0 && p.order > c.order
+                        val n = if (Engine.looking(c.key)) 0 else if (stale) p!!.unread else Store.unreadOf(c.key, c.unread, c.order)
+                        if (p == null) c.copy(unread = n)
+                        else c.copy(unread = n, avatar = c.avatar ?: p.avatar, title = c.title.ifBlank { p.title }, preview = if (stale) p.preview else c.preview.ifBlank { p.preview },
+                            time = if (stale) p.time else c.time.ifBlank { p.time }, order = if (stale || c.order <= 0) p.order else c.order)
+                    } + l.filter { it.id !in ids }
+                }
                 resolveLids(acc)
             }
             "chat" -> {
                 val c = chatOf(acc, o.getJSONObject("chat"))
-                Store.upsertChat(c, Engine.visibleChat == c.key)
+                Store.upsertChat(c, Engine.looking(c.key))
             }
             // the last message of a chat was changed or deleted: nothing new to count
             "preview" -> {
                 val c = chatOf(acc, o.getJSONObject("chat"))
                 if (Store.chat(c.key) != null) Store.setChatField(c.key) { it.copy(title = c.title.ifBlank { it.title }, preview = c.preview, time = c.time.ifBlank { it.time }, order = if (c.order > 0) c.order else it.order) }
+            }
+            // read, or marked as read, on the phone or another device
+            "read" -> {
+                val key = "$acc|${o.getString("chat")}"; val a = o.optJSONArray("ids")
+                val left = Store.readElsewhere(key, o.optLong("ts"), (0 until (a?.length() ?: 0)).map { a!!.getString(it) }.toSet(), o.optInt("left", -1))
+                if (left == 0) Store.linked(key).forEach { Notifier.cancel(it) }
             }
             "presence" -> onPresence(account, o)
             "message" -> {
@@ -505,12 +521,14 @@ object Native : Listener {
                 Store.mergeMessages(key, listOf(m))
                 if (!m.out) {
                     AutoArchive.onIncoming(key)
+                    // it is being looked at right now
+                    if (Engine.looking(key)) { val told = !Prefs.v.incognito; if (told) markRead(key); Store.markSeen(listOf(key), told) }
                     // "only when I am mentioned" also reaches through a mute that was set on the network
                     if (Store.meta(key).mentions) { if (m.mention) Notifier.native(account, key, m) }
                     else if (!o.optBoolean("muted")) Notifier.native(account, key, m)
                 }
                 // I wrote to them from another device (phone, WhatsApp Web…): the chat leaves the archive here too
-                else if (m.ts == 0L || System.currentTimeMillis() - m.ts < 10 * 60_000L) AutoArchive.onOutgoing(key)
+                else { if (m.ts > 0) Store.readElsewhere(key, m.ts); if (m.ts == 0L || System.currentTimeMillis() - m.ts < 10 * 60_000L) AutoArchive.onOutgoing(key) }
             }
             // a poll with new votes, an edited text, a live location that moved
             "edited" -> Store.rewrite("$acc|${o.getString("chat")}", o.getString("id"), o.getString("text"))
@@ -541,8 +559,8 @@ object Native : Listener {
             "alias" -> Store.addAlias("$acc|${o.getString("lid")}", "$acc|${o.getString("pn")}")
             "names" -> {
                 val n = o.getJSONObject("names")
-                Store.chats.value[acc]?.let { l ->
-                    Store.setChats(acc, l.map { c -> if (n.has(c.id) && (c.title.startsWith("+") || c.title == c.id || c.title.all { ch -> ch.isDigit() })) c.copy(title = n.getString(c.id)) else c })
+                Store.editChats(acc) { l ->
+                    l.map { c -> if (n.has(c.id) && (c.title.startsWith("+") || c.title == c.id || c.title.all { ch -> ch.isDigit() })) c.copy(title = n.getString(c.id)) else c }
                 }
                 resolveLids(acc)
             }

@@ -718,14 +718,12 @@ func (a *dcAccount) event(typ string, d json.RawMessage) {
 	case "MESSAGE_ACK":
 		var x struct {
 			Channel string `json:"channel_id"`
+			Message string `json:"message_id"`
 		}
 		if json.Unmarshal(d, &x) == nil {
 			// read on another device
-			a.mu.Lock()
-			c := a.chans[x.Channel]
-			a.mu.Unlock()
-			if _, ok := a.shown(x.Channel); ok && c != nil {
-				emit("chat", a.id, map[string]any{"chat": a.chatOf(c)})
+			if id, ok := a.shown(x.Channel); ok {
+				emit("read", a.id, map[string]any{"chat": id, "ts": snowflake(x.Message)})
 			}
 		}
 	case "GUILD_CREATE":

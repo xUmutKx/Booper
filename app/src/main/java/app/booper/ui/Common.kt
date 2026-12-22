@@ -83,6 +83,9 @@ sealed class Screen {
     data object About : Screen()
     data object CrashLog : Screen()
     data object RedditFilter : Screen()
+    /** Bookmarks of one chat, or of all with an empty key. */
+    data class Starred(val key: String) : Screen()
+    data class ChatStats(val key: String) : Screen()
     /** A location sent in a chat; [text] is what it was when opened. */
     data class Place(val key: String, val id: String, val text: String) : Screen()
     data object Stories : Screen()

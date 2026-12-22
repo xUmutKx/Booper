@@ -2,6 +2,8 @@
 
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.Videocam
+import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.AlternateEmail
@@ -264,6 +266,7 @@ object Voice {
     private var chat = ""
     private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.Main)
     private var follow: kotlinx.coroutines.Job? = null
+    private var quiet: kotlinx.coroutines.Job? = null
     fun start(id: String, f: File, key: String = "") {
         stop()
         runCatching {
@@ -271,6 +274,18 @@ object Voice {
             mp = MediaPlayer().apply { setWakeMode(Engine.appContext(), android.os.PowerManager.PARTIAL_WAKE_LOCK); setDataSource(f.absolutePath)
                 setOnCompletionListener { lastPos = 0; paused = true; playing = null; next(id) }; prepare(); applySpeed(this); start() }
             file = f; playing = id; current = id; paused = false; chat = key
+            if (app.booper.engine.Silence.skip && (mp?.duration ?: 0) > 15_000) quiet = scope.launch {
+                val left = withContext(Dispatchers.Default) { app.booper.engine.Silence.find(f) }.toMutableList()
+                // every pause is jumped over once, so going back to it still plays it
+                while (left.isNotEmpty() && current == id) {
+                    val p = mp ?: break
+                    if (playing == id) runCatching {
+                        val at = p.currentPosition
+                        left.firstOrNull { (a, b) -> at in (a + 200)..(b - 400) }?.let { x -> left.remove(x); p.seekTo((x.second - 200).toLong(), MediaPlayer.SEEK_CLOSEST) }
+                    }
+                    kotlinx.coroutines.delay(80)
+                }
+            }
         }
     }
     /** The voice message after [id] in the same chat plays by itself. */
@@ -307,7 +322,7 @@ object Voice {
         if (current != id || mp == null) { start(id, f, key) }
         mp?.let { p -> runCatching { p.seekTo((p.duration * frac.coerceIn(0f, 1f)).toInt()) } }
     }
-    fun stop() { follow?.cancel(); follow = null; runCatching { mp?.stop(); mp?.release() }; mp = null; playing = null; current = null; paused = false; chat = "" }
+    fun stop() { follow?.cancel(); follow = null; quiet?.cancel(); quiet = null; runCatching { mp?.stop(); mp?.release() }; mp = null; playing = null; current = null; paused = false; chat = "" }
 }
 
 @Composable
@@ -384,22 +399,20 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     DisposableEffect(key) {
         Engine.visibleChat = key
         Engine.openChat(key)
-        if (!bubble) Notifier.cancel(key)
-        Store.linked(key).forEach { k ->
-            if (!bubble) Notifier.cancel(k)
-            if (k != key) { Engine.openChat(k); Engine.closeChat(k) }
-            Store.editMeta(k) { it.copy(markedUnread = false) }
-            Store.setChatField(k) { it.copy(unread = 0) }
-        }
+        Store.linked(key).forEach { k -> if (k != key) { Engine.openChat(k); Engine.closeChat(k) } }
+        Engine.seen(key, keepNotice = bubble)
         onDispose {
             // with two panes the next chat is already open by now
-            if (Engine.visibleChat == key) Engine.visibleChat = null
+            Engine.leftChat(key)
             Voice.stop()
             Store.editMeta(key) { it.copy(lastSeenMsg = Store.messages.value[key]?.lastOrNull()?.id ?: it.lastSeenMsg) }
             Engine.closeChat(key)
             if (!quick && !bubble) app.booper.engine.AutoArchive.onLeave(key, replied)
         }
     }
+    // back from another app: what came in the meantime is read now (a locked app takes this screen away first)
+    val front by Engine.front.collectAsState()
+    LaunchedEffect(key, front > 0) { if (front > 0) { kotlinx.coroutines.delay(400); if (Engine.visibleChat == key) Engine.seen(key, keepNotice = bubble) } }
     var newBelow by remember { mutableStateOf(0) }
     var seek by remember { mutableStateOf<Message?>(null) }
     var lastSize by remember { mutableStateOf(msgs.size) }
@@ -415,6 +428,8 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     LaunchedEffect(mv, msgs.size, m.gallery) { if (m.gallery) withContext(Dispatchers.IO) { exportChatMedia(ctx, home) } }
     LaunchedEffect(list.canScrollForward, msgs.size) { if (!list.canScrollForward && msgs.size >= 20) Engine.loadMore(key) }
 
+    // opened from the bookmarks: go to that message
+    LaunchedEffect(Ui.jump) { val id = Ui.jump; if (id.isNotEmpty()) { kotlinx.coroutines.delay(350); seek = Message("", false, "", replyId = id); Ui.jump = "" } }
     // a tap on a quoted message goes to the original
     var flash by remember { mutableStateOf("") }
     val byId = remember(msgs) { msgs.associateBy { it.id } }
@@ -558,8 +573,9 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     // replying to or editing a message: the keyboard opens at once so you can type
     LaunchedEffect(reply, editing) { if (reply != null || editing != null) { kotlinx.coroutines.delay(200); runCatching { focus.requestFocus(); kb?.show() } } }
     val enter by animateFloatAsState(if (entered) 1f else 0f, tween(380, easing = FastOutSlowInEasing), label = "enter")
-    val wall = if (s.chatWallpaper != 0L) s.chatWallpaper.color() else MaterialTheme.colorScheme.background
-    val wallImg = remember(s.wallpaperImage) { s.wallpaperImage.takeIf { it.isNotBlank() }?.let { File(ctx.filesDir, it) }?.takeIf { it.exists() } }
+    val wall = if (m.wall != 0L) m.wall.color() else if (s.chatWallpaper != 0L) s.chatWallpaper.color() else MaterialTheme.colorScheme.background
+    // the chat's own picture, else its own colour, else what all chats have
+    val wallImg = remember(s.wallpaperImage, m.wallImage, m.wall) { m.wallImage.ifBlank { if (m.wall != 0L) "" else s.wallpaperImage }.takeIf { it.isNotBlank() }?.let { File(ctx.filesDir, it) }?.takeIf { it.exists() } }
     Column(Modifier.fillMaxSize().graphicsLayer { alpha = enter; translationY = (1f - enter) * 90f }.background(if (quick) Color.Black.copy(alpha = 0.92f) else wall)
         .let { if (wallImg != null && !quick) it.paint(coil.compose.rememberAsyncImagePainter(wallImg), contentScale = ContentScale.Crop) else it }.statusBarsPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -885,7 +901,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                                 close()
                             } }
                             PopRow(if (msg.id in m.bookmarks) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder, if (msg.id in m.bookmarks) L("Remove bookmark") else L("Bookmark")) {
-                                Store.editMeta(key) { if (msg.id in it.bookmarks) it.copy(bookmarks = it.bookmarks - msg.id) else it.copy(bookmarks = it.bookmarks + msg.id) }; close()
+                                Store.star(key, msg); close()
                             }
                             if (msg.media.isNotEmpty() && !msg.viewOnce) PopRow(Icons.Outlined.Share, L("Share")) { val k = sk(msg); close(); scope.launch { shareMessageMedia(ctx, k, msg) } }
                         }
@@ -973,8 +989,8 @@ fun linkified(t: String): androidx.compose.ui.text.AnnotatedString {
 private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, lastOfRun: Boolean, group: Boolean, bookmarked: Boolean, quick: Boolean, mv: Int,
                    onLong: () -> Unit, onReply: () -> Unit, net: Network? = null, chatKey: String = Ui.chatKey, onQuote: () -> Unit = {}) {
     val hap = LocalHapticFeedback.current
-    val bg = if (msg.out) (if (m.bubbleColor != 0L) m.bubbleColor else if (s.nativeColors && net != null) nativeBubble(net) else s.bubbleOut).color() else s.bubbleIn.color()
-    val fg = if (msg.out) s.bubbleOutText.color() else s.bubbleInText.color()
+    val bg = if (msg.out) (if (m.bubbleColor != 0L) m.bubbleColor else if (s.nativeColors && net != null) nativeBubble(net) else s.bubbleOut).color() else (if (m.bubbleIn != 0L) m.bubbleIn else s.bubbleIn).color()
+    val fg = (if (msg.out) s.bubbleOutText else s.bubbleInText).color().let { if ((if (msg.out) m.bubbleColor else m.bubbleIn) != 0L) readable(it, bg) else it }
     val shape = bubbleShape(msg.out, s.bubbleRadius, s.bubbleTails, grouped)
     val obscure = s.obscureAll || m.obscure
     var reveal by remember { mutableStateOf(false) }
@@ -1376,9 +1392,6 @@ fun ChatInfoScreen(key: String) {
             }
         }
     }
-    val pickAvatar = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { u ->
-        if (u != null) scope.launch { val b = withContext(Dispatchers.IO) { ctx.contentResolver.openInputStream(u)?.use { it.readBytes() } }; Engine.setAvatarOverride(key, b) }
-    }
     if (gEdit.isNotEmpty()) {
         var v by remember(gEdit) { mutableStateOf(when (gEdit) { "name" -> gName.ifBlank { c?.title ?: "" }; "topic" -> gDesc; else -> "" }) }
         AlertDialog(onDismissRequest = { gEdit = "" },
@@ -1412,14 +1425,21 @@ fun ChatInfoScreen(key: String) {
         item {
             Box {
                 val avs = if (mv >= 0) c?.avatarSrc() else null
-                Box(Modifier.clip(CircleShape).clickable { avs?.let { Nav.push(Screen.MediaView(it)) } }) { if (c?.group == true && avs == null) GroupDefault(88.dp) else Avatar(avs, c?.name() ?: "", 88.dp, badge = false) }
+                Box(Modifier.clip(CircleShape).clickable {
+                    // all photos: the ones chosen here, then the network's own
+                    val l = (Engine.photos(key) + listOfNotNull(c?.avatar)).distinct().map { GalleryItem(it, false) }
+                    if (l.isNotEmpty()) Nav.push(Screen.Gallery(l, 0))
+                }) { if (c?.group == true && avs == null) GroupDefault(88.dp) else Avatar(avs, c?.name() ?: "", 88.dp, badge = false) }
                 Box(Modifier.align(Alignment.BottomEnd).offset(x = 4.dp, y = 4.dp).size(30.dp).clip(CircleShape).background(Color.White)
-                    .clickable { pickAvatar.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, contentAlignment = Alignment.Center) {
+                    .clickable { dlg = "photos" }, contentAlignment = Alignment.Center) {
                     Icon(Icons.Outlined.PhotoCamera, null, tint = Color.Black, modifier = Modifier.size(16.dp))
                 }
             }
             Spacer(Modifier.height(14.dp))
-            Text(c?.name() ?: "", fontSize = 22.sp, fontWeight = FontWeight.Medium, modifier = Modifier.clickable { dlg = "nick" })
+            Row(Modifier.padding(horizontal = 24.dp).clip(RoundedCornerShape(14.dp)).clickable { dlg = "nick" }.padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(c?.name() ?: "", Modifier.weight(1f, false), fontSize = 22.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Icon(Icons.Outlined.Edit, L("Nickname"), Modifier.padding(start = 10.dp).size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             val digits = c?.id?.substringBefore("@").orEmpty()
             val sub = listOfNotNull(if (acc?.network == Network.WHATSAPP && digits.isNotEmpty() && digits.all(Char::isDigit) && c?.group != true) "+$digits" else null,
                 acc?.network?.title, acc?.name).joinToString(" · ")
@@ -1505,13 +1525,15 @@ fun ChatInfoScreen(key: String) {
                 }
             }
         }
+        item { MenuRow(Icons.Outlined.Description, L("Private note"), sub = m.note.ifBlank { L("Only you see it") }.let { if (it.length > 160) it.take(160) + "…" else it }) { dlg = "note" } }
+        item { MenuRow(Icons.Outlined.BarChart, L("Chat statistics"), sub = L("Who writes more, and when")) { Nav.push(Screen.ChatStats(key)) } }
         item { MenuRow(Icons.Outlined.Search, L("Search & Media")) { Nav.push(Screen.ChatMedia(key)) } }
         if (c?.group == true) item { MenuRow(Icons.Outlined.Groups, L("Group icon")) { dlg = "icon" } }
         item {
             fun flip() { Store.editMeta(key) { it.copy(gallery = !it.gallery) }; if (Store.meta(key).gallery) scope.launch(Dispatchers.IO) { exportChatMedia(ctx, key) } }
             MenuRow(Icons.Outlined.PhotoLibrary, L("Media visibility"), sub = L("Show downloaded media in the gallery"), trailing = { BSwitch(m.gallery) { flip() } }) { flip() }
         }
-        item { MenuRow(Icons.Outlined.Bookmark, L("Bookmarks"), trailing = { Icon(Icons.Outlined.ChevronRight, null) }) { dlg = "bm" } }
+        item { MenuRow(Icons.Outlined.Bookmark, L("Bookmarks"), trailing = { Icon(Icons.Outlined.ChevronRight, null) }) { Nav.push(Screen.Starred(key)) } }
         item { MenuRow(if (m.muted) Icons.Outlined.Notifications else Icons.Outlined.NotificationsOff, if (m.muted) L("Unmute") else L("Mute")) { Store.editMeta(key) { it.copy(muted = !it.muted) } } }
         if (c?.group == true && acc?.network?.native == true) item {
             SwitchRow(Icons.Outlined.AlternateEmail, L("Only when I am mentioned"), L("This group notifies only when you are named or someone answers you"), m.mentions) { v -> Store.linked(key).forEach { k -> Store.editMeta(k) { it.copy(mentions = v, muted = if (v) false else it.muted) } } }
@@ -1526,7 +1548,7 @@ fun ChatInfoScreen(key: String) {
             L("Vibration").takeIf { m.vibrate != 0 }).joinToString(" · ")) { dlg = "sound" } }
         item { MenuRow(Icons.Outlined.Bedtime, if (m.snoozeUntil > System.currentTimeMillis()) L("Unsnooze") else L("Snooze")) {
             if (m.snoozeUntil > System.currentTimeMillis()) Store.editMeta(key) { it.copy(snoozeUntil = 0) } else { dlg = "snooze" } } }
-        item { MenuRow(Icons.Outlined.FormatPaint, L("Appearance")) { dlg = "color" } }
+        item { MenuRow(Icons.Outlined.FormatPaint, L("Look of this chat"), sub = L("Bubble colors and background")) { dlg = "look" } }
         item { MenuRow(Icons.Outlined.ChatBubbleOutline, L("Bubble"), sub = listOf(L("Default"), L("Always"), L("Never"))[m.bubble.coerceIn(0, 2)]) {
             Store.editMeta(key) { it.copy(bubble = (it.bubble + 1) % 3) }
         } }
@@ -1552,9 +1574,7 @@ fun ChatInfoScreen(key: String) {
             Nav.auth(L("Chat lock")) { Store.editMeta(key) { it.copy(locked = !it.locked) } } } }
         item { MenuRow(Icons.Outlined.VisibilityOff, if (m.hidden) L("Take out of the vault") else L("Move to hidden vault"), sub = L("Appears nowhere and sends no notifications")) {
             if (m.hidden) HiddenVault.hide(key, false) else { val had = HiddenVault.hasPin; HiddenVault.put(key); if (had) Nav.home() } } }
-        item { MenuRow(Icons.Outlined.Edit, L("Nickname"), sub = m.nick.ifBlank { null }) { dlg = "nick" } }
         item { MenuRow(Icons.Outlined.Download, L("Export chat"), sub = L("Back up this chat as a text file")) { exportChat.launch(((c?.title ?: "chat").replace(Regex("[^\\p{L}\\p{N} ._-]"), "") + ".txt")) } }
-        if (mv >= 0 && Engine.avatarOverride(key) != null) item { MenuRow(Icons.Outlined.Delete, L("Remove custom photo")) { Engine.setAvatarOverride(key, null) } }
     }
     when (dlg) {
         "snooze" -> TimePickDialog(L("Snooze"), { dlg = "" }) { t -> Store.editMeta(key) { it.copy(snoozeUntil = t) } }
@@ -1563,24 +1583,14 @@ fun ChatInfoScreen(key: String) {
         "merge" -> MergePicker(key) { dlg = "" }
         "sound" -> ChatSoundDialog(key, m) { dlg = "" }
         "icon" -> GroupIconPicker(key) { dlg = "" }
-        "color" -> ColorPickDialog(L("Bubble color for this chat"), m.bubbleColor, { dlg = "" }) { col -> Store.editMeta(key) { it.copy(bubbleColor = col) } }
-        "nick" -> NickDialog(m.nick, c?.title ?: "", { dlg = "" }) { n -> Store.editMeta(key) { it.copy(nick = n) } }
+        "look" -> LookSheet(key, m) { dlg = "" }
+        "note" -> NoteSheet(key, m.note) { dlg = "" }
+        "photos" -> PhotosSheet(key) { dlg = "" }
+        "nick" -> NickSheet(key, m.nick, c?.title ?: "") { dlg = "" }
         "info" -> AlertDialog(onDismissRequest = { dlg = "" }, confirmButton = { TextButton({ dlg = "" }) { Text(L("Close")) } }, title = { Text(c?.title ?: "") }, text = {
             Text("${acc?.network?.title} · ${acc?.name}\nID: ${c?.id}\n${L("Messages stored")}: ${Store.messages.value[key]?.size ?: 0}")
         })
-        "bm" -> AlertDialog(onDismissRequest = { dlg = "" }, confirmButton = { TextButton({ dlg = "" }) { Text(L("Close")) } }, title = { Text(L("Bookmarks")) }, text = {
-            val ms = Store.messages.value[key].orEmpty().filter { it.id in m.bookmarks }
-            LazyColumn { items(ms) { Text(it.text.ifBlank { L("Media") }, Modifier.padding(vertical = 8.dp)) }; if (ms.isEmpty()) item { Text(L("No bookmarks")) } }
-        })
     }
-}
-
-@Composable
-private fun NickDialog(current: String, hint: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
-    var t by remember { mutableStateOf(current) }
-    AlertDialog(onDismissRequest = onDismiss, containerColor = Color(0xFF0B0B0B), title = { Text(L("Nickname"), fontSize = 18.sp) },
-        text = { OutlinedTextField(t, { t = it }, singleLine = true, placeholder = { Text(hint) }) },
-        confirmButton = { TextButton({ onSave(t.trim()); onDismiss() }) { Text(L("Save")) } })
 }
 
 val swatches = listOf(0xFF000000, 0xFF1C1C1E, 0xFF3A3A3C, 0xFFFFFFFF)
@@ -1988,21 +1998,18 @@ data class GroupPerson(val id: String, val name: String, val phone: String, val 
 private fun CallDialog(key: String, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     val acc = Store.account(key.substringBefore('|'))
-    val digits = Store.chat(key)?.id?.substringBefore("@").orEmpty().filter { it.isDigit() }
-    val phone = digits.takeIf { acc?.network == Network.WHATSAPP && it.length in 7..15 }
+    val phone = if (acc?.network == Network.WHATSAPP && !Store.isCrowd(key)) app.booper.engine.Calls.number(key) else null
     AlertDialog(onDismissRequest = onDismiss, confirmButton = {}, title = { Text(L("Call")) }, text = {
         Column {
             if (phone != null) {
+                MenuRow(Icons.Outlined.Chat, L("WhatsApp voice call"), sub = L("Rings at once when the number is in your contacts")) { onDismiss(); app.booper.engine.Calls.start(ctx, key, false) }
+                MenuRow(Icons.Outlined.Videocam, L("WhatsApp video call")) { onDismiss(); app.booper.engine.Calls.start(ctx, key, true) }
                 MenuRow(Icons.Outlined.Call, L("Phone call"), sub = "+$phone") {
                     onDismiss(); runCatching { ctx.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:+$phone")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                 }
-                MenuRow(Icons.Outlined.Chat, L("Call on WhatsApp"), sub = L("Opens the WhatsApp app")) {
-                    onDismiss()
-                    val i = Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$phone")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    val pkg = listOf("com.whatsapp", "com.whatsapp.w4b").firstOrNull { runCatching { ctx.packageManager.getPackageInfo(it, 0) }.isSuccess }
-                    if (pkg == null) Toast.makeText(ctx, L("WhatsApp is not installed"), Toast.LENGTH_SHORT).show()
-                    else runCatching { ctx.startActivity(i.setPackage(pkg)) }
-                }
+            } else if (acc?.network == Network.TELEGRAM && !Store.isCrowd(key)) {
+                MenuRow(Icons.Outlined.Call, L("Telegram voice call"), sub = L("Rings at once when the number is in your contacts")) { onDismiss(); app.booper.engine.Calls.start(ctx, key, false) }
+                MenuRow(Icons.Outlined.Videocam, L("Telegram video call")) { onDismiss(); app.booper.engine.Calls.start(ctx, key, true) }
             } else if (acc?.network?.kind == Kind.WEB) {
                 MenuRow(Icons.Outlined.Call, L("Call"), sub = acc.network.title) { onDismiss(); Engine.call(key) }
             } else Text(L("Calls open in the official app"))

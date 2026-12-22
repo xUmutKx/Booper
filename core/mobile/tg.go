@@ -140,6 +140,15 @@ func (a *tgAccount) start() error {
 		a.revoked("h"+strconv.FormatInt(u.ChannelID, 10), u.Messages)
 		return nil
 	})
+	// read on another device
+	d.OnReadHistoryInbox(func(ctx context.Context, e tg.Entities, u *tg.UpdateReadHistoryInbox) error {
+		emit("read", a.id, map[string]any{"chat": peerKey(u.Peer), "left": u.StillUnreadCount})
+		return nil
+	})
+	d.OnReadChannelInbox(func(ctx context.Context, e tg.Entities, u *tg.UpdateReadChannelInbox) error {
+		emit("read", a.id, map[string]any{"chat": peerKey(&tg.PeerChannel{ChannelID: u.ChannelID}), "left": u.StillUnreadCount})
+		return nil
+	})
 	d.OnUserStatus(func(ctx context.Context, e tg.Entities, u *tg.UpdateUserStatus) error {
 		a.presence(u.UserID, u.Status)
 		return nil

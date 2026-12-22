@@ -48,7 +48,24 @@ object Engine {
     private val sessions = HashMap<String, Session>()
     val mediaVersion = MutableStateFlow(0)
     /** chatKey currently on screen (no notification for it) */
-    @Volatile var visibleChat: String? = null
+    /** Screens of Booper that can be seen now; with none, the open chat is not being read. */
+    val front = kotlinx.coroutines.flow.MutableStateFlow(0)
+    @Volatile private var openedChat: String? = null
+    /** The chat that is being looked at, null while the app is in the background. */
+    var visibleChat: String? get() = openedChat.takeIf { front.value > 0 }; set(v) { openedChat = v }
+    /** The chat is on the screen, under this or another id of the same person. */
+    fun looking(key: String): Boolean = visibleChat?.let { v -> v == key || key in Store.linked(v) } == true
+    fun leftChat(key: String) { if (openedChat == key) openedChat = null }
+    /** The chat was looked at: its messages are read under every id of the person. */
+    fun seen(key: String, keepNotice: Boolean = false) {
+        val told = !Prefs.v.incognito
+        Store.linked(key).forEach { k ->
+            if (told && (Store.chat(k)?.unread ?: 0) > 0) markRead(k)
+            if (Store.meta(k).markedUnread) Store.editMeta(k) { it.copy(markedUnread = false) }
+            if (!keepNotice) Notifier.cancel(k)
+        }
+        Store.markSeen(Store.linked(key), told)
+    }
     val multiProfile: Boolean by lazy { runCatching { WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) }.getOrDefault(false) }
 
     private val common by lazy { app.assets.open("js/common.js").bufferedReader().readText() }
@@ -74,9 +91,37 @@ object Engine {
     /** Saved sticker collection (kept out of the gallery). */
     fun stickerDir() = File(app.filesDir, "stickers").apply { mkdirs() }
     /** Local avatar override chosen by the user (chat info › camera badge). */
-    fun avatarOverride(key: String): String? { val h = hash(key); return if (File(avatarDir(), h).exists()) "av:$h" else null }
+    fun avatarOverride(key: String): String? {
+        val k = photoKey(key); val h = hash(k)
+        return if (File(avatarDir(), h).exists()) "av:$h" else null
+    }
+    /** A merged person keeps the photos under one of the ids, whichever chat is on top. */
+    private fun photoKey(key: String): String =
+        if (key.startsWith("acc|") || File(avatarDir(), hash(key)).exists()) key else Store.linked(key).firstOrNull { File(avatarDir(), hash(it)).exists() } ?: key
     fun setAvatarOverride(key: String, bytes: ByteArray?) {
-        val f = File(avatarDir(), hash(key)); if (bytes == null) f.delete() else f.writeBytes(bytes); mediaVersion.value++
+        val f = File(avatarDir(), hash(photoKey(key))); if (bytes == null) f.delete() else f.writeBytes(bytes); mediaVersion.value++
+    }
+    /** All photos chosen for a person, the one in use first. */
+    fun photos(key: String): List<String> {
+        val h = hash(photoKey(key)); if (!File(avatarDir(), h).exists()) return emptyList()
+        return listOf("av:$h") + avatarDir().list().orEmpty().filter { it.startsWith(h + "_") }.sorted().map { "av:$it" }
+    }
+    fun addPhoto(key: String, bytes: ByteArray) {
+        val h = hash(photoKey(key)); val main = File(avatarDir(), h)
+        var t = System.currentTimeMillis(); while (File(avatarDir(), h + "_" + t).exists()) t++
+        (if (main.exists()) File(avatarDir(), h + "_" + t) else main).writeBytes(bytes); mediaVersion.value++
+    }
+    /** [src] becomes the photo in use. */
+    fun usePhoto(key: String, src: String) {
+        val main = File(avatarDir(), hash(photoKey(key))); val f = mediaFile(src) ?: return
+        if (f == main) return
+        val old = main.readBytes(); f.copyTo(main, true); f.writeBytes(old); mediaVersion.value++
+    }
+    fun dropPhoto(key: String, src: String) {
+        val main = File(avatarDir(), hash(photoKey(key))); val next = photos(key).getOrNull(1)?.let { mediaFile(it) }
+        val f = mediaFile(src) ?: return
+        f.delete(); if (f == main && next != null) next.renameTo(main)
+        mediaVersion.value++
     }
 
     class Session(val account: Account, val web: WebView, val ctx: MutableContextWrapper) {
@@ -311,7 +356,7 @@ object Engine {
     fun sendFile(key: String, name: String, mime: String, bytes: ByteArray, caption: String, wave: String = "", once: Boolean = false) {
         if (kind(key) == Kind.NATIVE) { Native.sendMedia(key, mime, name, bytes, caption, wave, once); return }
         val acc = key.substringBefore('|')
-        val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+        val b64 = Base64.encodeToString(if (Store.hidePlace && (mime.contains("image/") || mime.contains("video/"))) PlaceFree.clean(bytes) else bytes, Base64.NO_WRAP)
         js(acc, "__booper.sendFile(${q(name)},${q(mime.removePrefix("doc:"))},${q(b64)},${q(caption)})")
     }
 

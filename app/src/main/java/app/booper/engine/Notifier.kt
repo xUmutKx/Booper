@@ -122,7 +122,7 @@ object Notifier {
     /** A person with "tell me when online" just came online; at most once in ten minutes. */
     fun online(acc: Account, key: String) {
         val m = Store.meta(key); val now = System.currentTimeMillis()
-        if (!canPost() || m.hidden || Engine.visibleChat == key || now - (toldOnline[key] ?: 0L) < 10 * 60_000L) return
+        if (!canPost() || m.hidden || Engine.looking(key) || now - (toldOnline[key] ?: 0L) < 10 * 60_000L) return
         toldOnline[key] = now
         worker.execute { runCatching {
             val c = Store.chat(key)
@@ -208,7 +208,7 @@ object Notifier {
             val p = prev[c.id]
             val newer = (p == null && c.unread > 0) || (p != null && c.unread > p.unread) ||
                 (p != null && c.unread > 0 && c.preview != p.preview)
-            if (newer) { if (p != null) AutoArchive.onIncoming(c.key); message(acc, c.copy(unread = Store.sinceCleared(c.key, c.unread))) }
+            if (newer) { if (p != null) AutoArchive.onIncoming(c.key); message(acc, c.copy(unread = Store.unreadOf(c.key, c.unread, 0L))) }
         }
     }
 
@@ -269,7 +269,7 @@ object Notifier {
 
     private fun post(acc: Account, c: Chat, image: java.io.File? = null) {
         val m = Store.meta(c.key)
-        if (Engine.visibleChat == c.key) return
+        if (Engine.looking(c.key)) return
         if (m.hidden || m.lowPriority || isStoryChat(c.id)) return
         // muted under any of the ids of the same person (phone number / hidden id, merged chats) counts
         if ((c.mutedRemote && !m.mentions) || Store.linked(c.key).any { Store.meta(it).muted || (!m.mentions && Store.chat(it)?.mutedRemote == true) }) return
