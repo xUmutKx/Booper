@@ -120,7 +120,7 @@ class ActionReceiver : BroadcastReceiver() {
         when (i.action) {
             REPLY -> {
                 val key = i.getStringExtra("chat") ?: return
-                val text = RemoteInput.getResultsFromIntent(i)?.getCharSequence("reply")?.toString()?.takeIf { it.isNotBlank() } ?: return
+                val text = i.getStringExtra("emoji") ?: RemoteInput.getResultsFromIntent(i)?.getCharSequence("reply")?.toString()?.takeIf { it.isNotBlank() } ?: return
                 val pr = goAsync()
                 Engine.sendFromNotification(key, text) { ok ->
                     Notifier.replied(key, if (ok) text else L("Not sent") + ": " + text); pr.finish()
