@@ -286,15 +286,15 @@ object Notifier {
         val inset = if (logo == null) 0 else 14
         cv.drawBitmap(avatar, null, android.graphics.Rect(inset, 0, size, size - inset), p)
         if (logo != null) {
-            // same size and shape as the app icon Android puts on the other corner
-            val d = 89
+            // the shape of the app icon Android puts on the other corner, small enough to leave the initials in the picture free
+            val d = 76
             val box = android.graphics.RectF(0f, (size - d).toFloat(), d.toFloat(), size.toFloat())
             val corner = d * 0.36f
             p.color = android.graphics.Color.BLACK; cv.drawRoundRect(box, corner, corner, p)
             cv.save()
             cv.clipPath(android.graphics.Path().apply { addRoundRect(box, corner, corner, android.graphics.Path.Direction.CW) })
-            // the mark is drawn a little larger than its square and a touch lower, so it matches the app's own mark
-            val half = 45; val cx = d / 2; val cy = size - d / 2 + d * 13 / 100
+            // the mark is drawn larger than its square (the drawable has its own margin) and low, so it lines up with the app's own mark
+            val half = 45; val cx = d / 2; val cy = size - 33
             logo.setBounds(cx - half, cy - half, cx + half, cy + half); logo.draw(cv)
             cv.restore()
             if (Prefs.v.netRing) {
