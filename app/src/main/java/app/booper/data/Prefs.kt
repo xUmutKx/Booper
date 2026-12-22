@@ -99,6 +99,8 @@ data class Settings(
     val keepPlace: Boolean = false,   // a chat opens where it was left instead of at the newest message
     val folderBar: Boolean = true,    // folders above the inbox
     val webSaver: Boolean = true,     // hidden pages rest while the app is in the background
+    val feedHideSeen: Boolean = true, // Social: a post that was on the screen once is not shown again
+    val feedNsfwMix: Boolean = true,  // Social: NSFW posts appear in the normal feed too
 ) {
     fun netMode(n: Network): Int = netVis.split(',').firstOrNull { it.startsWith(n.name + "=") }?.substringAfter('=')?.toIntOrNull() ?: 0
     fun withNetMode(n: Network, m: Int): Settings = copy(netVis = (netVis.split(',').filter { it.isNotBlank() && !it.startsWith(n.name + "=") } + (if (m != 0) listOf("${n.name}=$m") else emptyList())).joinToString(","))
@@ -117,7 +119,7 @@ data class Settings(
         put("lang", lang); put("swr", swipeRight); put("swl", swipeLeft); put("avs", avatarSize); put("div", dividers); put("nb", netBadges)
         put("bt", bubbleTails); put("mfs", msgFontSize); put("cam2", cameraButton); put("lp", linkPreviews); put("qr2", quickReply)
         put("sst", sendStyle); put("sd", senderDots); put("ts", timeSeparators); put("swrp", swipeReply); put("cll", collapseLines); put("laf", longAsFile); put("igua", igUserAgent); put("stg", saveToGallery); put("kmd", keepMediaDays)
-        put("bga", bgAnim); put("wfo", wifiOnly); put("aar", autoArchive); put("aam", autoArchiveMin); put("nv", netVis); put("bbd", bubbleBorder); put("ncl", nativeColors); put("wpi", wallpaperImage); put("gst", groupStyle); put("gpl", groupPalette); put("amg", autoMerge); put("fvr", favRows); put("adp", autoPhotos); put("adv", autoVideos); put("ada", autoAudio); put("cnf2", customNotif); put("nrg", netRing); put("stk", photoStack); put("emj", quickEmojis); put("swp", swipePages); put("agr", autoGroups); put("rwr", rowRight); put("fvu", favUp); put("fvd", favDown); put("kpl", keepPlace); put("fbr", folderBar); put("wsv", webSaver)
+        put("bga", bgAnim); put("wfo", wifiOnly); put("aar", autoArchive); put("aam", autoArchiveMin); put("nv", netVis); put("bbd", bubbleBorder); put("ncl", nativeColors); put("wpi", wallpaperImage); put("gst", groupStyle); put("gpl", groupPalette); put("amg", autoMerge); put("fvr", favRows); put("adp", autoPhotos); put("adv", autoVideos); put("ada", autoAudio); put("cnf2", customNotif); put("nrg", netRing); put("stk", photoStack); put("emj", quickEmojis); put("swp", swipePages); put("agr", autoGroups); put("rwr", rowRight); put("fvu", favUp); put("fvd", favDown); put("kpl", keepPlace); put("fbr", folderBar); put("wsv", webSaver); put("fhs", feedHideSeen); put("fnm", feedNsfwMix)
     }
 
     companion object {
@@ -136,7 +138,7 @@ data class Settings(
                 o.optBoolean("bt"), o.optInt("mfs", 15).let { if (it == 18 || it == 16) 15 else it }, o.optBoolean("cam2", false), o.optBoolean("lp", true), o.optBoolean("qr2", false),
                 o.optInt("sst", 0), o.optBoolean("sd", true), o.optBoolean("ts", true), o.optBoolean("swrp", true), o.optInt("cll", 5), o.optBoolean("laf", true), o.optString("igua"),
                 o.optBoolean("stg"), o.optInt("kmd"), o.optBoolean("adp", true), o.optBoolean("adv", true), o.optBoolean("ada", true), o.optBoolean("psn"), o.optInt("lkm", 1), o.optBoolean("lkb"), o.optBoolean("bub", true), o.optBoolean("irp2", true), o.optInt("bga", 0),
-                o.optBoolean("wfo"), o.optInt("aar"), o.optInt("aam"), o.optString("nv"), o.optBoolean("bbd"), o.optBoolean("ncl"), o.optString("wpi"), o.optInt("gst"), o.optInt("gpl"), o.optBoolean("amg"), o.optInt("fvr"), o.optBoolean("cnf2"), o.optBoolean("nrg"), o.optBoolean("stk", true), o.optString("emj").ifBlank { d.quickEmojis }, o.optBoolean("swp", true), o.optBoolean("agr"), o.optString("rwr", d.rowRight), o.optString("fvu", d.favUp), o.optString("fvd", d.favDown), o.optBoolean("kpl"), o.optBoolean("fbr", true), o.optBoolean("wsv", true)
+                o.optBoolean("wfo"), o.optInt("aar"), o.optInt("aam"), o.optString("nv"), o.optBoolean("bbd"), o.optBoolean("ncl"), o.optString("wpi"), o.optInt("gst"), o.optInt("gpl"), o.optBoolean("amg"), o.optInt("fvr"), o.optBoolean("cnf2"), o.optBoolean("nrg"), o.optBoolean("stk", true), o.optString("emj").ifBlank { d.quickEmojis }, o.optBoolean("swp", true), o.optBoolean("agr"), o.optString("rwr", d.rowRight), o.optString("fvu", d.favUp), o.optString("fvd", d.favDown), o.optBoolean("kpl"), o.optBoolean("fbr", true), o.optBoolean("wsv", true), o.optBoolean("fhs", true), o.optBoolean("fnm", true)
             )
         }
     }

@@ -3,7 +3,12 @@ package app.booper.ui
 import androidx.compose.material.icons.outlined.Download
 import kotlinx.coroutines.launch
 import androidx.compose.material.icons.outlined.Share
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.slideOutHorizontally
@@ -144,7 +149,7 @@ fun StoriesScreen() {
             Text(L("Stories"), fontSize = 22.sp, modifier = Modifier.padding(start = 8.dp))
         }
         if (groups.isEmpty()) Text(L("No stories in the last 24 hours"), Modifier.fillMaxWidth().padding(40.dp), textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        LazyColumn {
+        LazyColumn(contentPadding = WindowInsets.navigationBars.asPaddingValues()) {
             items(groups.size) { i ->
                 val g = groups[i]
                 Row(Modifier.fillMaxWidth().combinedClickable(onClick = { open = i }, onLongClick = { toggleHiddenStory(g.who); hv++ })
@@ -205,8 +210,11 @@ fun StoryViewer(groups: List<StoryGroup>, start: Int, onClose: () -> Unit) {
         next()
     }
     LaunchedEffect(gi, ii, video.pos) { if (vsrc != null && video.dur > 0) progress.animateTo(video.pos.toFloat() / video.dur, tween(200, easing = LinearEasing)) }
-    androidx.compose.ui.window.Dialog(onClose, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
-        Box(Modifier.fillMaxSize().background(Color.Black).pointerInput(gi, ii) {
+    // the bars are measured here, on the app's own window: inside the dialog they cannot be relied on
+    val bars = WindowInsets.systemBars.union(WindowInsets.displayCutout).asPaddingValues()
+    androidx.compose.ui.window.Dialog(onClose, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        WholeScreen()
+        Box(Modifier.fillMaxSize().background(Color.Black).padding(bars).pointerInput(gi, ii) {
             var downAt = 0L
             detectTapGestures(
                 onPress = { downAt = System.currentTimeMillis(); held = true; tryAwaitRelease(); held = false },
@@ -231,7 +239,7 @@ fun StoryViewer(groups: List<StoryGroup>, start: Int, onClose: () -> Unit) {
             }
             // holding pauses and clears the screen
             if (!clean) {
-                Column(Modifier.fillMaxWidth().statusBarsPadding().padding(10.dp)) {
+                Column(Modifier.fillMaxWidth().padding(10.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         g.items.indices.forEach { k ->
                             Box(Modifier.weight(1f).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.3f))) {
@@ -262,11 +270,28 @@ fun StoryViewer(groups: List<StoryGroup>, start: Int, onClose: () -> Unit) {
                     }
                 }
                 if (extra != null && extra.post.isNotBlank()) Text(L("View post"), color = Color.Black, fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 28.dp).clip(RoundedCornerShape(22.dp)).background(Color.White)
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp).clip(RoundedCornerShape(22.dp)).background(Color.White)
                         .clickable { onClose(); Nav.push(Screen.IgPost(extra.acc, extra.post)) }.padding(horizontal = 22.dp, vertical = 11.dp))
             }
         }
         if (sharing && md != null) ShareMediaDialog(GalleryItem(md.src, isVideo, link = "")) { sharing = false }
+    }
+}
+
+/**
+ * Lets a dialog's window cover exactly the whole screen, under the status and navigation bar. Without this the content
+ * of a full-screen dialog is taller than its window and whatever sits at the bottom is cut off.
+ */
+@Composable
+private fun WholeScreen() {
+    val view = androidx.compose.ui.platform.LocalView.current
+    androidx.compose.runtime.SideEffect {
+        val w = (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window ?: return@SideEffect
+        w.setLayout(android.view.WindowManager.LayoutParams.MATCH_PARENT, android.view.WindowManager.LayoutParams.MATCH_PARENT)
+        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(w, false)
+        if (android.os.Build.VERSION.SDK_INT >= 30) w.attributes = w.attributes.apply { fitInsetsTypes = 0; layoutInDisplayCutoutMode = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS }
+        @Suppress("DEPRECATION") run { w.statusBarColor = android.graphics.Color.TRANSPARENT; w.navigationBarColor = android.graphics.Color.TRANSPARENT }
+        androidx.core.view.WindowCompat.getInsetsController(w, view).let { it.isAppearanceLightStatusBars = false; it.isAppearanceLightNavigationBars = false }
     }
 }
 

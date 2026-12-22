@@ -947,7 +947,16 @@ private val TR: Map<String, String> = hashMapOf(
     "Loading…" to "Yükleniyor…",
     "Use PIN" to "PIN kullan",
     "Select all" to "Tümünü seç",
-    "selected" to "seçili"
+    "selected" to "seçili",
+    "Blur NSFW" to "NSFW'yi bulanıklaştır",
+    "Show spoilers" to "Spoiler'ları göster",
+    "NSFW in the normal feed" to "Normal akışta NSFW",
+    "The NSFW button shows only NSFW posts" to "NSFW düğmesi yalnızca NSFW gönderileri gösterir",
+    "Suggested posts" to "Önerilen gönderiler",
+    "Don't show seen posts again" to "Görülen gönderileri tekrar gösterme",
+    "Reddit order" to "Reddit sıralaması",
+    "No NSFW posts. Mature content may have to be switched on in your Reddit account." to "NSFW gönderi yok. Reddit hesabında yetişkin içeriği açman gerekebilir.",
+    "No new posts. Pull down to try again." to "Yeni gönderi yok. Yenilemek için aşağı çek."
 )
 
 /** The language of the chat on the screen, when it has its own. */

@@ -1,7 +1,25 @@
 package app.booper.ui
 
 import androidx.compose.foundation.layout.height
-import androidx.compose.material.icons.outlined.ArrowDropDown
+import androidx.compose.runtime.collectAsState
+import kotlinx.coroutines.async
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.drag
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.ModeComment
@@ -182,17 +200,46 @@ private suspend fun redditGet(path: String): String {
     }
 }
 
+/** The NSFW subreddits the signed-in account has joined, as "a+b+c"; asked once per account and app start. */
+private var nsfwSubs: Pair<String?, String>? = null
+private suspend fun redditNsfwSubs(): String {
+    val acc = redditAcc()
+    nsfwSubs?.let { if (it.first == acc) return it.second }
+    val names = ArrayList<String>()
+    try {
+        var after = ""
+        for (i in 0 until 5) {
+            val data = JSONObject(redditGet("subreddits/mine/subscriber.json?limit=100&raw_json=1&include_over_18=on" + if (after.isBlank()) "" else "&after=$after")).getJSONObject("data")
+            val ch = data.getJSONArray("children")
+            for (k in 0 until ch.length()) ch.getJSONObject(k).getJSONObject("data").let { d -> if (d.optBoolean("over18") && !d.optString("display_name").startsWith("u_")) names.add(d.optString("display_name")) }
+            after = if (data.isNull("after")) "" else data.optString("after")
+            if (after.isBlank()) break
+        }
+    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { return "" }
+    return names.take(100).joinToString("+").also { nsfwSubs = acc to it }
+}
+
 /** One page of the home feed, of a subreddit ("r/name") or of a search, in the chosen order. */
-private suspend fun redditPage(after: String, sort: String, query: String): Pair<List<FeedPost>, String> {
+private suspend fun redditPage(after: String, sort: String, query: String, nsfwOnly: Boolean = false): Pair<List<FeedPost>, String> {
     if (redditCookie().isBlank() && withContext(Dispatchers.IO) { redditToken() } == null) return emptyList<FeedPost>() to ""
     val word = query.trim().removePrefix("/")
+    // only NSFW on the home feed: first the NSFW subreddits you joined, when they run out (or there are none) Reddit's search for NSFW posts
+    val home = nsfwOnly && word.isBlank()
+    val subs = if (home && !after.startsWith("q:")) redditNsfwSubs() else ""
+    val everywhere = home && subs.isEmpty()
+    val cursor = after.removePrefix("q:")
+    val searchSort = if (sort == "best" || sort == "rising") (if (everywhere) "hot" else "relevance") else sort
     val path = when {
+        everywhere -> "search.json?q=" + enc("nsfw:yes") + "&sort=" + searchSort + "&"
+        home -> "r/" + subs + "/" + (if (sort == "best") "hot" else sort) + ".json?"
         word.isBlank() -> "$sort.json?"
         word.startsWith("u/", true) -> "user/" + enc(word.substring(2).trim('/')) + "/submitted.json?sort=" + (if (sort == "best" || sort == "rising") "new" else sort) + "&"
-        word.startsWith("r/", true) -> "r/" + enc(word.substring(2).trim('/')) + "/" + (if (sort == "best") "hot" else sort) + ".json?"
-        else -> "search.json?q=" + enc(word) + "&sort=" + (if (sort == "best") "relevance" else sort) + "&"
+        // "rising" of one subreddit is only a handful of posts
+        word.startsWith("r/", true) -> "r/" + enc(word.substring(2).trim('/')) + "/" + (if (sort == "best" || sort == "rising") "hot" else sort) + ".json?"
+        else -> "search.json?q=" + enc(if (nsfwOnly) "$word nsfw:yes" else word) + "&sort=" + searchSort + "&"
     }
-    val q = path + "limit=100&raw_json=1&sr_detail=true&include_over_18=on" + (if (sort == "top") "&t=day" else "") + if (after.isNotBlank()) "&after=$after" else ""
+    // the best of one subreddit or search is taken from all time, a single day is often only one or two posts
+    val q = path + "limit=50&raw_json=1&sr_detail=true&include_over_18=on" + (if (sort == "top") (if (word.isBlank()) "&t=day" else "&t=all") else "") + if (cursor.isNotBlank()) "&after=$cursor" else ""
     val root = JSONObject(redditGet(q)).getJSONObject("data")
     val ch = root.getJSONArray("children"); val out = ArrayList<FeedPost>()
     for (i in 0 until ch.length()) {
@@ -216,13 +263,21 @@ private suspend fun redditPage(after: String, sort: String, query: String): Pair
             media, Network.REDDIT, "u/" + d.optString("author"), "https://www.reddit.com" + d.optString("permalink"), d.optBoolean("over_18"),
             d.optString("link_flair_text").takeIf { it != "null" }.orEmpty(), d.optBoolean("spoiler"), site = d.optString("url").lowercase(), joined = sr?.optBoolean("user_is_subscriber") == true))
     }
-    return out to root.optString("after")
+    val next = if (root.isNull("after")) "" else root.optString("after")
+    return out to when {
+        everywhere -> if (next.isBlank()) "" else "q:$next"
+        home && next.isBlank() -> "q:"
+        else -> next
+    }
 }
 
 /** What the Social tab has loaded; it lives outside the screen so opening a picture and coming back keeps everything. */
 private object FeedCache {
     val posts = androidx.compose.runtime.mutableStateListOf<FeedPost>()
-    val hiddenSeen = androidx.compose.runtime.mutableStateListOf<String>()
+    /** Posts seen before this load: they are left out. */
+    val hiddenSeen = mutableStateOf<Set<String>>(emptySet())
+    /** When the screen was left last. */
+    var leftAt = 0L
     val revealed = androidx.compose.runtime.mutableStateListOf<String>()
     val igNext = mutableStateOf("")
     val rdNext = mutableStateOf("")
@@ -239,21 +294,39 @@ private object FeedCache {
     var sgNext = ""
 }
 
-/** Social tab: Instagram posts of people you follow + your Reddit home feed, newest first. Stories stay on the inbox screen. */
+/** Ids of the posts that were on the screen, the newest last; kept in a file of their own, the oldest fall out. */
+private object SeenPosts {
+    private const val MAX = 8000
+    private fun sp() = app.booper.engine.Engine.appContext().getSharedPreferences("booper_seen", 0)
+    private val ids: LinkedHashSet<String> by lazy {
+        LinkedHashSet(sp().getString("ids", "").orEmpty().split('\n').filter { it.isNotEmpty() })
+            .also { it.addAll(rsp().getStringSet("feedSeen", emptySet()).orEmpty()) }
+    }
+    fun all(): Set<String> = HashSet(ids)
+    fun add(new: List<String>) {
+        var changed = false
+        new.forEach { if (ids.add(it)) changed = true }
+        if (!changed) return
+        val old = ids.iterator()
+        while (ids.size > MAX && old.hasNext()) { old.next(); old.remove() }
+        sp().edit().putString("ids", ids.joinToString("\n")).apply()
+        if (rsp().contains("feedSeen")) rsp().edit().remove("feedSeen").apply()
+    }
+}
+
+/** Social tab: Instagram posts of people you follow + your Reddit home feed, mixed. Stories stay on the inbox screen. */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun FeedScreen() {
     val ig = Store.accounts.value.firstOrNull { it.enabled && it.network == Network.INSTAGRAM }
     val rd = Store.accounts.value.firstOrNull { it.enabled && it.network == Network.REDDIT }
+    val s by app.booper.data.Prefs.s.collectAsState()
     val posts = FeedCache.posts
     var igNext by FeedCache.igNext
     var rdNext by FeedCache.rdNext
     var loading by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf("") }
     var picked by FeedCache.src
-    // one network at a time; tapping the chosen one again shows both together
-    val src = when { rd == null -> "ig"; ig == null -> "rd"; picked == "rd" || picked == "all" -> picked; else -> "ig" }
-    fun pick(k: String) { picked = k; rsp().edit().putString("feedSrc", k).apply() }
     var sort by remember { mutableStateOf(rp("redditSort").ifBlank { "best" }) }
     var typed by FeedCache.typed
     var query by FeedCache.query
@@ -261,10 +334,16 @@ fun FeedScreen() {
     var refreshing by remember { mutableStateOf(false) }
     var turn by remember { mutableStateOf(0) }
     var redditDlg by remember { mutableStateOf(false) }
+    var settings by remember { mutableStateOf(false) }
+    var dragging by remember { mutableStateOf(false) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val sp = remember { app.booper.engine.Engine.appContext().getSharedPreferences("booper", 0) }
-    val hiddenSeen = FeedCache.hiddenSeen
-    var nsfw by remember { mutableStateOf(sp.getBoolean("feedNsfw", true)) }
+    var nsfwPicked by remember { mutableStateOf(sp.getBoolean("feedNsfwOnly", false)) }
+    fun setNsfw(on: Boolean) { nsfwPicked = on; sp.edit().putBoolean("feedNsfwOnly", on).apply() }
+    val nsfwOnly = nsfwPicked && rd != null
+    // both networks are mixed unless one is switched off; only NSFW is a Reddit thing
+    val src = when { rd == null -> "ig"; ig == null || nsfwOnly -> "rd"; picked == "ig" || picked == "rd" -> picked; else -> "all" }
+    fun pick(k: String) { picked = k; rsp().edit().putString("feedSrc", k).apply() }
     // posts from subreddits you do not follow, mixed in like on Reddit's own home page
     var suggest by remember { mutableStateOf(sp.getBoolean("feedSuggest", true)) }
     var spoilers by remember { mutableStateOf(sp.getBoolean("feedSpoilers", false)) }
@@ -273,6 +352,7 @@ fun FeedScreen() {
     fun covered(p: FeedPost) = ((blur && p.nsfw) || (!spoilers && p.spoiler)) && p.id !in revealed
     var igMore by FeedCache.igMore
     var rdMore by FeedCache.rdMore
+    val key = "${ig?.id}|${rd?.id}|$sort|$query|$nsfwOnly|${s.feedHideSeen}"
     suspend fun load(reset: Boolean) {
         if ((loading && !reset) || (ig == null && rd == null)) return
         // a new order or search replaces a load that is still running
@@ -283,63 +363,93 @@ fun FeedScreen() {
         val fresh = ArrayList<FeedPost>()
         val fromReddit = ArrayList<FeedPost>()
         val errs = ArrayList<String>()
-        if (ig != null && (if (reset) query.isBlank() else igMore && src != "rd" && query.isBlank())) withContext(Dispatchers.IO) { runCatching { JSONObject(Native.igFeed(ig.id, if (reset) "" else igNext)) } }.onSuccess { o ->
-            val a = o.optJSONArray("posts")
-            if (a != null) for (i in 0 until a.length()) {
-                val p = a.getJSONObject(i); val m = p.getJSONArray("media")
-                fresh.add(FeedPost(p.optString("id"), p.optString("user"), p.optString("pic"), p.optString("caption"), p.optLong("likes"), p.optLong("ts"),
-                    (0 until m.length()).map { FeedMedia(m.getJSONObject(it).optString("url"), m.getJSONObject(it).optString("type") == "video") }, link = p.optString("link")))
+        val wantIg = ig != null && !nsfwOnly && query.isBlank() && (reset || (igMore && src != "rd"))
+        val wantRd = rd != null && (reset || (rdMore && src != "ig"))
+        // everything is asked at the same time, so the page is there as soon as the slowest answer
+        kotlinx.coroutines.coroutineScope {
+            val igJob = if (wantIg) async(Dispatchers.IO) { runCatching { JSONObject(Native.igFeed(ig!!.id, if (reset) "" else igNext)) } } else null
+            val rdJob = if (wantRd) async { runCatching { redditPage(if (reset) "" else rdNext, sort, query, nsfwOnly) } } else null
+            val sgJob = if (wantRd && suggest && !nsfwOnly && query.isBlank()) async { runCatching { redditPage(if (reset) "" else FeedCache.sgNext, "hot", if (s.feedNsfwMix) "r/all" else "r/popular") } } else null
+            igJob?.await()?.onSuccess { o ->
+                val a = o.optJSONArray("posts")
+                if (a != null) for (i in 0 until a.length()) {
+                    val p = a.getJSONObject(i); val m = p.getJSONArray("media")
+                    fresh.add(FeedPost(p.optString("id"), p.optString("user"), p.optString("pic"), p.optString("caption"), p.optLong("likes"), p.optLong("ts"),
+                        (0 until m.length()).map { FeedMedia(m.getJSONObject(it).optString("url"), m.getJSONObject(it).optString("type") == "video") }, link = p.optString("link")))
+                }
+                if (mine == turn) { igNext = o.optString("next"); igMore = igNext.isNotBlank() }
+            }?.onFailure { errs.add("Instagram: " + (it.message ?: "")) }
+            rdJob?.await()?.onSuccess { (l, n) ->
+                fromReddit.addAll(l)
+                if (mine == turn) { rdNext = n; rdMore = n.isNotBlank() }
+            }?.onFailure { errs.add(it.message ?: "Reddit"); if (reset && mine == turn) { rdNext = ""; rdMore = true } }
+            sgJob?.await()?.onSuccess { (l, n) ->
+                if (mine == turn) FeedCache.sgNext = n
+                val extra = l.filter { !it.joined && fromReddit.none { h -> h.id == it.id } }.shuffled().take(fromReddit.size / 4 + 1).map { it.copy(suggested = true) }
+                // one after every fourth post of your own feed
+                if (fromReddit.isNotEmpty()) extra.forEachIndexed { i, p -> fromReddit.add(minOf(fromReddit.size, 4 + i * 5), p) }
             }
-            igNext = o.optString("next"); igMore = igNext.isNotBlank()
-        }.onFailure { errs.add("Instagram: " + (it.message ?: "")) }
-        if (rd != null && (reset || (rdMore && src != "ig"))) runCatching { redditPage(if (reset) "" else rdNext, sort, query) }.onSuccess { (l, n) ->
-            fromReddit.addAll(l); rdNext = n; rdMore = n.isNotBlank()
-        }.onFailure { errs.add(it.message ?: "Reddit") }
-        if (rd != null && suggest && query.isBlank() && fromReddit.isNotEmpty()) runCatching { redditPage(if (reset) "" else FeedCache.sgNext, "hot", if (nsfw) "r/all" else "r/popular") }.onSuccess { (l, n) ->
-            FeedCache.sgNext = n
-            val extra = l.filter { !it.joined && fromReddit.none { h -> h.id == it.id } }.shuffled().take(fromReddit.size / 4 + 1).map { it.copy(suggested = true) }
-            // one after every fourth post of your own feed
-            extra.forEachIndexed { i, p -> fromReddit.add(minOf(fromReddit.size, 4 + i * 5), p) }
         }
         // the screen was left while loading: keep what is already shown
         kotlinx.coroutines.yield()
         if (mine != turn) return
         if (reset) {
-            posts.clear(); hiddenSeen.clear()
-            // what was already seen is only left out of the home feed, a search or subreddit shows everything
-            if (query.isBlank()) hiddenSeen.addAll(sp.getStringSet("feedSeen", emptySet()).orEmpty())
+            posts.clear()
+            // searching for words or a person shows everything, the feeds leave out what was seen
+            val feed = query.isBlank() || query.trim().removePrefix("/").startsWith("r/", true)
+            FeedCache.hiddenSeen.value = if (app.booper.data.Prefs.v.feedHideSeen && feed) SeenPosts.all() else emptySet()
+            FeedCache.list.requestScrollToItem(0)
         }
-        // "new" goes by time; the other orders keep Reddit's ranking, with Instagram posts in between
-        val older = fresh.sortedByDescending { it.ts }
-        val page = if (sort == "new") (older + fromReddit).sortedByDescending { it.ts }
-            else (0 until maxOf(older.size, fromReddit.size)).flatMap { listOfNotNull(fromReddit.getOrNull(it), older.getOrNull(it)) }
-        posts.addAll(page.filter { f -> posts.none { it.id == f.id } })
+        // "new" goes by time; the other orders keep each network's ranking and spread the two evenly
+        val page = if (sort == "new") (fresh + fromReddit).sortedByDescending { it.ts } else {
+            fun spread(l: List<FeedPost>) = l.mapIndexed { i, p -> (i + 0.5f) / l.size to p }
+            (spread(fromReddit) + spread(fresh.sortedByDescending { it.ts })).sortedBy { it.first }.map { it.second }
+        }
+        val have = posts.mapTo(HashSet()) { it.id }
+        posts.addAll(page.filter { have.add(it.id) })
         err = errs.joinToString("\n")
-        FeedCache.loadedFor = "${ig?.id}|${rd?.id}|$sort|$query"
+        FeedCache.loadedFor = key
         } finally { if (mine == turn) { loading = false; refreshing = false } }
     }
     fun more() = (igMore && src != "rd" && query.isBlank()) || (rdMore && src != "ig")
-    fun fits(p: FeedPost) = (nsfw || !p.nsfw) && (suggest || !p.suggested) && !RedditFilter.hides(p) && when { src == "all" -> true; src == "ig" -> p.net == Network.INSTAGRAM; else -> p.net == Network.REDDIT }
-    LaunchedEffect(ig?.id, rd?.id, sort, query) { if (FeedCache.posts.isEmpty() || FeedCache.loadedFor != "${ig?.id}|${rd?.id}|$sort|$query") load(true) }
-    val seen = remember { sp.getStringSet("feedSeen", emptySet()).orEmpty().toMutableSet() }
-    fun markSeen(id: String) { if (seen.add(id)) { if (seen.size > 3000) { val keep = seen.toList().takeLast(2000); seen.clear(); seen.addAll(keep) }; sp.edit().putStringSet("feedSeen", HashSet(seen)).apply() } }
+    fun fits(p: FeedPost) = (if (nsfwOnly) p.nsfw else s.feedNsfwMix || !p.nsfw) && (suggest || !p.suggested) && !RedditFilter.hides(p) &&
+        when (src) { "ig" -> p.net == Network.INSTAGRAM; "rd" -> p.net == Network.REDDIT; else -> true }
+    fun visible(p: FeedPost) = p.id !in FeedCache.hiddenSeen.value && fits(p)
+    LaunchedEffect(key) {
+        // coming back after a while starts a new feed, a quick look at a picture does not
+        val old = FeedCache.leftAt > 0 && System.currentTimeMillis() - FeedCache.leftAt > 10 * 60_000L
+        FeedCache.leftAt = 0
+        if (FeedCache.posts.isEmpty() || FeedCache.loadedFor != key || old) load(true)
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { FeedCache.leftAt = System.currentTimeMillis() } }
     val state = FeedCache.list
     // near the end of the list pages are fetched until there is something new to show: a page may hold only seen or filtered posts
-    LaunchedEffect(state, ig?.id, rd?.id, query, src, nsfw, sort) {
+    LaunchedEffect(state, key, src, suggest, s.feedNsfwMix) {
         snapshotFlow { (state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) to state.layoutInfo.totalItemsCount }.collect { (at, total) ->
             if (at < total - 8) return@collect
-            fun count() = posts.count { it.id !in hiddenSeen && fits(it) }
+            fun count() = posts.count { visible(it) }
             val enough = count() + 12
             var failed = 0
-            while (more() && count() < enough && failed < 3) {
+            // a feed that only repeats seen posts is given up after a while instead of being read to its end
+            var dry = 0
+            while (more() && count() < enough && failed < 3 && dry < 15) {
                 if (loading) { kotlinx.coroutines.delay(150); continue }
+                val before = count()
                 load(false)
-                if (err.isNotBlank()) { failed++; kotlinx.coroutines.delay(2000L * failed) } else { failed = 0; kotlinx.coroutines.delay(300) }
+                if (err.isNotBlank()) { failed++; kotlinx.coroutines.delay(2000L * failed) } else { failed = 0; dry = if (count() > before) 0 else dry + 1; kotlinx.coroutines.delay(150) }
             }
         }
     }
+    // what is on the screen counts as seen; not while the scroll bar is flying past
+    LaunchedEffect(state) {
+        snapshotFlow {
+            if (dragging) emptyList() else state.layoutInfo.let { info -> info.visibleItemsInfo.filter { it.offset < info.viewportEndOffset - 200 }.mapNotNull { (it.key as? String)?.takeIf { k -> k != "stories" } } }
+        }.collect { SeenPosts.add(it) }
+    }
     LaunchedEffect(rd?.id) { if (rd != null) RedditFilter.flush() }
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+    val orange = androidx.compose.material3.FilterChipDefaults.filterChipColors(selectedContainerColor = Color(0xFFFF4500), selectedLabelColor = Color.White, selectedLeadingIconColor = Color.White)
+    Amoled {
+    Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null) }
             Text(L("Social"), Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.Medium)
@@ -347,32 +457,42 @@ fun FeedScreen() {
                 searching = !searching
                 if (!searching) { typed = ""; query = "" } else scope.launch { FeedCache.list.scrollToItem(0) }
             }) { Icon(if (searching) Icons.Outlined.Close else Icons.Outlined.Search, L("Search")) }
-            IconButton({ redditDlg = true }) { Icon(Icons.Outlined.Settings, null) }
+            IconButton({ settings = true }) { Icon(Icons.Outlined.Settings, L("Settings")) }
         }
-        if (redditDlg) RedditKeyDialog { redditDlg = false; if (it) { rToken = ""; scope.launch { load(true) } } }
+        if (redditDlg) RedditKeyDialog { redditDlg = false; if (it) { rToken = ""; nsfwSubs = null; scope.launch { load(true) } } }
+        if (settings) FeedSettings({ settings = false }) {
+            if (rd != null) {
+                SwitchRow(Icons.Outlined.BlurOn, L("Blur NSFW"), null, blur) { blur = it; revealed.clear(); sp.edit().putBoolean("feedBlur", it).apply() }
+                SwitchRow(Icons.Outlined.Visibility, L("Show spoilers"), null, spoilers) { spoilers = it; revealed.clear(); sp.edit().putBoolean("feedSpoilers", it).apply() }
+                SwitchRow(Icons.Outlined.NoAdultContent, L("NSFW in the normal feed"), L("The NSFW button shows only NSFW posts"), s.feedNsfwMix) { v -> app.booper.data.Prefs.update { it.copy(feedNsfwMix = v) } }
+                SwitchRow(Icons.Outlined.AutoAwesome, L("Suggested posts"), null, suggest) { suggest = it; sp.edit().putBoolean("feedSuggest", it).apply(); if (it) scope.launch { load(true) } }
+            }
+            SwitchRow(Icons.Outlined.VisibilityOff, L("Don't show seen posts again"), null, s.feedHideSeen) { v -> app.booper.data.Prefs.update { it.copy(feedHideSeen = v) } }
+            if (rd != null) {
+                Header(L("Reddit order"))
+                Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("best" to "Best", "hot" to "Hot", "new" to "New", "top" to "Top", "rising" to "Rising").forEach { (k, name) ->
+                        FilterChip(sort == k, { sort = k; rsp().edit().putString("redditSort", k).apply() }, { Text(name) }, colors = orange)
+                    }
+                }
+                MenuRow(Icons.Outlined.Block, L("Reddit filter"), sub = L("Blocked words and people; opens with your lock")) { settings = false; Nav.auth(L("Reddit filter")) { Nav.push(Screen.RedditFilter) } }
+            }
+            MenuRow(Icons.Outlined.Key, "Reddit API") { settings = false; redditDlg = true }
+        }
         if (ig == null && rd == null) Text(L("Add an Instagram or Reddit account to see posts here."), Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (err.isNotBlank()) Text(err, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (ig != null && rd != null) listOf("ig" to Network.INSTAGRAM, "rd" to Network.REDDIT).forEach { (k, n) ->
-                FilterChip(src == k || src == "all", { if (k == "ig" && query.isNotBlank()) { query = ""; typed = "" }; pick(if (src == k) "all" else k) }, { NetBadge(n, Modifier, 22.dp) })
+            if (ig != null && rd != null) {
+                FilterChip(src != "rd", {
+                    if (query.isNotBlank()) { query = ""; typed = "" }
+                    if (nsfwOnly) { setNsfw(false); pick("all") } else pick(if (src == "all") "rd" else if (src == "rd") "all" else "rd")
+                }, { NetBadge(Network.INSTAGRAM, Modifier, 22.dp) })
+                FilterChip(src != "ig", { if (nsfwOnly) setNsfw(false); pick(if (nsfwOnly || src == "all") "ig" else if (src == "ig") "all" else "ig") }, { NetBadge(Network.REDDIT, Modifier, 22.dp) }, colors = orange)
             }
-            FilterChip(nsfw, { nsfw = !nsfw; sp.edit().putBoolean("feedNsfw", nsfw).apply() }, { Icon(Icons.Outlined.NoAdultContent, "NSFW", Modifier.size(20.dp)) })
-            if (rd != null) FilterChip(blur, { blur = !blur; revealed.clear(); sp.edit().putBoolean("feedBlur", blur).apply() }, { Icon(Icons.Outlined.BlurOn, L("Blur"), Modifier.size(20.dp)) })
-            if (rd != null) FilterChip(spoilers, { spoilers = !spoilers; revealed.clear(); sp.edit().putBoolean("feedSpoilers", spoilers).apply() }, { Text(L("Spoiler")) })
-            if (rd != null && src != "ig") FilterChip(suggest, { suggest = !suggest; sp.edit().putBoolean("feedSuggest", suggest).apply(); if (suggest) scope.launch { load(true) } }, { Text(L("Suggestions")) })
-            // Reddit's order, folded into one chip
-            if (rd != null && src != "ig") Box {
-                var menu by remember { mutableStateOf(false) }
-                val orders = listOf("best" to "Best", "hot" to "Hot", "new" to "New", "top" to "Top", "rising" to "Rising")
-                FilterChip(false, { menu = true }, { Text(orders.firstOrNull { it.first == sort }?.second ?: "Best") },
-                    trailingIcon = { Icon(Icons.Outlined.ArrowDropDown, null, Modifier.size(18.dp)) })
-                androidx.compose.material3.DropdownMenu(menu, { menu = false }) {
-                    orders.forEach { (k, name) -> androidx.compose.material3.DropdownMenuItem(text = { Text(name) }, onClick = { menu = false; sort = k; rsp().edit().putString("redditSort", k).apply() }) }
-                }
-            }
+            if (rd != null) FilterChip(nsfwOnly, { setNsfw(!nsfwOnly); revealed.clear() }, { Text("NSFW", fontWeight = FontWeight.Bold) }, colors = orange)
         }
         // what is typed looks for accounts on Instagram and for subreddits, people and posts on Reddit, whichever is chosen above
-        val goTo = { q: String -> query = q; typed = q; if (q.isNotBlank() && src == "ig") pick("rd") }
+        val goTo = { q: String -> query = q; typed = q; if (q.isNotBlank() && src == "ig") pick("all") }
         if (searching || query.isNotBlank()) {
             val focus = remember { androidx.compose.ui.focus.FocusRequester() }
             LaunchedEffect(Unit) { if (query.isBlank()) runCatching { focus.requestFocus() } }
@@ -381,14 +501,11 @@ fun FeedScreen() {
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
                 keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { if (src != "ig") goTo(typed.trim()) }))
             if (typed.isNotBlank() && typed.trim() != query) {
-                SearchResults(typed.trim(), if (src != "rd") ig?.id else null, src != "ig" && rd != null, Modifier.weight(1f), goTo)
+                SearchResults(typed.trim(), if (src != "rd") ig?.id else null, src != "ig" && rd != null, Modifier.weight(1f).navigationBarsPadding(), goTo)
                 return@Column
             }
         }
-        val fitting = posts.filter { fits(it) }
-        val unseen = fitting.filter { it.id !in hiddenSeen }
-        // when there is nothing new left the seen ones follow, so the list never ends up empty
-        val shown = if (more() || loading) unseen else unseen + fitting.filter { it.id in hiddenSeen }
+        val shown = posts.filter { visible(it) }
         // the pictures of the posts below are fetched before they are scrolled to
         val ahead by androidx.compose.runtime.rememberUpdatedState(shown)
         val ctx = androidx.compose.ui.platform.LocalContext.current
@@ -399,12 +516,10 @@ fun FeedScreen() {
             }
         }
         androidx.compose.material3.pulltorefresh.PullToRefreshBox(refreshing, { refreshing = true; scope.launch { load(true) } }, Modifier.weight(1f)) {
-        LazyColumn(Modifier.fillMaxSize().vScrollbar(state), state = state) {
+        LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = WindowInsets.navigationBars.asPaddingValues()) {
             // stories belong to Instagram and WhatsApp, so they step aside on the Reddit filters
             if ((src == "all" || src == "ig") && query.isBlank()) item(key = "stories") { StoriesRow() }
-            itemsIndexed(shown, key = { _, p -> p.id }) { at, p ->
-                if (at == unseen.size) Text(L("You have seen these before"), Modifier.fillMaxWidth().padding(16.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                androidx.compose.runtime.DisposableEffect(p.id) { onDispose { markSeen(p.id) } }
+            itemsIndexed(shown, key = { _, p -> p.id }) { _, p ->
                 PostCard(p, covered(p), { revealed.add(p.id) }, { sub -> goTo(sub) }) { url ->
                     // swiping in the viewer goes on through every photo and video of the posts below
                     val all = shown.filterNot { covered(it) }.flatMap { x -> x.media.map { GalleryItem(it.url, it.video, link = x.link) } }
@@ -412,9 +527,63 @@ fun FeedScreen() {
                 }
             }
             if (loading) item { Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.dp) } }
+            else if (shown.isEmpty() && err.isBlank() && (ig != null || rd != null)) item {
+                Text(if (nsfwOnly && posts.isEmpty()) L("No NSFW posts. Mature content may have to be switched on in your Reddit account.") else L("No new posts. Pull down to try again."),
+                    Modifier.fillMaxWidth().padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
+        ScrollThumb(state, Modifier.align(Alignment.CenterEnd)) { dragging = it }
         }
     }
+    }
+}
+
+/** Pure black behind the posts and the comments, whatever theme the rest of the app has. */
+@Composable
+private fun Amoled(content: @Composable () -> Unit) {
+    val now = MaterialTheme.colorScheme
+    val dark = if (now.background.luminance() < 0.5f) now else androidx.compose.material3.darkColorScheme()
+    MaterialTheme(colorScheme = dark.copy(background = Color.Black, surface = Color.Black), typography = MaterialTheme.typography, shapes = MaterialTheme.shapes) {
+        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides Color.White, content = content)
+    }
+}
+
+/** The options that are not switched often, behind the gear. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun FeedSettings(close: () -> Unit, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    androidx.compose.material3.ModalBottomSheet(close, containerColor = Color.Black, contentColor = Color.White, sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 12.dp), content = content)
+    }
+}
+
+/** A scroll bar at the right edge that shows only while it is held; dragging it flies through the list. */
+@Composable
+private fun ScrollThumb(state: androidx.compose.foundation.lazy.LazyListState, modifier: Modifier, held: (Boolean) -> Unit) {
+    var on by remember { mutableStateOf(false) }
+    val alpha by androidx.compose.animation.core.animateFloatAsState(if (on) 1f else 0f, androidx.compose.animation.core.tween(if (on) 60 else 700), label = "thumb")
+    val tell by androidx.compose.runtime.rememberUpdatedState(held)
+    Box(modifier.width(20.dp).fillMaxHeight().navigationBarsPadding().pointerInput(state) {
+        awaitEachGesture {
+            val down = awaitFirstDown()
+            down.consume(); on = true; tell(true)
+            try {
+                drag(down.id) { c ->
+                    c.consume()
+                    val total = state.layoutInfo.totalItemsCount
+                    val bar = 64.dp.toPx()
+                    if (total > 1 && size.height > bar) state.requestScrollToItem((((c.position.y - bar / 2) / (size.height - bar)).coerceIn(0f, 1f) * (total - 1)).toInt())
+                }
+            } finally { on = false; tell(false) }
+        }
+    }.drawBehind {
+        val total = state.layoutInfo.totalItemsCount
+        if (alpha > 0f && total > 1) {
+            val bar = 64.dp.toPx(); val w = 6.dp.toPx()
+            val y = (size.height - bar) * (state.firstVisibleItemIndex.toFloat() / (total - 1))
+            drawRoundRect(Color.White.copy(alpha = 0.7f * alpha), androidx.compose.ui.geometry.Offset(size.width - w - 2.dp.toPx(), y), androidx.compose.ui.geometry.Size(w, bar), androidx.compose.ui.geometry.CornerRadius(w / 2, w / 2))
+        }
+    })
 }
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
@@ -503,7 +672,8 @@ fun RedditComments(link: String, close: () -> Unit) {
             ArrayList<RComment>().also { readComments(children, 0, it) }
         }.onSuccess { list = it }.onFailure { err = it.message ?: "Reddit"; list = emptyList() }
     }
-    androidx.compose.material3.ModalBottomSheet(close, sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    Amoled {
+    androidx.compose.material3.ModalBottomSheet(close, containerColor = Color.Black, contentColor = Color.White, sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         val l = list
         if (l == null) Text("…", Modifier.fillMaxWidth().padding(30.dp))
         else if (l.isEmpty()) Text(err.ifBlank { L("No comments") }, Modifier.fillMaxWidth().padding(30.dp))
@@ -522,6 +692,7 @@ fun RedditComments(link: String, close: () -> Unit) {
                 }
             }
         }
+    }
     }
 }
 

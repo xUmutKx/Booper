@@ -1,5 +1,6 @@
 package app.booper.ui
 
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -190,7 +191,7 @@ fun IgPostScreen(accId: String, id: String) {
             IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, L("Back")) }
             Text(L("Post"), fontSize = 20.sp, fontWeight = FontWeight.Medium)
         }
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
             val p = post
             if (p != null) PostCard(p, false, {}, {}, whole = true) { url ->
                 val all = p.media.map { GalleryItem(it.url, it.video, link = p.link) }
