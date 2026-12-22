@@ -410,7 +410,21 @@ object Native : Listener {
                     Store.editMessage(ck, id) { if (rd) it.copy(seen = true, delivered = true) else it.copy(delivered = true) }
                 }
             }
-            "reaction" -> Store.editMessage("$acc|${o.getString("chat")}", o.getString("id")) { it.copy(reactions = o.optString("emoji")) }
+            "reaction" -> {
+                val key = "$acc|${o.getString("chat")}"; val id = o.getString("id"); val emoji = o.optString("emoji")
+                Store.editMessage(key, id) { it.copy(reactions = emoji) }
+                // the inbox row tells about the reaction until something newer is written
+                val m = Store.messages.value[key]?.firstOrNull { it.id == id }
+                val what = m?.text?.takeIf { it.isNotBlank() && !it.startsWith("vo:") }?.replace('\n', ' ')?.take(80)
+                    ?: when (m?.media?.firstOrNull()?.type) { "image" -> L("Photo"); "video" -> L("Video"); "audio" -> L("Voice message"); "file" -> L("File"); "sticker" -> L("Sticker"); else -> L("Message") }
+                val who = Contacts.name(o.optString("who"))
+                val line = when {
+                    o.optBoolean("mine") -> L("You reacted %s · %s").format(emoji, what)
+                    who.isNotBlank() -> L("%s reacted %s · %s").format(who, emoji, what)
+                    else -> L("Reacted %s · %s").format(emoji, what)
+                }
+                Store.setReaction(key, id, if (emoji.isEmpty()) "" else line, o.optLong("ts"))
+            }
             "qr" -> if (login.value[acc]?.type != "code") setLogin(acc, LoginEvent("qr", o.optString("code")))
             "paired" -> setLogin(acc, LoginEvent("done"))
             "login_error" -> setLogin(acc, LoginEvent("error", o.optString("error")))

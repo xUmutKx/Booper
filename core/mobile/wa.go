@@ -623,7 +623,16 @@ func (a *waAccount) toMsg(e *events.Message) (jMsg, bool) {
 	}
 	a.mu.Unlock()
 	if r := msg.GetReactionMessage(); r != nil {
-		emit("reaction", a.id, map[string]any{"chat": e.Info.Chat.String(), "id": r.GetKey().GetID(), "emoji": r.GetText()})
+		alt := types.EmptyJID
+		if !e.Info.IsFromMe && !e.Info.IsGroup {
+			alt = e.Info.SenderAlt
+		}
+		who := ""
+		if e.Info.IsGroup && !e.Info.IsFromMe {
+			who = a.senderName(e.Info.Sender, e.Info.SenderAlt, e.Info.PushName)
+		}
+		emit("reaction", a.id, map[string]any{"chat": a.canon(e.Info.Chat, alt).String(), "id": r.GetKey().GetID(), "emoji": r.GetText(),
+			"who": who, "mine": e.Info.IsFromMe, "ts": e.Info.Timestamp.UnixMilli()})
 		return jMsg{}, false
 	}
 	a.mu.Lock()

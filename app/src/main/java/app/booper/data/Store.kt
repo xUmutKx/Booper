@@ -128,6 +128,29 @@ object Store {
         val l = messages.value[key] ?: return
         messages.value = messages.value + (key to l.map { if (it.id == id) f(it) else it }); save()
     }
+    // ---------- the latest reaction of each chat, for its inbox row
+    class Reaction(val ts: Long, val msgId: String, val text: String)
+    private fun reactionPrefs() = app.booper.engine.Engine.appContext().getSharedPreferences("reactions", 0)
+    /** Read once from disk, then kept as screen state. */
+    val reactions: androidx.compose.runtime.snapshots.SnapshotStateMap<String, Reaction> by lazy {
+        androidx.compose.runtime.mutableStateMapOf<String, Reaction>().apply {
+            reactionPrefs().all.forEach { (k, v) -> (v as? String)?.split('\u0001', limit = 3)?.takeIf { it.size == 3 }?.let { put(k, Reaction(it[0].toLongOrNull() ?: 0L, it[1], it[2])) } }
+        }
+    }
+    /** An empty [text] takes back the reaction on [msgId]. */
+    fun setReaction(key: String, msgId: String, text: String, ts: Long) {
+        val old = reactions[key]
+        if (text.isEmpty()) {
+            if (old?.msgId == msgId) { reactions.remove(key); reactionPrefs().edit().remove(key).apply() }
+            return
+        }
+        // synced history must not put an old reaction over a newer one
+        if (old != null && old.ts > ts) return
+        reactions[key] = Reaction(ts, msgId, text)
+        reactionPrefs().edit().putString(key, "$ts\u0001$msgId\u0001$text").apply()
+        if (ts > (messages.value[key]?.lastOrNull()?.ts ?: 0L)) setChatField(key) { if (ts > it.order) it.copy(order = ts, time = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(ts))) else it }
+    }
+
     /** Native core: insert or update one chat; unread = -1 means "one more". */
     fun upsertChat(c: Chat, visible: Boolean) {
         val acc = c.accountId
