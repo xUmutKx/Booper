@@ -251,13 +251,20 @@ object Notifier {
             .setAutoCancel(true)
             .setContentIntent(open)
             .setGroup(acc.id)
-        // one button only, Reply; the emojis are offered as one-tap answers (the bubble button is Android's own)
-        val input = RemoteInput.Builder("reply").setLabel(L("Message")).setChoices(s.emojis().toTypedArray<CharSequence>()).build()
+        // Android gives a notification three buttons: the first two quick emojis on the left, Reply on the right
+        s.emojis().take(2).forEachIndexed { i, e ->
+            val pi = PendingIntent.getBroadcast(app, id, Intent(app, ActionReceiver::class.java).setAction(ActionReceiver.REPLY)
+                .setData(android.net.Uri.parse("booper:emoji/$i/${android.net.Uri.encode(c.key)}")).putExtra("chat", c.key).putExtra("emoji", e),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            nb.addAction(NotificationCompat.Action.Builder(0, e, pi).setShowsUserInterface(false).build())
+        }
+        val input = RemoteInput.Builder("reply").setLabel(L("Message")).build()
         nb.addAction(if (s.inlineReply) NotificationCompat.Action.Builder(0, L("Reply"), replyPi)
             .addRemoteInput(input).setAllowGeneratedReplies(false)
             .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY).build()
             else NotificationCompat.Action.Builder(0, L("Reply"), quickPi).setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
                 .setShowsUserInterface(true).build())
+        nb.setAllowSystemGeneratedContextualActions(false)
         synchronized(threads) { threads[c.key] = nb to style }
         val n = nb.build()
         runCatching { NotificationManagerCompat.from(app).notify(id, n) }
@@ -275,16 +282,18 @@ object Notifier {
         val inset = if (logo == null) 0 else 14
         cv.drawBitmap(avatar, null, android.graphics.Rect(inset, 0, size, size - inset), p)
         if (logo != null) {
-            val d = 80
-            val r = d / 2f; val cx = r; val cy = size - r
-            p.color = android.graphics.Color.BLACK; cv.drawCircle(cx, cy, r, p)
+            // same size and shape as the app icon Android puts on the other corner
+            val d = 100
+            val box = android.graphics.RectF(0f, (size - d).toFloat(), d.toFloat(), size.toFloat())
+            val corner = d * 0.36f
+            p.color = android.graphics.Color.BLACK; cv.drawRoundRect(box, corner, corner, p)
             cv.save()
-            cv.clipPath(android.graphics.Path().apply { addCircle(cx, cy, r, android.graphics.Path.Direction.CW) })
+            cv.clipPath(android.graphics.Path().apply { addRoundRect(box, corner, corner, android.graphics.Path.Direction.CW) })
             logo.setBounds(0, size - d, d, size); logo.draw(cv)
             cv.restore()
             if (Prefs.v.netRing) {
                 p.style = android.graphics.Paint.Style.STROKE; p.strokeWidth = 4f; p.color = android.graphics.Color.WHITE
-                cv.drawCircle(cx, cy, r - 2f, p)
+                cv.drawRoundRect(android.graphics.RectF(box).apply { inset(2f, 2f) }, corner, corner, p)
             }
         }
         return out
