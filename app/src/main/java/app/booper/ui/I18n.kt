@@ -5,6 +5,8 @@ import java.util.Locale
 
 /** Tiny i18n: English source strings, Turkish table. Settings › Language (System / English / Türkçe). */
 private val TR: Map<String, String> = hashMapOf(
+    "Continue where I left off" to "Kaldığım yerden devam et",
+    "A chat opens at the place you were reading; the arrow at the bottom right goes to the newest message" to "Sohbet okuduğun yerde açılır; sağ alttaki ok en yeni mesaja götürür",
     "s" to "sn",
     "h" to "sa",
     "Chat statistics" to "Sohbet istatistikleri",

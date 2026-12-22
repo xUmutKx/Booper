@@ -18,10 +18,11 @@ class BooperApp : Application(), coil.ImageLoaderFactory {
         app.booper.engine.Backup.installCrashLogger(this)
         app.booper.engine.Safe.init(this)
         Prefs.init(this)
+        // the store asks it for the app context
+        Engine.init(this)
         Store.init(this)
         Notifier.init(this)
         Thread { app.booper.engine.Contacts.load(this) }.start()
-        Engine.init(this)
         app.booper.engine.Native.init(this)
         Engine.startAll()
         // keep-media policy: delete cached media older than N days

@@ -232,7 +232,7 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    override fun onStop() { super.onStop(); app.booper.engine.Engine.front.value--; if (!Nav.authing) stoppedAt = SystemClock.elapsedRealtime(); app.booper.engine.Notifier.publishShare() }
+    override fun onStop() { super.onStop(); app.booper.engine.Engine.front.value--; Store.flush(); if (!Nav.authing) stoppedAt = SystemClock.elapsedRealtime(); app.booper.engine.Notifier.publishShare() }
     override fun onStart() {
         super.onStart()
         app.booper.engine.Engine.front.value++
@@ -296,7 +296,7 @@ fun Root(stack: androidx.compose.runtime.snapshots.SnapshotStateList<Screen> = N
 class QuickReplyActivity : FragmentActivity() {
     private val stack = mutableStateListOf<Screen>()
     override fun onStart() { super.onStart(); app.booper.engine.Engine.front.value++ }
-    override fun onStop() { super.onStop(); app.booper.engine.Engine.front.value-- }
+    override fun onStop() { super.onStop(); app.booper.engine.Engine.front.value--; Store.flush() }
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean { Nav.host = stack; return super.dispatchTouchEvent(ev) }
     override fun onDestroy() { if (Nav.host === stack) Nav.host = Nav.mainStack; super.onDestroy() }
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -327,7 +327,7 @@ class QuickReplyActivity : FragmentActivity() {
 class BubbleActivity : FragmentActivity() {
     private val stack = mutableStateListOf<Screen>()
     override fun onStart() { super.onStart(); app.booper.engine.Engine.front.value++ }
-    override fun onStop() { super.onStop(); app.booper.engine.Engine.front.value-- }
+    override fun onStop() { super.onStop(); app.booper.engine.Engine.front.value--; Store.flush() }
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean { Nav.host = stack; return super.dispatchTouchEvent(ev) }
     override fun onResume() { super.onResume(); Nav.host = stack }
     override fun onDestroy() { if (Nav.host === stack) Nav.host = Nav.mainStack; super.onDestroy() }

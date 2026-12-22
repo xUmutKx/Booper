@@ -325,6 +325,13 @@ object Voice {
     fun stop() { follow?.cancel(); follow = null; quiet?.cancel(); quiet = null; runCatching { mp?.stop(); mp?.release() }; mp = null; playing = null; current = null; paused = false; chat = "" }
 }
 
+/** Where a chat was left: "p" a message and how far it was scrolled, or "e" the newest message of that time. */
+private object Place {
+    private fun sp() = Engine.appContext().getSharedPreferences("places", 0)
+    fun put(key: String, end: Boolean, id: String, off: Int) = sp().edit().putString(key, "${if (end) "e" else "p"}|$off|$id").apply()
+    fun get(key: String): Triple<Boolean, Int, String>? = sp().getString(key, null)?.split('|', limit = 3)?.takeIf { it.size == 3 }?.let { Triple(it[0] == "e", it[1].toIntOrNull() ?: 0, it[2]) }
+}
+
 @Composable
 fun ChatScreen(key: String) = ChatView(key, quick = false)
 
@@ -416,10 +423,13 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     var newBelow by remember { mutableStateOf(0) }
     var seek by remember { mutableStateOf<Message?>(null) }
     var lastSize by remember { mutableStateOf(msgs.size) }
+    // "continue where I left off": false until the list stands at the old place, nothing else may scroll before that
+    val keep = s.keepPlace && !quick
+    var placed by remember { mutableStateOf(!keep || Ui.jump.isNotEmpty()) }
     LaunchedEffect(msgs.size) {
         val added = msgs.size - lastSize; lastSize = msgs.size
         // older pages are coming in to find a quoted message: that has its own place to scroll to
-        if (seek != null) return@LaunchedEffect
+        if (seek != null || !placed) return@LaunchedEffect
         if (list.firstVisibleItemIndex < 3) { newBelow = 0; list.animateScrollToItem(0) }
         else if (added in 1..3 && msgs.lastOrNull()?.out == true) { newBelow = 0; list.animateScrollToItem(0) }
         else if (added in 1..50 && msgs.lastOrNull()?.out == false) newBelow += added
@@ -622,6 +632,36 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
         }
         val rowsNow by androidx.compose.runtime.rememberUpdatedState(rows to stacks)
         val msgsNow by androidx.compose.runtime.rememberUpdatedState(msgs)
+        fun leave() {
+            if (!keep || !placed || search != null) return
+            val typing = if (Native.typingNow.containsKey(key)) 1 else 0
+            val i = list.firstVisibleItemIndex - typing
+            if (i < 3) msgsNow.lastOrNull()?.let { Place.put(home, true, it.id, 0) }
+            else rowsNow.first.getOrNull(i)?.let { Place.put(home, false, it.id, list.firstVisibleItemScrollOffset) }
+        }
+        // left through the back button, or the app was put away and may be closed there
+        DisposableEffect(home) { onDispose { leave() } }
+        LaunchedEffect(front > 0) { if (front <= 0) leave() }
+        LaunchedEffect(home) {
+            if (placed) return@LaunchedEffect
+            try {
+                val (end, off, id) = Place.get(home) ?: return@LaunchedEffect
+                var tries = 0
+                while (true) {
+                    val i = rowsNow.first.indexOfFirst { r -> r.id == id || rowsNow.second[r.id]?.any { it.id == id } == true }
+                    if (i >= 0) {
+                        val at = i + if (Native.typingNow.containsKey(key)) 1 else 0
+                        // read to the end last time: the last read message goes near the top, what is new follows below it
+                        if (!end) list.scrollToItem(at, off) else if (i > 0) { list.scrollToItem(at, -list.layoutInfo.viewportSize.height * 2 / 3); if (list.firstVisibleItemIndex > 2) newBelow = list.firstVisibleItemIndex }
+                        break
+                    }
+                    // not loaded yet; a finger on the list ends the search
+                    if (tries++ >= 12 || list.isScrollInProgress || list.firstVisibleItemIndex > 2) break
+                    if (tries % 4 == 0) Engine.loadMore(home)
+                    kotlinx.coroutines.delay(250)
+                }
+            } finally { placed = true }
+        }
         LaunchedEffect(seek) {
             val from = seek ?: return@LaunchedEffect
             if (search != null) { search = null; kotlinx.coroutines.delay(150) }

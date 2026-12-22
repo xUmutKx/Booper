@@ -461,6 +461,8 @@ object Native : Listener {
         if (b != null) { t.outputStream().use { b.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, it) }; Engine.mediaVersion.value++ }
     }
 
+    /** Messages that came a second time; the chat update that follows must not count them. */
+    private val repeated = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private fun handle(o: JSONObject) {
         val acc = o.getString("acc")
         val account = Store.account(acc) ?: return
@@ -501,7 +503,8 @@ object Native : Listener {
             }
             "chat" -> {
                 val c = chatOf(acc, o.getJSONObject("chat"))
-                Store.upsertChat(c, Engine.looking(c.key))
+                val again = c.unread < 0 && repeated.remove("${c.key}|${c.order}")
+                Store.upsertChat(if (again) c.copy(unread = Store.chat(c.key)?.unread ?: 0) else c, Engine.looking(c.key), counted = again)
             }
             // the last message of a chat was changed or deleted: nothing new to count
             "preview" -> {
@@ -518,8 +521,11 @@ object Native : Listener {
             "message" -> {
                 val key = "$acc|${o.getString("chat")}"
                 val m = msgOf(o.getJSONObject("msg"))
+                // delivered once more after a restart: neither counted nor announced a second time
+                val again = Store.knows(key, m.id)
                 Store.mergeMessages(key, listOf(m))
-                if (!m.out) {
+                if (again) { if (!m.out) repeated.add("$key|${m.ts}") }
+                else if (!m.out) {
                     AutoArchive.onIncoming(key)
                     // it is being looked at right now
                     if (Engine.looking(key)) { val told = !Prefs.v.incognito; if (told) markRead(key); Store.markSeen(listOf(key), told) }

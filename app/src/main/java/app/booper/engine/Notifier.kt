@@ -227,9 +227,12 @@ object Notifier {
         val face = c.group && m.sender.isNotBlank() && Native.senderAvatars[m.sender] == null
         if ((md == null || !Prefs.v.notifPreview) && !face) { message(acc, preview); return }
         // wait briefly for the media download so the notification can show the picture
+        val was = Store.readUntil(key)
+        // opened and read while the picture was loading: nothing to announce any more
+        fun read() = Store.readUntil(key).let { it > was && it >= m.ts }
         Thread {
             if (face) for (i in 0 until 8) { if (Native.senderAvatars[m.sender] != null) break; Thread.sleep(250) }
-            if (md == null || !Prefs.v.notifPreview) { message(acc, preview); return@Thread }
+            if (md == null || !Prefs.v.notifPreview) { if (!read()) message(acc, preview); return@Thread }
             // WhatsApp first stores a tiny blurry preview under the final name: give the real picture time to replace it
             // (groups keep the preview: the real picture is only loaded with a tap)
             val tap = Engine.tapToLoad(key)
@@ -243,7 +246,7 @@ object Notifier {
                 if (i == 6 && !tap && md.type == "image" && !Prefs.v.wifiOnly) Native.downloadMedia(key, md.src)
                 Thread.sleep(250)
             }
-            message(acc, preview, f)
+            if (!read()) message(acc, preview, f)
         }.start()
     }
 

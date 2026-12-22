@@ -20,7 +20,6 @@ import java.util.UUID
 object Store {
     private lateinit var dir: File
     private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var saveJob: Job? = null
 
     val accounts = MutableStateFlow<List<Account>>(emptyList())
     val chats = MutableStateFlow<Map<String, List<Chat>>>(emptyMap())        // accountId -> chats
@@ -72,9 +71,7 @@ object Store {
             }
             flags.edit().putBoolean("discordNative", true).apply()
         }
-        if (!flags.getBoolean("unreadRepaired", false)) {
-            repairUnread(); flags.edit().putBoolean("unreadRepaired", true).apply(); save()
-        }
+        repairUnread()
         if (!flags.getBoolean("lowpMuted", false)) {
             meta.value = meta.value.mapValues { (_, m) -> if (m.lowPriority) m.copy(muted = true) else m }
             flags.edit().putBoolean("lowpMuted", true).apply()
@@ -157,6 +154,10 @@ object Store {
         if (ts != m.ts || base != m.base) setMark(k, ts, base)
         if (c != null && c.unread != 0) setChatField(k) { it.copy(unread = 0) }
     }
+    /** Up to when the person was read here. */
+    fun readUntil(key: String): Long = sameNet(key).maxOfOrNull { mark(it).ts } ?: 0L
+    /** The message is here already: networks deliver again what came just before the app was closed. */
+    fun knows(key: String, id: String): Boolean = (listOf(key) + sameNet(key)).any { k -> messages.value[k]?.any { it.id == id } == true }
     /** All ids of a person on the network of [key]. */
     fun sameNet(key: String): List<String> = linked(key).filter { net(it) == net(key) }
     /** Read (or answered) on another device up to [ts]; [ids] are the messages that were read, [left] how many still wait (-1: count them). */
@@ -173,10 +174,14 @@ object Store {
         if (rest == 0) linked(key).forEach { k -> if (meta(k).markedUnread) editMeta(k) { it.copy(markedUnread = false) } }
         return rest
     }
-    /** Once: numbers that were counted wrongly before. After my own last message only what came later can be unread. */
+    /**
+     * At every start: the file may be older than what was read (the app was closed before it was written), the read marks are not.
+     * After my own last message, too, only what came later can be unread.
+     */
     private fun repairUnread() {
         chats.value = chats.value.mapValues { (_, l) -> l.map { c ->
             if (c.unread <= 0) return@map c
+            if (c.order > 1_000_000_000_000L && c.order <= mark(c.key).ts) return@map c.copy(unread = 0)
             val all = sameNet(c.key).flatMap { messages.value[it].orEmpty() }
             val mine = all.filter { it.out }.maxOfOrNull { it.ts } ?: return@map c
             c.copy(unread = minOf(c.unread, all.filter { !it.out && it.ts > mine }.distinctBy { it.id }.size))
@@ -262,12 +267,12 @@ object Store {
     }
 
     /** Native core: insert or update one chat; unread = -1 means "one more". */
-    fun upsertChat(c: Chat, visible: Boolean) {
+    fun upsertChat(c: Chat, visible: Boolean, counted: Boolean = false) {
         val acc = c.accountId
         chats.update { all ->
             val list = all[acc].orEmpty()
             val old = list.firstOrNull { it.id == c.id }
-            val n = when { visible -> 0; c.unread < 0 -> (old?.unread ?: 0) + 1; else -> unreadOf(c.key, c.unread, c.order) }
+            val n = when { visible -> 0; counted -> old?.unread ?: 0; c.unread < 0 -> (old?.unread ?: 0) + 1; else -> unreadOf(c.key, c.unread, c.order) }
             val merged = if (old == null) c.copy(unread = n, title = c.title.ifBlank { c.id })
             else old.copy(
                 title = c.title.ifBlank { old.title }, preview = c.preview.ifBlank { old.preview }, time = c.time.ifBlank { old.time }, unread = n,
@@ -437,19 +442,23 @@ object Store {
     fun setStatus(acc: String, s: String) { status.value = status.value + (acc to s) }
 
     // ---------- persistence
+    private val dirty = java.util.concurrent.atomic.AtomicBoolean(false)
+    /** Written 1.5 s after the first change. More changes do not put it off: while a lot comes in it would never be written. */
     private fun save() {
-        saveJob?.cancel()
-        saveJob = io.launch {
-            delay(1500)
-            runCatching { autoMerge() }
-            write("accounts", JSONArray(accounts.value.map { it.toJson() }))
-            write("meta", JSONObject().apply { meta.value.forEach { (k, v) -> put(k, v.toJson()) } })
-            write("stars", JSONArray(stars.value.map { JSONObject().put("k", it.key).put("m", msgJson(it.msg)).put("at", it.at) }))
-            write("labels", JSONArray(labels.value.map { JSONObject().put("id", it.id).put("n", it.name).put("c", it.color) }))
-            write("scheduled", JSONArray(scheduled.value.map { it.toJson() }))
-            write("chats", JSONObject().apply { chats.value.forEach { (k, v) -> put(k, JSONArray(v.map(::chatJson))) } })
-            write("messages", JSONObject().apply { messages.value.forEach { (k, v) -> put(k, JSONArray(v.takeLast(300).map(::msgJson))) } })
-        }
+        if (dirty.getAndSet(true)) return
+        io.launch { delay(1500); if (dirty.getAndSet(false)) writeAll() }
+    }
+    /** The app goes to the background and may be closed there: write now. */
+    fun flush() { if (dirty.getAndSet(false)) io.launch { writeAll() } }
+    @Synchronized private fun writeAll() {
+        runCatching { autoMerge() }
+        write("accounts", JSONArray(accounts.value.map { it.toJson() }))
+        write("meta", JSONObject().apply { meta.value.forEach { (k, v) -> put(k, v.toJson()) } })
+        write("stars", JSONArray(stars.value.map { JSONObject().put("k", it.key).put("m", msgJson(it.msg)).put("at", it.at) }))
+        write("labels", JSONArray(labels.value.map { JSONObject().put("id", it.id).put("n", it.name).put("c", it.color) }))
+        write("scheduled", JSONArray(scheduled.value.map { it.toJson() }))
+        write("chats", JSONObject().apply { chats.value.forEach { (k, v) -> put(k, JSONArray(v.map(::chatJson))) } })
+        write("messages", JSONObject().apply { messages.value.forEach { (k, v) -> put(k, JSONArray(v.takeLast(300).map(::msgJson))) } })
     }
 
     fun clearCache() { messages.value = emptyMap(); save() }
