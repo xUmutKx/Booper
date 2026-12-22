@@ -427,3 +427,21 @@ fun TypingDots(color: Color = Color.White, dot: Dp = 7.dp) {
         }
     }
 }
+
+/** Phone number (+digits) of a direct WhatsApp/Telegram chat that isn't saved in the phone's contacts yet; null otherwise. */
+fun unsavedPhone(c: Chat?): String? {
+    if (c == null || c.group) return null
+    val d = (if (c.id.endsWith("@s.whatsapp.net")) c.id.substringBefore('@') else c.title.removePrefix("+")).filter { it.isDigit() }
+    if (d.length < 8 || d.length > 12 || app.booper.engine.Contacts.isLid(d)) return null
+    val p = "+$d"
+    return p.takeIf { app.booper.engine.Contacts.name(p) == app.booper.engine.Contacts.fmt(p) }
+}
+
+/** Opens the system contact editor with the number filled in (no extra permission needed). */
+fun addToContacts(ctx: android.content.Context, c: Chat) {
+    val p = unsavedPhone(c) ?: return
+    val i = android.content.Intent(android.content.Intent.ACTION_INSERT_OR_EDIT).setType(android.provider.ContactsContract.Contacts.CONTENT_ITEM_TYPE)
+        .putExtra(android.provider.ContactsContract.Intents.Insert.PHONE, p)
+    c.title.takeIf { it.isNotBlank() && !it.removePrefix("+").all { ch -> ch.isDigit() || ch == ' ' } }?.let { i.putExtra(android.provider.ContactsContract.Intents.Insert.NAME, it) }
+    runCatching { ctx.startActivity(i) }
+}

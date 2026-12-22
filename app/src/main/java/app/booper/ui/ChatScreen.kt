@@ -1316,6 +1316,7 @@ fun ChatInfoScreen(key: String) {
                 }
             }
         }
+        unsavedPhone(c)?.let { ph -> item { val cx = LocalContext.current; MenuRow(Icons.Outlined.PersonAdd, L("Add to contacts"), sub = ph) { c?.let { addToContacts(cx, it) } } } }
         item { MenuRow(Icons.Outlined.Search, L("Search & Media")) { Nav.pop() } }
         item { MenuRow(Icons.Outlined.Bookmark, L("Bookmarks"), trailing = { Icon(Icons.Outlined.ChevronRight, null) }) { dlg = "bm" } }
         item { MenuRow(if (m.muted) Icons.Outlined.Notifications else Icons.Outlined.NotificationsOff, if (m.muted) L("Unmute") else L("Mute")) { Store.editMeta(key) { it.copy(muted = !it.muted) } } }

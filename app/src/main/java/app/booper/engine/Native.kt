@@ -322,6 +322,8 @@ object Native : Listener {
                 val m = msgOf(o.getJSONObject("msg"))
                 Store.mergeMessages(key, listOf(m))
                 if (!m.out) { AutoArchive.onIncoming(key); Notifier.native(account, key, m) }
+                // I wrote to them from another device (phone, WhatsApp Web…): the chat leaves the archive here too
+                else if (m.ts == 0L || System.currentTimeMillis() - m.ts < 10 * 60_000L) AutoArchive.onOutgoing(key)
             }
             "messages" -> {
                 val a = o.getJSONArray("msgs")
