@@ -14,6 +14,9 @@ window.__booper = (function () {
   // Media: blob:/data:/same-origin -> base64 to native (bm:<key>), cross-origin https -> pass URL through.
   B.local = (src) => {
     if (!src) return '';
+    // "picture#v=address": only the picture is fetched, the video address stays as it is
+    const v = src.indexOf('#v=');
+    if (v >= 0) return B.local(src.slice(0, v)) + src.slice(v);
     if (/^https?:/.test(src) && !src.startsWith(location.origin)) return src;
     const key = B.hash(src) + '.bin';
     if (!B.done[key]) {
