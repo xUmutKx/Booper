@@ -95,9 +95,13 @@ object Notifier {
         val body = m.text.ifBlank { if (m.media.isNotEmpty()) when (m.media[0].type) { "audio" -> L("Voice message"); "video" -> L("Video"); "sticker" -> L("Sticker"); "file" -> L("File") + ": " + m.media[0].dur.substringBefore('|').ifBlank { "file" }; else -> L("Photo") } else "" }
         val md = m.media.firstOrNull { it.type == "image" || it.type == "video" || it.type == "sticker" }
         val preview = c.copy(preview = if (m.sender.isNotBlank()) "${m.sender}: $body" else body)
-        if (md == null || !Prefs.v.notifPreview) { message(acc, preview); return }
+        // group members' pictures are fetched when their message arrives: give that a moment too
+        val face = c.group && m.sender.isNotBlank() && Native.senderAvatars[m.sender] == null
+        if ((md == null || !Prefs.v.notifPreview) && !face) { message(acc, preview); return }
         // wait briefly for the media download so the notification can show the picture
         Thread {
+            if (face) for (i in 0 until 8) { if (Native.senderAvatars[m.sender] != null) break; Thread.sleep(250) }
+            if (md == null || !Prefs.v.notifPreview) { message(acc, preview); return@Thread }
             // WhatsApp first stores a tiny blurry preview under the final name: give the real picture time to replace it
             val wanted = if (md.type == "image") minOf(if (md.w > 0) md.w else 640, 640) * 3 / 4 else 0
             fun width(f: java.io.File) = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true; android.graphics.BitmapFactory.decodeFile(f.absolutePath, this) }.outWidth
@@ -170,7 +174,10 @@ object Notifier {
         val canBubble = Build.VERSION.SDK_INT >= 30 && ((s.bubbles && m.bubble != 2 && !s.customNotif) || m.bubble == 1)
         val custom = s.customNotif && !canBubble
         // In groups the message author gets their own letter avatar; the group photo stays on the conversation.
-        val senderIcon = if (c.group && senderName != chatTitle) initialsBitmap(senderName) else avatar
+        val badged = withNetwork(avatar, acc.network.tile)
+        val senderIcon = if (c.group && senderName != chatTitle)
+            avatarBitmap(Native.senderAvatars[senderName] ?: Native.senderAvatars[c.preview.substringBefore(": ", "")]) ?: initialsBitmap(senderName)
+            else badged
         val person = androidx.core.app.Person.Builder().setName(senderName).setKey(c.key + senderName).setImportant(true)
             .setIcon(androidx.core.graphics.drawable.IconCompat.createWithBitmap(senderIcon)).build()
         val me = androidx.core.app.Person.Builder().setName(acc.name).build()
@@ -187,7 +194,7 @@ object Notifier {
             old?.messages?.takeLast(6)?.forEach { style.addMessage(it) }
         }
         style.addMessage(msg)
-        shortcut(c.key, chatTitle, avatar)
+        shortcut(c.key, chatTitle, badged)
         val nb = NotificationCompat.Builder(app, if (hit || (s.bypassDnd && s.showBypassDnd)) CH_KEY else CH_MSG)
             .setSmallIcon(acc.network.glyph.takeIf { it != 0 } ?: R.drawable.ic_notify)
             .setContentTitle(chatTitle)
@@ -195,17 +202,17 @@ object Notifier {
             .apply {
                 if (custom) return@apply
                 setStyle(style)
-                // a shortcut makes Android overlay the Booper app icon on the avatar; only attach one when bubbles need it
-                if (canBubble) setShortcutId(c.key)
+                // the shortcut makes this a conversation notification: large picture, one face per sender, bubble button
+                setShortcutId(c.key)
                 if (canBubble && Build.VERSION.SDK_INT >= 30) runCatching {
                     val bi = PendingIntent.getActivity(app, id + 2, Intent(app, BubbleActivity::class.java).putExtra("chat", c.key).putExtra("bubble", true)
                         .setData(android.net.Uri.parse("booper://bubble/" + android.net.Uri.encode(c.key))), PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-                    // plain circular picture, no network logo on it
+                    // the bubble itself shows the plain picture, no network logo on it
                     val icon = androidx.core.graphics.drawable.IconCompat.createWithBitmap(avatar)
                     setBubbleMetadata(NotificationCompat.BubbleMetadata.Builder(bi, icon).setDesiredHeight(640).setAutoExpandBubble(false).setSuppressNotification(false).build())
                 }
             }
-            .apply { if (!custom) setLargeIcon(avatar) }
+            .apply { if (!custom) setLargeIcon(badged) }
             .apply {
                 if (!custom) return@apply
                 val line = (if (c.group && senderName != chatTitle) "$senderName: " else "") + text.ifBlank { L("Photo") }
@@ -216,7 +223,6 @@ object Notifier {
                 val picture = if (image != null && !hidden && !(s.obscureAll || m.obscure)) picture(image, 1080) else null
                 val thumb = if (picture != null) picture(image!!, 160) else null
                 val count = if (hidden) 0 else maxOf(c.unread, lines.size)
-                val badged = withNetwork(avatar, acc.network.tile)
                 fun views(layout: Int, body2: CharSequence) = android.widget.RemoteViews(app.packageName, layout).apply {
                     setImageViewBitmap(R.id.n_avatar, badged)
                     setTextViewText(R.id.n_title, chatTitle)
@@ -245,14 +251,13 @@ object Notifier {
             .setAutoCancel(true)
             .setContentIntent(open)
             .setGroup(acc.id)
-        // Android's own buttons under the notification: the reply is typed and sent right there
-        nb
-            .addAction(if (s.inlineReply) NotificationCompat.Action.Builder(0, L("Reply"), replyPi)
-                .addRemoteInput(RemoteInput.Builder("reply").setLabel(L("Message")).build()).setAllowGeneratedReplies(true)
-                .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY).build()
-                else NotificationCompat.Action.Builder(0, L("Reply"), quickPi).setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
-                    .setShowsUserInterface(true).build())
-            .addAction(0, L("Mark read"), readPi)
+        // one button only, Reply; the emojis are offered as one-tap answers (the bubble button is Android's own)
+        val input = RemoteInput.Builder("reply").setLabel(L("Message")).setChoices(s.emojis().toTypedArray<CharSequence>()).build()
+        nb.addAction(if (s.inlineReply) NotificationCompat.Action.Builder(0, L("Reply"), replyPi)
+            .addRemoteInput(input).setAllowGeneratedReplies(false)
+            .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY).build()
+            else NotificationCompat.Action.Builder(0, L("Reply"), quickPi).setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
+                .setShowsUserInterface(true).build())
         synchronized(threads) { threads[c.key] = nb to style }
         val n = nb.build()
         runCatching { NotificationManagerCompat.from(app).notify(id, n) }
