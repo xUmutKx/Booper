@@ -631,8 +631,8 @@ private fun BottomBar(unreadOnly: Boolean, compact: Boolean) {
                 }
             }
         }
-        BarBtn(Icons.Outlined.Inbox, Ui.space == "inbox") { Ui.space = "inbox" }
-        BarBtn(Icons.Outlined.Archive, Ui.space == "archive") { Ui.space = "archive" }
+        BarBtn(Icons.Outlined.Inbox, Ui.space == "inbox" && !Ui.searching) { Ui.searching = false; Ui.query = ""; Ui.selected.clear(); Ui.space = "inbox" }
+        BarBtn(Icons.Outlined.Archive, Ui.space == "archive" && !Ui.searching) { Ui.searching = false; Ui.query = ""; Ui.selected.clear(); Ui.space = "archive" }
         BarBtn(Icons.Outlined.Mail, false) { Nav.push(Screen.Mail) }
         BarBtn(Icons.Outlined.DynamicFeed, false) { Nav.push(Screen.Feed) }
         BarBtn(Icons.Outlined.Search, Ui.searching) { Ui.searching = !Ui.searching; if (!Ui.searching) Ui.query = "" }
