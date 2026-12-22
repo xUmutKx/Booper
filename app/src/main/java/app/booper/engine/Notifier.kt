@@ -288,13 +288,15 @@ object Notifier {
         if (logo != null) {
             // same size and shape as the app icon Android puts on the other corner; the picture sits up and right to stay clear of it
             val d = 94
-            val box = android.graphics.RectF(0f, (size - d).toFloat(), d.toFloat(), size.toFloat())
+            // a little less tall: Android hangs its own mark below the picture, so ours is centred lower to line up with it
+            val h = 80
+            val box = android.graphics.RectF(0f, (size - h).toFloat(), d.toFloat(), size.toFloat())
             val corner = d * 0.36f
             p.color = android.graphics.Color.BLACK; cv.drawRoundRect(box, corner, corner, p)
             cv.save()
             cv.clipPath(android.graphics.Path().apply { addRoundRect(box, corner, corner, android.graphics.Path.Direction.CW) })
             // centred in its square; the drawable has its own empty margin, so its bounds are wider than the square
-            val half = 56; val cx = d / 2; val cy = size - d / 2
+            val half = 56; val cx = d / 2; val cy = size - h / 2
             logo.setBounds(cx - half, cy - half, cx + half, cy + half); logo.draw(cv)
             cv.restore()
             if (Prefs.v.netRing) {
