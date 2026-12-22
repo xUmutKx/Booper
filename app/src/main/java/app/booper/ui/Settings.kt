@@ -1,5 +1,6 @@
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.BatterySaver
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.outlined.Groups
@@ -781,6 +782,8 @@ fun NotificationsScreen() {
         item { SwitchRow(Icons.Outlined.Keyboard, L("Inline reply in notification"), L("Off: Reply opens Booper's black reply window"), s.inlineReply) { v -> set { it.copy(inlineReply = v) } } }
         item { SwitchRow(Icons.Outlined.Sync, L("Background connection"), L("Keeps networks connected without Google services"), s.backgroundSync) { v ->
             set { it.copy(backgroundSync = v) }; if (v) SyncService.start(ctx) else SyncService.stop(ctx) } }
+        item { SwitchRow(Icons.Outlined.BatterySaver, L("Save battery in the background"), L("Networks that run as web pages (TikTok, Reddit…) are looked at every 3 minutes, Instagram every 90 seconds. Others arrive at once."), s.webSaver) { v ->
+            set { it.copy(webSaver = v) }; if (!v) app.booper.engine.Engine.wakeWeb() } }
         item {
             Column(Modifier.padding(horizontal = 32.dp)) {
                 Text(L("Sync interval") + ": ${s.syncIntervalSec} s")

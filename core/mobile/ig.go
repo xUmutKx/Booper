@@ -74,6 +74,7 @@ type igAccount struct {
 	keyID   int
 	pubKey  string
 	stop    chan struct{}
+	kick    chan struct{} // asks at once instead of waiting for the next turn
 	lastIDs map[string]string
 	viewer  string
 	every   time.Duration
@@ -93,7 +94,7 @@ func igEnsure(acc string) *igAccount {
 	if a, ok := igs[acc]; ok {
 		return a
 	}
-	a := &igAccount{id: acc, http: &http.Client{Timeout: 30 * time.Second}, lastIDs: map[string]string{}, every: 25 * time.Second}
+	a := &igAccount{id: acc, http: &http.Client{Timeout: 30 * time.Second}, lastIDs: map[string]string{}, every: 25 * time.Second, kick: make(chan struct{}, 1)}
 	a.load()
 	igs[acc] = a
 	return a
@@ -389,7 +390,17 @@ func InstagramInterval(acc string, seconds int) {
 	if seconds < 20 { // hammering the inbox is what triggers "suspected automated behavior"
 		seconds = 20
 	}
-	igEnsure(acc).every = time.Duration(seconds) * time.Second
+	a, d := igEnsure(acc), time.Duration(seconds)*time.Second
+	a.mu.Lock()
+	sooner := d < a.every
+	a.every = d
+	a.mu.Unlock()
+	if sooner {
+		select {
+		case a.kick <- struct{}{}:
+		default:
+		}
+	}
 }
 
 func (a *igAccount) connect() error {
@@ -417,10 +428,19 @@ func (a *igAccount) startPolling() {
 			fail(a.id, "inbox", err)
 		}
 		first = false
+		a.mu.Lock()
+		every := a.every
+		a.mu.Unlock()
+		wait := time.After(every + a.backoff)
+		kick := a.kick
+		if a.backoff > 0 { // Instagram asked us to slow down
+			kick = nil
+		}
 		select {
 		case <-stop:
 			return
-		case <-time.After(a.every + a.backoff):
+		case <-kick:
+		case <-wait:
 		}
 	}
 }

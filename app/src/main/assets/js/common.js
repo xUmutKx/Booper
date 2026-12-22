@@ -157,8 +157,9 @@ window.__booper = (function () {
   };
 
   B.tick = (force) => {
+    B.last = Date.now();
     try {
-      const st = A.state();
+      const st = A.state(); B.in = st.loggedIn;
       const sj = JSON.stringify(st);
       if (sj !== B.lastState || force) { B.lastState = sj; post('state', st); }
       if (!st.loggedIn) return;
@@ -176,9 +177,14 @@ window.__booper = (function () {
     if (B.timer) return;
     // opening a chat may load a whole new page: remember which chat is being read
     try { if (!B.active) B.active = sessionStorage.getItem('booperActive') || null; } catch (e) {}
-    B.timer = setInterval(() => B.tick(false), Math.max(1500, iv || 3000));
+    // reading the whole page costs battery: often only while a chat is open or a sign-in is awaited
+    const idle = 15000, busy = () => B.active || !B.in;
+    B.timer = setInterval(() => { if (busy() || Date.now() - (B.last || 0) >= idle) B.tick(false); }, Math.max(1500, iv || 3000));
     try {
-      const mo = new MutationObserver(() => { clearTimeout(B.deb); B.deb = setTimeout(() => B.tick(false), 700); });
+      const mo = new MutationObserver(() => {
+        if (!busy() && B.deb) return;
+        clearTimeout(B.deb); B.deb = setTimeout(() => { B.deb = 0; B.tick(false); }, busy() ? 700 : 4000);
+      });
       mo.observe(document.documentElement, { subtree: true, childList: true, characterData: true });
     } catch (e) {}
     setTimeout(() => B.tick(true), 1500);

@@ -89,6 +89,7 @@ class SyncService : Service() {
         if (quiet) { h.removeCallbacks(retry); ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
         stayAwake()
         Engine.startAll()
+        Engine.wakeWeb(25_000)
         scheduleWake(this)
         app.booper.engine.Updater.check()
         app.booper.engine.MailWatch.start()

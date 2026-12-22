@@ -1,5 +1,6 @@
 package app.booper.engine
 
+import kotlinx.coroutines.launch
 import androidx.core.net.toUri
 import android.annotation.SuppressLint
 import android.content.Context
@@ -136,14 +137,46 @@ object Engine {
 
     fun init(c: Context) {
         app = c.applicationContext
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main).launch {
+            front.collect { n -> if (n > 0) wakeWeb() else { main.removeCallbacks(rest); main.postDelayed(rest, 20_000) }; pace(n > 0) }
+        }
     }
+
+    // ---------- battery: with Booper out of sight the hidden pages stand still and are only let run for a moment now and then
+    private const val WEB_EVERY = 3 * 60_000L
+    private var awakeUntil = 0L
+    private val rest: Runnable = Runnable { restWeb() }
+    private val round = Runnable { wakeWeb(25_000) }
+    private fun restWeb() {
+        if (front.value > 0 || !Prefs.v.webSaver) return
+        val left = awakeUntil - android.os.SystemClock.uptimeMillis()
+        main.removeCallbacks(rest); main.removeCallbacks(round)
+        if (left > 0) { main.postDelayed(rest, left); return }
+        // stops the scripts of every page of the app
+        val any = sessions.values.firstOrNull() ?: return
+        any.web.pauseTimers()
+        main.postDelayed(round, WEB_EVERY)
+    }
+    /** Lets the hidden pages run for at least [ms]; any thread. */
+    fun wakeWeb(ms: Long = 30_000) {
+        if (Looper.myLooper() != Looper.getMainLooper()) { main.post { wakeWeb(ms) }; return }
+        awakeUntil = maxOf(awakeUntil, android.os.SystemClock.uptimeMillis() + ms)
+        sessions.values.firstOrNull()?.web?.resumeTimers()
+        if (front.value <= 0) { main.removeCallbacks(rest); main.removeCallbacks(round); main.postDelayed(rest, ms) }
+    }
+    /** Instagram has to be asked for new messages: less often while nobody is looking. */
+    private fun pace(seen: Boolean) {
+        val sec = if (seen || !Prefs.v.webSaver) 25 else 90
+        Store.accounts.value.filter { it.enabled && it.network == app.booper.data.Network.INSTAGRAM }.forEach { a -> io.launch { Native.interval(a.id, sec) } }
+    }
+    private val io = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
 
     fun startAll() {
         main.post { Store.accounts.value.filter { it.enabled && it.network.kind == Kind.WEB }.forEach { ensure(it) } }
         Native.connectAll()
     }
     /** Web pages that are not on screen are loaded again, e.g. after the connection came back. */
-    fun reloadHidden() = main.post { sessions.values.filter { it.web.parent == null }.forEach { runCatching { it.web.reload() } } }
+    fun reloadHidden() = main.post { wakeWeb(45_000); sessions.values.filter { it.web.parent == null }.forEach { runCatching { it.web.reload() } } }
     private fun kind(key: String) = Store.account(key.substringBefore('|'))?.network?.kind ?: Kind.WEB
 
     fun session(accId: String): Session? = sessions[accId]
@@ -226,7 +259,7 @@ object Engine {
         val w = (1366 * d).toInt(); val h = (2000 * d).toInt()
         s.web.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY))
         s.web.layout(0, 0, w, h)
-        s.web.onResume(); s.web.resumeTimers()
+        s.web.onResume(); wakeWeb(60_000)
     }
 
     private fun inject(s: Session) {
@@ -288,7 +321,7 @@ object Engine {
         val a = Store.account(accId) ?: return
         main.post { runCatching { ensure(a).web.loadUrl(a.network.url.toUri().let { it.scheme + "://" + it.host } + path) } }
     }
-    fun reload(accId: String) = main.post { sessions[accId]?.web?.loadUrl(sessions[accId]!!.account.network.url) }
+    fun reload(accId: String) = main.post { wakeWeb(45_000); sessions[accId]?.web?.loadUrl(sessions[accId]!!.account.network.url) }
 
     fun stop(accId: String) = main.post {
         sessions.remove(accId)?.web?.apply { (parent as? ViewGroup)?.removeView(this); destroy() }
@@ -315,7 +348,7 @@ object Engine {
     }
 
     // ---------- commands
-    private fun js(accId: String, code: String) = main.post { sessions[accId]?.web?.evaluateJavascript("try{$code}catch(e){console.log('[booper] '+e)}", null) }
+    private fun js(accId: String, code: String) = main.post { wakeWeb(); sessions[accId]?.web?.evaluateJavascript("try{$code}catch(e){console.log('[booper] '+e)}", null) }
     private fun q(s: String) = JSONObject.quote(s)
 
     fun openChat(key: String) {
@@ -367,8 +400,8 @@ object Engine {
     private fun reactWeb(key: String, msgId: String, emoji: String) = js(key.substringBefore('|'), "__booper.react(${q(msgId)},${q(emoji)})")
     fun markRead(key: String) { if (kind(key) == Kind.NATIVE) Native.markRead(key) else if (kind(key) == Kind.WEB) markReadWeb(key) }
     private fun markReadWeb(key: String) = js(key.substringBefore('|'), "__booper.markRead(${q(key.substringAfter('|'))})")
-    fun playAudio(key: String, msgId: String) = js(key.substringBefore('|'), "__booper.play(${q(msgId)})")
-    fun call(key: String) = js(key.substringBefore('|'), "__booper.call()")
+    fun playAudio(key: String, msgId: String) = wakeWeb(10 * 60_000).let { js(key.substringBefore('|'), "__booper.play(${q(msgId)})") }
+    fun call(key: String) = wakeWeb(60 * 60_000).let { js(key.substringBefore('|'), "__booper.call()") }
 
     // ---------- inbound from JS
     class JsBridge(private val accId: String) {
