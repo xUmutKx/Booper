@@ -491,6 +491,8 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     val kb = LocalSoftwareKeyboardController.current
     var entered by remember { mutableStateOf(!quick) }
     LaunchedEffect(Unit) { entered = true; if (quick) { kotlinx.coroutines.delay(250); runCatching { focus.requestFocus(); kb?.show() } } }
+    // replying to or editing a message: the keyboard opens at once so you can type
+    LaunchedEffect(reply, editing) { if (reply != null || editing != null) { kotlinx.coroutines.delay(200); runCatching { focus.requestFocus(); kb?.show() } } }
     val enter by animateFloatAsState(if (entered) 1f else 0f, tween(380, easing = FastOutSlowInEasing), label = "enter")
     val wall = if (s.chatWallpaper != 0L) s.chatWallpaper.color() else MaterialTheme.colorScheme.background
     val wallImg = remember(s.wallpaperImage) { s.wallpaperImage.takeIf { it.isNotBlank() }?.let { File(ctx.filesDir, it) }?.takeIf { it.exists() } }
