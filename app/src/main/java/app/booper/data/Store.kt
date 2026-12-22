@@ -146,6 +146,7 @@ object Store {
         val old = meta(key); var new = f(old)
         // going to Low Priority mutes the chat, coming back unmutes it
         if (new.lowPriority != old.lowPriority) new = new.copy(muted = new.lowPriority)
+        if (new.archived && !old.archived) new = new.copy(archivedAt = System.currentTimeMillis())
         meta.value = meta.value + (key to new); save()
     }
 

@@ -215,8 +215,10 @@ object Native : Listener {
     fun resolveLids(acc: String) {
         if (Store.account(acc)?.network != app.booper.data.Network.WHATSAPP) return
         io.launch {
-            val lids = Store.chats.value[acc].orEmpty().filter { it.id.endsWith("@lid") }.map { it.id }
-            if (lids.isEmpty()) return@launch
+            val all = Store.chats.value[acc].orEmpty()
+            if (all.none { it.id.endsWith("@lid") }) return@launch
+            // numbers go along too: their hidden id is asked for when it is not known yet
+            val lids = all.filter { it.id.endsWith("@s.whatsapp.net") }.map { it.id } + all.filter { it.id.endsWith("@lid") }.map { it.id }
             val r = runCatching { Mobile.resolveLids(acc, lids.joinToString(",")) }.getOrDefault("")
             r.split(',').filter { it.contains('=') }.forEach { p -> Store.addAlias("$acc|" + p.substringBefore('='), "$acc|" + p.substringAfter('=')) }
         }
@@ -349,6 +351,7 @@ object Native : Listener {
                 Store.chats.value[acc]?.let { l ->
                     Store.setChats(acc, l.map { c -> if (n.has(c.id) && (c.title.startsWith("+") || c.title == c.id || c.title.all { ch -> ch.isDigit() })) c.copy(title = n.getString(c.id)) else c })
                 }
+                resolveLids(acc)
             }
             "typing" -> {
                 val ck = "$acc|${o.getString("chat")}"
