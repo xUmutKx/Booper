@@ -54,6 +54,11 @@ object Store {
             }
         }
         val flags = c.getSharedPreferences("booper", 0)
+        if (!flags.getBoolean("lowpMuted", false)) {
+            meta.value = meta.value.mapValues { (_, m) -> if (m.lowPriority) m.copy(muted = true) else m }
+            flags.edit().putBoolean("lowpMuted", true).apply()
+            save()
+        }
         if (!flags.getBoolean("remerged", false)) {
             // links inside a single account were made automatically by the old rule: drop them, autoMerge redoes the right ones
             val old = meta.value.entries.filter { it.value.link.isNotBlank() }.groupBy { it.value.link }
@@ -137,7 +142,12 @@ object Store {
 
     // ---------- meta
     fun meta(key: String) = meta.value[key] ?: ChatMeta()
-    fun editMeta(key: String, f: (ChatMeta) -> ChatMeta) { meta.value = meta.value + (key to f(meta(key))); save() }
+    fun editMeta(key: String, f: (ChatMeta) -> ChatMeta) {
+        val old = meta(key); var new = f(old)
+        // going to Low Priority mutes the chat, coming back unmutes it
+        if (new.lowPriority != old.lowPriority) new = new.copy(muted = new.lowPriority)
+        meta.value = meta.value + (key to new); save()
+    }
 
     // ---------- merged chats (same person across networks)
     /** All chat keys merged with [key], [key] first; just [key] when not merged. */

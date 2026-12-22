@@ -235,6 +235,24 @@ func (a *waAccount) resolveLids(ids string) string {
 	return strings.Join(out, ",")
 }
 
+// muted reports whether the chat is muted on the phone, under any of its ids.
+func (a *waAccount) muted(ids ...types.JID) bool {
+	for _, id := range ids {
+		s, err := a.client.Store.ChatSettings.GetChatSettings(context.Background(), id)
+		if err == nil && s.Found && s.MutedUntil.After(time.Now()) {
+			return true
+		}
+		if id.Server == types.DefaultUserServer {
+			if lid, err := a.client.Store.LIDs.GetLIDForPN(context.Background(), id); err == nil && !lid.IsEmpty() {
+				if s, err = a.client.Store.ChatSettings.GetChatSettings(context.Background(), lid); err == nil && s.Found && s.MutedUntil.After(time.Now()) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 func (a *waAccount) handle(evt any) {
 	switch e := evt.(type) {
 	case *events.Connected:
@@ -252,6 +270,7 @@ func (a *waAccount) handle(evt any) {
 	case *events.HistorySync:
 		a.historySync(e)
 	case *events.Message:
+		asSent := e.Info.Chat
 		if !e.Info.IsGroup {
 			alt := types.EmptyJID
 			if !e.Info.IsFromMe {
@@ -264,7 +283,7 @@ func (a *waAccount) handle(evt any) {
 			return
 		}
 		chat := e.Info.Chat.String()
-		emit("message", a.id, map[string]any{"chat": chat, "msg": m})
+		emit("message", a.id, map[string]any{"chat": chat, "msg": m, "muted": a.muted(asSent, e.Info.Chat)})
 		c := jChat{ID: chat, Title: a.chatName(e.Info.Chat, e.Info.PushName, e.Info.IsFromMe), Preview: a.senderPrefix(e, preview(m)),
 			Time: clock(e.Info.Timestamp), Group: e.Info.IsGroup, TS: e.Info.Timestamp.UnixMilli()}
 		if !e.Info.IsFromMe {
