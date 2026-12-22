@@ -66,7 +66,7 @@ sealed class Screen {
     data class Chat(val key: String) : Screen()
     data class ChatInfo(val key: String) : Screen()
     data class MediaView(val src: String) : Screen()
-    data class Web(val accId: String) : Screen()
+    data class Web(val accId: String, val title: String = "") : Screen()
     data class Login(val accId: String, val fresh: Boolean = false) : Screen()
     data object Settings : Screen()
     data object Accounts : Screen()
@@ -88,6 +88,11 @@ sealed class Screen {
     data class MailView(val folder: String, val uid: Long, val from: String, val subject: String, val date: Long) : Screen()
     data class MailCompose(val to: String, val cc: String, val subject: String, val body: String, val replyId: String = "") : Screen()
     data class Video(val src: String) : Screen()
+    data class Gallery(val items: List<GalleryItem>, val start: Int) : Screen()
+    data class TextFile(val path: String, val name: String) : Screen()
+    data class ChatMedia(val key: String) : Screen()
+    data class PhotoStack(val items: List<GalleryItem>) : Screen()
+    data class Person(val accId: String, val name: String, val id: String, val phone: String, val group: String, val admin: Boolean, val iAmAdmin: Boolean, val chatKey: String) : Screen()
 }
 
 fun Long.color() = Color(this.toInt())
@@ -104,7 +109,7 @@ fun Avatar(src: String?, title: String, size: Dp = 56.dp, network: Network? = nu
         val initials = title.split(' ', '-', '_', ',').filter { it.isNotBlank() && it[0].isLetterOrDigit() }.take(2)
             .joinToString("") { it.take(1).uppercase(Locale.getDefault()) }.ifBlank { title.take(1).ifBlank { "?" } }
         Box(
-            Modifier.size(size).clip(CircleShape).background(Color.Black).border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape).let { if (obscure && Build.VERSION.SDK_INT >= 31) it.blur(12.dp) else it },
+            Modifier.size(size).clip(CircleShape).background(Color.Black).let { if (model == null) it.border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape) else it }.let { if (obscure && Build.VERSION.SDK_INT >= 31) it.blur(12.dp) else it },
             contentAlignment = Alignment.Center
         ) {
             Text(initials, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = (size.value * 0.34f).sp)

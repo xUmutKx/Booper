@@ -23,10 +23,25 @@ Object.assign(B.A, {
     const out = [];
     if (m && m[1]) out.push({ type: 'image', src: m[1].replace(/&amp;/g, '&') });
     const lk = (v.closest('[data-e2e="dm-new-chat-item"]') || v).querySelector('a[href*="/video/"], a[href*="/photo/"]');
-    const idm = lk && /\/(?:video|photo)\/(\d+)/.exec(lk.href);
-    if (idm && !(v.querySelector('video'))) { out.length = 0; out.push({ type: 'video', src: (m && m[1] ? m[1].replace(/&amp;/g, '&') : '') + '#v=https://www.tiktok.com/embed/v2/' + idm[1] }); return out; }
-    const vid = v.querySelector('video'); if (vid && (vid.currentSrc || vid.src)) out.push({ type: 'video', src: (m ? m[1] + '#v=' : '#v=') + (vid.currentSrc || vid.src) });
+    const idm = (lk && /\/(?:video|photo)\/(\d+)/.exec(lk.href)) || this.videoId(v);
+    // the page's own video address is temporary and tied to the page, so the id is kept whenever there is one
+    if (idm) { out.length = 0; out.push({ type: 'video', src: (m && m[1] ? m[1].replace(/&amp;/g, '&') : '') + '#v=https://www.tiktok.com/embed/v2/' + idm[1] }); return out; }
+    const vid = v.querySelector('video'); if (vid && /^https:/.test(vid.currentSrc || vid.src || '')) out.push({ type: 'video', src: (m ? m[1] + '#v=' : '#v=') + (vid.currentSrc || vid.src) });
     return out;
+  },
+  // the card often has no link at all: the video id is still in the component's data
+  videoId(el) {
+    const key = Object.keys(el).find(k => k.startsWith('__reactFiber'));
+    let f = key && el[key];
+    for (let up = 0; f && up < 14; up++, f = f.return) {
+      let json = '';
+      try { json = JSON.stringify(f.memoizedProps, (k, v) => (k === 'children' || k.startsWith('_') || (v && v.nodeType)) ? undefined : v); } catch (e) {}
+      // the card's data is often JSON kept as a string: its quotes arrive escaped
+      json = (json || '').replace(/\\/g, '');
+      const m = /"(?:itemId|item_id|aweme_id|videoId|awemeId)":"?(\d{15,21})/.exec(json || '') || /\/(?:video|photo)\/(\d{15,21})/.exec(json || '');
+      if (m) return m;
+    }
+    return null;
   },
   bubble(el) { return el.querySelector('[data-e2e="dm-new-message-text"], [data-e2e="dm-new-shared-video"]') || el; },
   handleOf(l) { const m = l && /\/@([^/?#]+)/.exec(l.getAttribute('href') || ''); return m ? m[1] : ''; },

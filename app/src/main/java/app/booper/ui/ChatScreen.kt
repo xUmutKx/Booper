@@ -2,6 +2,7 @@
 
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import android.Manifest
 import android.content.ClipData
 import android.content.ContentValues
@@ -263,7 +264,7 @@ fun ChatScreen(key: String) = ChatView(key, quick = false)
 @Composable
 fun ChatView(key: String, quick: Boolean, bubble: Boolean = false, onClose: () -> Unit = { Nav.pop() }) {
     // merged chats: one timeline, the composer sends through the chosen network ("via")
-    var via by remember(key) { mutableStateOf(key) }
+    var via by remember(key) { mutableStateOf(Store.sendTarget(key)) }
     ChatViewInner(via, key, quick, bubble, onClose) { via = it }
 }
 
@@ -277,9 +278,12 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     val mv by Engine.mediaVersion.collectAsState()
     val m = metaAll[key] ?: ChatMeta()
     val links = remember(metaAll, home) { Store.linked(home) }
-    val srcOf = remember { HashMap<String, String>() }
-    val msgs = if (links.size < 2) msgsAll[key].orEmpty() else links.flatMap { k -> msgsAll[k].orEmpty().onEach { srcOf[it.id] = k } }.sortedBy { it.ts }
-    fun sk(x: Message) = srcOf[x.id] ?: key
+    val lists = links.map { it to msgsAll[it].orEmpty() }
+    val timeline = remember(links, lists.map { it.second }) { app.booper.data.Timeline.merge(lists) }
+    val msgs = timeline.first
+    fun sk(x: Message) = timeline.second[x.id] ?: key
+    // one entry per network: several ids of a person on the same network are a single chat
+    val channels = remember(metaAll, home) { Store.channels(home) }
     var text by remember { mutableStateOf(Ui.drafts[key] ?: "") }
     SideEffect { Ui.chatKey = key }
     DisposableEffect(key) { onDispose { if (text.isNotBlank()) Ui.drafts[key] = text else Ui.drafts.remove(key) } }
@@ -307,6 +311,8 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     var schedule by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<Message?>(null) }
     var reply by remember { mutableStateOf<Message?>(null) }
+    // "Reply" pressed in the photo/video viewer
+    LaunchedEffect(Ui.replyTo) { Ui.replyTo?.let { reply = it; Ui.replyTo = null } }
     var editing by remember { mutableStateOf<Message?>(null) }
     var pending by remember { mutableStateOf(listOf<Pair<Uri, String?>>()) }
     var hd by remember { mutableStateOf(true) }
@@ -320,11 +326,20 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     val camFile = remember { File(Engine.mediaDir(), "camera_${System.currentTimeMillis()}.jpg") }
     val recFile = remember { File(Engine.mediaDir(), "voice_${System.currentTimeMillis()}.ogg") }
 
+    // a Claude chat that could not be read after a while: show Claude's own page instead of an empty screen
+    LaunchedEffect(key) {
+        val a = Store.account(key.substringBefore('|'))
+        if (bubble || quick || a?.network != app.booper.data.Network.CLAUDE_WEB) return@LaunchedEffect
+        kotlinx.coroutines.delay(7000)
+        if (Store.messages.value[key].isNullOrEmpty()) { Nav.pop(); Nav.openWebChat(key, a.id) }
+    }
+
     DisposableEffect(key) {
         Engine.visibleChat = key
         Engine.openChat(key)
         if (!bubble) Notifier.cancel(key)
         Store.linked(key).forEach { k ->
+            if (!bubble) Notifier.cancel(k)
             if (k != key) { Engine.openChat(k); Engine.closeChat(k) }
             Store.editMeta(k) { it.copy(markedUnread = false) }
             Store.setChatField(k) { it.copy(unread = 0) }
@@ -338,6 +353,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
         }
     }
     LaunchedEffect(msgs.size) { if (list.firstVisibleItemIndex < 3) list.animateScrollToItem(0) }
+    LaunchedEffect(mv, msgs.size, m.gallery) { if (m.gallery) withContext(Dispatchers.IO) { exportChatMedia(ctx, home) } }
     LaunchedEffect(list.canScrollForward, msgs.size) { if (!list.canScrollForward && msgs.size >= 20) Engine.loadMore(key) }
 
     fun queue(uri: Uri, mime: String? = null) { pending = pending + (uri to mime) }
@@ -437,7 +453,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
             } else t.chunked(limit).forEach { Engine.send(key, it) }
             text = ""; reply = null; return
         }
-        Engine.send(key, t, reply?.takeIf { sk(it) == key }?.id ?: ""); replied = true
+        Engine.send(key, t, reply?.takeIf { sk(it).substringBefore('|') == key.substringBefore('|') }?.id ?: ""); replied = true
         text = ""; reply = null; Ui.drafts.remove(key)
     }
 
@@ -459,7 +475,8 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
             } else {
                 Row(Modifier.weight(1f).clickable { if (!quick) Nav.push(Screen.ChatInfo(key)) }, verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = if (quick) Arrangement.Center else Arrangement.Start) {
-                    Avatar(if (mv >= 0) chat?.avatarSrc() else null, chat?.name() ?: "", 38.dp, badge = false)
+                    val head = if (mv >= 0) chat?.avatarSrc() else null
+                    if (chat?.group == true && head == null) GroupDefault(38.dp) else Avatar(head, chat?.name() ?: "", 38.dp, badge = false)
                     Spacer(Modifier.width(12.dp))
                     Column {
                         Text(chat?.name()?.let { app.booper.engine.Contacts.name(it) } ?: L("Chat"), fontSize = 18.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -476,6 +493,10 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
         val shown = if (search.isNullOrBlank()) msgs else msgs.filter { it.text.contains(search!!, true) }
         val rev = shown.asReversed()
         // "New" sits above the oldest unread *incoming* message; never on my own messages, and gone once I've replied
+        // photos that came together are one entry (not while searching: every hit has to show)
+        val (rows, stacks) = remember(rev, s.photoStack, search) {
+            if (s.photoStack && search == null) photoStacks(rev) { sk(it).substringBefore('|') } else rev to emptyMap<String, List<Message>>()
+        }
         val newDividerAt = remember(firstUnread, rev.size) {
             if (firstUnread <= 0 || rev.firstOrNull()?.out != false) null
             else {
@@ -488,24 +509,32 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
             if (Native.typingNow.containsKey(key)) item(key = "typing") {
                 Box(Modifier.padding(top = 8.dp).clip(RoundedCornerShape(18.dp)).background(s.bubbleIn.color()).padding(horizontal = 16.dp, vertical = 13.dp)) { TypingDots(s.bubbleInText.color().copy(alpha = 0.8f)) }
             }
-            val keyed = rev.let { l -> val seen = HashMap<String, Int>(); l.map { x -> val c = (seen[x.id] ?: 0) + 1; seen[x.id] = c; x.id + "#" + c } }
-            itemsIndexed(rev, key = { i, _ -> keyed[i] }) { i, msg ->
-                val older = rev.getOrNull(i + 1)
+            // a stack keeps the key of its first picture, so it stays put while more arrive
+            val keyed = rows.let { l -> val seen = HashMap<String, Int>(); l.map { x -> val id = stacks[x.id]?.first()?.id ?: x.id; val c = (seen[id] ?: 0) + 1; seen[id] = c; id + "#" + c } }
+            itemsIndexed(rows, key = { i, _ -> keyed[i] }) { i, msg ->
+                val older = rows.getOrNull(i + 1)
                 val grouped = older != null && older.out == msg.out && older.sender == msg.sender && (msg.ts - older.ts) < 5 * 60_000
                 val fresh = remember { msg.out && i == 0 && System.currentTimeMillis() - msg.ts < 2500 }
                 val pop = remember { androidx.compose.animation.core.Animatable(if (fresh) 0f else 1f) }
                 LaunchedEffect(Unit) { if (fresh) pop.animateTo(1f, tween(320, easing = FastOutSlowInEasing)) }
                 Box(Modifier.graphicsLayer { alpha = pop.value; translationY = (1f - pop.value) * 70.dp.toPx(); val sc = 0.88f + 0.12f * pop.value; scaleX = sc; scaleY = sc; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, 1f) }
-                    .animateItem(fadeInSpec = tween(320), fadeOutSpec = tween(180), placementSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow))) { Bubble(msg, m, s, grouped, rev.getOrNull(i - 1).let { nw -> nw == null || nw.out != msg.out || nw.sender != msg.sender || (nw.ts - msg.ts) >= 5 * 60_000 }, chat?.group == true, msg.id in m.bookmarks, quick, mv, onLong = { selected = msg }, onReply = { reply = msg }, net = Store.account(sk(msg).substringBefore('|'))?.network) }
-                if (msg.id == newDividerAt) NewDivider()
+                    .animateItem(fadeInSpec = tween(320), fadeOutSpec = tween(180), placementSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow))) {
+                    val stack = stacks[msg.id]
+                    if (stack != null) PhotoStack(stack, msg.out, chat?.group == true && !msg.out, msg.sender.takeIf { chat?.group == true && !msg.out && !app.booper.engine.Contacts.isLid(it) }.orEmpty(), mv, s.obscureAll || m.obscure, key, msg.time, { selected = msg }) { reply = msg }
+                    else Bubble(msg, m, s, grouped, rows.getOrNull(i - 1).let { nw -> nw == null || nw.out != msg.out || nw.sender != msg.sender || (nw.ts - msg.ts) >= 5 * 60_000 }, chat?.group == true, msg.id in m.bookmarks, quick, mv, onLong = { selected = msg }, onReply = { reply = msg }, net = Store.account(sk(msg).substringBefore('|'))?.network) }
+                if (msg.id == newDividerAt || stacks[msg.id]?.any { it.id == newDividerAt } == true) NewDivider()
                 if (s.timeSeparators && msg.date.isNotBlank() && (older == null || older.date != msg.date)) DateHeader(dateLabel(msg.date))
-                if (links.size > 1 && (older == null || sk(older) != sk(msg))) Store.account(sk(msg).substringBefore('|'))?.let { a ->
-                    Text(a.network.title + " · " + a.name, Modifier.fillMaxWidth().padding(vertical = 6.dp), fontSize = 11.sp, color = Color.Gray, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                val from = Store.account(sk(msg).substringBefore('|'))
+                if (channels.size > 1 && (older == null || Store.account(sk(older).substringBefore('|'))?.network != from?.network)) from?.let { a ->
+                    Text(a.network.title, Modifier.fillMaxWidth().padding(vertical = 6.dp), fontSize = 11.sp, color = Color.Gray, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 }
             }
             if (msgs.isEmpty()) item {
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                if (acc?.network?.kind == Kind.WEB) TextButton({ Engine.openChat(key); Nav.push(Screen.Login(acc.id)) }) { Text(L("Open this chat as a web page")) }
                 Text(if (acc?.loggedIn == true || acc?.network?.kind == Kind.AI) L("No messages yet") else L("Account not connected"),
                     Modifier.fillMaxWidth().padding(40.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         }
         if (pending.isNotEmpty()) LazyRow(Modifier.fillMaxWidth().padding(top = 6.dp), contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -571,22 +600,6 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                 }
             }
         }
-        if (links.size > 1) {
-            var viaMenu by remember { mutableStateOf(false) }
-            Box(Modifier.padding(start = 16.dp, top = 4.dp)) {
-                Row(Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0xFF1C1C1E)).clickable { viaMenu = true }.padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(L("Send to") + " " + (chat?.name() ?: "") + " · " + (acc?.network?.title ?: ""), fontSize = 12.sp, color = Color.White)
-                    Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.size(16.dp), tint = Color.White)
-                }
-                DropdownMenu(viaMenu, { viaMenu = false }, containerColor = Color.Black, border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)), shadowElevation = 0.dp, tonalElevation = 0.dp) {
-                    links.forEach { k ->
-                        val a = Store.account(k.substringBefore('|'))
-                        DropdownMenuItem(text = { Text((Store.chat(k)?.name() ?: "") + " · " + (a?.network?.title ?: "") + " (" + (a?.name ?: "") + ")", fontWeight = if (k == key) FontWeight.Bold else FontWeight.Normal) },
-                            onClick = { viaMenu = false; onVia(k) })
-                    }
-                }
-            }
-        }
         reply?.let { r ->
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(RoundedCornerShape(16.dp)).background(Color.Black).border(1.dp, Color.White.copy(alpha = 0.7f), RoundedCornerShape(16.dp)).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.AutoMirrored.Outlined.Reply, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp))
@@ -598,16 +611,36 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
             Box(Modifier.size(42.dp).clip(CircleShape).background(if (attach) Color.White else Color.Transparent).clickable { attach = !attach; emojis = false; stickers = false }, contentAlignment = Alignment.Center) {
                 Icon(if (attach) Icons.Outlined.Close else Icons.Outlined.Add, null, Modifier.size(24.dp), tint = if (attach) Color.Black else MaterialTheme.colorScheme.onSurface)
             }
+            // merged across networks: a small arrow picks where to send, shown as icons only
+            if (channels.size > 1) {
+                var viaMenu by remember { mutableStateOf(false) }
+                Box {
+                    Box(Modifier.size(width = 26.dp, height = 42.dp).clip(RoundedCornerShape(13.dp)).clickable { viaMenu = true }, contentAlignment = Alignment.Center) {
+                        Icon(Icons.Outlined.KeyboardArrowUp, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurface)
+                    }
+                    DropdownMenu(viaMenu, { viaMenu = false }, Modifier.width(64.dp), containerColor = Color.Black, border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)), shadowElevation = 0.dp, tonalElevation = 0.dp) {
+                        channels.forEach { k ->
+                            val a = Store.account(k.substringBefore('|')) ?: return@forEach
+                            val on = k.substringBefore('|') == key.substringBefore('|')
+                            Box(Modifier.fillMaxWidth().clickable { viaMenu = false; onVia(k) }.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                                Box(Modifier.clip(RoundedCornerShape(12.dp)).border(if (on) 2.dp else 0.dp, if (on) Color.White else Color.Transparent, RoundedCornerShape(12.dp)).padding(3.dp)) {
+                                    NetTile(a.network, 32.dp, a.id)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             if (recording != null) {
                 Text("● " + L("Recording… tap stop to send"), Modifier.weight(1f).padding(start = 12.dp), color = Color(0xFFFF5A5A), fontSize = 17.sp)
-            } else TextField(text, { text = it; Native.typing(key, it.isNotBlank()) }, Modifier.weight(1f).heightIn(max = 170.dp).focusRequester(focus),
+            } else PasteTarget(::queue, Modifier.weight(1f)) { TextField(text, { text = it; Native.typing(key, it.isNotBlank()) }, Modifier.fillMaxWidth().heightIn(max = 170.dp).focusRequester(focus),
                 placeholder = { Text(L("Send a %s message").format(acc?.network?.title ?: ""), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 15.sp) },
                 colors = TextFieldDefaults.colors(focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
                     focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
                 textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
                 maxLines = 6,
                 keyboardOptions = KeyboardOptions(imeAction = if (s.enterToSend) ImeAction.Send else ImeAction.Default),
-                keyboardActions = KeyboardActions(onSend = { send() }))
+                keyboardActions = KeyboardActions(onSend = { send() })) }
             if (text.isBlank() && pending.isEmpty()) {
                 if (s.cameraButton && recording == null) IconButton({ camera() }) { Icon(Icons.Outlined.PhotoCamera, null, Modifier.size(22.dp)) }
                 IconButton({ toggleRecord() }) { Icon(if (recording != null) Icons.Outlined.Stop else Icons.Outlined.Mic, null, Modifier.size(22.dp)) }
@@ -658,7 +691,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                 Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp), horizontalAlignment = side) {
                     val pm = msg.media.firstOrNull { it.type == "image" || it.type == "video" || it.type == "sticker" }
                     if (pm != null) Box(Modifier.widthIn(max = 330.dp).clip(RoundedCornerShape(22.dp)).border(1.dp, Color(0xFF3A3A3C), RoundedCornerShape(22.dp))
-                        .clickable { if (pm.type == "video") { close(); openVideo(ctx, pm.src) } else { close(); Nav.push(Screen.MediaView(pm.src)) } }) {
+                        .clickable { close(); openChatMedia(key, pm.src) }) {
                         val model = mediaModel(pm.src)
                         if (model != null) AsyncImage(model, null, Modifier.widthIn(max = 330.dp).heightIn(max = 380.dp), contentScale = ContentScale.Fit)
                         if (pm.type == "video") Box(Modifier.align(Alignment.Center).size(56.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
@@ -670,7 +703,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                     }
                     Text(listOf(if (msg.date.isNotBlank()) dateLabel(msg.date) else "", msg.time).filter { it.isNotBlank() }.joinToString(" "), Modifier.padding(horizontal = 6.dp, vertical = 4.dp), fontSize = 11.sp, color = Color.White.copy(alpha = 0.85f), letterSpacing = 0.3.sp)
                     Row(Modifier.clip(RoundedCornerShape(24.dp)).background(Color.Black).padding(horizontal = 6.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                        listOf("❤️", "😂", "👍", "😮", "😢", "🙏").forEach { e ->
+                        s.emojis().forEach { e ->
                             Text(e, fontSize = 22.sp, modifier = Modifier.clip(CircleShape).clickable { Engine.react(sk(msg), msg.id, e); burst = e; close() }.padding(horizontal = 5.dp, vertical = 4.dp))
                         }
                         Box(Modifier.padding(horizontal = 4.dp).size(28.dp).clip(CircleShape).clickable { morePick = !morePick }, contentAlignment = Alignment.Center) {
@@ -691,6 +724,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                         } else {
                             PopRow(Icons.AutoMirrored.Outlined.Reply, L("Reply")) { reply = msg; close() }
                             if (msg.out && native && acc?.network != Network.INSTAGRAM && msg.text.isNotBlank()) PopRow(Icons.Outlined.Edit, L("Edit")) { editing = msg; text = msg.text; close() }
+                            if (msg.media.isNotEmpty()) PopRow(Icons.Outlined.Download, L("Download")) { val k = sk(msg); close(); scope.launch { saveMessageMedia(ctx, k, msg) } }
                             if (msg.text.isNotBlank()) PopRow(Icons.Outlined.ContentCopy, L("Copy")) { clip.setText(AnnotatedString(msg.text)); close() }
                             PopRow(Icons.AutoMirrored.Outlined.Forward, L("Forward")) { Ui.share = ShareData(msg.text, emptyList()); close(); onClose() }
                             PopRow(Icons.Outlined.Delete, L("Delete"), danger = true) { delMenu = true }
@@ -805,7 +839,10 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
         .size((14 + 12 * p).dp).graphicsLayer { alpha = p; scaleX = 0.6f + 0.4f * p; scaleY = 0.6f + 0.4f * p }, tint = if (p >= 1f) Color.White else Color.Gray)
     if (gIn && !grouped) {
         val nm = msg.sender.takeIf { it.isNotBlank() && !app.booper.engine.Contacts.isLid(it) } ?: "?"
-        Box(Modifier.padding(start = 6.dp, top = 14.dp).size(28.dp).clip(CircleShape).background(Color.Black).border(1.dp, nameColor(nm).copy(alpha = 0.8f), CircleShape), contentAlignment = Alignment.Center) {
+        Box(Modifier.padding(start = 6.dp, top = 14.dp).size(28.dp).clip(CircleShape).background(Color.Black)
+            // the coloured ring only stands in for a missing picture
+            .then(if (Native.senderAvatars[nm] == null) Modifier.border(1.dp, nameColor(nm).copy(alpha = 0.8f), CircleShape) else Modifier)
+            .clickable { openPerson(Ui.chatKey.substringBefore('|'), nm) }, contentAlignment = Alignment.Center) {
             Text(nm.trimStart('~', '+', ' ').take(1).uppercase().ifBlank { "?" }, fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.Bold)
             Native.senderAvatars[nm]?.let { AsyncImage(it, null, Modifier.fillMaxSize().clip(CircleShape), contentScale = ContentScale.Crop) }
         }
@@ -814,13 +851,13 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
         .offset { IntOffset(drag.roundToInt(), 0) }
         .let { mod ->
             if (s.swipeReply) mod.pointerInput(msg.id) {
-                detectHorizontalDragGestures(onDragEnd = { if (kotlin.math.abs(drag) > 300f) { if (s.haptics) hap.performHapticFeedback(HapticFeedbackType.LongPress); onReply() }; drag = 0f },
+                detectHorizontalDragGestures(onDragEnd = { if (kotlin.math.abs(drag) > 130f) { if (s.haptics) hap.performHapticFeedback(HapticFeedbackType.LongPress); onReply() }; drag = 0f },
                     onDragCancel = { drag = 0f }) { _, d -> drag = (drag + d * 0.5f).coerceIn(if (msg.out) -320f else 0f, if (msg.out) 0f else 320f) }
             } else mod
         },
         horizontalAlignment = if (msg.out) Alignment.End else Alignment.Start) {
         if (group && !msg.out && !grouped && msg.sender.isNotBlank() && !app.booper.engine.Contacts.isLid(msg.sender))
-            Text(msg.sender, fontSize = 14.sp, color = nameColor(msg.sender), modifier = Modifier.padding(start = 16.dp, bottom = 3.dp), fontWeight = FontWeight.SemiBold)
+            Text(msg.sender, fontSize = 14.sp, color = nameColor(msg.sender), modifier = Modifier.clickable { openPerson(Ui.chatKey.substringBefore('|'), msg.sender) }.padding(start = 16.dp, bottom = 3.dp), fontWeight = FontWeight.SemiBold)
         if (msg.quoted.isNotBlank() && msg.text.isBlank()) Text(msg.quoted, fontSize = 14.sp, maxLines = 2, color = Color.White,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp).widthIn(max = 300.dp).clip(RoundedCornerShape(12.dp)).background(Color.Black).border(1.dp, Color.White.copy(alpha = 0.7f), RoundedCornerShape(12.dp)).padding(10.dp))
         val upl = msg.id.startsWith("pending_") && !msg.text.startsWith("⚠")
@@ -834,8 +871,7 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
                 Box(Modifier.padding(vertical = 2.dp).widthIn(max = 300.dp).clip(RoundedCornerShape(s.bubbleRadius.dp))
                     .combinedClickable(onClick = {
                         if (obscure && !reveal) { reveal = true }
-                        else if (md.type == "video") { openVideo(ctx, md.src.replace(".thumb.jpg", ".mp4")) }
-                        else { Nav.push(Screen.MediaView(md.src)) }
+                        else openChatMedia(Ui.chatKey, md.src)
                     }, onLongClick = onLong)) {
                     if (model != null && mv >= 0) AsyncImage(model, null, Modifier.widthIn(max = 300.dp).heightIn(max = if (md.type == "sticker") 170.dp else 440.dp)
                         .let { if (obscure && !reveal && Build.VERSION.SDK_INT >= 31) it.blur(24.dp) else it }, contentScale = ContentScale.Fit)
@@ -868,9 +904,9 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
                     if (msg.quoted.isNotBlank()) {
                         // the replied-to message sits inside the bubble; mine is labelled "You"
                         val mine = remember(msg.quoted) { Store.messages.value[Ui.chatKey].orEmpty().any { it.out && it.text.trim() == msg.quoted.trim() } }
-                        Column(Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp).clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = 0.12f)).padding(horizontal = 10.dp, vertical = 6.dp)) {
-                            Text(if (mine) L("You") else (msg.sender.ifBlank { L("Reply") }), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = fg.copy(alpha = 0.8f))
-                            Text(msg.quoted, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, color = fg.copy(alpha = 0.9f))
+                        Column(Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp).clip(RoundedCornerShape(10.dp)).background(Color.Black).border(1.dp, Color.White.copy(alpha = 0.7f), RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 6.dp)) {
+                            Text(if (mine) L("You") else (msg.sender.ifBlank { L("Reply") }), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                            Text(msg.quoted, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, color = Color.White.copy(alpha = 0.9f))
                         }
                     }
                     if (url != null) LinkCard(url)
@@ -884,7 +920,6 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
                     if (overflow || expanded) Text(if (expanded) L("Show less") else L("Show more"), color = fg, fontSize = 15.sp, fontWeight = FontWeight.Bold,
                         modifier = Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(start = 13.dp, end = 13.dp, bottom = 8.dp, top = 4.dp))
                 }
-                if (quick && !msg.out) IconButton(onReply) { Icon(Icons.AutoMirrored.Outlined.Reply, null) }
             }
         }
         if (msg.reactions.isNotBlank() || bookmarked || (msg.time.isNotBlank() && lastOfRun)) Row(Modifier.padding(horizontal = 10.dp, vertical = 1.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -899,112 +934,8 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
     }
 }
 
-/** Plays videos inside the app: streamed http(s) urls ("thumb#v=url" for Instagram) or downloaded files. */
-internal fun openVideo(ctx: Context, src: String) {
-    if ("#v=" in src) { Nav.push(Screen.Video(src.substringAfter("#v="))); return }
-    if (src.startsWith("http")) { Nav.push(Screen.Video(src)); return }
-    val f = Engine.mediaFile(src)
-    if (f == null) { Native.downloadMedia(Ui.chatKey, src); return }
-    Nav.push(Screen.Video(f.absolutePath))
-}
-
-private const val TT_UA = "Mozilla/5.0 (Linux; Android 14; SM-S911B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
-
-/** Direct mp4 of a TikTok video id, read from the public page's embedded JSON (what FOSS clients such as yt-dlp do); null if blocked. */
-private class TT(val url: String, val cookies: String, val images: List<String>)
-private fun tiktokDirect(id: String): TT? = runCatching {
-    val cn = java.net.URL("https://www.tiktok.com/@_/video/$id").openConnection() as java.net.HttpURLConnection
-    cn.setRequestProperty("User-Agent", TT_UA); cn.connectTimeout = 12000; cn.readTimeout = 15000; cn.instanceFollowRedirects = true
-    val html = cn.inputStream.bufferedReader().readText()
-    val cookies = (cn.headerFields["Set-Cookie"] ?: emptyList()).joinToString("; ") { it.substringBefore(';') }
-    val json = Regex("""<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__"[^>]*>(.*?)</script>""", RegexOption.DOT_MATCHES_ALL).find(html)?.groupValues?.get(1) ?: return null
-    val item = org.json.JSONObject(json).optJSONObject("__DEFAULT_SCOPE__")?.optJSONObject("webapp.reflow.video.detail")?.optJSONObject("itemInfo")?.optJSONObject("itemStruct") ?: return null
-    val imgs = item.optJSONObject("imagePost")?.optJSONArray("images")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it)?.optJSONObject("imageURL")?.optJSONArray("urlList")?.optString(0)?.takeIf { u -> u.isNotBlank() } } }.orEmpty()
-    if (imgs.isNotEmpty()) return TT("", cookies, imgs)
-    val v = item.optJSONObject("video") ?: return null
-    val url = v.optString("playAddr").ifBlank { v.optJSONArray("bitrateInfo")?.optJSONObject(0)?.optJSONObject("PlayAddr")?.optJSONArray("UrlList")?.optString(0).orEmpty() }
-    if (url.isBlank()) null else TT(url, cookies, emptyList())
-}.getOrNull()
-
-@Composable
-fun VideoScreen(src: String) {
-    val ctx = LocalContext.current
-    val ttId = Regex("tiktok\\.com/embed/v2/(\\d+)").find(src)?.groupValues?.get(1)
-    var direct by remember(src) { mutableStateOf<TT?>(null) }
-    var tried by remember(src) { mutableStateOf(ttId == null) }
-    LaunchedEffect(src) { if (ttId != null) { direct = withContext(kotlinx.coroutines.Dispatchers.IO) { tiktokDirect(ttId) }; tried = true } }
-    var dragY by remember { mutableFloatStateOf(0f) }
-    var zoom by remember { mutableFloatStateOf(1f) }
-    var zoff by remember { mutableStateOf(Offset.Zero) }
-    val zm = Modifier.graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = zoff.x; translationY = zoff.y }
-    Box(Modifier.fillMaxSize().background(Color.Black).pointerInput(Unit) {
-        detectVerticalDragGestures(onDragEnd = { if (dragY > 260f) Nav.pop(); dragY = 0f }, onDragCancel = { dragY = 0f }) { _, d -> if (d > 0 || dragY > 0) dragY += d }
-    }.pointerInput(Unit) {
-        // two fingers zoom freely (0.5x - 8x), one finger pans while zoomed; otherwise the touch is left for swipe-down-to-close
-        awaitEachGesture {
-            awaitFirstDown(requireUnconsumed = false)
-            do {
-                val ev = awaitPointerEvent()
-                val down = ev.changes.count { it.pressed }
-                if (down >= 2 || zoom > 1.01f) {
-                    if (down >= 2) zoom = (zoom * ev.calculateZoom()).coerceIn(0.5f, 8f)
-                    zoff = if (zoom > 1f) zoff + ev.calculatePan() else Offset.Zero
-                    ev.changes.forEach { it.consume() }
-                }
-            } while (ev.changes.any { it.pressed })
-            if (zoom < 1f) { zoom = 1f; zoff = Offset.Zero }
-        }
-    }) {
-        if (!tried) androidx.compose.material3.CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
-        else if (direct != null && direct!!.images.isNotEmpty()) {
-            val imgs = direct!!.images
-            val pg = androidx.compose.foundation.pager.rememberPagerState { imgs.size }
-            androidx.compose.foundation.pager.HorizontalPager(pg, Modifier.fillMaxSize().then(zm)) { i -> AsyncImage(imgs[i], null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
-            Text("${pg.currentPage + 1} / ${imgs.size}", color = Color.White, modifier = Modifier.align(Alignment.BottomCenter).padding(24.dp).navigationBarsPadding())
-        }
-        else if (ttId != null && direct == null) androidx.compose.ui.viewinterop.AndroidView(factory = { c ->
-            android.webkit.WebView(c).also { w ->
-                w.settings.javaScriptEnabled = true; w.settings.domStorageEnabled = true; w.settings.mediaPlaybackRequiresUserGesture = false
-                w.settings.userAgentString = TT_UA
-                w.setBackgroundColor(android.graphics.Color.BLACK)
-                w.webViewClient = android.webkit.WebViewClient()
-                w.loadUrl(src.substringAfter("#v=", src))
-            }
-        }, onRelease = { it.destroy() }, modifier = Modifier.fillMaxSize().statusBarsPadding().padding(top = 48.dp))
-        else {
-            var vvRef by remember { mutableStateOf<android.widget.VideoView?>(null) }
-            var playing by remember { mutableStateOf(true) }
-            var pos by remember { mutableIntStateOf(0) }
-            var dur by remember { mutableIntStateOf(1) }
-            LaunchedEffect(vvRef) { while (true) { vvRef?.let { v -> runCatching { pos = v.currentPosition; dur = v.duration.coerceAtLeast(1); playing = v.isPlaying } }; kotlinx.coroutines.delay(250) } }
-            androidx.compose.ui.viewinterop.AndroidView(factory = { c ->
-                android.widget.VideoView(c).also { vv ->
-                    val d = direct
-                    if (d != null) vv.setVideoURI(Uri.parse(d.url), mapOf("Cookie" to d.cookies, "Referer" to "https://www.tiktok.com/", "User-Agent" to TT_UA))
-                    else vv.setVideoURI(if (src.startsWith("http")) Uri.parse(src) else Uri.fromFile(File(src)))
-                    vv.setOnPreparedListener { it.isLooping = false; vv.start() }
-                    vv.setOnErrorListener { _, _, _ -> Toast.makeText(c, L("Could not play video"), Toast.LENGTH_SHORT).show(); true }
-                    vvRef = vv
-                }
-            }, modifier = Modifier.fillMaxSize().padding(bottom = 130.dp).then(zm))
-            fun tm(ms: Int) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
-            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(start = 18.dp, end = 18.dp, bottom = 40.dp)) {
-                androidx.compose.material3.Slider(pos.toFloat(), { v -> pos = v.toInt(); vvRef?.seekTo(v.toInt()) }, valueRange = 0f..dur.toFloat(),
-                    colors = androidx.compose.material3.SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color(0xFF3A3A3A)))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(tm(pos), color = Color.White, fontSize = 13.sp)
-                    Spacer(Modifier.weight(1f))
-                    IconButton({ vvRef?.seekTo(((vvRef?.currentPosition ?: 0) - 10000).coerceAtLeast(0)) }) { Icon(Icons.Outlined.Replay10, null, tint = Color.White, modifier = Modifier.size(30.dp)) }
-                    IconButton({ vvRef?.let { v -> if (v.isPlaying) v.pause() else v.start(); playing = v.isPlaying } }) { Icon(if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, null, tint = Color.White, modifier = Modifier.size(40.dp)) }
-                    IconButton({ vvRef?.seekTo((vvRef?.currentPosition ?: 0) + 10000) }) { Icon(Icons.Outlined.Forward10, null, tint = Color.White, modifier = Modifier.size(30.dp)) }
-                    Spacer(Modifier.weight(1f))
-                    Text(tm(dur), color = Color.White, fontSize = 13.sp)
-                }
-            }
-        }
-        IconButton({ Nav.pop() }, Modifier.statusBarsPadding().padding(8.dp)) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null, tint = Color.White) }
-    }
-}
+/** Plays a single video inside the app: streamed http(s) urls ("thumb#v=url" for Instagram) or downloaded files. */
+internal fun openVideo(ctx: Context, src: String) { Nav.push(Screen.Video(src)) }
 
 @Composable
 private fun VoiceBubble(id: String, src: String, dur: String, bg: Color, fg: Color, shape: Shape, onLong: () -> Unit) {
@@ -1071,6 +1002,11 @@ private fun VoiceFull(id: String, f: File, bars: List<Float>, dur: String, onClo
                 Box(Modifier.size(64.dp).clip(CircleShape).background(Color.White).clickable { Voice.toggle(id, f) }, contentAlignment = Alignment.Center) {
                     Icon(if (Voice.playing == id) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, null, tint = Color.Black, modifier = Modifier.size(40.dp))
                 }
+                val vctx = LocalContext.current
+                IconButton({
+                    val ok = saveFile(vctx, f, "Booper_voice_${System.currentTimeMillis()}.ogg", "audio/ogg")
+                    Toast.makeText(vctx, if (ok) L("Saved to Downloads") else L("Could not save"), Toast.LENGTH_SHORT).show()
+                }) { Icon(Icons.Outlined.Download, L("Download"), tint = Color.White) }
             }
         }
     }
@@ -1142,7 +1078,6 @@ fun ChatInfoScreen(key: String) {
     var gLocked by remember { mutableStateOf(false) }
     var gVer by remember { mutableStateOf(0) }
     var gEdit by remember { mutableStateOf("") }        // "name" | "topic" | "add"
-    var gPerson by remember { mutableStateOf<GroupPerson?>(null) }
     var gLink by remember { mutableStateOf<String?>(null) }
     val groupOk = c?.group == true && (acc?.network == Network.WHATSAPP || acc?.network == Network.TELEGRAM)
     // WhatsApp lets every member edit name/description unless "only admins can edit" is on
@@ -1208,38 +1143,12 @@ fun ChatInfoScreen(key: String) {
                 TextButton({ ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link), null)); gLink = null }) { Text(L("Share")) }
             } })
     }
-    gPerson?.let { gp ->
-        AlertDialog(onDismissRequest = { gPerson = null }, title = { Text(gp.name) },
-            text = {
-                Column {
-                    MenuRow(Icons.Outlined.Mail, L("Message")) {
-                        gPerson = null
-                        val cid = if (acc?.network == Network.WHATSAPP) (gp.phone.takeIf { it.isNotBlank() }?.let { "$it@s.whatsapp.net" } ?: gp.id) else gp.id
-                        val k = "${acc?.id}|$cid"
-                        if (Store.chat(k) == null && acc != null) Store.addChat(app.booper.data.Chat(acc.id, cid, gp.name, "", "", 0, null, false, false, System.currentTimeMillis()))
-                        Nav.openChat(k)
-                    }
-                    if (gp.phone.isNotBlank()) MenuRow(Icons.Outlined.Call, L("Call") + " +" + gp.phone) {
-                        gPerson = null; ctx.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:+" + gp.phone)))
-                    }
-                    if (gp.phone.isNotBlank()) {
-                        val clip = LocalClipboardManager.current
-                        MenuRow(Icons.Outlined.ContentCopy, L("Copy number")) { clip.setText(androidx.compose.ui.text.AnnotatedString("+" + gp.phone)); gPerson = null }
-                    }
-                    if (gAdmin) {
-                        MenuRow(Icons.Outlined.Shield, if (gp.admin) L("Dismiss as admin") else L("Make group admin")) { gPerson = null; gRun(if (gp.admin) "demote" else "promote", gp.id) }
-                        MenuRow(Icons.Outlined.PersonRemove, L("Remove from group")) { gPerson = null; gRun("remove", gp.id) }
-                    }
-                }
-            },
-            confirmButton = { TextButton({ gPerson = null }) { Text(L("Close")) } })
-    }
     LazyColumn(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally, contentPadding = PaddingValues(bottom = 40.dp)) {
         item { Row(Modifier.fillMaxWidth().padding(10.dp)) { IconButton({ Nav.pop() }) { Icon(Icons.Outlined.Close, null, Modifier.size(24.dp)) } } }
         item {
             Box {
                 val avs = if (mv >= 0) c?.avatarSrc() else null
-                Box(Modifier.clip(CircleShape).clickable { avs?.let { Nav.push(Screen.MediaView(it)) } }) { Avatar(avs, c?.name() ?: "", 88.dp, badge = false) }
+                Box(Modifier.clip(CircleShape).clickable { avs?.let { Nav.push(Screen.MediaView(it)) } }) { if (c?.group == true && avs == null) GroupDefault(88.dp) else Avatar(avs, c?.name() ?: "", 88.dp, badge = false) }
                 Box(Modifier.align(Alignment.BottomEnd).offset(x = 4.dp, y = 4.dp).size(30.dp).clip(CircleShape).background(Color.White)
                     .clickable { pickAvatar.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, contentAlignment = Alignment.Center) {
                     Icon(Icons.Outlined.PhotoCamera, null, tint = Color.Black, modifier = Modifier.size(16.dp))
@@ -1303,7 +1212,7 @@ fun ChatInfoScreen(key: String) {
                 item { OutlinedTextField(pq, { pq = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp), singleLine = true, placeholder = { Text(L("Search")) }, shape = RoundedCornerShape(24.dp)) }
                 items(gPeople.filter { pq.isBlank() || it.name.contains(pq, true) || it.phone.contains(pq) }) { gp ->
                     val nm = if (gp.me) L("You") else gp.name; val ph = gp.phone; val adm = gp.admin
-                    Row(Modifier.fillMaxWidth().clickable(enabled = !gp.me) { gPerson = gp }.padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().clickable(enabled = !gp.me) { openPerson(acc?.id.orEmpty(), gp.name, gp.id, gp.phone, key, gp.admin, gAdmin) }.padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(36.dp).clip(CircleShape).background(Color.Black).border(1.dp, nameColor(nm), CircleShape), contentAlignment = Alignment.Center) {
                             Text(nm.trimStart('~', '+', ' ').take(1).uppercase().ifBlank { "?" }, color = Color.White, fontWeight = FontWeight.Bold)
                         }
@@ -1317,7 +1226,12 @@ fun ChatInfoScreen(key: String) {
             }
         }
         unsavedPhone(c)?.let { ph -> item { val cx = LocalContext.current; MenuRow(Icons.Outlined.PersonAdd, L("Add to contacts"), sub = ph) { c?.let { addToContacts(cx, it) } } } }
-        item { MenuRow(Icons.Outlined.Search, L("Search & Media")) { Nav.pop() } }
+        item { MenuRow(Icons.Outlined.Search, L("Search & Media")) { Nav.push(Screen.ChatMedia(key)) } }
+        if (c?.group == true) item { MenuRow(Icons.Outlined.Groups, L("Group icon")) { dlg = "icon" } }
+        item {
+            fun flip() { Store.editMeta(key) { it.copy(gallery = !it.gallery) }; if (Store.meta(key).gallery) scope.launch(Dispatchers.IO) { exportChatMedia(ctx, key) } }
+            MenuRow(Icons.Outlined.PhotoLibrary, L("Media visibility"), sub = L("Show downloaded media in the gallery"), trailing = { BSwitch(m.gallery) { flip() } }) { flip() }
+        }
         item { MenuRow(Icons.Outlined.Bookmark, L("Bookmarks"), trailing = { Icon(Icons.Outlined.ChevronRight, null) }) { dlg = "bm" } }
         item { MenuRow(if (m.muted) Icons.Outlined.Notifications else Icons.Outlined.NotificationsOff, if (m.muted) L("Unmute") else L("Mute")) { Store.editMeta(key) { it.copy(muted = !it.muted) } } }
         item { MenuRow(Icons.Outlined.Bedtime, if (m.snoozeUntil > System.currentTimeMillis()) L("Unsnooze") else L("Snooze")) {
@@ -1327,10 +1241,10 @@ fun ChatInfoScreen(key: String) {
             Store.editMeta(key) { it.copy(bubble = (it.bubble + 1) % 3) }
         } }
         if (c?.group != true) item {
-            val others = Store.linked(key).drop(1)
+            val others = Store.channels(key).filter { Store.account(it.substringBefore('|'))?.network != acc?.network }
             MenuRow(Icons.AutoMirrored.Outlined.CallMerge, L("Merge with…"), sub = others.mapNotNull { k -> Store.account(k.substringBefore('|'))?.network?.title }.joinToString(", ").ifBlank { null }) { dlg = "merge" }
         }
-        if (m.link.isNotBlank()) item { MenuRow(Icons.AutoMirrored.Outlined.CallSplit, L("Unmerge")) { Store.linked(key).forEach { Store.unmerge(it) } } }
+        if (Store.channels(key).size > 1) item { MenuRow(Icons.AutoMirrored.Outlined.CallSplit, L("Unmerge")) { Store.unmerge(key) } }
         item { Spacer(Modifier.height(18.dp)) }
         if (c?.group == true && acc?.network?.kind == Kind.NATIVE && acc.network != Network.INSTAGRAM) item {
             MenuRow(Icons.AutoMirrored.Outlined.ExitToApp, L("Leave group / channel")) { Native.leave(key); Store.editMeta(key) { it.copy(archived = true) }; Nav.pop() }
@@ -1355,6 +1269,7 @@ fun ChatInfoScreen(key: String) {
         "remind" -> TimePickDialog(L("Remind me"), { dlg = "" }) { t -> Store.editMeta(key) { it.copy(reminderAt = t) }; Notifier.alarm(t, ActionReceiver.REMIND, key, key.hashCode() + 11) }
         "labels" -> LabelPicker(key) { dlg = "" }
         "merge" -> MergePicker(key) { dlg = "" }
+        "icon" -> GroupIconPicker(key) { dlg = "" }
         "color" -> ColorPickDialog(L("Bubble color for this chat"), m.bubbleColor, { dlg = "" }) { col -> Store.editMeta(key) { it.copy(bubbleColor = col) } }
         "nick" -> NickDialog(m.nick, c?.title ?: "", { dlg = "" }) { n -> Store.editMeta(key) { it.copy(nick = n) } }
         "info" -> AlertDialog(onDismissRequest = { dlg = "" }, confirmButton = { TextButton({ dlg = "" }) { Text(L("Close")) } }, title = { Text(c?.title ?: "") }, text = {
@@ -1430,71 +1345,6 @@ fun ColorPickDialog(title: String, current: Long, onDismiss: () -> Unit, allowRe
 }
 
 @Composable
-fun MediaViewer(src: String) {
-    val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var scale by remember { mutableFloatStateOf(1f) }
-    var off by remember { mutableStateOf(Offset.Zero) }
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
-        var dragY by remember { mutableFloatStateOf(0f) }
-        var gesturing by remember { mutableStateOf(false) }
-        val sc by animateFloatAsState(scale, if (gesturing) androidx.compose.animation.core.snap<Float>() else tween(220), label = "zoom")
-        AsyncImage(mediaModel(src), null, Modifier.fillMaxSize().pointerInput(Unit) {
-            // spring back when the finger lifts without closing
-            awaitEachGesture {
-                awaitFirstDown(requireUnconsumed = false)
-                gesturing = true
-                do { val e = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Final) } while (e.changes.any { it.pressed })
-                gesturing = false
-                if (scale < 1f) { scale = 1f; off = Offset.Zero }
-                dragY = 0f
-            }
-        }.pointerInput(Unit) {
-            detectTapGestures(onDoubleTap = { if (scale != 1f) { scale = 1f; off = Offset.Zero } else scale = 2.5f })
-        }.pointerInput(Unit) {
-            detectTransformGestures { _, pan, zoom, _ ->
-                // free pinch: smaller than the screen and up to 8x; letting go below 1x snaps back
-                scale = (scale * zoom).coerceIn(0.5f, 8f)
-                if (scale <= 1f) { off = Offset.Zero; if (kotlin.math.abs(zoom - 1f) < 0.01f) { dragY += pan.y; if (kotlin.math.abs(dragY) > 380f) { dragY = 0f; Nav.pop() } } } else off += pan
-            }
-        }.graphicsLayer(scaleX = sc, scaleY = sc, translationX = off.x, translationY = off.y + dragY, alpha = 1f - (kotlin.math.abs(dragY) / 900f).coerceIn(0f, 0.6f)), contentScale = ContentScale.Fit)
-        Row(Modifier.fillMaxWidth().statusBarsPadding().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null, tint = Color.White) }
-            Spacer(Modifier.weight(1f))
-            IconButton({ scope.launch { localCopy(src)?.let { share(ctx, it) } } }) { Icon(Icons.Outlined.Share, null, tint = Color.White) }
-            IconButton({ scope.launch { val f = localCopy(src); val ok = f != null && saveToGallery(ctx, f); Toast.makeText(ctx, if (ok) L("Saved to gallery") else L("Could not save"), Toast.LENGTH_SHORT).show() } }) {
-                Icon(Icons.Outlined.Download, null, tint = Color.White)
-            }
-        }
-    }
-}
-
-private suspend fun localCopy(src: String): File? = withContext(Dispatchers.IO) {
-    Engine.mediaFile(src) ?: runCatching {
-        val f = File(Engine.mediaDir(), Engine.hash(src) + ".bin"); if (!f.exists()) URL(src).openStream().use { i -> f.outputStream().use { i.copyTo(it) } }; f
-    }.getOrNull()
-}
-
-private fun share(ctx: Context, f: File) {
-    val uri = FileProvider.getUriForFile(ctx, "app.booper.files", f)
-    ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("image/*").putExtra(Intent.EXTRA_STREAM, uri)
-        .also { it.clipData = ClipData.newRawUri("", uri) }.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
-}
-
-private suspend fun saveToGallery(ctx: Context, f: File): Boolean = withContext(Dispatchers.IO) {
-    runCatching {
-        val cv = ContentValues().apply {
-            put(MediaStore.Images.Media.DISPLAY_NAME, "Booper_${System.currentTimeMillis()}.jpg")
-            put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-            if (Build.VERSION.SDK_INT >= 29) put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Booper")
-        }
-        val uri = ctx.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv)!!
-        ctx.contentResolver.openOutputStream(uri)!!.use { o -> f.inputStream().use { it.copyTo(o) } }
-        true
-    }.getOrDefault(false)
-}
-
-@Composable
 fun SendLaterScreen() {
     val sched by Store.scheduled.collectAsState()
     SubPage(L("Send Later")) {
@@ -1563,10 +1413,7 @@ private fun FileCard(md: app.booper.data.Media, bg: Color, fg: Color, shape: Sha
     Row(Modifier.padding(vertical = 2.dp).widthIn(max = 300.dp).clip(shape).background(bg)
         .combinedClickable(onClick = {
             if (f == null) { Native.downloadMedia(Ui.chatKey, md.src); return@combinedClickable }
-            val uri = FileProvider.getUriForFile(ctx, "app.booper.files", f)
-            val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "*/*"
-            runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                .onFailure { Toast.makeText(ctx, L("No app can open this file"), Toast.LENGTH_SHORT).show() }
+            openFile(ctx, f, name)
         }, onLongClick = onLong).padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
             Icon(Icons.Outlined.Description, null, tint = fg, modifier = Modifier.size(24.dp))
@@ -1577,6 +1424,18 @@ private fun FileCard(md: app.booper.data.Media, bg: Color, fg: Color, shape: Sha
             Text(listOf(ext.uppercase().ifBlank { null }, size.ifBlank { null }).filterNotNull().joinToString(" · "), color = fg.copy(alpha = 0.65f), fontSize = 13.sp)
         }
     }
+}
+
+private val textExts = setOf("txt", "log", "md", "csv", "json", "xml", "srt", "ini", "conf")
+
+/** Text files open inside Booper, everything else in the app the phone has for it. */
+internal fun openFile(ctx: Context, f: File, name: String) {
+    val ext = name.substringAfterLast('.', "").lowercase()
+    if (ext in textExts) { Nav.push(Screen.TextFile(f.absolutePath, name)); return }
+    runCatching {
+        val uri = FileProvider.getUriForFile(ctx, "app.booper.files", f)
+        ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, mimeOf(name)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
+    }.onFailure { Toast.makeText(ctx, L("No app can open this file"), Toast.LENGTH_SHORT).show() }
 }
 
 /** WhatsApp-style drawn check marks: one for sent, two overlapping for delivered/read. */

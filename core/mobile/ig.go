@@ -1008,6 +1008,8 @@ type igStoryItem struct {
 	URL  string `json:"url"`
 	Type string `json:"type"`
 	TS   int64  `json:"ts"`
+	ID   string `json:"id"`
+	Post string `json:"post"` // id of the post/reel shared into the story, "" for none
 }
 
 func igStoryItems(list []any) []igStoryItem {
@@ -1026,7 +1028,16 @@ func igStoryItems(list []any) []igStoryItem {
 		if v := arr(it["video_versions"]); typ == "video" && len(v) > 0 {
 			u += "#v=" + str(obj(v[0])["url"])
 		}
-		out = append(out, igStoryItem{u, typ, num(it["taken_at"]) * 1000})
+		post := ""
+		if f := arr(it["story_feed_media"]); len(f) > 0 {
+			o := obj(f[0])
+			for _, k := range []string{"media_id", "media_pk", "pk"} {
+				if post = str(o[k]); post != "" {
+					break
+				}
+			}
+		}
+		out = append(out, igStoryItem{u, typ, num(it["taken_at"]) * 1000, str(it["pk"]), post})
 	}
 	return out
 }
@@ -1067,6 +1078,7 @@ func IGFeed(acc, maxID string) (string, error) {
 		Likes   int64   `json:"likes"`
 		TS      int64   `json:"ts"`
 		Media   []media `json:"media"`
+		Link    string  `json:"link"`
 	}
 	one := func(m map[string]any) *media {
 		if v := arr(m["video_versions"]); len(v) > 0 {
@@ -1093,6 +1105,9 @@ func IGFeed(acc, maxID string) (string, error) {
 			p.ID = str(m["id"])
 		}
 		p.Caption = str(obj(m["caption"])["text"])
+		if code := str(m["code"]); code != "" {
+			p.Link = "https://www.instagram.com/p/" + code + "/"
+		}
 		if cm := arr(m["carousel_media"]); len(cm) > 0 {
 			for _, c := range cm {
 				if x := one(obj(c)); x != nil {
@@ -1107,6 +1122,31 @@ func IGFeed(acc, maxID string) (string, error) {
 		}
 	}
 	b, _ := json.Marshal(map[string]any{"next": str(res["next_max_id"]), "posts": posts})
+	return string(b), nil
+}
+
+// IGMedia looks up one post or reel (for example one shared into a story):
+// {"user":..,"caption":..,"link":..,"media":[{url,type}]}
+func IGMedia(acc, id string) (string, error) {
+	a := igEnsure(acc)
+	res, code, err := a.do("GET", "media/"+url.PathEscape(id)+"/info/", nil)
+	if err != nil {
+		return "{}", err
+	}
+	its := arr(res["items"])
+	if code >= 400 || len(its) == 0 {
+		return "{}", fmt.Errorf("instagram: post is not available")
+	}
+	m := obj(its[0])
+	media := []map[string]string{}
+	for _, x := range a.sharedMedias(m) {
+		media = append(media, map[string]string{"url": x.Src, "type": x.Type})
+	}
+	link := ""
+	if c := str(m["code"]); c != "" {
+		link = "https://www.instagram.com/p/" + c + "/"
+	}
+	b, _ := json.Marshal(map[string]any{"user": str(obj(m["user"])["username"]), "caption": str(obj(m["caption"])["text"]), "link": link, "media": media})
 	return string(b), nil
 }
 

@@ -59,7 +59,11 @@ import app.booper.engine.Engine
 import app.booper.service.SyncService
 
 object Nav {
-    val stack = mutableStateListOf<Screen>(Screen.Inbox)
+    val mainStack = mutableStateListOf<Screen>(Screen.Inbox)
+    /** The back stack of the window being used: bubbles and quick reply have their own, so they never move the app. */
+    var host by mutableStateOf(mainStack)
+    val stack get() = host
+    val inBubble get() = host !== mainStack
     val top get() = stack.last()
     fun push(s: Screen) { stack.add(s) }
     fun pop() { if (stack.size > 1) stack.removeAt(stack.lastIndex) }
@@ -97,14 +101,26 @@ object Nav {
         }).authenticate(info)
     }
 
+    fun openWebChat(key: String, accId: String) {
+        app.booper.engine.Engine.openChat(key)
+        Store.setChatField(key) { it.copy(unread = 0) }
+        push(Screen.Web(accId, Store.chat(key)?.title.orEmpty()))
+    }
+
     fun openChat(key: String) {
-        if (Store.meta(key).locked && Prefs.v.chatLock) auth(L("Locked chat")) { push(Screen.Chat(key)) } else push(Screen.Chat(key))
+        // Claude's Code sessions cannot be read as messages: they open as Claude's own page inside Booper
+        val web = Store.account(key.substringBefore('|'))?.takeIf { it.network == app.booper.data.Network.CLAUDE_WEB && key.substringAfter('|').startsWith("/code/") }
+        val go = { if (web != null) openWebChat(key, web.id) else push(Screen.Chat(key)) }
+        if (Store.meta(key).locked && Prefs.v.chatLock) auth(L("Locked chat")) { go() } else go()
     }
 }
 
 class MainActivity : FragmentActivity() {
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean { Nav.host = Nav.mainStack; return super.dispatchTouchEvent(ev) }
+
     override fun onResume() {
         super.onResume()
+        Nav.host = Nav.mainStack
         Thread { app.booper.engine.Contacts.load(applicationContext) }.start()
     }
 
@@ -120,6 +136,15 @@ class MainActivity : FragmentActivity() {
         var stoppedAt = 0L
     }
 
+    /** Asks once to be left out of battery optimisation; without it messages wait until the app is opened. */
+    private fun askBattery() {
+        val sp = getSharedPreferences("booper", 0)
+        if (!Prefs.v.backgroundSync || Store.accounts.value.isEmpty() || sp.getBoolean("askedBattery", false)) return
+        if (getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)) return
+        sp.edit().putBoolean("askedBattery", true).apply()
+        runCatching { startActivity(Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:$packageName"))) }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -128,6 +153,7 @@ class MainActivity : FragmentActivity() {
         requestPermissions((if (Build.VERSION.SDK_INT >= 33) arrayOf(Manifest.permission.POST_NOTIFICATIONS) else emptyArray()) + Manifest.permission.READ_CONTACTS, 1)
         handle(intent)
         SyncService.start(this)
+        askBattery()
         setContent {
             val s by Prefs.s.collectAsState()
             LaunchedEffect(s.secureScreen) {
@@ -147,6 +173,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); handle(intent) }
     private fun handle(i: Intent?) {
+        Nav.host = Nav.mainStack
         if (i?.action == Intent.ACTION_SEND || i?.action == Intent.ACTION_SEND_MULTIPLE) {
             val uris = mutableListOf<android.net.Uri>()
             @Suppress("DEPRECATION")
@@ -207,23 +234,28 @@ fun LockScreen(unlock: () -> Unit) {
 }
 
 @Composable
-fun Root() {
-    BackHandler(Nav.stack.size > 1) { Nav.pop() }
-    var lastSize by remember { mutableStateOf(Nav.stack.size) }
-    val forward = Nav.stack.size >= lastSize
-    SideEffect { lastSize = Nav.stack.size }
-    AnimatedContent(Nav.top, transitionSpec = {
+fun Root(stack: androidx.compose.runtime.snapshots.SnapshotStateList<Screen> = Nav.mainStack, base: (@Composable () -> Unit)? = null) {
+    BackHandler(stack.size > 1) { Nav.host = stack; Nav.pop() }
+    var lastSize by remember { mutableStateOf(stack.size) }
+    val forward = stack.size >= lastSize
+    SideEffect { lastSize = stack.size }
+    AnimatedContent(stack.last(), transitionSpec = {
         val spec = androidx.compose.animation.core.tween<androidx.compose.ui.unit.IntOffset>(260, easing = androidx.compose.animation.core.FastOutSlowInEasing)
         if (forward) (androidx.compose.animation.slideInHorizontally(spec) { it / 3 } + fadeIn()) togetherWith (androidx.compose.animation.slideOutHorizontally(spec) { -it / 6 } + fadeOut())
         else (androidx.compose.animation.slideInHorizontally(spec) { -it / 6 } + fadeIn()) togetherWith (androidx.compose.animation.slideOutHorizontally(spec) { it / 3 } + fadeOut())
     }, label = "nav") { s ->
-        when (s) {
+        if (base != null && s === stack.first()) base() else when (s) {
             Screen.Inbox -> InboxScreen()
             Screen.Spaces -> SpacesScreen()
             is Screen.Chat -> ChatScreen(s.key)
             is Screen.ChatInfo -> ChatInfoScreen(s.key)
-            is Screen.MediaView -> MediaViewer(s.src)
-            is Screen.Web -> WebScreen(s.accId)
+            is Screen.MediaView -> GalleryScreen(listOf(GalleryItem(s.src, false)), 0)
+            is Screen.Gallery -> GalleryScreen(s.items, s.start)
+            is Screen.TextFile -> TextFileScreen(s.path, s.name)
+            is Screen.ChatMedia -> ChatMediaScreen(s.key)
+            is Screen.PhotoStack -> PhotoStackScreen(s.items)
+            is Screen.Person -> PersonScreen(s)
+            is Screen.Web -> WebScreen(s.accId, s.title)
             is Screen.Login -> LoginScreen(s.accId, s.fresh)
             Screen.Customize -> CustomizeScreen()
             Screen.NewChat -> NewChatScreen()
@@ -234,7 +266,7 @@ fun Root() {
             Screen.Mail -> MailScreen()
             is Screen.MailView -> MailViewScreen(s.folder, s.uid, s.from, s.subject, s.date)
             is Screen.MailCompose -> MailComposeScreen(s.to, s.cc, s.subject, s.body, s.replyId)
-            is Screen.Video -> VideoScreen(s.src)
+            is Screen.Video -> GalleryScreen(listOf(GalleryItem(s.src, true)), 0)
             Screen.Accounts -> AccountsScreen()
             Screen.Appearance -> AppearanceScreen()
             Screen.Notifications -> NotificationsScreen()
@@ -247,6 +279,7 @@ fun Root() {
             Screen.CrashLog -> CrashLogScreen()
         }
     }
+    if (base != null) return
     ProblemReportDialog()
     // invite links open as a draggable sheet over whatever screen is showing
     Ui.joinLink?.takeIf { inviteNetwork(it) != null }?.let { InviteSheet(it) { Ui.joinLink = null } }
@@ -255,6 +288,9 @@ fun Root() {
 
 /** Floating quick-reply window opened from notifications . */
 class QuickReplyActivity : FragmentActivity() {
+    private val stack = mutableStateListOf<Screen>()
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean { Nav.host = stack; return super.dispatchTouchEvent(ev) }
+    override fun onDestroy() { if (Nav.host === stack) Nav.host = Nav.mainStack; super.onDestroy() }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -265,11 +301,13 @@ class QuickReplyActivity : FragmentActivity() {
         if (needLock) {
             startActivity(Intent(this, MainActivity::class.java).putExtra("chat", key)); finish(); return
         }
+        Nav.host = stack
+        stack.add(Screen.Chat(key))
         setContent {
             val s by Prefs.s.collectAsState()
             BooperTheme(s) {
                 androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = androidx.compose.ui.graphics.Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground) {
-                    ChatView(key, quick = !bubble, onClose = { finish() })
+                    Root(stack) { ChatView(key, quick = !bubble, bubble = bubble, onClose = { finish() }) }
                 }
             }
         }
@@ -279,12 +317,17 @@ class QuickReplyActivity : FragmentActivity() {
 
 /** Chat inside an Android conversation bubble (no lock prompt unless enabled in Labs). */
 class BubbleActivity : FragmentActivity() {
+    private val stack = mutableStateListOf<Screen>()
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean { Nav.host = stack; return super.dispatchTouchEvent(ev) }
+    override fun onResume() { super.onResume(); Nav.host = stack }
+    override fun onDestroy() { if (Nav.host === stack) Nav.host = Nav.mainStack; super.onDestroy() }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val key = intent.getStringExtra("chat") ?: run { finish(); return }
         val s0 = Prefs.v
         var locked by mutableStateOf(s0.lockBubbles && (s0.appLock || (Store.meta(key).locked && s0.chatLock)))
+        stack.add(Screen.Chat(key))
         setContent {
             val s by Prefs.s.collectAsState()
             BooperTheme(s) {
@@ -294,7 +337,7 @@ class BubbleActivity : FragmentActivity() {
                             override fun onAuthenticationSucceeded(r: androidx.biometric.BiometricPrompt.AuthenticationResult) { locked = false }
                         }).authenticate(androidx.biometric.BiometricPrompt.PromptInfo.Builder().setTitle(L("Unlock Booper"))
                             .setAllowedAuthenticators(androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK or androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL).build())
-                    } else ChatView(key, quick = false, bubble = true, onClose = { finish() })
+                    } else Root(stack) { ChatView(key, quick = false, bubble = true, onClose = { finish() }) }
                 }
             }
         }

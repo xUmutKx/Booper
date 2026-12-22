@@ -1,0 +1,535 @@
+package app.booper.ui
+
+import androidx.compose.material.icons.outlined.ModeComment
+import android.content.ClipData
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.graphics.SurfaceTexture
+import android.media.MediaPlayer
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import android.view.Surface
+import android.view.TextureView
+import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.Reply
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.FileProvider
+import app.booper.data.Message
+import app.booper.data.Store
+import app.booper.data.Timeline
+import app.booper.engine.Engine
+import app.booper.engine.Native
+import coil.compose.AsyncImage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+
+/** One picture or video in the swipeable viewer. [msg] is set for chat media (enables Reply). */
+data class GalleryItem(val src: String, val video: Boolean, val msg: Message? = null, val link: String = "")
+
+/** Opens the viewer on [src] with every photo and video of the (possibly merged) chat around it. */
+fun openChatMedia(key: String, src: String) {
+    val (msgs, _) = Timeline.merge(Store.linked(key).map { it to Store.messages.value[it].orEmpty() })
+    val items = msgs.flatMap { m -> m.media.filter { it.type == "image" || it.type == "video" }.map { GalleryItem(it.src, it.type == "video", m) } }
+    val i = items.indexOfFirst { it.src == src }
+    if (i < 0) Nav.push(Screen.Gallery(listOf(GalleryItem(src, false)), 0)) else Nav.push(Screen.Gallery(items, i))
+}
+
+private fun imageModel(src0: String): Any? {
+    val src = src0.substringBefore("#v=")
+    return Engine.mediaFile(src) ?: src.takeIf { it.startsWith("http") }
+}
+
+/** Playable address of a video item, or null while the file still has to be downloaded. */
+private fun videoUrl(src: String): String? = when {
+    "#v=" in src -> src.substringAfter("#v=")
+    src.startsWith("http") -> src
+    src.startsWith("/") -> src
+    else -> Engine.mediaFile(src.replace(".thumb.jpg", ".mp4"))?.absolutePath
+}
+
+private val tiktokId = Regex("tiktok\\.com/(?:embed/v2|player/v1)/(\\d+)")
+
+private const val TT_UA = "Mozilla/5.0 (Linux; Android 14; SM-S911B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+
+private class TT(val url: String, val cookies: String, val images: List<String>)
+/** Direct mp4 (or slideshow pictures) of a TikTok id, read from the public page's embedded JSON; null if blocked. */
+private fun tiktokDirect(id: String): TT? = runCatching {
+    val cn = URL("https://www.tiktok.com/@_/video/$id").openConnection() as HttpURLConnection
+    cn.setRequestProperty("User-Agent", TT_UA); cn.connectTimeout = 9000; cn.readTimeout = 12000; cn.instanceFollowRedirects = true
+    val html = cn.inputStream.bufferedReader().readText()
+    val cookies = (cn.headerFields["Set-Cookie"] ?: emptyList()).joinToString("; ") { it.substringBefore(';') }
+    val json = Regex("""<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__"[^>]*>(.*?)</script>""", RegexOption.DOT_MATCHES_ALL).find(html)?.groupValues?.get(1) ?: return null
+    val scope = org.json.JSONObject(json).optJSONObject("__DEFAULT_SCOPE__") ?: return null
+    val detail = scope.optJSONObject("webapp.reflow.video.detail") ?: scope.optJSONObject("webapp.video-detail")
+    val item = detail?.optJSONObject("itemInfo")?.optJSONObject("itemStruct") ?: return null
+    val imgs = item.optJSONObject("imagePost")?.optJSONArray("images")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it)?.optJSONObject("imageURL")?.optJSONArray("urlList")?.optString(0)?.takeIf { u -> u.isNotBlank() } } }.orEmpty()
+    if (imgs.isNotEmpty()) return TT("", cookies, imgs)
+    val v = item.optJSONObject("video") ?: return null
+    val url = v.optString("playAddr").ifBlank { v.optJSONArray("bitrateInfo")?.optJSONObject(0)?.optJSONObject("PlayAddr")?.optJSONArray("UrlList")?.optString(0).orEmpty() }
+    if (url.isBlank()) null else TT(url, cookies, emptyList())
+}.getOrNull()
+
+/** Turns the video of a TikTok page into the whole screen and keeps it playing or paused. */
+private fun ttStage(playing: Boolean, speed: Float) = """(function(){var v=document.querySelector('video');if(!v)return;
+v.style.cssText='position:fixed;left:0;top:0;width:100vw;height:100vh;object-fit:contain;background:#000;z-index:2147483647';
+var p=v.parentElement;while(p){p.style.transform='none';p.style.filter='none';p.style.zIndex='2147483647';p=p.parentElement;}
+v.muted=false;v.loop=true;v.playbackRate=$speed;if($playing){v.play().catch(function(){})}else{v.pause()}})()"""
+
+/** The real video page in a hidden WebView: a browser gets the file where a plain request is refused. */
+@android.annotation.SuppressLint("SetJavaScriptEnabled")
+private suspend fun tiktokWeb(id: String): TT? = withContext(Dispatchers.Main) {
+    val w = android.webkit.WebView(app.booper.engine.Engine.appContext())
+    try {
+        w.settings.javaScriptEnabled = true; w.settings.domStorageEnabled = true; w.settings.userAgentString = TT_UA
+        w.webViewClient = android.webkit.WebViewClient()
+        w.loadUrl("https://www.tiktok.com/@_/video/$id")
+        var found: TT? = null
+        var tries = 0
+        while (found == null && tries++ < 30) {
+            delay(500)
+            val raw = kotlinx.coroutines.CompletableDeferred<String>()
+            w.evaluateJavascript("""(function(){try{var s=JSON.parse(document.getElementById('__UNIVERSAL_DATA_FOR_REHYDRATION__').textContent).__DEFAULT_SCOPE__;
+var d=s['webapp.reflow.video.detail']||s['webapp.video-detail'];var it=d.itemInfo.itemStruct;
+if(it.imagePost)return JSON.stringify({images:it.imagePost.images.map(function(i){return i.imageURL.urlList[0]})});}catch(e){}
+var v=document.querySelector('video');var u=v&&(v.currentSrc||v.src)||'';return /^https:/.test(u)?JSON.stringify({url:u}):''})()""") { raw.complete(it) }
+            val text = runCatching { org.json.JSONTokener(kotlinx.coroutines.withTimeout(3000) { raw.await() }).nextValue() as? String }.getOrNull().orEmpty()
+            if (text.isBlank()) continue
+            val o = org.json.JSONObject(text)
+            val url = o.optString("url")
+            val cookies = android.webkit.CookieManager.getInstance().let { c -> listOfNotNull(c.getCookie("https://www.tiktok.com"), url.takeIf { it.isNotBlank() }?.let { c.getCookie(it) }).distinct().joinToString("; ") }
+            val imgs = o.optJSONArray("images")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty()
+            found = TT(url, cookies, imgs)
+        }
+        found
+    } finally { w.destroy() }
+}
+
+class VideoState {
+    var pos by mutableIntStateOf(0)
+    var dur by mutableIntStateOf(0)
+    var player: MediaPlayer? = null
+    fun seek(ms: Int) { pos = ms; runCatching { player?.seekTo(ms.toLong(), MediaPlayer.SEEK_CLOSEST) } }
+}
+
+/** Video that fills as much of the space as its shape allows, with pause and speed control. */
+@Composable
+fun VideoPlayer(url: String, headers: Map<String, String>, playing: Boolean, speed: Float, state: VideoState, modifier: Modifier = Modifier, onError: () -> Unit = {}, onEnd: () -> Unit = {}) {
+    var ratio by remember(url) { mutableFloatStateOf(9f / 16f) }
+    var ready by remember(url) { mutableStateOf(false) }
+    val end by rememberUpdatedState(onEnd)
+    val fail by rememberUpdatedState(onError)
+    Box(modifier, contentAlignment = Alignment.Center) {
+        androidx.compose.runtime.key(url) {
+            AndroidView(factory = { c ->
+                TextureView(c).also { tv ->
+                    var mine: MediaPlayer? = null
+                    tv.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                        override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                            runCatching {
+                                val p = MediaPlayer()
+                                mine = p; state.player = p
+                                p.setSurface(Surface(st))
+                                if (url.startsWith("http")) p.setDataSource(c, Uri.parse(url), headers) else p.setDataSource(url)
+                                p.setOnVideoSizeChangedListener { _, vw, vh -> if (vw > 0 && vh > 0) ratio = vw.toFloat() / vh }
+                                p.setOnPreparedListener { state.dur = it.duration.coerceAtLeast(0); ready = true }
+                                p.setOnCompletionListener { end() }
+                                p.setOnErrorListener { _, _, _ -> fail(); true }
+                                p.prepareAsync()
+                            }.onFailure { fail() }
+                        }
+                        override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
+                        override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean { if (state.player === mine) state.player = null; runCatching { mine?.release() }; return true }
+                        override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+                    }
+                }
+            }, modifier = Modifier.aspectRatio(ratio))
+        }
+        if (!ready) CircularProgressIndicator(color = Color.White)
+    }
+    LaunchedEffect(ready, playing, speed) {
+        if (!ready) return@LaunchedEffect
+        val p = state.player ?: return@LaunchedEffect
+        runCatching {
+            if (playing) { p.playbackParams = p.playbackParams.setSpeed(speed); if (!p.isPlaying) p.start() }
+            else if (p.isPlaying) p.pause()
+        }
+    }
+    LaunchedEffect(ready) { while (ready) { runCatching { state.player?.let { if (it.isPlaying) state.pos = it.currentPosition } }; delay(200) } }
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+fun GalleryScreen(items: List<GalleryItem>, start: Int) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val pager = rememberPagerState(start.coerceIn(0, items.size - 1)) { items.size }
+    var controls by remember { mutableStateOf(true) }
+    var comments by remember { mutableStateOf(false) }
+    var zoom by remember { mutableFloatStateOf(1f) }
+    var off by remember { mutableStateOf(Offset.Zero) }
+    var dragY by remember { mutableFloatStateOf(0f) }
+    var paused by remember { mutableStateOf(false) }
+    var fast by remember { mutableStateOf(false) }
+    var sharing by remember { mutableStateOf(false) }
+    val video = remember { VideoState() }
+    val mv by Engine.mediaVersion.collectAsState()
+    val item = items.getOrNull(pager.currentPage) ?: return
+    LaunchedEffect(pager.settledPage) { zoom = 1f; off = Offset.Zero; paused = false; video.pos = 0; video.dur = 0 }
+
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        HorizontalPager(pager, Modifier.fillMaxSize().graphicsLayer { translationY = dragY; alpha = 1f - (dragY / 1200f).coerceIn(0f, 0.6f) },
+            userScrollEnabled = zoom <= 1.01f, beyondViewportPageCount = 1) { page ->
+            val it0 = items[page]
+            val current = page == pager.settledPage
+            Box(Modifier.fillMaxSize()
+                .pointerInput(page) {
+                    // two fingers zoom (up to 8x), one finger pans while zoomed; otherwise swiping belongs to the pager
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        do {
+                            val ev = awaitPointerEvent()
+                            val down = ev.changes.count { it.pressed }
+                            if (down >= 2 || zoom > 1.01f) {
+                                if (down >= 2) zoom = (zoom * ev.calculateZoom()).coerceIn(1f, 8f)
+                                off = if (zoom > 1f) off + ev.calculatePan() else Offset.Zero
+                                ev.changes.forEach { if (it.positionChanged()) it.consume() }
+                            }
+                        } while (ev.changes.any { it.pressed })
+                    }
+                }
+                .pointerInput(page) {
+                    detectVerticalDragGestures(onDragEnd = { if (dragY > 260f) Nav.pop(); dragY = 0f }, onDragCancel = { dragY = 0f }) { _, d -> if (zoom <= 1.01f) dragY = (dragY + d).coerceAtLeast(0f) }
+                }
+                .pointerInput(page) {
+                    detectTapGestures(
+                        onTap = { controls = !controls },
+                        onDoubleTap = if (it0.video) null else { _ -> if (zoom > 1f) { zoom = 1f; off = Offset.Zero } else zoom = 2.5f },
+                        onLongPress = { if (it0.video) fast = true },
+                        onPress = { tryAwaitRelease(); fast = false })
+                }, contentAlignment = Alignment.Center) {
+                val zm = Modifier.fillMaxSize().graphicsLayer { if (current) { scaleX = zoom; scaleY = zoom; translationX = off.x; translationY = off.y } }
+                // older messages may only hold a dead address: the link written in the message still names the video
+                val tt = tiktokId.find(it0.src)?.groupValues?.get(1)
+                    ?: it0.msg?.text?.takeIf { _ -> it0.video }?.let { t -> Regex("tiktok\\.com/\\S*?/video/(\\d+)").find(t)?.groupValues?.get(1) }
+                when {
+                    tt != null -> TikTokPage(tt, it0.src, current, !paused, if (fast) 2f else 1f, video, zm)
+                    !it0.video -> {
+                        val model = imageModel(it0.src)
+                        if (model != null && mv >= 0) AsyncImage(model, null, zm, contentScale = ContentScale.Fit)
+                        else { LaunchedEffect(it0.src) { Native.downloadMedia(Ui.chatKey, it0.src) }; CircularProgressIndicator(color = Color.White) }
+                    }
+                    else -> {
+                        val url = if (mv >= 0) videoUrl(it0.src) else null
+                        if (current && url != null) VideoPlayer(url, emptyMap(), !paused, if (fast) 2f else 1f, video, zm,
+                            onError = { Toast.makeText(ctx, L("Could not play video"), Toast.LENGTH_SHORT).show() }, onEnd = { video.seek(0); paused = true; controls = true })
+                        else {
+                            imageModel(it0.src)?.let { m -> AsyncImage(m, null, zm, contentScale = ContentScale.Fit) }
+                            if (current) { LaunchedEffect(it0.src) { Native.downloadMedia(Ui.chatKey, it0.src) }; CircularProgressIndicator(color = Color.White) }
+                        }
+                    }
+                }
+            }
+        }
+        if (fast) Text("2x ▶▶", color = Color.White, fontSize = 14.sp, modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 64.dp)
+            .clip(CircleShape).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 14.dp, vertical = 6.dp))
+        // a tap hides every control, for clean screenshots and recordings
+        if (controls) {
+            val round = Modifier.clip(CircleShape).background(Color.Black.copy(alpha = 0.45f))
+            Row(Modifier.fillMaxWidth().statusBarsPadding().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton({ Nav.pop() }, round) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null, tint = Color.White) }
+                Spacer(Modifier.weight(1f))
+                if (items.size > 1) Text("${pager.currentPage + 1} / ${items.size}", color = Color.White, fontSize = 14.sp)
+                Spacer(Modifier.weight(1f))
+                if ("reddit.com/r/" in item.link) {
+                    IconButton({ comments = true }, round) { Icon(Icons.Outlined.ModeComment, L("Comments"), tint = Color.White) }
+                    Spacer(Modifier.size(8.dp))
+                }
+                IconButton({ sharing = true }, round) { Icon(Icons.Outlined.Share, L("Share"), tint = Color.White) }
+                Spacer(Modifier.size(8.dp))
+                IconButton({ scope.launch { downloadMedia(ctx, item) } }, round) { Icon(Icons.Outlined.Download, L("Download"), tint = Color.White) }
+            }
+            if (item.video && video.dur > 0) {
+                IconButton({ paused = !paused }, Modifier.align(Alignment.Center).size(68.dp).then(round)) {
+                    Icon(if (paused) Icons.Outlined.PlayArrow else Icons.Outlined.Pause, null, tint = Color.White, modifier = Modifier.size(40.dp))
+                }
+                fun tm(ms: Int) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
+                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(start = 18.dp, end = 18.dp, bottom = 104.dp)) {
+                    Slider(video.pos.toFloat(), { video.seek(it.toInt()) }, valueRange = 0f..video.dur.toFloat(),
+                        colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color(0x66FFFFFF)))
+                    Row(Modifier.fillMaxWidth()) {
+                        Text(tm(video.pos), color = Color.White, fontSize = 13.sp); Spacer(Modifier.weight(1f)); Text(tm(video.dur), color = Color.White, fontSize = 13.sp)
+                    }
+                }
+            }
+            item.msg?.let { m ->
+                IconButton({ Ui.replyTo = m; Nav.pop() }, Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 18.dp, bottom = 30.dp).size(54.dp).then(round)) {
+                    Icon(Icons.AutoMirrored.Outlined.Reply, L("Reply"), tint = Color.White, modifier = Modifier.size(28.dp))
+                }
+            }
+        }
+    }
+    if (sharing) ShareMediaDialog(item) { sharing = false }
+    if (comments) RedditComments(item.link) { comments = false }
+}
+
+private fun androidx.compose.ui.input.pointer.PointerInputChange.positionChanged() = position != previousPosition
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun TikTokPage(id: String, src: String, current: Boolean, playing: Boolean, speed: Float, video: VideoState, modifier: Modifier) {
+    var direct by remember(id) { mutableStateOf<TT?>(null) }
+    var failed by remember(id) { mutableStateOf(false) }
+    LaunchedEffect(id) { direct = withContext(Dispatchers.IO) { tiktokDirect(id) } ?: tiktokWeb(id); if (direct == null) failed = true }
+    val d = direct
+    when {
+        !current -> imageModel(src)?.let { AsyncImage(it, null, modifier, contentScale = ContentScale.Fit) }
+        failed -> AndroidView(factory = { c ->
+            // last resort: the video page itself, showing only its video (the embeddable player no longer plays)
+            android.webkit.WebView(c).also { w ->
+                w.settings.javaScriptEnabled = true; w.settings.domStorageEnabled = true; w.settings.mediaPlaybackRequiresUserGesture = false
+                w.settings.userAgentString = TT_UA
+                w.setBackgroundColor(android.graphics.Color.BLACK)
+                w.webViewClient = android.webkit.WebViewClient()
+                w.webChromeClient = android.webkit.WebChromeClient()
+                w.loadUrl("https://www.tiktok.com/@_/video/$id")
+                val tick = object : Runnable { override fun run() { val t = w.tag as? String ?: return; w.evaluateJavascript(t, null); w.postDelayed(this, 700) } }
+                w.tag = ttStage(true, 1f); w.postDelayed(tick, 700)
+            }
+        }, update = { it.tag = ttStage(playing, speed) }, onRelease = { it.tag = null; it.destroy() }, modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(top = 60.dp, bottom = 90.dp))
+        d == null -> CircularProgressIndicator(color = Color.White)
+        d.images.isNotEmpty() -> {
+            val pg = rememberPagerState { d.images.size }
+            HorizontalPager(pg, modifier) { i -> AsyncImage(d.images[i], null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
+        }
+        else -> VideoPlayer(d.url, mapOf("Cookie" to d.cookies, "Referer" to "https://www.tiktok.com/", "User-Agent" to TT_UA), playing, speed, video, modifier,
+            onError = { failed = true }, onEnd = { video.seek(0); video.player?.start() })
+    }
+}
+
+/** A local file with the item's content, downloading it first if it only exists online. */
+private suspend fun localCopy(src: String, video: Boolean): File? = withContext(Dispatchers.IO) {
+    runCatching {
+        val url = if (video) videoUrl(src) else src.substringBefore("#v=")
+        val tt = tiktokId.find(src)?.groupValues?.get(1)
+        if (url != null && url.startsWith("/")) return@runCatching File(url)
+        if (!video) Engine.mediaFile(url!!)?.let { return@runCatching it }
+        val direct = tt?.let { tiktokDirect(it) ?: tiktokWeb(it) }
+        val from = if (tt != null) (direct?.url?.takeIf { it.isNotBlank() } ?: direct?.images?.firstOrNull())!! else url!!
+        val f = File(Engine.mediaDir(), Engine.hash(from) + if (video) ".mp4" else ".jpg")
+        if (!f.exists()) {
+            val cn = URL(from).openConnection() as HttpURLConnection
+            if (direct != null) { cn.setRequestProperty("Cookie", direct.cookies); cn.setRequestProperty("Referer", "https://www.tiktok.com/"); cn.setRequestProperty("User-Agent", TT_UA) }
+            val tmp = File(f.path + ".part")
+            cn.inputStream.use { i -> tmp.outputStream().use { i.copyTo(it) } }
+            tmp.renameTo(f)
+        }
+        f
+    }.getOrNull()
+}
+
+private suspend fun downloadMedia(ctx: Context, item: GalleryItem) {
+    val ok = saveItem(ctx, item)
+    Toast.makeText(ctx, if (ok) L("Saved to gallery") else L("Could not save"), Toast.LENGTH_SHORT).show()
+}
+
+/** Saves one photo or video to the gallery, fetching it first if needed. */
+suspend fun saveItem(ctx: Context, item: GalleryItem): Boolean {
+    val video = item.video || tiktokId.containsMatchIn(item.src)
+    val f = localCopy(item.src, video)
+    val ok = f != null && withContext(Dispatchers.IO) {
+        val head = f.inputStream().use { i -> ByteArray(12).also { i.read(it) } }
+        val (mime, ext) = when {
+            String(head, 4, 4) == "ftyp" -> "video/mp4" to "mp4"
+            head[0] == 0x89.toByte() -> "image/png" to "png"
+            String(head, 0, 4) == "RIFF" -> "image/webp" to "webp"
+            String(head, 0, 3) == "GIF" -> "image/gif" to "gif"
+            else -> "image/jpeg" to "jpg"
+        }
+        saveFile(ctx, f, "Booper_${System.currentTimeMillis()}.$ext", mime)
+    }
+    return ok
+}
+
+fun mimeOf(name: String): String = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream"
+
+/** Copies a file into the public Pictures / Movies / Download folders. */
+fun saveFile(ctx: Context, f: File, name: String, mime: String = mimeOf(name)): Boolean = runCatching {
+    val image = mime.startsWith("image/"); val vid = mime.startsWith("video/")
+    val dir = if (image) Environment.DIRECTORY_PICTURES else if (vid) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_DOWNLOADS
+    if (Build.VERSION.SDK_INT >= 29) {
+        val base = if (image) MediaStore.Images.Media.EXTERNAL_CONTENT_URI else if (vid) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Downloads.EXTERNAL_CONTENT_URI
+        val cv = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(MediaStore.MediaColumns.MIME_TYPE, mime)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "$dir/Booper")
+        }
+        val uri = ctx.contentResolver.insert(base, cv)!!
+        ctx.contentResolver.openOutputStream(uri)!!.use { o -> f.inputStream().use { it.copyTo(o) } }
+    } else {
+        @Suppress("DEPRECATION") val d = File(Environment.getExternalStoragePublicDirectory(dir), "Booper").apply { mkdirs() }
+        f.copyTo(File(d, name), overwrite = true)
+    }
+    true
+}.getOrDefault(false)
+
+/** Send a photo, video, post or story to a chat in Booper, or hand it to another app. */
+@Composable
+fun ShareMediaDialog(item: GalleryItem, onDismiss: () -> Unit) = ShareMediaDialog(listOf(item), onDismiss)
+
+@Composable
+fun ShareMediaDialog(items: List<GalleryItem>, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    fun go(inside: Boolean) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            val link = items.singleOrNull()?.link.orEmpty()
+            val uris = if (link.isNotBlank()) emptyList() else items.mapNotNull { localCopy(it.src, it.video) }.map { FileProvider.getUriForFile(ctx, "app.booper.files", it) }
+            if (link.isBlank() && uris.isEmpty()) { Toast.makeText(ctx, L("Failed"), Toast.LENGTH_SHORT).show(); onDismiss(); return@launch }
+            if (inside) { Ui.share = ShareData(link, uris); onDismiss(); Nav.home() }
+            else {
+                val i = Intent(if (uris.size > 1) Intent.ACTION_SEND_MULTIPLE else Intent.ACTION_SEND)
+                if (uris.isEmpty()) i.setType("text/plain").putExtra(Intent.EXTRA_TEXT, link)
+                else {
+                    i.setType(if (items.all { it.video }) "video/*" else if (items.none { it.video }) "image/*" else "*/*")
+                    if (uris.size > 1) i.putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris)) else i.putExtra(Intent.EXTRA_STREAM, uris[0])
+                    i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    i.clipData = ClipData.newRawUri("", uris[0]).apply { uris.drop(1).forEach { addItem(ClipData.Item(it)) } }
+                }
+                ctx.startActivity(Intent.createChooser(i, null)); onDismiss()
+            }
+        }
+    }
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(L("Share")) },
+        text = { if (busy) CircularProgressIndicator() },
+        confirmButton = { if (!Nav.inBubble) TextButton({ go(true) }) { Text(L("Send in Booper")) } },
+        dismissButton = { TextButton({ go(false) }) { Text(L("Other apps")) } })
+}
+
+/** Plain text files open inside Booper. */
+@Composable
+fun TextFileScreen(path: String, name: String) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var lines by remember { mutableStateOf<List<String>?>(null) }
+    LaunchedEffect(path) {
+        lines = withContext(Dispatchers.IO) {
+            runCatching {
+                val f = File(path)
+                val bytes = f.inputStream().use { i -> val b = ByteArray(minOf(f.length(), 512 * 1024L).toInt()); var n = 0; while (n < b.size) { val r = i.read(b, n, b.size - n); if (r < 0) break; n += r }; b.copyOf(n) }
+                // Turkish text files from Windows are usually not UTF-8
+                var t = String(bytes, Charsets.UTF_8)
+                if (t.count { it == '\uFFFD' } > 2) t = String(bytes, charset("windows-1254"))
+                t.lines().chunked(60).map { it.joinToString("\n") }
+            }.getOrDefault(listOf(L("Failed")))
+        }
+    }
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()) {
+        Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null) }
+            Text(name, Modifier.weight(1f), fontSize = 18.sp, maxLines = 1)
+            IconButton({ scope.launch { val ok = withContext(Dispatchers.IO) { saveFile(ctx, File(path), name, "text/plain") }; Toast.makeText(ctx, if (ok) L("Saved to Downloads") else L("Could not save"), Toast.LENGTH_SHORT).show() } }) { Icon(Icons.Outlined.Download, L("Download")) }
+        }
+        SelectionContainer(Modifier.weight(1f)) {
+            androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize()) {
+                val l = lines.orEmpty()
+                items(l.size) { i -> Text(l[i], Modifier.fillMaxWidth().padding(horizontal = 16.dp), fontSize = 14.sp) }
+            }
+        }
+        Spacer(Modifier.navigationBarsPadding())
+    }
+}
+
+/** "Download" from a message's menu: waits for the file if it still has to be fetched, then saves it. */
+suspend fun saveMessageMedia(ctx: Context, key: String, msg: Message) {
+    var saved = 0
+    for (md in msg.media) {
+        val video = md.type == "video"
+        val f: File? = if (md.src.startsWith("http") || "#v=" in md.src) localCopy(md.src, video) else {
+            val src = if (video) md.src.replace(".thumb.jpg", ".mp4") else md.src
+            if (Engine.mediaFile(src) == null) Native.downloadMedia(key, src)
+            var got = Engine.mediaFile(src)
+            var tries = 0
+            while (got == null && tries++ < 120) { delay(500); got = Engine.mediaFile(src) }
+            got
+        }
+        if (f == null) continue
+        val named = if (md.type == "file") md.dur.substringBefore('|').ifBlank { "file" } else null
+        val ext = when (md.type) { "video" -> "mp4"; "audio" -> "ogg"; "sticker" -> "webp"; else -> "jpg" }
+        val name = named ?: "Booper_${System.currentTimeMillis()}.$ext"
+        if (withContext(Dispatchers.IO) { saveFile(ctx, f, name, mimeOf(name)) }) saved++
+    }
+    Toast.makeText(ctx, if (saved > 0) L("Saved") else L("Could not save"), Toast.LENGTH_SHORT).show()
+}

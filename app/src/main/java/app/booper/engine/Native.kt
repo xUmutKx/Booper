@@ -197,6 +197,7 @@ object Native : Listener {
     }
     fun igFeed(acc: String, maxId: String): String = Mobile.igFeed(acc, maxId)
     fun igStories(acc: String): String = runCatching { Mobile.igStories(acc) }.getOrDefault("[]")
+    fun igMedia(acc: String, id: String): String = Mobile.igMedia(acc, id)
     fun communities(acc: String): String = runCatching { Mobile.communities(acc, Store.account(acc)?.network?.id ?: "") }.getOrDefault("[]")
     fun groupDetails(key: String): String = runCatching { Mobile.groupDetails(key.substringBefore('|'), net(key), chatId(key)) }.getOrDefault("{}")
     /** Group management; returns "ok"/invite link, or throws with the network's error. */
@@ -214,8 +215,10 @@ object Native : Listener {
     fun resolveLids(acc: String) {
         if (Store.account(acc)?.network != app.booper.data.Network.WHATSAPP) return
         io.launch {
-            val lids = Store.chats.value[acc].orEmpty().filter { it.id.endsWith("@lid") }.map { it.id }
-            if (lids.isEmpty()) return@launch
+            val all = Store.chats.value[acc].orEmpty()
+            if (all.none { it.id.endsWith("@lid") }) return@launch
+            // numbers go along too: their hidden id is asked for when it is not known yet
+            val lids = all.filter { it.id.endsWith("@s.whatsapp.net") }.map { it.id } + all.filter { it.id.endsWith("@lid") }.map { it.id }
             val r = runCatching { Mobile.resolveLids(acc, lids.joinToString(",")) }.getOrDefault("")
             r.split(',').filter { it.contains('=') }.forEach { p -> Store.addAlias("$acc|" + p.substringBefore('='), "$acc|" + p.substringAfter('=')) }
         }
@@ -225,6 +228,18 @@ object Native : Listener {
         AutoArchive.onOutgoing(key)
         runCatching { Mobile.sendText(key.substringBefore('|'), net(key), chatId(key), text, replyTo) }
             .onFailure { Store.setStatus(key.substringBefore('|'), sendErr(key, it)) }
+    }
+    /** Sends right away; when the connection is still coming up it reconnects and tries again for a few seconds. */
+    fun sendNow(key: String, text: String, done: (Boolean) -> Unit) = io.launch {
+        AutoArchive.onOutgoing(key)
+        val acc = key.substringBefore('|')
+        var ok = false
+        var tries = 0
+        while (!ok && tries++ < 6) {
+            ok = runCatching { Mobile.sendText(acc, net(key), chatId(key), text, "") }.isSuccess
+            if (!ok) { connect(acc); kotlinx.coroutines.delay(1200) }
+        }
+        done(ok)
     }
     private val cancelled = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     /** The ✕ on an uploading photo/video/file/voice message: aborts the upload and drops the bubble. */
@@ -321,7 +336,7 @@ object Native : Listener {
                 val key = "$acc|${o.getString("chat")}"
                 val m = msgOf(o.getJSONObject("msg"))
                 Store.mergeMessages(key, listOf(m))
-                if (!m.out) { AutoArchive.onIncoming(key); Notifier.native(account, key, m) }
+                if (!m.out) { AutoArchive.onIncoming(key); if (!o.optBoolean("muted")) Notifier.native(account, key, m) }
                 // I wrote to them from another device (phone, WhatsApp Web…): the chat leaves the archive here too
                 else if (m.ts == 0L || System.currentTimeMillis() - m.ts < 10 * 60_000L) AutoArchive.onOutgoing(key)
             }
@@ -338,6 +353,7 @@ object Native : Listener {
                 Store.chats.value[acc]?.let { l ->
                     Store.setChats(acc, l.map { c -> if (n.has(c.id) && (c.title.startsWith("+") || c.title == c.id || c.title.all { ch -> ch.isDigit() })) c.copy(title = n.getString(c.id)) else c })
                 }
+                resolveLids(acc)
             }
             "typing" -> {
                 val ck = "$acc|${o.getString("chat")}"

@@ -7,7 +7,12 @@ import app.booper.engine.Engine
 import app.booper.engine.Notifier
 import app.booper.service.SyncService
 
-class BooperApp : Application() {
+class BooperApp : Application(), coil.ImageLoaderFactory {
+    /** Animated stickers and GIFs play wherever a picture is shown. */
+    override fun newImageLoader(): coil.ImageLoader = coil.ImageLoader.Builder(this).components {
+        if (android.os.Build.VERSION.SDK_INT >= 28) add(coil.decode.ImageDecoderDecoder.Factory()) else add(coil.decode.GifDecoder.Factory())
+    }.build()
+
     override fun onCreate() {
         super.onCreate()
         app.booper.engine.Backup.installCrashLogger(this)
