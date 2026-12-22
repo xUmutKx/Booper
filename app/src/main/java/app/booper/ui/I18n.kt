@@ -966,7 +966,7 @@ private val TR: Map<String, String> = hashMapOf(
     "Don't show seen posts again" to "Görülen gönderileri tekrar gösterme",
     "Reddit order" to "Reddit sıralaması",
     "No NSFW posts. Mature content may have to be switched on in your Reddit account." to "NSFW gönderi yok. Reddit hesabında yetişkin içeriği açman gerekebilir.",
-    "No new posts. Pull down to try again." to "Yeni gönderi yok. Yenilemek için aşağı çek."
+    "No new posts. Pull down to try again." to "Yeni gönderi yok. Yenilemek için aşağı çek.",
     "Mentions always notify" to "Bahsedilince her zaman bildir",
     "@you, @all and @everyone ring even in muted or Low Priority groups" to "@sen, @all ve @herkes, sessizdeki ve Düşük Öncelikli gruplarda da bildirim verir",
     "Long-press menu" to "Basılı tutma menüsü",
