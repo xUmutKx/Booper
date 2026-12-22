@@ -180,7 +180,10 @@ class MainActivity : FragmentActivity() {
             if (i.action == Intent.ACTION_SEND) (i.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM))?.let { uris += it }
             else i.getParcelableArrayListExtra<android.net.Uri>(Intent.EXTRA_STREAM)?.let { uris += it }
             Ui.share = ShareData(i.getStringExtra(Intent.EXTRA_TEXT).orEmpty(), uris)
-            Nav.home(); return
+            Nav.home()
+            // a person picked right in the share menu: straight into that chat
+            i.getStringExtra("android.intent.extra.shortcut.ID")?.takeIf { Store.chat(it) != null && !Store.meta(it).locked }?.let { Nav.openChat(it) }
+            return
         }
         i?.getStringExtra("chat")?.let {
             Nav.home(); Nav.openChat(it)
@@ -199,7 +202,7 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    override fun onStop() { super.onStop(); if (!Nav.authing) stoppedAt = SystemClock.elapsedRealtime() }
+    override fun onStop() { super.onStop(); if (!Nav.authing) stoppedAt = SystemClock.elapsedRealtime(); app.booper.engine.Notifier.publishShare() }
     override fun onStart() {
         super.onStart()
         val s = Prefs.v

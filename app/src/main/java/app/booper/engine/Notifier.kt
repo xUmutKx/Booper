@@ -379,9 +379,26 @@ object Notifier {
         val intent = Intent(app, MainActivity::class.java).setAction(Intent.ACTION_VIEW).putExtra("chat", key)
         val sc = androidx.core.content.pm.ShortcutInfoCompat.Builder(app, key).setShortLabel(title.take(25)).setLongLived(true).setIntent(intent)
             .setLocusId(androidx.core.content.LocusIdCompat(key))
+            .setCategories(if (Store.meta(key).locked) emptySet() else setOf("app.booper.category.SHARE"))
             .setIcon(avatar?.let { androidx.core.graphics.drawable.IconCompat.createWithBitmap(it) } ?: androidx.core.graphics.drawable.IconCompat.createWithResource(app, R.drawable.ic_notify))
             .setPerson(androidx.core.app.Person.Builder().setName(title).setKey(key).setImportant(true).apply { avatar?.let { setIcon(androidx.core.graphics.drawable.IconCompat.createWithBitmap(it)) } }.build()).build()
         androidx.core.content.pm.ShortcutManagerCompat.pushDynamicShortcut(app, sc)
+    }
+
+    /** Puts the latest chats (inbox and archive) into Android's share menu; locked and hidden ones stay out. */
+    fun publishShare() = worker.execute {
+        runCatching {
+            val enabled = Store.accounts.value.filter { it.enabled }.associateBy { it.id }
+            Store.chats.value.filterKeys { it in enabled }.values.flatten()
+                .filter { c -> !app.booper.ui.isStoryChat(c.id) && Store.meta(c.key).let { !it.locked && !it.hidden } }
+                .sortedByDescending { it.order }.distinctBy { Store.meta(it.key).link.ifBlank { it.key } }.take(8)
+                // the most recent one is pushed last, so it ranks first
+                .asReversed().forEach { c ->
+                    val title = Store.meta(c.key).nick.ifBlank { Contacts.name(c.title) }
+                    val avatar = avatarBitmap(Engine.avatarOverride(c.key) ?: c.avatar) ?: initialsBitmap(title)
+                    shortcut(c.key, title, withNetwork(avatar, enabled.getValue(c.accountId).network.tile))
+                }
+        }
     }
 
     /** After an inline reply: keep the notification and show the sent message in the thread. */

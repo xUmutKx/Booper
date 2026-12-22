@@ -186,7 +186,7 @@ fun filterChats(space: String, all: List<Chat>, meta: Map<String, ChatMeta>, now
     fun m(c: Chat) = meta[c.key] ?: ChatMeta()
     return all.asSequence().filter { c ->
         val x = m(c); val snoozed = x.snoozeUntil > now
-        if (c.preview.isBlank() && (c.time.isBlank() || c.time.startsWith("01.01.1970")) && c.title.removePrefix("+").let { t -> t.length >= 5 && t.all { it.isDigit() } } && !x.pinned && space == "inbox") return@filter false
+        if (c.preview.isBlank() && (c.time.isBlank() || c.time.startsWith("01.01.1970")) && c.title.removePrefix("+").let { t -> t.length >= 5 && t.all { it.isDigit() } } && !x.pinned && space == "inbox" && q.isBlank()) return@filter false
         if (isStoryChat(c.id)) return@filter false
         val searching = q.isNotBlank()
         val base = if (searching) !x.hidden || x.pinned else when {
@@ -197,6 +197,7 @@ fun filterChats(space: String, all: List<Chat>, meta: Map<String, ChatMeta>, now
             space == "reminders" -> x.reminderAt > 0
             space == "requests" -> (phoneRe.matches(c.title) || c.title.endsWith(" · Request")) && !x.archived
             space == "locked" -> x.locked
+            space == "all" -> !x.hidden
             space.startsWith("acc:") -> c.accountId == space.drop(4) && !x.archived && !x.hidden
             space.startsWith("label:") -> space.drop(6) in x.labels
             else -> true
@@ -207,7 +208,7 @@ fun filterChats(space: String, all: List<Chat>, meta: Map<String, ChatMeta>, now
                 (q.count { it.isDigit() } >= 4 && normDigits(q).let { nq -> nq.isNotEmpty() && (normDigits(c.title).contains(nq) || normDigits(c.id.substringBefore('@')).contains(nq)) }))
     }.toList().map { it to (if (it.time.isBlank() && it.order <= 0L) 0L else if (it.order > 1_000_000_000_000L) it.order else timeRank(it.time, it.order)) }
         // the archive: whatever was archived or wrote last is on top
-        .map { p -> if (space == "archive") p.first to maxOf(p.second, m(p.first).archivedAt) else p }
+        .map { p -> if (space == "archive" && q.isBlank()) p.first to maxOf(p.second, m(p.first).archivedAt) else p }
         .sortedWith(compareByDescending<Pair<Chat, Long>> { m(it.first).pinned }.thenByDescending { it.second }.thenBy { it.first.title }).map { it.first }
         .let { l ->
             // merged chats: one row per person, newest network on top, unread summed
@@ -276,8 +277,10 @@ fun InboxScreen() {
     LaunchedEffect(Unit) { while (true) { delay(30_000); now = System.currentTimeMillis() } }
     val enabledIds = accounts.filter { it.enabled }.map { it.id }.toSet()
     val all = chatsMap.filterKeys { it in enabledIds }.values.flatten()
-    val list = filterChats(Ui.space, all, meta, now, Ui.filter == "unread" || Ui.filter == "unanswered", Ui.query).let { l ->
-        when (Ui.filter) { "drafts" -> l.filter { Ui.drafts[it.key]?.isNotBlank() == true }; "groups" -> l.filter { it.group }; "dms" -> l.filter { !it.group }; else -> l }
+    // a search and picking whom to send to look at everything, inbox and archive together
+    val everywhere = Ui.query.isNotBlank() || Ui.share != null
+    val list = filterChats(if (Ui.share != null) "all" else Ui.space, all, meta, now, !everywhere && (Ui.filter == "unread" || Ui.filter == "unanswered"), Ui.query).let { l ->
+        if (everywhere) l else when (Ui.filter) { "drafts" -> l.filter { Ui.drafts[it.key]?.isNotBlank() == true }; "groups" -> l.filter { it.group }; "dms" -> l.filter { !it.group }; else -> l }
     }
     val pinned = if (s.showFavorites && Ui.space == "inbox" && !Ui.searching) list.filter { meta[it.key]?.pinned == true }.sortedBy { meta[it.key]?.pinOrder ?: 0L } else emptyList()
     val rest = list - pinned.toSet()
@@ -387,6 +390,7 @@ fun InboxScreen() {
                 }
             }
             items(rest, key = { it.key }) { c -> Box(Modifier.animateItem()) { SwipeRow(c, meta[c.key] ?: ChatMeta(), s) } }
+            if (Ui.searching && Ui.query.length >= 2) messageHits(Store.messages.value, Ui.query) { k -> Ui.searching = false; Ui.query = ""; Nav.openChat(k) }
             if (list.isEmpty()) item {
                 Text(if (Ui.space == "requests") L("Message requests and chats from unknown numbers show up here.") else L("No chats here"),
                     Modifier.fillMaxWidth().padding(40.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -917,7 +921,8 @@ fun NewChatScreen() {
     var q by remember { mutableStateOf("") }
     val all = chatsMap.values.flatten()
     val frequent = remember(msgs.size) { all.sortedByDescending { msgs[it.key]?.count { m -> m.out } ?: 0 }.take(5) }
-    val list = all.filter { q.isBlank() || it.name().contains(q, true) }.sortedByDescending { if (it.order > 1_000_000_000_000L) it.order else timeRank(it.time, it.order) }
+    val list = all.filter { c -> !isStoryChat(c.id) && (q.isBlank() || c.name().contains(q, true) || c.title.contains(q, true) || app.booper.engine.Contacts.name(c.title).contains(q, true) || Store.meta(c.key).nick.contains(q, true) ||
+        (q.count { it.isDigit() } >= 4 && normDigits(q).let { n -> normDigits(c.title).contains(n) || normDigits(c.id.substringBefore('@')).contains(n) })) }.sortedByDescending { if (it.order > 1_000_000_000_000L) it.order else timeRank(it.time, it.order) }
     val digits = normDigits(q)
     val wa = accounts.firstOrNull { it.network == Network.WHATSAPP && it.loggedIn }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()) {
@@ -946,23 +951,26 @@ fun NewChatScreen() {
             }
             item { Text(if (q.isBlank()) L("Inbox") else L("Chats"), Modifier.padding(start = 24.dp, top = 18.dp, bottom = 6.dp), fontSize = 16.sp) }
             items(if (q.isBlank()) list else list.take(30), key = { it.key }) { c -> PickRow(c) }
-            if (q.length >= 2) {
-                val hits = msgs.entries.asSequence().filter { !Store.meta(it.key).locked }.flatMap { (k, l) -> l.asSequence().filter { it.text.contains(q, true) }.map { k to it } }
-                    .sortedByDescending { it.second.ts }.take(60).toList()
-                if (hits.isNotEmpty()) {
-                    item { Text(L("Messages"), Modifier.padding(start = 24.dp, top = 18.dp, bottom = 6.dp), fontSize = 16.sp) }
-                    items(hits, key = { "m" + it.first + it.second.id }) { (k, m) ->
-                        val c = Store.chat(k)
-                        Row(Modifier.fillMaxWidth().clickable { Nav.pop(); Nav.openChat(k) }.padding(horizontal = 22.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Avatar(c?.avatarSrc(), c?.name() ?: "", 42.dp, Store.account(k.substringBefore('|'))?.network, accId = k.substringBefore('|'))
-                            Spacer(Modifier.width(14.dp))
-                            Column(Modifier.weight(1f)) {
-                                Row { Text(c?.name() ?: "", Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis); Text(m.date.ifBlank { m.time }, fontSize = 12.sp, color = Color.Gray) }
-                                Text((if (m.out) L("You") + ": " else "") + m.text, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
-                }
+            if (q.length >= 2) messageHits(msgs, q) { k -> Nav.pop(); Nav.openChat(k) }
+        }
+    }
+}
+
+/** Messages of any chat (inbox or archive) that contain [q]. */
+private fun androidx.compose.foundation.lazy.LazyListScope.messageHits(msgs: Map<String, List<app.booper.data.Message>>, q: String, open: (String) -> Unit) {
+    val hits = msgs.entries.asSequence().filter { e -> Store.meta(e.key).let { !it.locked && !it.hidden } && !isStoryChat(e.key.substringAfter('|')) }
+        .flatMap { (k, l) -> l.asSequence().filter { it.text.contains(q, true) }.map { k to it } }
+        .sortedByDescending { it.second.ts }.take(60).toList()
+    if (hits.isEmpty()) return
+    item(key = "mhead") { Text(L("Messages"), Modifier.padding(start = 24.dp, top = 18.dp, bottom = 6.dp), fontSize = 16.sp) }
+    items(hits, key = { "m" + it.first + it.second.id }) { (k, m) ->
+        val c = Store.chat(k)
+        Row(Modifier.fillMaxWidth().clickable { open(k) }.padding(horizontal = 22.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Avatar(c?.avatarSrc(), c?.name() ?: "", 42.dp, Store.account(k.substringBefore('|'))?.network, accId = k.substringBefore('|'))
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Row { Text(c?.name() ?: "", Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis); Text(m.date.ifBlank { m.time }, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                Text((if (m.out) L("You") + ": " else "") + m.text, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
     }
