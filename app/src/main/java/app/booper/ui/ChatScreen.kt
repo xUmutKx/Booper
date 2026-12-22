@@ -326,6 +326,14 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     val camFile = remember { File(Engine.mediaDir(), "camera_${System.currentTimeMillis()}.jpg") }
     val recFile = remember { File(Engine.mediaDir(), "voice_${System.currentTimeMillis()}.ogg") }
 
+    // a Claude chat that could not be read after a while: show Claude's own page instead of an empty screen
+    LaunchedEffect(key) {
+        val a = Store.account(key.substringBefore('|'))
+        if (bubble || quick || a?.network != app.booper.data.Network.CLAUDE_WEB) return@LaunchedEffect
+        kotlinx.coroutines.delay(7000)
+        if (Store.messages.value[key].isNullOrEmpty()) { Nav.pop(); Nav.openWebChat(key, a.id) }
+    }
+
     DisposableEffect(key) {
         Engine.visibleChat = key
         Engine.openChat(key)

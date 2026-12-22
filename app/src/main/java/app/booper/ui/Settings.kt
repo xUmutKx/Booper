@@ -481,7 +481,7 @@ private fun AiSetup(accId: String) {
 
 /** Official login page for networks with no open protocol (TikTok, Messenger, Reddit, …). After login it runs hidden. */
 @Composable
-fun WebScreen(accId: String) {
+fun WebScreen(accId: String, title: String = "") {
     val acc = Store.account(accId) ?: run { Nav.pop(); return }
     val status by Store.status.collectAsState()
     val accounts by Store.accounts.collectAsState()
@@ -495,12 +495,12 @@ fun WebScreen(accId: String) {
             IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null) }
             NetTile(acc.network, 28.dp); Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
-                Text(acc.name, fontSize = 18.sp)
+                Text(title.ifBlank { acc.name }, fontSize = 18.sp, maxLines = 1)
                 Text(status[accId] ?: "", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             IconButton({ Engine.reload(accId) }) { Icon(Icons.Outlined.Refresh, null) }
         }
-        if (loggedIn) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFF16C47F)).clickable { Nav.home() }.padding(14.dp)) {
+        if (loggedIn && title.isBlank()) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFF16C47F)).clickable { Nav.home() }.padding(14.dp)) {
             Text(L("Connected — tap to go to your inbox"), color = Color.Black, fontWeight = FontWeight.SemiBold)
         }
         AndroidView({ c -> FrameLayout(c).also { it.setBackgroundColor(android.graphics.Color.BLACK); Engine.attach(accId, it, ctx) } }, Modifier.fillMaxSize().background(Color.Black))

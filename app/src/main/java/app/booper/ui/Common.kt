@@ -66,7 +66,7 @@ sealed class Screen {
     data class Chat(val key: String) : Screen()
     data class ChatInfo(val key: String) : Screen()
     data class MediaView(val src: String) : Screen()
-    data class Web(val accId: String) : Screen()
+    data class Web(val accId: String, val title: String = "") : Screen()
     data class Login(val accId: String, val fresh: Boolean = false) : Screen()
     data object Settings : Screen()
     data object Accounts : Screen()

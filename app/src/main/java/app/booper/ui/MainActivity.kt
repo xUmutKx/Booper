@@ -101,8 +101,17 @@ object Nav {
         }).authenticate(info)
     }
 
+    fun openWebChat(key: String, accId: String) {
+        app.booper.engine.Engine.openChat(key)
+        Store.setChatField(key) { it.copy(unread = 0) }
+        push(Screen.Web(accId, Store.chat(key)?.title.orEmpty()))
+    }
+
     fun openChat(key: String) {
-        if (Store.meta(key).locked && Prefs.v.chatLock) auth(L("Locked chat")) { push(Screen.Chat(key)) } else push(Screen.Chat(key))
+        // Claude's Code sessions cannot be read as messages: they open as Claude's own page inside Booper
+        val web = Store.account(key.substringBefore('|'))?.takeIf { it.network == app.booper.data.Network.CLAUDE_WEB && key.substringAfter('|').startsWith("/code/") }
+        val go = { if (web != null) openWebChat(key, web.id) else push(Screen.Chat(key)) }
+        if (Store.meta(key).locked && Prefs.v.chatLock) auth(L("Locked chat")) { go() } else go()
     }
 }
 
@@ -246,7 +255,7 @@ fun Root(stack: androidx.compose.runtime.snapshots.SnapshotStateList<Screen> = N
             is Screen.ChatMedia -> ChatMediaScreen(s.key)
             is Screen.PhotoStack -> PhotoStackScreen(s.items)
             is Screen.Person -> PersonScreen(s)
-            is Screen.Web -> WebScreen(s.accId)
+            is Screen.Web -> WebScreen(s.accId, s.title)
             is Screen.Login -> LoginScreen(s.accId, s.fresh)
             Screen.Customize -> CustomizeScreen()
             Screen.NewChat -> NewChatScreen()
