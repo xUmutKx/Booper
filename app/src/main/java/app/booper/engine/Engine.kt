@@ -266,6 +266,13 @@ object Engine {
         }
     }
 
+    /** A reply typed in the notification: goes out at once and reports whether it left. */
+    fun sendFromNotification(key: String, text: String, done: (Boolean) -> Unit) {
+        if (kind(key) == Kind.NATIVE) { Native.sendNow(key, text) { ok -> if (ok) markRead(key); main.post { done(ok) } }; return }
+        // a web page may still be starting
+        main.postDelayed({ val ok = runCatching { send(key, text); markRead(key) }.isSuccess; done(ok) }, 600)
+    }
+
     fun sendFile(key: String, name: String, mime: String, bytes: ByteArray, caption: String) {
         if (kind(key) == Kind.NATIVE) { Native.sendMedia(key, mime, name, bytes, caption); return }
         val acc = key.substringBefore('|')

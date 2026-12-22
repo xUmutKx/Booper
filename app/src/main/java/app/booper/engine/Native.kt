@@ -227,6 +227,18 @@ object Native : Listener {
         runCatching { Mobile.sendText(key.substringBefore('|'), net(key), chatId(key), text, replyTo) }
             .onFailure { Store.setStatus(key.substringBefore('|'), sendErr(key, it)) }
     }
+    /** Sends right away; when the connection is still coming up it reconnects and tries again for a few seconds. */
+    fun sendNow(key: String, text: String, done: (Boolean) -> Unit) = io.launch {
+        AutoArchive.onOutgoing(key)
+        val acc = key.substringBefore('|')
+        var ok = false
+        var tries = 0
+        while (!ok && tries++ < 6) {
+            ok = runCatching { Mobile.sendText(acc, net(key), chatId(key), text, "") }.isSuccess
+            if (!ok) { connect(acc); kotlinx.coroutines.delay(1200) }
+        }
+        done(ok)
+    }
     private val cancelled = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     /** The ✕ on an uploading photo/video/file/voice message: aborts the upload and drops the bubble. */
     fun cancelUpload(key: String, pid: String) {
