@@ -60,7 +60,7 @@ fun FolderBar(all: List<Chat>, meta: Map<String, ChatMeta>, labels: List<Label>)
     var rename by remember { mutableStateOf<Label?>(null) }
     var gone by remember { mutableStateOf<Label?>(null) }
     // so many people or groups wait, not so many messages; a merged person counts once
-    fun waiting(id: String) = all.filter { c -> val m = meta[c.key]; m != null && id in m.labels && !m.hidden && (c.unread > 0 || m.markedUnread) }.distinctBy { c -> meta[c.key]?.link?.ifBlank { null } ?: c.key }.size
+    fun waiting(id: String) = all.filter { c -> val m = meta[c.key]; m != null && id in m.labels && !m.hidden && !m.lowPriority && (c.unread > 0 || m.markedUnread) }.distinctBy { c -> meta[c.key]?.link?.ifBlank { null } ?: c.key }.size
     LazyRow(Modifier.fillMaxWidth().padding(bottom = 6.dp), contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         item { FolderTab(L("All"), Ui.space == "inbox") { Ui.space = "inbox" } }
         items(labels, key = { it.id }) { l ->

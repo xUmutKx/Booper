@@ -302,10 +302,11 @@ object Native : Listener {
         val net = net(key)
         runCatching { Mobile.downloadMedia(key.substringBefore('|'), net, src.removePrefix("bm:").replace(".thumb.jpg", ".mp4")) }
     }
-    fun createGroup(acc: String, name: String, members: String, done: (String?) -> Unit) = io.launch {
+    /** [done] gets (error, chat id of the new group). */
+    fun createGroup(acc: String, name: String, members: String, done: (String?, String) -> Unit) = io.launch {
         val a = Store.account(acc) ?: return@launch
         val r = runCatching { Mobile.createGroup(acc, a.network.id, name, members) }
-        kotlinx.coroutines.withContext(Dispatchers.Main) { done(r.exceptionOrNull()?.message) }
+        kotlinx.coroutines.withContext(Dispatchers.Main) { done(r.exceptionOrNull()?.let { it.message ?: "Failed" }, r.getOrNull().orEmpty()) }
     }
     fun igFeed(acc: String, maxId: String): String = Mobile.igFeed(acc, maxId)
     fun igStories(acc: String): String = runCatching { Mobile.igStories(acc) }.getOrDefault("[]")
@@ -536,7 +537,8 @@ object Native : Listener {
                     // it is being looked at right now
                     if (Engine.looking(key)) { val told = !Prefs.v.incognito; if (told) markRead(key); Store.markSeen(listOf(key), told) }
                     // "only when I am mentioned" also reaches through a mute that was set on the network
-                    if (Store.meta(key).mentions) { if (m.mention) Notifier.native(account, key, m) }
+                    if (Notifier.named(key, m)) Notifier.native(account, key, m)
+                    else if (Store.meta(key).mentions) { if (m.mention) Notifier.native(account, key, m) }
                     else if (!o.optBoolean("muted")) Notifier.native(account, key, m)
                 }
                 // I wrote to them from another device (phone, WhatsApp Web…): the chat leaves the archive here too

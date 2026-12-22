@@ -947,6 +947,18 @@ private val TR: Map<String, String> = hashMapOf(
     "Loading…" to "Yükleniyor…",
     "Use PIN" to "PIN kullan",
     "Select all" to "Tümünü seç",
+    "Mentions always notify" to "Bahsedilince her zaman bildir",
+    "@you, @all and @everyone ring even in muted or Low Priority groups" to "@sen, @all ve @herkes, sessizdeki ve Düşük Öncelikli gruplarda da bildirim verir",
+    "Long-press menu" to "Basılı tutma menüsü",
+    "Which actions appear when a chat is held" to "Bir sohbete basılı tutunca hangi işlemler görünsün",
+    "Adds it to chat info: two chats on the screen at once" to "Sohbet bilgisine ekler: ekranda aynı anda iki sohbet",
+    "Name and picture" to "Ad ve fotoğraf",
+    "Group photo" to "Grup fotoğrafı",
+    "Next" to "İleri",
+    "Group created" to "Grup oluşturuldu",
+    "The group was created, but its picture or description could not be set" to "Grup oluşturuldu ama fotoğrafı ya da açıklaması ayarlanamadı",
+    "Made in its own page, which opens here" to "Kendi sayfasında oluşturulur, burada açılır",
+    "Choose at least two people" to "En az iki kişi seç",
     "selected" to "seçili"
 )
 

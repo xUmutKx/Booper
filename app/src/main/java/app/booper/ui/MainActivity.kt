@@ -169,7 +169,7 @@ class MainActivity : FragmentActivity() {
         if (savedInstanceState == null) {
             Nav.host = Nav.mainStack; Nav.home()
             Ui.space = "inbox"; Ui.filter = "all"; Ui.searching = false; Ui.query = ""; Ui.selected.clear()
-            Ui.sheetFor = null; Ui.newChat = false; Ui.createGroup = false
+            Ui.sheetFor = null; Ui.newChat = false
         }
         locked = Prefs.v.appLock && !(Prefs.v.lockMode != 2 && sessionUnlocked)
         requestPermissions((if (Build.VERSION.SDK_INT >= 33) arrayOf(Manifest.permission.POST_NOTIFICATIONS) else emptyArray()) + Manifest.permission.READ_CONTACTS, 1)
@@ -452,6 +452,7 @@ private fun ScreenOf(s: Screen) {
         is Screen.Login -> LoginScreen(s.accId, s.fresh)
         Screen.Customize -> CustomizeScreen()
         Screen.NewChat -> NewChatScreen()
+        Screen.CreateGroup -> CreateGroupScreen()
         Screen.Settings -> SettingsScreen()
         Screen.Stories -> StoriesScreen()
         Screen.Blast -> BlastScreen()

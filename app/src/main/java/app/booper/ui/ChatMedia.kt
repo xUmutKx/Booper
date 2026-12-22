@@ -1,5 +1,9 @@
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
@@ -22,6 +26,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -131,13 +136,14 @@ fun ChatMediaScreen(key: String) {
     }
     fun match(m: Message, extra: String = "") = inSpan(m) && (q.isBlank() || m.text.contains(q, true) || m.sender.contains(q, true) || extra.contains(q, true))
     fun source(m: Message) = merged.second[m.id] ?: key
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()) {
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null) }
             OutlinedTextField(q, { q = it }, Modifier.weight(1f).padding(end = 10.dp), placeholder = { Text(L("Search in chat")) }, singleLine = true, shape = RoundedCornerShape(24.dp))
         }
-        Row(Modifier.padding(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(L("Media"), L("Files"), L("Links"), L("Voice"), L("Messages")).forEachIndexed { i, n -> FilterChip(tab == i, { tab = i }, { Text(n, fontSize = 12.sp) }) }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(L("Media") to Icons.Outlined.Image, L("Files") to Icons.Outlined.Description, L("Links") to Icons.Outlined.Link, L("Voice") to Icons.Outlined.Mic,
+                L("Messages") to Icons.Outlined.ChatBubbleOutline).forEachIndexed { i, (n, icon) -> FilterChip(tab == i, { tab = i }, { Icon(icon, n, Modifier.size(20.dp)) }) }
         }
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(L("Any time"), L("Today"), L("Last 7 days"), L("This month"), L("Last month"), L("This year"), L("Pick dates")).forEachIndexed { i, n -> FilterChip(span == i, { chooseSpan(i) }, { Text(n, fontSize = 12.sp) }) }
@@ -158,8 +164,12 @@ fun ChatMediaScreen(key: String) {
                     val (_, md) = media[i]
                     val src = md.src.substringBefore("#v=")
                     val model: Any? = if (mv >= 0) Engine.mediaFile(src) ?: src.takeIf { it.startsWith("http") } else null
+                    // a video without its still picture shows a frame of the video itself
+                    val video = if (md.type == "video" && mv >= 0) Engine.mediaFile(src.replace(".thumb.jpg", ".mp4")) else null
                     Box(Modifier.aspectRatio(1f).background(Color(0xFF111111)).clickable { openChatMedia(key, md.src) }, contentAlignment = Alignment.Center) {
-                        if (model != null) AsyncImage(model, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        val file = model as? java.io.File ?: video
+                        if (file != null) FileThumb(file)
+                        else if (model != null) AsyncImage(model, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                         else Icon(Icons.Outlined.Download, null, tint = Color.Gray)
                         if (md.type == "video") Icon(Icons.Outlined.PlayArrow, null, tint = Color.White, modifier = Modifier.size(30.dp))
                     }
@@ -231,7 +241,7 @@ fun PersonScreen(p: Screen.Person) {
         withContext(Dispatchers.IO) { runCatching { Native.groupAction(p.group, action, p.id) } }
             .onSuccess { Nav.pop() }.onFailure { Toast.makeText(ctx, L("Failed") + ": " + (it.message ?: ""), Toast.LENGTH_LONG).show() }
     }
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth().padding(4.dp)) { IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null) } }
         // group members that WhatsApp shows by a hidden id: look up the real number
         var phone by remember(p) { mutableStateOf(p.phone) }

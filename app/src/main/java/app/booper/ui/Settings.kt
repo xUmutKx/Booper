@@ -1,5 +1,8 @@
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.VerticalSplit
+import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.material.icons.outlined.AlternateEmail
 import androidx.compose.material.icons.outlined.BatterySaver
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Videocam
@@ -621,6 +624,20 @@ fun AppearanceScreen() {
 fun CustomizeScreen() {
     val s by Prefs.s.collectAsState()
     var swipe by remember { mutableStateOf("") }
+    var menuPick by remember { mutableStateOf(false) }
+    if (menuPick) AlertDialog(onDismissRequest = { menuPick = false }, confirmButton = { TextButton({ menuPick = false }) { Text(L("Done")) } },
+        title = { Text(L("Long-press menu")) }, text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                val hidden = s.menuHidden.split(',').filter { it.isNotBlank() }.toSet()
+                chatMenuItems.forEach { (id, name, icon) ->
+                    fun flip() = set { it.copy(menuHidden = (if (id in hidden) hidden - id else hidden + id).joinToString(",")) }
+                    Row(Modifier.fillMaxWidth().clickable { flip() }.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(icon, null); Spacer(Modifier.width(14.dp)); Text(L(name), Modifier.weight(1f), fontSize = 16.sp)
+                        androidx.compose.material3.Checkbox(id !in hidden, { flip() })
+                    }
+                }
+            }
+        })
     SubPage(L("Customize")) {
         item { Header(L("Swipe actions")) }
         item { SwitchRow(Icons.Outlined.Swipe, L("Swipe between Inbox and Archive"), L("Off: a chat has an action on both sides"), s.swipePages) { v -> Prefs.update { it.copy(swipePages = v) } } }
@@ -632,6 +649,8 @@ fun CustomizeScreen() {
         item { MenuRow(Icons.Outlined.Swipe, L("Favorite pulled up"), sub = actionLabel(s.favUp)) { swipe = "fu" } }
         item { MenuRow(Icons.Outlined.Swipe, L("Favorite pulled down"), sub = actionLabel(s.favDown)) { swipe = "fd" } }
         item { Header(L("Inbox")) }
+        item { MenuRow(Icons.Outlined.MoreHoriz, L("Long-press menu"), sub = L("Which actions appear when a chat is held")) { menuPick = true } }
+        item { SwitchRow(Icons.Outlined.VerticalSplit, L("Open beside another chat"), L("Adds it to chat info: two chats on the screen at once"), s.secondChat) { v -> set { it.copy(secondChat = v) } } }
         item { SwitchRow(Icons.Outlined.FavoriteBorder, L("Favorites row"), L("Pinned chats as big avatars on top"), s.showFavorites) { v -> set { it.copy(showFavorites = v) } } }
         if (s.showFavorites) item { SwitchRow(Icons.Outlined.ViewAgenda, L("Favorites in one row"), L("Off: two rows when there are more than 4"), s.favRows == 1) { v -> set { it.copy(favRows = if (v) 1 else 0) } } }
         item { SwitchRow(Icons.Outlined.Link, L("Merge chats automatically"), L("Link the same person's chats on different networks by name"), s.autoMerge) { v -> set { it.copy(autoMerge = v) } } }
@@ -770,6 +789,7 @@ fun NotificationsScreen() {
     SubPage(L("Notifications")) {
         item { SwitchRow(Icons.Outlined.Notifications, L("Notifications"), null, s.notifications) { v -> set { it.copy(notifications = v) } } }
         item { SwitchRow(Icons.Outlined.ChatBubbleOutline, L("Message preview"), null, s.notifPreview) { v -> set { it.copy(notifPreview = v) } } }
+        item { SwitchRow(Icons.Outlined.AlternateEmail, L("Mentions always notify"), L("@you, @all and @everyone ring even in muted or Low Priority groups"), s.mentionAlways) { v -> set { it.copy(mentionAlways = v) } } }
         item { SwitchRow(Icons.Outlined.ViewAgenda, L("Custom notification layout"), L("Booper's own layout instead of Android's conversation style"), s.customNotif) { v -> set { it.copy(customNotif = v) } } }
         item { SwitchRow(Icons.Outlined.RadioButtonUnchecked, L("White ring around the network logo"), null, s.netRing) { v -> set { it.copy(netRing = v) } } }
         item {
@@ -1299,17 +1319,15 @@ private fun MediaBrowser(title: String, filesIn: List<java.io.File>, onClose: ()
                 files = files.filterNot { it.name in sel }; sel = emptySet()
             }) { Icon(Icons.Outlined.Delete, null) }
         }
-        androidx.compose.foundation.lazy.grid.LazyVerticalGrid(androidx.compose.foundation.lazy.grid.GridCells.Fixed(3), Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        val grid = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+        androidx.compose.foundation.lazy.grid.LazyVerticalGrid(androidx.compose.foundation.lazy.grid.GridCells.Fixed(3),
+            Modifier.fillMaxSize().dragSelect(grid, { files.map { it.name } }, { sel }) { sel = it },
+            state = grid, horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             items(files.size, key = { files[it].name }) { i ->
                 val f = files[i]; val on = f.name in sel
-                Box(Modifier.aspectRatio(1f).background(Color(0xFF111111)).combinedClickable(onClick = {
-                    if (sel.isNotEmpty()) sel = if (on) sel - f.name else sel + f.name
-                }, onLongClick = { sel = if (on) sel - f.name else sel + f.name }), contentAlignment = Alignment.Center) {
-                    val img = f.name.endsWith(".jpg") || f.name.endsWith(".webp") || f.name.endsWith(".png") || f.name.contains(".thumb")
-                    // a video shows the still that came with it
-                    val still = if (f.name.endsWith(".mp4")) java.io.File(f.parentFile, f.name.removeSuffix(".mp4") + ".thumb.jpg").takeIf { it.exists() } else null
-                    if (img || still != null) coil.compose.AsyncImage(still ?: f, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                    else Text(f.name.substringAfterLast('.').uppercase(), fontSize = 14.sp)
+                Box(Modifier.aspectRatio(1f).background(Color(0xFF111111)).clickable { if (sel.isNotEmpty()) sel = if (on) sel - f.name else sel + f.name },
+                    contentAlignment = Alignment.Center) {
+                    FileThumb(f)
                     Text(bytes(f.length()), Modifier.align(Alignment.BottomStart).padding(4.dp).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 4.dp), fontSize = 10.sp)
                     if (on) Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.3f)), contentAlignment = Alignment.TopEnd) { Icon(Icons.Outlined.CheckCircle, null, Modifier.padding(6.dp).size(22.dp)) }
                 }
