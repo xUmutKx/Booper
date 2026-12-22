@@ -209,8 +209,6 @@ object Notifier {
                     setImageViewBitmap(R.id.n_avatar, badged)
                     setTextViewText(R.id.n_title, chatTitle)
                     setTextViewText(R.id.n_text, body2)
-                    setOnClickPendingIntent(R.id.n_reply, quickPi)
-                    setOnClickPendingIntent(R.id.n_read, readPi)
                     if (count > 1) { setTextViewText(R.id.n_count, if (count > 99) "99+" else count.toString()); setViewVisibility(R.id.n_count, android.view.View.VISIBLE) }
                 }
                 val last = bold(if (hidden) body else lines.lastOrNull() ?: body, c.group)
@@ -219,9 +217,7 @@ object Notifier {
                     if (picture != null) { setImageViewBitmap(R.id.n_thumb, picture); setViewVisibility(R.id.n_thumb, android.view.View.VISIBLE) }
                 })
                 // the pop-up stays one small row: picture, name, start of the message; pulling it down opens the full view
-                setCustomHeadsUpContentView(views(R.layout.notif_small, last).apply {
-                    setViewVisibility(R.id.n_read, android.view.View.GONE); setViewVisibility(R.id.n_reply, android.view.View.GONE)
-                })
+                setCustomHeadsUpContentView(views(R.layout.notif_small, last))
                 val full = bold(if (hidden) body else lines.joinToString("\n").ifBlank { body }, c.group)
                 setCustomBigContentView(views(R.layout.notif_big, full).apply {
                     if (picture != null) { setImageViewBitmap(R.id.n_picture, picture); setViewVisibility(R.id.n_picture, android.view.View.VISIBLE) }
@@ -233,8 +229,8 @@ object Notifier {
             .setAutoCancel(true)
             .setContentIntent(open)
             .setGroup(acc.id)
-        // the compact layout has its own buttons and stays small; only the system style gets the action row
-        if (!custom) nb
+        // Android's own buttons under the notification: the reply is typed and sent right there
+        nb
             .addAction(if (s.inlineReply) NotificationCompat.Action.Builder(0, L("Reply"), replyPi)
                 .addRemoteInput(RemoteInput.Builder("reply").setLabel(L("Message")).build()).setAllowGeneratedReplies(true)
                 .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY).build()

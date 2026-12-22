@@ -126,6 +126,7 @@ private val TR: Map<String, String> = hashMapOf(
     "Failed" to "Başarısız",
     "You" to "Sen",
     "Comments" to "Yorumlar",
+    "Not sent" to "Gönderilemedi",
     "No comments" to "Yorum yok",
     "Blur" to "Bulanıklaştır",
     "Auto" to "Otomatik",

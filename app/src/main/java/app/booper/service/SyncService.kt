@@ -122,10 +122,9 @@ class ActionReceiver : BroadcastReceiver() {
                 val key = i.getStringExtra("chat") ?: return
                 val text = RemoteInput.getResultsFromIntent(i)?.getCharSequence("reply")?.toString()?.takeIf { it.isNotBlank() } ?: return
                 val pr = goAsync()
-                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                    runCatching { Engine.send(key, text); Engine.markRead(key) }
-                    Notifier.replied(key, text); pr.finish()
-                }, 600)
+                Engine.sendFromNotification(key, text) { ok ->
+                    Notifier.replied(key, if (ok) text else L("Not sent") + ": " + text); pr.finish()
+                }
             }
             MUTE -> { val key = i.getStringExtra("chat") ?: return; Store.editMeta(key) { it.copy(muted = true) }; Notifier.cancel(key) }
             READ -> { val key = i.getStringExtra("chat") ?: return; Engine.markRead(key); Notifier.cancel(key) }
