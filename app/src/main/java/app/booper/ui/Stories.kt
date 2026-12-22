@@ -91,7 +91,10 @@ fun igStoryGroups(): List<StoryGroup> = Store.accounts.value.filter { it.enabled
         val arr = org.json.JSONArray(app.booper.engine.Native.igStories(a.id))
         (0 until arr.length()).map { i ->
             val o = arr.getJSONObject(i); val its = o.getJSONArray("items"); val who = o.optString("user")
-            StoryGroup(who, "Instagram", (0 until its.length()).map { k ->
+            // Instagram also hands out stories that already ran out: only the last 24 hours are shown
+            val live = (0 until its.length()).filter { its.getJSONObject(it).optLong("ts").let { t -> t == 0L || t > System.currentTimeMillis() - 24 * 3600_000L } }
+            if (live.isEmpty()) return@map null
+            StoryGroup(who, "Instagram", live.map { k ->
                 val it = its.getJSONObject(k); val ts = it.optLong("ts")
                 val mid = "ig_${who}_$k"
                 val pk = it.optString("id")
@@ -99,7 +102,7 @@ fun igStoryGroups(): List<StoryGroup> = Store.accounts.value.filter { it.enabled
                 Message(mid, false, "", java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(ts)), who,
                     media = listOf(app.booper.data.Media(it.optString("type"), it.optString("url"))), ts = ts)
             }, o.optString("pic").ifBlank { null }, o.optBoolean("close"))
-        }
+        }.filterNotNull()
     }.getOrDefault(emptyList())
 }
 

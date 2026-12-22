@@ -215,7 +215,7 @@ fun FeedScreen() {
     var loading by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf("") }
     var src by FeedCache.src
-    var sort by remember { mutableStateOf(rp("redditSort").ifBlank { "best" }) }
+    val sort = "best"
     var typed by FeedCache.typed
     var query by FeedCache.query
     var searching by FeedCache.searching
@@ -273,8 +273,15 @@ fun FeedScreen() {
     val seen = remember { sp.getStringSet("feedSeen", emptySet()).orEmpty().toMutableSet() }
     fun markSeen(id: String) { if (seen.add(id)) { if (seen.size > 3000) { val keep = seen.toList().takeLast(2000); seen.clear(); seen.addAll(keep) }; sp.edit().putStringSet("feedSeen", HashSet(seen)).apply() } }
     val state = FeedCache.list
-    LaunchedEffect(state, posts.size) {
-        snapshotFlow { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }.collect { if ((igMore || rdMore) && posts.isNotEmpty() && it >= posts.size - 2) load(false) }
+    // near the end of what is on the list (seen and filtered posts are not on it) the next page is fetched
+    LaunchedEffect(state, ig?.id, rd?.id, query) {
+        var last = -1
+        var empty = 0
+        snapshotFlow { Triple(state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0, state.layoutInfo.totalItemsCount, loading) }.collect { (at, total, busy) ->
+            if (at != last) { last = at; empty = 0 }
+            // a few pages in a row may bring nothing new; then wait for the next scroll
+            if (!busy && (igMore || rdMore) && posts.isNotEmpty() && at >= total - 5 && empty < 4) { empty++; load(false) }
+        }
     }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -322,11 +329,6 @@ fun FeedScreen() {
                         val sub = typed.trim().removePrefix("/").removePrefix("r/").replace(" ", "")
                         if (sub.isNotBlank() && query != "r/$sub") androidx.compose.material3.TextButton({ go("r/$sub") }) { Text("r/$sub") }
                     }
-                    Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("best" to "Best", "hot" to "Hot", "new" to "New", "top" to "Top", "rising" to "Rising").forEach { (k, name) ->
-                            FilterChip(sort == k, { sort = k; rsp().edit().putString("redditSort", k).apply() }, { Text(name) })
-                        }
-                    }
                 }
             }
             // stories belong to Instagram and WhatsApp, so they step aside on the Reddit filters
@@ -365,7 +367,10 @@ private fun PostCard(p: FeedPost, covered: Boolean, reveal: () -> Unit, openSub:
             if (p.ts > 0) Text(java.text.SimpleDateFormat("d MMM", java.util.Locale.getDefault()).format(java.util.Date(p.ts)), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         val pager = rememberPagerState { p.media.size }
-        if (p.media.isNotEmpty()) HorizontalPager(pager, Modifier.fillMaxWidth().aspectRatio(1f).background(Color.Black)) { i ->
+        // the pictures turn only on a clearly sideways swipe, so scrolling down the list does not move them
+        val base = androidx.compose.ui.platform.LocalViewConfiguration.current
+        val firm = remember(base) { object : androidx.compose.ui.platform.ViewConfiguration by base { override val touchSlop: Float get() = base.touchSlop * 4f } }
+        if (p.media.isNotEmpty()) androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalViewConfiguration provides firm) { HorizontalPager(pager, Modifier.fillMaxWidth().aspectRatio(1f).background(Color.Black)) { i ->
             val m = p.media[i]
             Box(Modifier.fillMaxSize().clickable { if (covered) reveal() else onOpen(m.url) }, contentAlignment = Alignment.Center) {
                 // system blur needs Android 12; older phones get a plain black cover
@@ -375,7 +380,7 @@ private fun PostCard(p: FeedPost, covered: Boolean, reveal: () -> Unit, openSub:
                     Icon(Icons.Outlined.PlayArrow, null, tint = Color.White, modifier = Modifier.size(34.dp))
                 }
             }
-        }
+        } }
         if (p.media.size > 1) Text("${pager.currentPage + 1}/${p.media.size}", Modifier.padding(start = 12.dp, top = 6.dp), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             if (p.net == Network.INSTAGRAM && p.likes != 0L) Text(p.likes.toString() + " likes", Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold) else Box(Modifier.weight(1f))

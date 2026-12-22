@@ -268,9 +268,14 @@ private fun MailSetup(done: () -> Unit) {
         else {
             Text(L("School or work Google accounts (for example nku.edu.tr): the app password page only works if your school allows it. If it says it is not available, ask your IT office."),
                 Modifier.padding(top = 10.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(L("Open the app password page"), Modifier.padding(top = 6.dp).clickable {
-                runCatching { lctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://myaccount.google.com/apppasswords"))) }
-            }.padding(vertical = 6.dp), color = MaterialTheme.colorScheme.primary, fontSize = 14.sp)
+            Text(L("No Google services are needed: verify with an SMS code or an authenticator app, in any browser."),
+                Modifier.padding(top = 8.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            listOf("1. Turn on 2-step verification" to "https://myaccount.google.com/signinoptions/two-step-verification",
+                "2. Create an app password" to "https://myaccount.google.com/apppasswords").forEach { (label, url) ->
+                Text(L(label), Modifier.padding(top = 4.dp).clickable {
+                    runCatching { lctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) }
+                }.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.primary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            }
         }
         Box(Modifier.padding(top = 18.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color.White).clickable(enabled = !busy) {
             busy = true; err = ""
