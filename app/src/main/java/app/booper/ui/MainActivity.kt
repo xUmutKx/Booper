@@ -127,6 +127,15 @@ class MainActivity : FragmentActivity() {
         var stoppedAt = 0L
     }
 
+    /** Asks once to be left out of battery optimisation; without it messages wait until the app is opened. */
+    private fun askBattery() {
+        val sp = getSharedPreferences("booper", 0)
+        if (!Prefs.v.backgroundSync || Store.accounts.value.isEmpty() || sp.getBoolean("askedBattery", false)) return
+        if (getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)) return
+        sp.edit().putBoolean("askedBattery", true).apply()
+        runCatching { startActivity(Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:$packageName"))) }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -135,6 +144,7 @@ class MainActivity : FragmentActivity() {
         requestPermissions((if (Build.VERSION.SDK_INT >= 33) arrayOf(Manifest.permission.POST_NOTIFICATIONS) else emptyArray()) + Manifest.permission.READ_CONTACTS, 1)
         handle(intent)
         SyncService.start(this)
+        askBattery()
         setContent {
             val s by Prefs.s.collectAsState()
             LaunchedEffect(s.secureScreen) {

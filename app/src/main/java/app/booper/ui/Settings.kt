@@ -700,8 +700,6 @@ fun NotificationsScreen() {
         item { SwitchRow(Icons.Outlined.Keyboard, L("Inline reply in notification"), L("Off: Reply opens Booper's black reply window"), s.inlineReply) { v -> set { it.copy(inlineReply = v) } } }
         item { SwitchRow(Icons.Outlined.Sync, L("Background connection"), L("Keeps networks connected without Google services"), s.backgroundSync) { v ->
             set { it.copy(backgroundSync = v) }; if (v) SyncService.start(ctx) else SyncService.stop(ctx) } }
-        item { SwitchRow(Icons.Outlined.NotificationsActive, L("Persistent connection notification"), L("Off: shown only while connecting"), s.persistentSyncNotif) { v ->
-            set { it.copy(persistentSyncNotif = v) }; SyncService.stop(ctx); SyncService.start(ctx) } }
         item {
             Column(Modifier.padding(horizontal = 32.dp)) {
                 Text(L("Sync interval") + ": ${s.syncIntervalSec} s")
