@@ -293,7 +293,7 @@ fun AccountsScreen() {
         val id = iconFor
         if (u != null && id != null) ctx.contentResolver.openInputStream(u)?.use { Engine.setAvatarOverride("acc|$id", it.readBytes()) }
     }
-    var showMore by remember { mutableStateOf(false) }
+    var showMore by remember { mutableStateOf(true) }
     var lemmy by remember { mutableStateOf(false) }
     var git by remember { mutableStateOf(false) }
     var rename by remember { mutableStateOf<String?>(null) }
@@ -342,7 +342,7 @@ fun AccountsScreen() {
         cards(accounts.filter(isMain))
         items(app.booper.engine.GitHub.accounts, key = { "git" + it.user }) { a ->
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp).clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceVariant).clickable { git = true }.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).background(Color.Black), contentAlignment = Alignment.Center) { Icon(androidx.compose.ui.res.painterResource(app.booper.R.drawable.ic_net_github), null, Modifier.size(22.dp), tint = Color.White) }
+                Icon(androidx.compose.ui.res.painterResource(app.booper.R.drawable.ic_net_github), null, Modifier.size(32.dp).padding(2.dp), tint = markColor())
                 Column(Modifier.weight(1f).padding(start = 12.dp)) {
                     Text(a.user, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     Text("GitHub", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -351,7 +351,7 @@ fun AccountsScreen() {
         }
         items(Lemmy.accounts, key = { "lemmy" + it.user }) { a ->
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp).clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceVariant).clickable { lemmy = true }.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).background(Color.Black), contentAlignment = Alignment.Center) { Icon(androidx.compose.ui.res.painterResource(app.booper.R.drawable.ic_net_lemmy), null, Modifier.size(24.dp), tint = Color.White) }
+                Icon(androidx.compose.ui.res.painterResource(app.booper.R.drawable.ic_net_lemmy), null, Modifier.size(32.dp).padding(2.dp), tint = markColor())
                 Column(Modifier.weight(1f).padding(start = 12.dp)) {
                     Text(a.user, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     Text(if (a.stale) L("Sign in again") else if (a.user == Lemmy.user) L("Shown in Social") else L("Connected"), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -368,7 +368,7 @@ fun AccountsScreen() {
     if (lemmy) LemmyDialog { lemmy = false; add = false }
     if (git) GitAccounts { git = false; add = false }
     if (add) AlertDialog(onDismissRequest = { add = false }, confirmButton = { TextButton({ add = false }) { Text(L("Close")) } }, title = { Text(L("Choose network")) }, text = {
-        var more by remember { mutableStateOf(false) }
+        var more by remember { mutableStateOf(true) }
         val main = Network.entries.filter { it.kind == Kind.NATIVE || it == Network.TIKTOK }
         @Composable fun NetRow(n: Network) {
             val blocked = n.kind == Kind.WEB && !Engine.multiProfile && accounts.any { it.network == n }
@@ -385,12 +385,12 @@ fun AccountsScreen() {
             items(main) { n -> NetRow(n) }
             item {
                 Row(Modifier.fillMaxWidth().clickable { lemmy = true }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(androidx.compose.ui.res.painterResource(app.booper.R.drawable.ic_net_lemmy), null, Modifier.size(26.dp)); Spacer(Modifier.width(14.dp)); Text("Lemmy", fontSize = 17.sp)
+                    Icon(androidx.compose.ui.res.painterResource(app.booper.R.drawable.ic_net_lemmy), null, Modifier.size(26.dp).padding(1.dp), tint = markColor()); Spacer(Modifier.width(14.dp)); Text("Lemmy", fontSize = 17.sp)
                 }
             }
             item {
                 Row(Modifier.fillMaxWidth().clickable { git = true }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(androidx.compose.ui.res.painterResource(app.booper.R.drawable.ic_net_github), null, Modifier.size(26.dp)); Spacer(Modifier.width(14.dp)); Text("GitHub", fontSize = 17.sp)
+                    Icon(androidx.compose.ui.res.painterResource(app.booper.R.drawable.ic_net_github), null, Modifier.size(26.dp).padding(1.dp), tint = markColor()); Spacer(Modifier.width(14.dp)); Text("GitHub", fontSize = 17.sp)
                 }
             }
             item {

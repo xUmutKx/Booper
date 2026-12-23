@@ -77,7 +77,7 @@ fun AiInfoScreen(key: String) {
         item { Column(Modifier.padding(horizontal = 26.dp, vertical = 6.dp)) { Row(verticalAlignment = Alignment.CenterVertically) { NetTile(acc.network, 44.dp); Spacer(Modifier.width(14.dp)); Column { Text(c?.name() ?: acc.name, fontSize = 21.sp, fontWeight = FontWeight.Bold, maxLines = 2); Text("${acc.network.title} · ${models.firstOrNull { it.id == now }?.name ?: now}", color = Soft, fontSize = 13.5.sp) } } } }
         item { Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("${list.size}" to L("messages"), short(s.tokensIn) to L("tokens read"), short(s.tokensOut) to L("tokens written")).forEach { (a, b) ->
-                Column(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(Color(0xFF0C0C0C)).border(1.dp, Color(0xFF232323), RoundedCornerShape(16.dp)).padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) { Text(a, fontSize = 17.sp, fontWeight = FontWeight.SemiBold); Text(b, color = Soft, fontSize = 12.sp, maxLines = 1) } }
+                Column(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(Color.Black).border(1.dp, Color(0xFF232323), RoundedCornerShape(16.dp)).padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) { Text(a, fontSize = 17.sp, fontWeight = FontWeight.SemiBold); Text(b, color = Soft, fontSize = 12.sp, maxLines = 1) } }
         } }
         item { Header(L("Model")) }
         if (models.isEmpty()) item { Text(err.ifBlank { L("Loading…") }, Modifier.padding(horizontal = 28.dp, vertical = 8.dp), color = Soft) }
@@ -92,7 +92,7 @@ fun AiInfoScreen(key: String) {
         if (e.isNotEmpty()) { item { Header(L("Thinking effort")) }
             item { Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 (listOf("" to L("Automatic")) + e.map { it to when (it) { "low" -> L("Low"); "medium" -> L("Medium"); "high" -> L("High"); "xhigh" -> L("Very high"); else -> L("Maximum") } }).forEach { (id, n) -> val on = s.effort == id
-                    Text(n, Modifier.clip(CircleShape).background(if (on) Color.White else Color(0xFF141414)).clickable { Ai.edit(key) { it.copy(effort = id) } }.padding(horizontal = 16.dp, vertical = 9.dp), color = if (on) Color.Black else Color.White, fontSize = 14.5.sp) }
+                    Text(n, Modifier.clip(CircleShape).background(if (on) Color.White else Color.Black).clickable { Ai.edit(key) { it.copy(effort = id) } }.padding(horizontal = 16.dp, vertical = 9.dp), color = if (on) Color.Black else Color.White, fontSize = 14.5.sp) }
             } } }
         item { Header(L("Behaviour")) }
         item { MenuRow(Icons.Outlined.Description, L("Instructions"), s.rules.ifBlank { L("How it should answer in this chat") }.take(120)) { dlg = "rules" } }

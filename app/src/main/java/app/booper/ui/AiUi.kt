@@ -121,7 +121,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private val Card = Color(0xFF0C0C0C)
+private val Card = Color.Black
 private val Line = Color(0xFF232323)
 private val Dim = Color(0xFF9A9A9E)
 private val Bad = Color(0xFFFFB4B4)
@@ -176,7 +176,7 @@ private fun Trouble(t: String, retry: () -> Unit, web: () -> Unit) = Row(Modifie
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Below(onDismiss: () -> Unit, content: @Composable () -> Unit) = ModalBottomSheet(onDismiss, containerColor = Color(0xFF050505), contentColor = Color.White, sheetState = rememberModalBottomSheetState(true)) {
+private fun Below(onDismiss: () -> Unit, content: @Composable () -> Unit) = ModalBottomSheet(onDismiss, containerColor = Color.Black, contentColor = Color.White, sheetState = rememberModalBottomSheetState(true)) {
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 16.dp)) { content() }
 }
 

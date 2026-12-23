@@ -306,7 +306,7 @@ private fun CallSheet(opened: Boolean, info: Boolean, onInfo: (Boolean) -> Unit,
         Text(sub, Modifier.padding(top = 2.dp, bottom = 10.dp), fontSize = 12.5.sp, color = Color(0xFF9A9A9E))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { names.forEachIndexed { i, n -> Pill(n, now == i) { on(i) } } }
     }
-    ModalBottomSheet(close, containerColor = Color(0xFF0B0B0B), contentColor = Color.White, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    ModalBottomSheet(close, containerColor = Color.Black, contentColor = Color.White, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.padding(horizontal = 20.dp).navigationBarsPadding().padding(bottom = 16.dp)) {
             pick(L("Data saver"), when (saver) { 1 -> L("Your picture is sent small and with fewer frames"); 2 -> L("Their video loads only when you tap it, yours is sent very small"); else -> L("Nothing is held back") },
                 listOf(L("Off"), L("Mini"), L("Maximum")), saver) { Voip.saver(it) }

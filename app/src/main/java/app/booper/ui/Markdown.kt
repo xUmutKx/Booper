@@ -105,7 +105,7 @@ private fun AnnotatedString.Builder.marks(t: String, link: Color, deep: Int) {
 @Composable
 fun CodeBlock(text: String, lang: String = "") {
     val clip = LocalClipboardManager.current
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFF0B0B0B)).border(1.dp, Color(0xFF242424), RoundedCornerShape(14.dp))) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.Black).border(1.dp, Color(0xFF242424), RoundedCornerShape(14.dp))) {
         Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(lang, Modifier.weight(1f), color = Color(0xFF8A8A8E), fontSize = 12.sp)
             Icon(Icons.Outlined.ContentCopy, L("Copy"), Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).clickable { clip.setText(AnnotatedString(text)) }.padding(8.dp), tint = Color(0xFF8A8A8E))
@@ -132,7 +132,7 @@ fun MarkdownText(src: String, size: Float = 16f, color: Color = Color.White) {
                 "table" -> Column(Modifier.horizontalScroll(rememberScrollState()).clip(RoundedCornerShape(12.dp)).border(1.dp, Color(0xFF2A2A2A), RoundedCornerShape(12.dp))) {
                     val n = p.rows.maxOf { it.size }
                     val wide = (0 until n).map { c -> (p.rows.maxOf { it.getOrElse(c) { "" }.length } * 8 + 24).coerceIn(60, 220) }
-                    p.rows.forEachIndexed { r, row -> Row(Modifier.background(if (r == 0) Color(0xFF141414) else Color.Transparent)) {
+                    p.rows.forEachIndexed { r, row -> Row(Modifier.background(if (r == 0) Color.Black else Color.Transparent)) {
                         (0 until n).forEach { c -> Text(markdownInline(row.getOrElse(c) { "" }, link), Modifier.width(wide[c].dp).padding(horizontal = 12.dp, vertical = 8.dp), color = color, fontSize = 14.sp, fontWeight = if (r == 0) FontWeight.SemiBold else FontWeight.Normal) }
                     } }
                 }

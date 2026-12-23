@@ -1,5 +1,6 @@
 package app.booper.ui
 
+import androidx.compose.ui.graphics.luminance
 import android.os.Build
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -183,24 +184,30 @@ fun NetBadge(n: Network, modifier: Modifier = Modifier, size: Dp = 20.dp, accId:
     val v by Engine.mediaVersion.collectAsState()
     val custom = accId?.let { Engine.avatarOverride("acc|$it") }?.let { Engine.mediaFile(it) }
     Box(
-        modifier.size(size).clip(CircleShape).background(Color.Black).padding(2.dp),
+        modifier.size(size).clip(CircleShape).background(Color.Black).padding(2.5.dp),
         contentAlignment = Alignment.Center
     ) {
         if (custom != null && v >= 0) AsyncImage(custom, null, Modifier.fillMaxSize().clip(CircleShape), contentScale = ContentScale.Crop)
-        else if (n.tile != 0) androidx.compose.foundation.Image(painterResource(n.tile), null, Modifier.fillMaxSize().graphicsLayer { scaleX = 1.45f; scaleY = 1.45f }, contentScale = ContentScale.Fit)
+        else if (n.tile != 0) androidx.compose.foundation.Image(painterResource(n.tile), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
         else if (n.glyph != 0) Icon(painterResource(n.glyph), null, Modifier.fillMaxSize(), tint = Color.White)
     }
 }
 
-/** Monochrome rounded-square network tile (Spaces, accounts); custom per-account icon if set. */
+/** Full white on a dark page (the theme's grey-white made the marks look dim), black on a light one. */
+@Composable
+fun markColor(): Color = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) Color.White else Color.Black
+
+/** Monochrome network mark (Spaces, accounts); custom per-account icon if set. */
 @Composable
 fun NetTile(n: Network, size: Dp = 30.dp, accId: String? = null) {
     val v by Engine.mediaVersion.collectAsState()
     val custom = accId?.let { Engine.avatarOverride("acc|$it") }?.let { Engine.mediaFile(it) }
     val shape = RoundedCornerShape(size * 0.3f)
-    Box(Modifier.size(size).clip(shape).background(Color.Black), contentAlignment = Alignment.Center) {
+    // the mark alone, without a tile behind it: white on dark, black on light
+    Box(Modifier.size(size), contentAlignment = Alignment.Center) {
         if (custom != null && v >= 0) AsyncImage(custom, null, Modifier.fillMaxSize().clip(shape), contentScale = ContentScale.Crop)
-        else androidx.compose.foundation.Image(painterResource(n.tile), n.title, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+        else androidx.compose.foundation.Image(painterResource(n.tile), n.title, Modifier.fillMaxSize(), contentScale = ContentScale.Fit,
+            colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(markColor()))
     }
 }
 

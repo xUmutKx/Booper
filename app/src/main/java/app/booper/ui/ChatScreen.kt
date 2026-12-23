@@ -1383,7 +1383,7 @@ private fun VoiceFull(id: String, key: String, f: File, bars: List<Float>, dur: 
     var prog by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) { while (true) { prog = Voice.position(id); kotlinx.coroutines.delay(60) } }
     androidx.compose.ui.window.Dialog(onDismissRequest = onClose) {
-        Column(Modifier.clip(RoundedCornerShape(24.dp)).background(Color(0xFF141414)).padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.clip(RoundedCornerShape(24.dp)).background(Color.Black).padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Waveform(bars, prog, Color.White, Modifier.fillMaxWidth().height(110.dp)) { fr -> Voice.seek(id, f, fr, key) }
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                 val t = Voice.total(id).takeIf { it > 0 }
@@ -1860,7 +1860,7 @@ fun ColorPickDialog(title: String, current: Long, onDismiss: () -> Unit, allowRe
         hex = t.uppercase().filter { ch -> ch.isDigit() || ch in 'A'..'F' }.take(6)
         if (hex.length == 6) { val o = FloatArray(3); android.graphics.Color.colorToHSV((hex.toLong(16) or 0xFF000000L).toInt(), o); h = o[0]; sa = o[1]; v = o[2] }
     }
-    AlertDialog(onDismissRequest = onDismiss, containerColor = Color(0xFF0B0B0B), shape = RoundedCornerShape(24.dp),
+    AlertDialog(onDismissRequest = onDismiss, containerColor = Color.Black, shape = RoundedCornerShape(24.dp),
         title = { Text(title, fontSize = 18.sp) },
         confirmButton = { TextButton({ onPick(argb); onDismiss() }) { Text(L("Apply"), color = Color.White) } },
         dismissButton = { if (allowReset) TextButton({ onPick(0); onDismiss() }) { Text(L("Default"), color = Color.White) } },

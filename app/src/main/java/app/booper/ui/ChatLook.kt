@@ -87,7 +87,7 @@ fun readable(ink: Color, paper: Color): Color {
 
 @Composable
 private fun Sheet(title: String, onDismiss: () -> Unit, body: @Composable () -> Unit) =
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Color(0xFF0B0B0B), contentColor = Color.White, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Color.Black, contentColor = Color.White, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 22.dp).padding(bottom = 18.dp)) {
             Text(title, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 16.dp))
             body()

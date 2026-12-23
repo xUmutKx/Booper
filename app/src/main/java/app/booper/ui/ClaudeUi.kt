@@ -146,7 +146,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private val Card = Color(0xFF0C0C0C)
+private val Card = Color.Black
 private val Line = Color(0xFF232323)
 private val Dim = Color(0xFF9A9A9E)
 private val Clay = Color(0xFFD97757)
@@ -261,7 +261,7 @@ private fun Problem(t: String, retry: () -> Unit, web: () -> Unit) = Row(Modifie
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Sheet(onDismiss: () -> Unit, content: @Composable () -> Unit) = ModalBottomSheet(onDismiss, containerColor = Color(0xFF050505), contentColor = Color.White, sheetState = rememberModalBottomSheetState(true)) {
+private fun Sheet(onDismiss: () -> Unit, content: @Composable () -> Unit) = ModalBottomSheet(onDismiss, containerColor = Color.Black, contentColor = Color.White, sheetState = rememberModalBottomSheetState(true)) {
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 28.dp)) { content() }
 }
 
@@ -474,7 +474,7 @@ private fun Counts(p: Int, m: Int) { if (p > 0) Text("+$p", color = Plus, fontSi
 @Composable
 internal fun DiffView(lines: List<String>, most: Int = 60) {
     var all by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFF070707)).border(1.dp, Line, RoundedCornerShape(12.dp)).padding(vertical = 6.dp)) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color.Black).border(1.dp, Line, RoundedCornerShape(12.dp)).padding(vertical = 6.dp)) {
         Column(Modifier.horizontalScroll(rememberScrollState())) {
             (if (all) lines else lines.take(most)).forEach { l ->
                 val c = l.firstOrNull()
@@ -559,7 +559,7 @@ private fun ItemView(t: ClaudeTalk, x: ClaudeItem, app: ClaudeApp) {
                 x.questions.forEach { q ->
                     Text(q.text, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.5.sp)
                     q.options.forEach { o -> val on = o.id in picked[q.text].orEmpty()
-                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(if (on) Color(0xFF241711) else Color(0xFF141414)).border(1.dp, if (on) Clay else Color.Transparent, RoundedCornerShape(14.dp)).clickable { own.remove(q.text); picked[q.text] = if (q.many) (if (on) picked[q.text].orEmpty() - o.id else picked[q.text].orEmpty() + o.id) else listOf(o.id) }.padding(12.dp)) {
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(if (on) Color(0xFF241711) else Color.Black).border(1.dp, if (on) Clay else Color.Transparent, RoundedCornerShape(14.dp)).clickable { own.remove(q.text); picked[q.text] = if (q.many) (if (on) picked[q.text].orEmpty() - o.id else picked[q.text].orEmpty() + o.id) else listOf(o.id) }.padding(12.dp)) {
                             Column { Text(o.name, color = Color.White, fontSize = 15.sp); if (o.about.isNotBlank()) Text(o.about, color = Dim, fontSize = 13.sp) } } }
                     OutlinedTextField(own[q.text].orEmpty(), { own[q.text] = it; if (it.isNotBlank()) picked.remove(q.text) }, Modifier.fillMaxWidth(), placeholder = { Text(L("Something else")) }, shape = RoundedCornerShape(16.dp))
                 }

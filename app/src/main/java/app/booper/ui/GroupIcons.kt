@@ -152,7 +152,7 @@ fun GroupHead(key: String, size: Dp) {
 /** Pick a black-and-white picture for a chat; it is used everywhere the chat's photo is shown. */
 @Composable
 fun GroupIconPicker(key: String, onDismiss: () -> Unit) {
-    AlertDialog(onDismissRequest = onDismiss, containerColor = Color(0xFF0B0B0B), title = { Text(L("Group icon")) },
+    AlertDialog(onDismissRequest = onDismiss, containerColor = Color.Black, title = { Text(L("Group icon")) },
         confirmButton = { TextButton(onDismiss) { Text(L("Close")) } },
         dismissButton = { TextButton({ Engine.setAvatarOverride(key, null); onDismiss() }) { Text(L("Default")) } },
         text = {

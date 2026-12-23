@@ -31,9 +31,10 @@ fun BooperTheme(s: Settings, content: @Composable () -> Unit) {
         else -> { val a = if (accent.luminance() > 0.8f) Color.Black else accent; lightColorScheme(primary = a, onPrimary = if (a.luminance() > 0.5f) Color.Black else Color.White, secondary = a, tertiary = a, surfaceVariant = Color(0xFFEDEEF2)) }
     }
     if (dark && s.amoled) scheme = scheme.copy(
-        background = Color.Black, surface = Color.Black, surfaceContainerLowest = Color.Black, surfaceContainerLow = Color(0xFF0A0A0A),
-        surfaceContainer = Color(0xFF0B0B0B), surfaceContainerHigh = Color(0xFF0B0B0B), surfaceContainerHighest = Color(0xFF161616),
-        surfaceVariant = Color(0xFF1C1C1E)
+        // cards, dialogs and sheets are as black as the page
+        background = Color.Black, surface = Color.Black, surfaceContainerLowest = Color.Black, surfaceContainerLow = Color.Black,
+        surfaceContainer = Color.Black, surfaceContainerHigh = Color.Black, surfaceContainerHighest = Color(0xFF161616),
+        surfaceVariant = Color.Black
     )
     MaterialTheme(colorScheme = scheme, content = content)
 }

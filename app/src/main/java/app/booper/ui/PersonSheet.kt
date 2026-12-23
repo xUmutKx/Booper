@@ -38,7 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 
-private val Raised = Color(0xFF141414)
+private val Raised = Color.Black
 private val Edge = Color(0xFF2A2A2A)
 
 /** A black sheet from the bottom for one person: their face and name, then what can be done. */
