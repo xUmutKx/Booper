@@ -54,6 +54,9 @@ object Ai {
     /** The models this key may use, asked from the provider. */
     fun models(a: Account): List<Model> {
         val l = when (a.network) {
+            Network.ANTIGRAVITY -> listOf(Model(GoogleAgents.ANTIGRAVITY, "Antigravity"))
+            // for Jules the "model" is the repository it works on
+            Network.JULES -> listOf(Model("none", L("No repository"))) + GoogleAgents.repos(a).map { Model(it.first, it.second) }
             Network.CLAUDE -> get("https://api.anthropic.com/v1/models?limit=100", heads(a)).optJSONArray("data").objects().map { m ->
                 val e = m.optJSONObject("capabilities")?.optJSONObject("effort")
                 Model(m.str("id"), m.str("display_name").ifBlank { m.str("id") }, m.optLong("max_input_tokens"), m.optLong("max_tokens"), listOf("low", "medium", "high", "xhigh", "max").filter { e?.optJSONObject(it)?.optBoolean("supported") == true }) }
@@ -70,7 +73,9 @@ object Ai {
 
     private val running = java.util.concurrent.ConcurrentHashMap<String, HttpURLConnection>()
     val writing = kotlinx.coroutines.flow.MutableStateFlow<Set<String>>(emptySet())
-    fun stop(key: String) { running.remove(key)?.let { c -> io.launch { runCatching { c.disconnect() } } } }
+    /** Chats whose agent is being watched; stop takes them out. */
+    private val working = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
+    fun stop(key: String) { working.remove(key); running.remove(key)?.let { c -> io.launch { runCatching { c.disconnect() } } } }
 
     fun send(key: String, text: String) {
         val acc = Store.account(key.substringBefore('|')) ?: return
@@ -81,13 +86,14 @@ object Ai {
         val history = Store.messages.value[key].orEmpty().filter { it.text.isNotBlank() && !it.text.startsWith("⚠️") }.takeLast(60)
         Store.setStatus(acc.id, L("Typing…"))
         writing.value = writing.value + key
+        if (acc.network == Network.ANTIGRAVITY || acc.network == Network.JULES) working.add(key)
         io.launch {
             // the answer grows on the screen while it is written
             val m = msg(false, "…"); Store.mergeMessages(key, listOf(m))
             val out = StringBuilder(); var shown = 0L
             val err = runCatching { talk(key, acc, history) { d -> out.append(d); val now = System.currentTimeMillis(); if (now - shown > 200) { shown = now; Store.editMessage(key, m.id) { it.copy(text = out.toString()) } } } }.exceptionOrNull()
             val stopped = err != null && !running.containsKey(key) && out.isNotEmpty()
-            running.remove(key)
+            running.remove(key); working.remove(key)
             val reply = if (err == null) out.toString().ifBlank { "⚠️ " + L("No answer") } else if (stopped) out.toString() else (if (out.isEmpty()) "" else "$out\n\n") + "⚠️ " + (err.message ?: "error")
             Store.editMessage(key, m.id) { it.copy(text = reply) }
             Store.setChatField(key) { it.copy(preview = reply.take(200), time = hm.format(Date()), order = System.currentTimeMillis()) }
@@ -143,6 +149,8 @@ object Ai {
                     o.optJSONObject("usageMetadata")?.let { used = it.optLong("promptTokenCount"); made = it.optLong("candidatesTokenCount") + it.optLong("thoughtsTokenCount") }
                 }
             }
+            Network.ANTIGRAVITY -> GoogleAgents.antigravity(a, key, h.lastOrNull()?.second.orEmpty(), s.rules, { running.containsKey(key) || key in working }, add)
+            Network.JULES -> GoogleAgents.jules(a, key, model, h.lastOrNull()?.second.orEmpty(), { key in working }, add)
             else -> error("not an AI network")
         }
         edit(key) { it.copy(tokensIn = it.tokensIn + used, tokensOut = it.tokensOut + made) }

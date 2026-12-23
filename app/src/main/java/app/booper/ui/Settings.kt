@@ -1,5 +1,6 @@
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.Sell
 import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.VerticalSplit
@@ -589,7 +590,7 @@ private fun AiSetup(accId: String) {
     var key by remember { mutableStateOf(acc.key) }
     var model by remember { mutableStateOf(acc.model.ifBlank { acc.network.defaultModel }) }
     val ctx = LocalContext.current
-    val keyUrl = when (acc.network) { Network.CHATGPT -> "https://platform.openai.com/api-keys"; Network.CLAUDE -> "https://console.anthropic.com/settings/keys"; else -> "https://aistudio.google.com/apikey" }
+    val keyUrl = when (acc.network) { Network.CHATGPT -> "https://platform.openai.com/api-keys"; Network.CLAUDE -> "https://console.anthropic.com/settings/keys"; Network.JULES -> "https://jules.google.com/settings/api"; else -> "https://aistudio.google.com/apikey" }
     SubPage(acc.network.title) {
         item { Row(Modifier.padding(24.dp), verticalAlignment = Alignment.CenterVertically) { NetTile(acc.network, 56.dp); Spacer(Modifier.width(16.dp)); Text(acc.name, fontSize = 22.sp) } }
         item { Hint(L("Messages go from your phone straight to the provider with your own key. The key is stored only on this device.")) }
@@ -621,8 +622,8 @@ fun WebScreen(accId: String, title: String = "") {
     val before = remember(accId) { loggedIn }
     LaunchedEffect(loggedIn) { if (loggedIn && !before && title.isBlank() && acc.network in aiSites) { kotlinx.coroutines.delay(1200); if (Nav.stack.lastOrNull().let { it == Screen.Login(accId, true) || it == Screen.Login(accId) || it == Screen.Web(accId) }) Nav.replace(aiHome(acc.network, accId)) } }
     var refused by remember(accId) { mutableStateOf(false) }
-    val google = acc.network == Network.GEMINI_WEB || acc.network == Network.ANTIGRAVITY
-    if (!loggedIn && (acc.network in aiSites || google)) LaunchedEffect(accId) { while (true) { kotlinx.coroutines.delay(1000); val u = Engine.session(accId)?.web?.url.orEmpty(); refused = "accounts.google.com" in u && ("/rejected" in u || "disallowed_useragent" in u) } }
+    val google = acc.network == Network.GEMINI_WEB
+    if (!loggedIn && acc.network in aiSites) LaunchedEffect(accId) { while (true) { kotlinx.coroutines.delay(1000); val u = Engine.session(accId)?.web?.url.orEmpty(); refused = "accounts.google.com" in u && ("/rejected" in u || "disallowed_useragent" in u) } }
     LaunchedEffect(loggedIn) { if (loggedIn && Engine.isMobile(accId)) { kotlinx.coroutines.delay(1500); Engine.toggleMobile(accId) } }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -640,7 +641,7 @@ fun WebScreen(accId: String, title: String = "") {
         if (refused && !google) Hint(L("Google does not allow this sign-in inside other apps. Go back and sign in with your e-mail address instead."))
         if (!loggedIn && google) {
             if (refused) Hint(L("Google refused this sign-in. If the account is signed in under Mail in Booper, use that one."))
-            OutlinedButton({ if (Engine.borrowGoogle(accId)) Engine.openPage(accId, if (acc.network == Network.GEMINI_WEB) "/app?hl=en" else "/") else Toast.makeText(ctx, L("No Google account is signed in under Mail on Gmail's own page"), Toast.LENGTH_LONG).show() }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) { Text(L("Use the Google account from Mail")) }
+            OutlinedButton({ if (Engine.borrowGoogle(accId)) Engine.openPage(accId, "/app?hl=en") else Toast.makeText(ctx, L("No Google account is signed in under Mail on Gmail's own page"), Toast.LENGTH_LONG).show() }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) { Text(L("Use the Google account from Mail")) }
         }
         AndroidView({ c -> FrameLayout(c).also { it.setBackgroundColor(android.graphics.Color.BLACK); Engine.attach(accId, it, ctx) } }, Modifier.fillMaxSize().background(Color.Black))
     }
@@ -1062,6 +1063,7 @@ fun LabsScreen() {
         }
         item { SwitchRow(Icons.Outlined.ChatBubbleOutline, L("Chat bubbles"), L("Floating conversation bubbles from notifications"), s.bubbles) { v -> set { it.copy(bubbles = v) } } }
         item { SwitchRow(Icons.Outlined.Image, L("Big photos in notifications"), L("No bubble button on those"), s.bigPhoto) { v -> set { it.copy(bigPhoto = v) } } }
+        item { SwitchRow(Icons.Outlined.Sell, L("Network icon on notifications"), L("WhatsApp, Telegram and the like, also on bubbles"), s.netBadge) { v -> set { it.copy(netBadge = v) } } }
         item { SwitchRow(Icons.Outlined.Fingerprint, L("Lock in bubbles"), L("Off: bubbles open without asking"), s.lockBubbles) { v -> set { it.copy(lockBubbles = v) } } }
         item { SwitchRow(Icons.Outlined.Archive, L("Archive in composer"), null, s.archiveInComposer) { v -> set { it.copy(archiveInComposer = v) } } }
         item { SwitchRow(Icons.Outlined.DoNotDisturbOn, L("Show bypass DND toggle"), null, s.showBypassDnd) { v -> set { it.copy(showBypassDnd = v) } } }

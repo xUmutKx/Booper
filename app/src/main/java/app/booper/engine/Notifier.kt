@@ -134,7 +134,7 @@ object Notifier {
             val name = if (plain) L("Locked chat") else m.nick.ifBlank { Contacts.name(c?.title.orEmpty()) }
             val id = ("online_$key").hashCode()
             val open = PendingIntent.getActivity(app, id, Intent(app, MainActivity::class.java).putExtra("chat", key).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-            NotificationManagerCompat.from(app).notify(id, NotificationCompat.Builder(app, CH_ONLINE).setSmallIcon(acc.network.glyph.takeIf { it != 0 } ?: R.drawable.ic_notify)
+            NotificationManagerCompat.from(app).notify(id, NotificationCompat.Builder(app, CH_ONLINE).setSmallIcon(acc.network.glyph.takeIf { it != 0 && Prefs.v.netBadge } ?: R.drawable.ic_notify)
                 .setContentTitle(name).setContentText(L("is online now")).setSubText(acc.network.title).setAutoCancel(true).setTimeoutAfter(30 * 60_000L).setContentIntent(open)
                 .apply { if (!plain) setLargeIcon(avatarBitmap(Engine.avatarOverride(key) ?: c?.avatar) ?: initialsBitmap(name)) }.build())
         } }
@@ -172,7 +172,7 @@ object Notifier {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             val face = avatarBitmap(Engine.avatarOverride(key) ?: Store.chat(key)?.avatar) ?: initialsBitmap(name)
             val b = NotificationCompat.Builder(app, if (wa == null) CH_RING else CH_CALL)
-                .setSmallIcon(acc.network.glyph.takeIf { it != 0 } ?: R.drawable.ic_notify)
+                .setSmallIcon(acc.network.glyph.takeIf { it != 0 && Prefs.v.netBadge } ?: R.drawable.ic_notify)
                 .setContentTitle(name).setLargeIcon(face)
                 .setContentText((if (video) L("Incoming video call") else L("Incoming voice call")) + if (wa == null && !take) " · " + L("Answer it on your phone") else "")
                 .setSubText(if (group) L("Group call") else null)
@@ -359,7 +359,7 @@ object Notifier {
         // Chat photo when there is one, otherwise an AMOLED circle with the first letter.
         val photo = avatarBitmap(Engine.avatarOverride(c.key) ?: c.avatar ?: Store.chat(c.key)?.avatar)
         // an assistant without a picture shows its own mark
-        val ai = photo == null && acc.network in setOf(Network.CLAUDE, Network.CLAUDE_WEB, Network.CHATGPT, Network.CHATGPT_WEB, Network.GEMINI, Network.GEMINI_WEB)
+        val ai = photo == null && acc.network in setOf(Network.CLAUDE, Network.CLAUDE_WEB, Network.CHATGPT, Network.CHATGPT_WEB, Network.GEMINI, Network.GEMINI_WEB, Network.ANTIGRAVITY, Network.JULES)
         val avatar = photo ?: if (ai) markBitmap(acc.network.glyph) else initialsBitmap(chatTitle)
         val canBubble = Build.VERSION.SDK_INT >= 30 && ((s.bubbles && m.bubble != 2 && !s.customNotif) || m.bubble == 1)
         val custom = s.customNotif && !canBubble
@@ -394,7 +394,7 @@ object Notifier {
         shortcut(c.key, chatTitle, single)
         fun make(own: Boolean): NotificationCompat.Builder {
         val nb = NotificationCompat.Builder(app, if (hit || (s.bypassDnd && s.showBypassDnd)) CH_KEY else channel(c.key))
-            .setSmallIcon(acc.network.glyph.takeIf { it != 0 } ?: R.drawable.ic_notify)
+            .setSmallIcon(acc.network.glyph.takeIf { it != 0 && s.netBadge } ?: R.drawable.ic_notify)
             .setContentTitle(chatTitle)
             .setContentText(body)
             .apply {
@@ -408,7 +408,7 @@ object Notifier {
                     val bi = PendingIntent.getActivity(app, id + 2, Intent(app, BubbleActivity::class.java).putExtra("chat", c.key).putExtra("bubble", true)
                         .setData(android.net.Uri.parse("booper://bubble/" + android.net.Uri.encode(c.key))), PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
                     // the bubble itself shows the plain picture, no network logo on it
-                    val icon = androidx.core.graphics.drawable.IconCompat.createWithBitmap(avatar)
+                    val icon = round(avatar)
                     setBubbleMetadata(NotificationCompat.BubbleMetadata.Builder(bi, icon).setDesiredHeight(640).setAutoExpandBubble(false).setSuppressNotification(false).build())
                 }
             }
@@ -488,7 +488,7 @@ object Notifier {
         val out = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
         val cv = android.graphics.Canvas(out)
         val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG)
-        val logo = if (tile == 0) null else androidx.core.content.ContextCompat.getDrawable(app, tile)
+        val logo = if (tile == 0 || !Prefs.v.netBadge) null else androidx.core.content.ContextCompat.getDrawable(app, tile)
         cv.drawBitmap(avatar, null, android.graphics.Rect(0, 0, size, size), p)
         if (logo != null) {
             // wholly inside the circle Android cuts the picture to: nothing sticks out, and the other corner
@@ -631,12 +631,25 @@ object Notifier {
         return out
     }
     /** Long-lived conversation shortcut so Android shows the message in the "Conversations" section. */
+    /**
+     * A picture as an adaptive icon: Android shows its middle two thirds, so the picture goes exactly there and
+     * fills the circle, with no ring around it. The edge behind is the same picture, larger.
+     */
+    private fun round(b: android.graphics.Bitmap): androidx.core.graphics.drawable.IconCompat {
+        val out = android.graphics.Bitmap.createBitmap(324, 324, android.graphics.Bitmap.Config.ARGB_8888)
+        val cv = android.graphics.Canvas(out)
+        val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG)
+        cv.drawColor(android.graphics.Color.BLACK)
+        cv.drawBitmap(b, null, android.graphics.Rect(54, 54, 270, 270), p)
+        return androidx.core.graphics.drawable.IconCompat.createWithAdaptiveBitmap(out)
+    }
+
     private fun shortcut(key: String, title: String, avatar: android.graphics.Bitmap?) = runCatching {
         val intent = Intent(app, MainActivity::class.java).setAction(Intent.ACTION_VIEW).putExtra("chat", key)
         val sc = androidx.core.content.pm.ShortcutInfoCompat.Builder(app, key).setShortLabel(title.take(25)).setLongLived(true).setIntent(intent)
             .setLocusId(androidx.core.content.LocusIdCompat(key))
             .setCategories(if (Store.meta(key).locked) emptySet() else setOf("app.booper.category.SHARE"))
-            .setIcon(avatar?.let { androidx.core.graphics.drawable.IconCompat.createWithBitmap(it) } ?: androidx.core.graphics.drawable.IconCompat.createWithResource(app, R.drawable.ic_notify))
+            .setIcon(avatar?.let { round(it) } ?: androidx.core.graphics.drawable.IconCompat.createWithResource(app, R.drawable.ic_notify))
             .setPerson(androidx.core.app.Person.Builder().setName(title).setKey(key).setImportant(true).apply { avatar?.let { setIcon(androidx.core.graphics.drawable.IconCompat.createWithBitmap(it)) } }.build()).build()
         androidx.core.content.pm.ShortcutManagerCompat.pushDynamicShortcut(app, sc)
     }

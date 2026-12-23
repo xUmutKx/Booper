@@ -38,15 +38,16 @@ enum class Network(
     CHATGPT_WEB("chatgptweb", "ChatGPT · account", "https://chatgpt.com/", 0xFF10A37F, Kind.WEB, "GPT", "https://chatgpt.com/auth/login"),
     CLAUDE_WEB("claudeweb", "Claude · account", "https://claude.ai/recents", 0xFFD97757, Kind.WEB, "CL", "https://claude.ai/login"),
     GEMINI_WEB("geminiweb", "Gemini · account", "https://gemini.google.com/app?hl=en", 0xFF4285F4, Kind.WEB, "GM", "https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fgemini.google.com%2Fapp"),
-    ANTIGRAVITY("antigravity", "Antigravity", "https://antigravity.google.com/", 0xFF3186FF, Kind.WEB, "AG", "https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fantigravity.google.com%2F"),
     CHATGPT("chatgpt", "ChatGPT", "https://api.openai.com/v1/chat/completions", 0xFF10A37F, Kind.AI, "AI"),
     CLAUDE("claude", "Claude", "https://api.anthropic.com/v1/messages", 0xFFD97757, Kind.AI, "C"),
-    GEMINI("gemini", "Gemini", "https://generativelanguage.googleapis.com/v1beta/models/", 0xFF4285F4, Kind.AI, "G");
+    GEMINI("gemini", "Gemini", "https://generativelanguage.googleapis.com/v1beta/models/", 0xFF4285F4, Kind.AI, "G"),
+    ANTIGRAVITY("antigravity", "Antigravity", "https://generativelanguage.googleapis.com/v1beta/interactions", 0xFF3186FF, Kind.AI, "AG"),
+    JULES("jules", "Jules", "https://jules.googleapis.com/v1alpha/", 0xFF715CD7, Kind.AI, "J");
 
     val native get() = kind == Kind.NATIVE
     /** Max characters per text message; longer texts go out as several messages. */
     val textLimit get() = when (this) { WHATSAPP -> 60000; TELEGRAM -> 4096; INSTAGRAM -> 1000; TIKTOK -> 6000; TWITTER -> 10000; DISCORD -> 2000; else -> 20000 }
-    val defaultModel get() = when (this) { CHATGPT -> "gpt-5-mini"; CLAUDE -> "claude-sonnet-5-5"; GEMINI -> "gemini-2.5-flash"; else -> "" }
+    val defaultModel get() = when (this) { CHATGPT -> "gpt-5-mini"; CLAUDE -> "claude-sonnet-5-5"; GEMINI -> "gemini-2.5-flash"; ANTIGRAVITY -> "antigravity-preview-09-2026"; else -> "" }
 
     companion object { fun of(id: String) = entries.firstOrNull { it.id == id } ?: WHATSAPP }
 }
@@ -207,6 +208,7 @@ val Network.glyph: Int get() = when (this) {
     Network.CLAUDE_WEB, Network.CLAUDE -> app.booper.R.drawable.ic_net_claude
     Network.GEMINI_WEB, Network.GEMINI -> app.booper.R.drawable.ic_net_gemini
     Network.ANTIGRAVITY -> app.booper.R.drawable.ic_net_antigravity
+    Network.JULES -> app.booper.R.drawable.ic_net_jules
 }
 
 /** Full network tile (black squircle with a white line logo); 0 = none. */
@@ -227,6 +229,7 @@ val Network.tile: Int get() = when (this) {
     Network.CLAUDE_WEB -> app.booper.R.drawable.net_claudeweb
     Network.GEMINI_WEB -> app.booper.R.drawable.net_gemini
     Network.ANTIGRAVITY -> app.booper.R.drawable.net_antigravity
+    Network.JULES -> app.booper.R.drawable.net_jules
     Network.CHATGPT -> app.booper.R.drawable.net_chatgpt
     Network.CLAUDE -> app.booper.R.drawable.net_claude
     Network.GEMINI -> app.booper.R.drawable.net_gemini
