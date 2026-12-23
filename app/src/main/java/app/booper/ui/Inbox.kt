@@ -2,6 +2,7 @@
 
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.BarChart
 import app.booper.engine.LocalGroups
 import app.booper.engine.LocalGroup
 import androidx.compose.material.icons.outlined.Summarize
@@ -815,21 +816,23 @@ private fun BottomBar(unreadOnly: Boolean, here: String = "") {
         var fm by remember { mutableStateOf(false) }
         var social by remember { mutableStateOf(false) }
         if (social) SocialSheet({ social = false }) { tab("feed", Screen.Feed) }
-        Box {
-            BarBtn(Icons.Outlined.FilterList, unreadOnly) { fm = true }
-            DropdownMenu(fm, { fm = false }, containerColor = Color.Black, shape = RoundedCornerShape(22.dp)) {
-                listOf("groups" to L("Groups"), "dms" to L("DMs"), "drafts" to L("Drafts"), "unanswered" to L("Unanswered"), "unread" to L("Unread"), "all" to L("All")).forEach { (k, n) ->
-                    DropdownMenuItem(text = { Text(n, fontSize = 17.sp, fontWeight = if (Ui.filter == k) FontWeight.Bold else FontWeight.Normal) },
-                        onClick = { fm = false; inbox { Ui.filter = k } })
+        barOrder().forEach { id -> when (id) {
+            "filter" -> Box {
+                BarBtn(Icons.Outlined.FilterList, unreadOnly) { fm = true }
+                DropdownMenu(fm, { fm = false }, containerColor = Color.Black, shape = RoundedCornerShape(22.dp)) {
+                    listOf("groups" to L("Groups"), "dms" to L("DMs"), "drafts" to L("Drafts"), "unanswered" to L("Unanswered"), "unread" to L("Unread"), "all" to L("All")).forEach { (k, n) ->
+                        DropdownMenuItem(text = { Text(n, fontSize = 17.sp, fontWeight = if (Ui.filter == k) FontWeight.Bold else FontWeight.Normal) },
+                            onClick = { fm = false; inbox { Ui.filter = k } })
+                    }
                 }
             }
-        }
-        BarBtn(Icons.Outlined.Inbox, here.isEmpty() && Ui.space == "inbox" && !Ui.searching) { inbox { Ui.searching = false; Ui.query = ""; Ui.selected.clear(); Ui.space = "inbox" } }
-        BarBtn(Icons.Outlined.Archive, here.isEmpty() && Ui.space == "archive" && !Ui.searching) { inbox { Ui.searching = false; Ui.query = ""; Ui.selected.clear(); Ui.space = "archive" } }
-        BarBtn(Icons.Outlined.Mail, here == "mail") { tab("mail", Screen.Mail) }
-        BarBtn(Icons.Outlined.DynamicFeed, here == "feed", onLong = { social = true }) { tab("feed", Screen.Feed) }
-        BarBtn(Icons.Outlined.Search, here.isEmpty() && Ui.searching) { if (here.isNotEmpty()) inbox { Ui.searching = true } else { Ui.searching = !Ui.searching; if (!Ui.searching) Ui.query = "" } }
-        BarBtn(Icons.Outlined.Settings, false) { Nav.push(Screen.Settings) }
+            "inbox" -> BarBtn(Icons.Outlined.Inbox, here.isEmpty() && Ui.space == "inbox" && !Ui.searching) { inbox { Ui.searching = false; Ui.query = ""; Ui.selected.clear(); Ui.space = "inbox" } }
+            "archive" -> BarBtn(Icons.Outlined.Archive, here.isEmpty() && Ui.space == "archive" && !Ui.searching) { inbox { Ui.searching = false; Ui.query = ""; Ui.selected.clear(); Ui.space = "archive" } }
+            "mail" -> BarBtn(Icons.Outlined.Mail, here == "mail") { tab("mail", Screen.Mail) }
+            "feed" -> BarBtn(Icons.Outlined.DynamicFeed, here == "feed", onLong = { social = true }) { tab("feed", Screen.Feed) }
+            "search" -> BarBtn(Icons.Outlined.Search, here.isEmpty() && Ui.searching) { if (here.isNotEmpty()) inbox { Ui.searching = true } else { Ui.searching = !Ui.searching; if (!Ui.searching) Ui.query = "" } }
+            "settings" -> BarBtn(Icons.Outlined.Settings, false) { Nav.push(Screen.Settings) }
+        } }
     }
 }
 
@@ -1283,6 +1286,8 @@ fun NewChatScreen() {
             accounts.filter { it.network == Network.DISCORD && it.loggedIn && it.enabled }.forEach { a -> item { NewRow(Icons.Outlined.Groups, L("Friends and servers") + " · " + a.name) { Nav.pop(); Nav.push(Screen.Discord(a.id)) } } }
             item { NewRow(Icons.Outlined.Add, L("Join with link")) { Nav.pop(); Ui.joinLink = q.takeIf { "/" in it } ?: "" } }
             if (q.isBlank()) item { NewRow(Icons.Outlined.Summarize, L("Recap")) { Nav.pop(); Nav.push(Screen.Recap) } }
+            if (q.isBlank()) item { NewRow(Icons.Outlined.Description, L("My notes")) { Nav.pop(); Nav.push(Screen.Notes) } }
+            if (q.isBlank()) item { NewRow(Icons.Outlined.BarChart, L("Weekly card")) { Nav.pop(); Nav.push(Screen.Usage) } }
             if (q.isBlank()) item { NewRow(Icons.Outlined.Campaign, L("Blast")) { Nav.pop(); Nav.push(Screen.Blast) } }
             if (q.isBlank()) item { NewRow(Icons.Outlined.Image, L("Social")) { Nav.pop(); Nav.push(Screen.Feed) } }
             if (q.isBlank()) item { NewRow(Icons.Outlined.Mail, L("Mail")) { Nav.pop(); Nav.push(Screen.Mail) } }

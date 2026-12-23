@@ -36,5 +36,19 @@ fun BooperTheme(s: Settings, content: @Composable () -> Unit) {
         surfaceContainer = Color.Black, surfaceContainerHigh = Color.Black, surfaceContainerHighest = Color(0xFF161616),
         surfaceVariant = Color.Black
     )
-    MaterialTheme(colorScheme = scheme, content = content)
+    val family = when (app.booper.data.Extra.text("font")) {
+        "serif" -> androidx.compose.ui.text.font.FontFamily.Serif
+        "mono" -> androidx.compose.ui.text.font.FontFamily.Monospace
+        "cursive" -> androidx.compose.ui.text.font.FontFamily.Cursive
+        "condensed" -> androidx.compose.ui.text.font.FontFamily(androidx.compose.ui.text.font.Typeface(android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.NORMAL)))
+        else -> null
+    }
+    val base = androidx.compose.material3.Typography()
+    val type = if (family == null) base else base.copy(
+        titleLarge = base.titleLarge.copy(fontFamily = family), titleMedium = base.titleMedium.copy(fontFamily = family), titleSmall = base.titleSmall.copy(fontFamily = family),
+        bodyLarge = base.bodyLarge.copy(fontFamily = family), bodyMedium = base.bodyMedium.copy(fontFamily = family), bodySmall = base.bodySmall.copy(fontFamily = family),
+        labelLarge = base.labelLarge.copy(fontFamily = family), labelMedium = base.labelMedium.copy(fontFamily = family), labelSmall = base.labelSmall.copy(fontFamily = family),
+        headlineSmall = base.headlineSmall.copy(fontFamily = family), headlineMedium = base.headlineMedium.copy(fontFamily = family)
+    )
+    MaterialTheme(colorScheme = scheme, typography = type, content = content)
 }

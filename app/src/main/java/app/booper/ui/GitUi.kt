@@ -538,8 +538,21 @@ internal fun GitTalkScreen(repo: String, n: Int) {
     val open = o?.str("state") == "open"
     val push = gitData("repos/$repo").obj?.optJSONObject("permissions")?.optBoolean("push") == true
     val mine = o?.optJSONObject("user")?.str("login") == GitHub.me?.user
+    var review by remember { mutableStateOf(false) }
+    if (review) {
+        var said by remember { mutableStateOf("") }
+        fun send(event: String) { review = false; scope.act({ tick++; toast(L("Sent")) }) { GitHub.send("POST", "repos/$repo/pulls/$n/reviews", JSONObject().put("event", event).put("body", said)) } }
+        AlertDialog({ review = false }, {
+            Row {
+                TextButton({ send("APPROVE") }) { Text(L("Approve")) }
+                TextButton({ send("REQUEST_CHANGES") }, enabled = said.isNotBlank()) { Text(L("Ask for changes")) }
+                TextButton({ send("COMMENT") }, enabled = said.isNotBlank()) { Text(L("Comment")) }
+            }
+        }, containerColor = Color.Black, title = { Text(L("Review")) }, text = { OutlinedTextField(said, { said = it }, label = { Text(L("Message")) }, minLines = 3) })
+    }
     Page(o?.str("title") ?: "#$n", "$repo #$n", {
         if (pr) IconButton({ Nav.push(Screen.GitDiff(repo, "pulls/$n/files?per_page=100", "#$n")) }) { Icon(Icons.Outlined.Difference, L("Changed files")) }
+        if (pr && open && !mine) TextButton({ review = true }) { Text(L("Review")) }
         if (pr && open && push && !o!!.optBoolean("draft")) IconButton({ merge = true }) { Icon(Icons.AutoMirrored.Outlined.CallMerge, "Merge", tint = Green) }
         if (o != null && (push || mine)) TextButton({ scope.act({ tick++ }) { GitHub.send("PATCH", "repos/$repo/issues/$n", JSONObject().put("state", if (open) "closed" else "open")) } }, enabled = !(pr && more.obj?.optBoolean("merged") == true)) { Text(if (open) L("Close it") else L("Reopen")) }
     }) {
@@ -729,4 +742,21 @@ private fun Releases(repo: String, tick: Int) {
         }
         status(d, l.isEmpty())
     }
+}
+
+/** A message becomes an issue of a repository named as owner/name. */
+@Composable
+internal fun IssueFromText(text: String, close: () -> Unit) {
+    var repo by remember { mutableStateOf(app.booper.data.Extra.text("issueRepo")) }
+    var title by remember { mutableStateOf(text.lineSequence().first().take(80)) }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    AlertDialog({ if (!busy) close() }, { TextButton({ busy = true; app.booper.data.Extra.put("issueRepo", repo.trim()); scope.launch {
+        runCatching { withContext(Dispatchers.IO) { JSONObject(GitHub.send("POST", "repos/${repo.trim()}/issues", JSONObject().put("title", title.trim()).put("body", text))) } }
+            .onSuccess { toast(L("Sent")); close() }.onFailure { toast(it.message); busy = false }
+    } }, enabled = !busy && '/' in repo && title.isNotBlank()) { Text(L("Send")) } }, dismissButton = { TextButton(close) { Text(L("Cancel")) } }, containerColor = Color.Black,
+        title = { Text(L("Open a GitHub issue")) }, text = { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedTextField(repo, { repo = it }, label = { Text(L("Repository (owner/name)")) }, singleLine = true)
+            OutlinedTextField(title, { title = it }, label = { Text(L("Title")) })
+        } })
 }

@@ -436,6 +436,11 @@ private fun TurnView(t: AiTalk, x: AiTurn) {
     } else Column(Modifier.fillMaxWidth()) {
         if (x.text.isNotBlank()) { AiAnswer(x.text) }
         pictures(420.dp)
+        var passOn by remember { mutableStateOf(false) }
+        if (passOn) ChatPicker(L("Forward"), L("Send"), sending = true, onDismiss = { passOn = false }) { to ->
+            passOn = false; ForwardTo.run(t.app.accId + "|ai", app.booper.data.Message("ai" + System.nanoTime(), false, x.text), to)
+        }
+        if (!x.live && x.text.isNotBlank()) Text(L("Forward"), Modifier.clip(CircleShape).clickable { passOn = true }.padding(horizontal = 9.dp, vertical = 6.dp), fontSize = 12.sp, color = Color(0xFF6E6E72))
         if (!x.live && x.text.isNotBlank()) Icon(Icons.Outlined.ContentCopy, L("Copy"), Modifier.padding(top = 4.dp).size(34.dp).clip(CircleShape).clickable { copy(x.text) }.padding(9.dp), tint = Color(0xFF6E6E72))
     }
 }

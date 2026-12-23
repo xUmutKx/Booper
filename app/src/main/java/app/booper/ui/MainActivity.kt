@@ -210,7 +210,7 @@ class MainActivity : FragmentActivity() {
                 CompositionLocalProvider(LocalDensity provides Density(d.density, d.fontScale * s.fontScale)) {
                     androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background, contentColor = MaterialTheme.colorScheme.onBackground) {
                         if (locked) LockScreen { Nav.auth(L("Unlock Booper")) { locked = false; sessionUnlocked = true } }
-                        else Root()
+                        else Box(Modifier.fillMaxSize().padding(top = if (app.booper.data.Extra.flag("oneHand")) (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.3f).dp else 0.dp)) { Root() }
                     }
                 }
             }
@@ -477,6 +477,8 @@ internal fun ScreenOf(s: Screen) {
         Screen.Stories -> StoriesScreen()
         Screen.Blast -> BlastScreen()
         Screen.Recap -> RecapScreen()
+        Screen.Notes -> NotesScreen()
+        Screen.Usage -> UsageScreen()
         Screen.Feed -> FeedScreen()
         is Screen.GitRepo -> GitRepoScreen(s.repo, s.tab)
         is Screen.GitTalk -> GitTalkScreen(s.repo, s.n)

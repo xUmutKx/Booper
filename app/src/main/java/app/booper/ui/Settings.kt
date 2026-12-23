@@ -682,6 +682,7 @@ fun AppearanceScreen() {
         }
     }
     SubPage(L("Appearance")) {
+        item { ExtraRows("look") }
         item { Header(L("Theme")) }
         item {
             Row(Modifier.padding(horizontal = 26.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -781,6 +782,7 @@ fun CustomizeScreen() {
         })
     if (menuPick) MenuPicker { menuPick = false }
     SubPage(L("Customize")) {
+        item { ExtraRows("customize") }
         item { Header(L("Swipe actions")) }
         item { SwitchRow(Icons.Outlined.Swipe, L("Swipe between Inbox and Archive"), L("Off: a chat has an action on both sides"), s.swipePages) { v -> Prefs.update { it.copy(swipePages = v) } } }
         if (s.swipePages) item { MenuRow(Icons.Outlined.Swipe, L("Swipe right"), sub = actionLabel(s.rowRight)) { swipe = "rr" } }
@@ -1484,6 +1486,8 @@ private fun settingsIndex(): List<Triple<String, String, Screen>> {
         Triple(L("Theme"), ap, Screen.Appearance), Triple(L("AMOLED black"), ap, Screen.Appearance), Triple("Material You", ap, Screen.Appearance),
         Triple(L("Accent color"), ap, Screen.Appearance), Triple(L("Outgoing bubble"), ap, Screen.Appearance), Triple(L("Incoming bubble"), ap, Screen.Appearance),
         Triple(L("Chat background"), ap, Screen.Appearance), Triple(L("Bubble corners"), ap, Screen.Appearance), Triple(L("Message text size"), ap, Screen.Appearance),
+        Triple(L("Font"), ap, Screen.Appearance), Triple(L("One-hand mode"), ap, Screen.Customize), Triple(L("Bottom bar"), ap, Screen.Customize), Triple(L("Double tap on a message"), ap, Screen.Customize),
+        Triple(L("Reply later"), ap, Screen.Customize), Triple(L("Show their time zone"), ap, Screen.Customize), Triple(L("Weekly card"), ap, Screen.Usage), Triple(L("My notes"), ap, Screen.Notes),
         Triple(L("App text scale"), ap, Screen.Appearance), Triple(L("Bubble tails"), ap, Screen.Appearance),
         Triple(L("Swipe right"), cu, Screen.Customize), Triple(L("Swipe left"), cu, Screen.Customize), Triple(L("Favorites row"), cu, Screen.Customize),
         Triple(L("Compact list"), cu, Screen.Customize), Triple(L("Dividers"), cu, Screen.Customize), Triple(L("Network badges on avatars"), cu, Screen.Customize),

@@ -94,6 +94,8 @@ sealed class Screen {
     data object AppIcon : Screen()
     data object SendLater : Screen()
     data object NewChat : Screen()
+    data object Notes : Screen()
+    data object Usage : Screen()
     data object CreateGroup : Screen()
     data object About : Screen()
     data object CrashLog : Screen()

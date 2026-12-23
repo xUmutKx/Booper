@@ -2,6 +2,9 @@
 
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.Casino
+import androidx.compose.material.icons.outlined.BugReport
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Event
 import androidx.compose.material.icons.outlined.VerticalSplit
 import androidx.compose.material.icons.outlined.ContentCut
@@ -412,6 +415,8 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     var holdSend by remember { mutableStateOf(false) }
     var quotes by remember(key) { mutableStateOf(listOf<Message>()) }
     var replyIfSilent by remember { mutableStateOf(false) }
+    var ask by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+    var issueFrom by remember { mutableStateOf<String?>(null) }
     var selected by remember { mutableStateOf<Message?>(null) }
     var reply by remember { mutableStateOf<Message?>(null) }
     // "Reply" pressed in the photo/video viewer
@@ -787,6 +792,8 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
         }
         if (!quick) {
             LaunchedEffect(key) { app.booper.engine.Pins.refresh(key) }
+            LaunchedEffect(key) { while (true) { kotlinx.coroutines.delay(15_000); if (Engine.looking(key)) Usage.add(key, 15) } }
+            ChatClockLine(key)
             var pinAt by remember(key) { mutableStateOf(0) }
             val pins = Store.linked(key).flatMap { k -> app.booper.data.Extra.pins(k).map { k to it } }
             if (pins.isNotEmpty()) {
@@ -1105,6 +1112,9 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                             val pinned = msg.id in app.booper.data.Extra.pins(sk(msg))
                             PopRow(Icons.Outlined.PushPin, if (pinned) L("Unpin message") else L("Pin message")) { app.booper.engine.Pins.set(sk(msg), msg.id, msg.out, !pinned); close() }
                             if (msg.text.isNotBlank()) PopRow(Icons.Outlined.FormatQuote, L("Add to reply")) { quotes = quotes + msg; close() }
+                            if (msg.text.isNotBlank() && !msg.viewOnce) PopRow(Icons.Outlined.AutoAwesome, L("Ask AI")) { ask = msg.text to false; close() }
+                            if (msg.text.isNotBlank() && !msg.viewOnce) PopRow(Icons.Outlined.Description, L("Save to my notes")) { Notes.add(msg.text); Toast.makeText(ctx, L("Saved"), Toast.LENGTH_SHORT).show(); close() }
+                            if (msg.text.isNotBlank() && !msg.viewOnce && app.booper.engine.GitHub.me != null) PopRow(Icons.Outlined.BugReport, L("Open a GitHub issue")) { issueFrom = msg.text; close() }
                             if (app.booper.data.Extra.flag("replyLater") && !msg.out) PopRow(Icons.Outlined.AccessTime, L("Reply later")) { app.booper.data.Extra.toggle("later_$key", msg.id); close() }
                             if (MsgTranslate.enabled && msg.text.isNotBlank() && !msg.viewOnce && placeOf(msg.text) == null) {
                                 if (msg.id in MsgTranslate.shown) PopRow(Icons.Outlined.Translate, L("Hide translation")) { MsgTranslate.shown.remove(msg.id); close() }
@@ -1129,10 +1139,18 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
             }
         }
     }
+    ask?.let { (t, draft) -> AskDialog(t, draft, use = { out -> text = out }) { ask = null } }
+    issueFrom?.let { t -> IssueFromText(t) { issueFrom = null } }
     if (holdSend) AlertDialog(onDismissRequest = { holdSend = false }, confirmButton = {}, title = { Text(L("Send")) }, text = {
         Column {
             @Composable fun row(t: String, go: () -> Unit) = Text(t, Modifier.fillMaxWidth().clickable { holdSend = false; go() }.padding(vertical = 11.dp), fontSize = 16.sp)
             row(L("Send later")) { schedule = true }
+            if (text.isNotBlank()) row(L("Improve with AI")) { ask = text to true }
+            if (text.trim().split(Regex("\n\s*\n")).size > 1) row(L("Send each paragraph on its own")) {
+                val parts = text.trim().split(Regex("\n\s*\n")).map { it.trim() }.filter { it.isNotEmpty() }
+                text = ""; Ui.setDraft(key, "")
+                scope.launch { parts.forEachIndexed { i, p -> if (i > 0) kotlinx.coroutines.delay(700); Engine.send(key, p) } }
+            }
             if (acc?.network?.kind == Kind.NATIVE && Store.chat(key)?.group != true) row(L("Send when they are online")) {
                 val t = text.trim()
                 if (t.isNotEmpty()) { app.booper.engine.Later.whenOnline(key, t); text = ""; Toast.makeText(ctx, L("It goes when they come online"), Toast.LENGTH_SHORT).show() }
@@ -1391,7 +1409,7 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
             val url = if (s.linkPreviews) urlRe.find(msg.text)?.value else null
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.widthIn(max = 330.dp).clip(shape).background(bg).let { if (s.bubbleBorder) it.border(0.8.dp, Color.White.copy(alpha = 0.28f), shape) else it }
-                    .combinedClickable(onClick = { if (obscure) reveal = !reveal }, onLongClick = { if (s.haptics) hap.performHapticFeedback(HapticFeedbackType.LongPress); onLong() })) {
+                    .combinedClickable(onClick = { if (obscure) reveal = !reveal }, onDoubleClick = doubleTap(msg, chatKey, onReply), onLongClick = { if (s.haptics) hap.performHapticFeedback(HapticFeedbackType.LongPress); onLong() })) {
                     // the replied-to message sits inside the bubble; mine is labelled "You"
                     if (msg.quoted.isNotBlank() && !quoteApart) QuoteBox(msg.quoted, quotedMsg, mv, Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp), onQuote)
                     if (url != null) LinkCard(url)
@@ -1916,6 +1934,24 @@ fun ChatInfoScreen(key: String, from: Screen.Person? = null) {
             if (pick) LanguageDialog(L("Language of this chat"), listOf("" to L("Phone's language")) + app.booper.engine.MsgTranslate.languages(), m.lang, { pick = false }) { v -> editPerson(key) { it.copy(lang = v) }; pick = false }
         }
         row("look") { MenuRow(Icons.Outlined.FormatPaint, L("Look of this chat"), sub = L("Bubble colors and background")) { dlg = "look" } }
+        row("countdown") {
+            var ask by remember { mutableStateOf(false) }
+            MenuRow(Icons.Outlined.AccessTime, L("Countdown"), sub = countdownLine(key).ifEmpty { L("None") }) { ask = true }
+            if (ask) CountdownDialog(key) { ask = false }
+        }
+        if (app.booper.data.Extra.flag("showZone")) row("zone") {
+            val z = app.booper.data.Extra.text("zone_$key")
+            MenuRow(Icons.Outlined.AccessTime, L("Time zone"), sub = z.substringAfter('/').replace('_', ' ').ifEmpty { L("None") }) {
+                val all = listOf("") + zones
+                app.booper.data.Extra.put("zone_$key", all[(all.indexOf(z) + 1) % all.size])
+            }
+        }
+        row("home") { MenuRow(Icons.Outlined.PushPin, L("Add to the home screen")) { pinShortcut(ctx, key) } }
+        if (c?.group == true) row("random") {
+            var pick by remember { mutableStateOf(false) }
+            MenuRow(Icons.Outlined.Casino, L("Pick at random")) { pick = true }
+            if (pick) RandomDialog((Native.people[key].orEmpty().filter { !it.me }.map { it.name }.ifEmpty { Store.messages.value[key].orEmpty().filter { !it.out }.map { it.sender } }).filter { it.isNotBlank() }.distinct()) { pick = false }
+        }
         row("urgent") {
             var ask by remember { mutableStateOf(false) }
             val word = app.booper.data.Extra.text("urgent_$key")
@@ -2456,4 +2492,25 @@ private fun CallDialog(key: String, onDismiss: () -> Unit) {
             } else Text(L("Calls open in the official app"))
         }
     })
+}
+
+private fun pinShortcut(ctx: android.content.Context, key: String) {
+    val name = Store.chat(key)?.name()?.ifBlank { null } ?: "Booper"
+    val sc = androidx.core.content.pm.ShortcutInfoCompat.Builder(ctx, "home_" + key.hashCode()).setShortLabel(name.take(25))
+        .setIcon(androidx.core.graphics.drawable.IconCompat.createWithResource(ctx, app.booper.R.mipmap.ic_default))
+        .setIntent(android.content.Intent(ctx, MainActivity::class.java).setAction(android.content.Intent.ACTION_VIEW).putExtra("chat", key)).build()
+    if (!runCatching { androidx.core.content.pm.ShortcutManagerCompat.requestPinShortcut(ctx, sc, null) }.getOrDefault(false))
+        Toast.makeText(ctx, L("This launcher does not take shortcuts"), Toast.LENGTH_LONG).show()
+}
+
+/** What two taps on a message do, when something was chosen. */
+@Composable
+private fun doubleTap(msg: Message, chatKey: String, reply: () -> Unit): (() -> Unit)? {
+    val clip = LocalClipboardManager.current
+    return when (app.booper.data.Extra.text("doubleTap")) {
+        "react" -> ({ app.booper.data.Prefs.v.emojis().firstOrNull()?.let { Engine.react(chatKey, msg.id, it) }; Unit })
+        "reply" -> reply
+        "copy" -> ({ clip.setText(androidx.compose.ui.text.AnnotatedString(msg.text)) })
+        else -> null
+    }
 }
