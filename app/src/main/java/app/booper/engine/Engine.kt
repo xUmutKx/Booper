@@ -433,6 +433,13 @@ object Engine {
                 o.optString("self").takeIf { it.isNotBlank() && it != acc.name && li }?.let { Store.updateAccount(Store.account(accId)!!.copy(name = it)) }
             }
             "diag" -> android.util.Log.d("Booper", "adapter diag $accId: ${json.take(400)}")
+            // some editors only listen to a real key press
+            "pressEnter" -> main.post { sessions[accId]?.web?.let { w ->
+                w.requestFocus()
+                w.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_ENTER))
+                w.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_ENTER))
+            } }
+            "sendFailed" -> main.post { android.widget.Toast.makeText(app, acc.network.title + ": " + L("Not sent"), android.widget.Toast.LENGTH_LONG).show() }
             "chats" -> {
                 val a = JSONArray(json)
                 val now = System.currentTimeMillis()

@@ -57,7 +57,30 @@ Object.assign(B.A, {
     return false;
   },
   composerSel: '[data-e2e="message-input-area"] [contenteditable="true"], .public-DraftEditor-content[contenteditable="true"]',
-  sendSel: null
+  sendSel: null,
+  // the box empties when a message has left: until it does, try the next way, and say so if none worked
+  send(text) {
+    const box = () => this.composer();
+    const left = () => { const c = box(); return !!c && !B.txt(c).includes(text.slice(0, 40).trim()); };
+    const c = box(); if (!c) { B.post('sendFailed', {}); return; }
+    B.typeInto(c, text);
+    setTimeout(() => {
+      if (left()) {
+        // the editor did not take the typed text: paste it instead
+        const dt = new DataTransfer(); dt.setData('text/plain', text); c.focus();
+        c.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+      }
+      setTimeout(() => {
+        const b = document.querySelector('[data-e2e="message-send"], [data-e2e="chat-send"], [data-e2e="dm-new-send-button"], [data-e2e="message-input-area"] [aria-label*="Send" i], [data-e2e="message-input-area"] [data-e2e*="send" i]');
+        if (b) B.fire(b.closest('button,[role="button"]') || b); else B.enter(c);
+        setTimeout(() => {
+          if (left()) return;
+          c.focus(); B.post('pressEnter', {});
+          setTimeout(() => { if (!left()) B.post('sendFailed', {}); }, 1200);
+        }, 900);
+      }, 250);
+    }, 250);
+  }
 });
 // TikTok often lands on the For You feed after login: jump to the DM inbox so chats load.
 (function () {

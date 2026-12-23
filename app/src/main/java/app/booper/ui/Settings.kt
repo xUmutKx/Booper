@@ -119,6 +119,7 @@ import androidx.compose.material.icons.outlined.Event
 import androidx.compose.material.icons.outlined.KeyboardReturn
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
@@ -255,6 +256,16 @@ fun SettingsScreen() {
     })
 }
 
+/** A small icon button that names itself when it is held. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun TipButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, tint: Color = Color.Unspecified, onClick: () -> Unit) {
+    androidx.compose.material3.TooltipBox(androidx.compose.material3.TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        { PlainTooltip { Text(label) } }, androidx.compose.material3.rememberTooltipState()) {
+        IconButton(onClick, Modifier.size(36.dp)) { Icon(icon, label, Modifier.size(20.dp), tint = if (tint == Color.Unspecified) androidx.compose.material3.LocalContentColor.current else tint) }
+    }
+}
+
 @Composable
 fun AccountsScreen() {
     val accounts by Store.accounts.collectAsState()
@@ -269,7 +280,6 @@ fun AccountsScreen() {
     }
     var showMore by remember { mutableStateOf(false) }
     val isMain = { a: app.booper.data.Account -> a.network.kind == Kind.NATIVE || a.network == Network.TIKTOK }
-    val shown = accounts.filter { isMain(it) || showMore }
     val extra = accounts.count { !isMain(it) }
     SubPage(L("Accounts"), actions = { IconButton({ add = true }) { Icon(Icons.Outlined.PersonAdd, null) } }) {
         if (extra > 0) item(key = "more") {
@@ -278,29 +288,31 @@ fun AccountsScreen() {
                 Icon(if (showMore) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null)
             }
         }
-        items(shown, key = { it.id }) { a ->
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(RoundedCornerShape(22.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(16.dp)) {
+        fun cards(list: List<app.booper.data.Account>) = items(list, key = { it.id }) { a ->
+            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp).clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 12.dp, vertical = 6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    NetTile(a.network, 40.dp, a.id); Spacer(Modifier.width(14.dp))
+                    NetTile(a.network, 32.dp, a.id); Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(a.name, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                        Text("${kindLabel(a.network.kind)} · " + (status[a.id] ?: if (a.loggedIn) L("Connected") else L("Login required")), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(a.name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        Text(status[a.id] ?: if (a.loggedIn) L("Connected") else L("Login required"), fontSize = 12.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     BSwitch(a.enabled) { v ->
                         Store.updateAccount(a.copy(enabled = v))
                         if (a.network.kind == Kind.WEB) { if (v) Engine.ensure(a.copy(enabled = true)) else Engine.stop(a.id) } else if (v) Native.connect(a.id)
                     }
                 }
-                Row(Modifier.padding(top = 8.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    IconButton({ Nav.push(Screen.Login(a.id)) }) { Icon(if (a.loggedIn) Icons.Outlined.Link else Icons.Outlined.Login, L("Connection")) }
-                    IconButton({ if (a.network.native) Native.connect(a.id) else Engine.reload(a.id) }) { Icon(Icons.Outlined.Refresh, L("Reconnect")) }
-                    IconButton({ Engine.logout(a.id); Store.updateAccount(a.copy(loggedIn = false)) }) { Icon(Icons.Outlined.Logout, L("Log out")) }
-                    IconButton({ iconFor = a.id; pickIcon.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) { Icon(Icons.Outlined.Image, L("Icon")) }
-                    if (Engine.avatarOverride("acc|${a.id}") != null) IconButton({ Engine.setAvatarOverride("acc|${a.id}", null) }) { Icon(Icons.Outlined.RestartAlt, L("Reset icon")) }
-                    IconButton({ confirm = a.id }) { Icon(Icons.Outlined.Delete, L("Remove"), tint = Color(0xFFFF5A5A)) }
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TipButton(if (a.loggedIn) Icons.Outlined.Link else Icons.Outlined.Login, L("Connection")) { Nav.push(Screen.Login(a.id)) }
+                    TipButton(Icons.Outlined.Refresh, L("Reconnect")) { if (a.network.native) Native.connect(a.id) else Engine.reload(a.id) }
+                    TipButton(Icons.Outlined.Logout, L("Log out")) { Engine.logout(a.id); Store.updateAccount(a.copy(loggedIn = false)) }
+                    TipButton(Icons.Outlined.Image, L("Change icon")) { iconFor = a.id; pickIcon.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+                    if (Engine.avatarOverride("acc|${a.id}") != null) TipButton(Icons.Outlined.RestartAlt, L("Reset icon")) { Engine.setAvatarOverride("acc|${a.id}", null) }
+                    TipButton(Icons.Outlined.Delete, L("Remove"), Color(0xFFFF5A5A)) { confirm = a.id }
                 }
             }
         }
+        cards(accounts.filterNot(isMain).filter { showMore })
+        cards(accounts.filter(isMain))
         item { MenuRow(Icons.Outlined.PersonAdd, L("Add account")) { add = true } }
         item {
             MenuRow(Icons.Outlined.BatteryAlert, L("Disable battery optimisation"), sub = L("Recommended to stay connected in the background")) {
