@@ -125,6 +125,10 @@ fun AiAllScreen() {
             IconButton({ choose = true }) { Icon(Icons.Outlined.Edit, L("New chat"), tint = Color.White) }
             IconButton({ settings = true }) { Icon(Icons.Outlined.Settings, L("Settings"), tint = Color.White) }
         }
+        if (Ui.share != null) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(18.dp)).border(1.dp, Color.White.copy(alpha = 0.7f), RoundedCornerShape(18.dp)).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(L("Choose a chat to share"), Modifier.weight(1f), color = Color.White, fontWeight = FontWeight.SemiBold)
+            Text(L("Cancel"), color = Color.White, modifier = Modifier.clickable { Ui.share = null })
+        }
         find?.let { f -> OutlinedTextField(f, { find = it }, Modifier.fillMaxWidth().padding(horizontal = 14.dp), singleLine = true, placeholder = { Text(L("Search")) }, shape = RoundedCornerShape(24.dp)) }
         if (ai.size > 1) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             @Composable fun Pick(id: String, a: Account?) = Row(Modifier.clip(CircleShape).background(if (only == id) Color(0xFF262626) else Color.Black).clickable { only = id }.padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -155,7 +159,7 @@ fun AiAllScreen() {
             }
         }
         val whom = ai.firstOrNull { it.id == only && it.loggedIn } ?: ai.firstOrNull { it.loggedIn && (it.network in aiSites) }
-        if (whom != null && whom.network in aiSites) AskBar(L("Ask") + " " + aiName(whom.network)) { q ->
+        if (whom != null && whom.network in aiSites && Ui.share == null) AskBar(L("Ask") + " " + aiName(whom.network)) { q ->
             val no = System.nanoTime()
             if (whom.network == Network.CLAUDE_WEB) { ClaudeApp.of(whom.id).talk("", "chat", "", false, no).send(q); Nav.push(Screen.ClaudeTalk(whom.id, "chat", "", "", no = no)) }
             else { PageAi.of(whom.id).talk("", "", "", false, no).send(q, emptyList()); Nav.push(Screen.AiTalk(whom.id, "", "", no = no)) }

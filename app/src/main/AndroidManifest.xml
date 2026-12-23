@@ -102,6 +102,15 @@
                 <data android:mimeType="*/*"/>
             </intent-filter>
         </activity-alias>
+        <!-- the same share sheet entry for the assistants: the chooser shows their chats only -->
+        <activity-alias android:name=".ShareAi" android:targetActivity=".ui.MainActivity" android:exported="true" android:label="Booper AI">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND"/>
+                <action android:name="android.intent.action.SEND_MULTIPLE"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="*/*"/>
+            </intent-filter>
+        </activity-alias>
         <activity-alias android:name=".LinkHandler" android:targetActivity=".ui.MainActivity" android:exported="true" android:label="@string/app_name">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW"/>

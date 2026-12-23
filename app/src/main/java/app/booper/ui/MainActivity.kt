@@ -207,6 +207,7 @@ class MainActivity : FragmentActivity() {
             else i.getParcelableArrayListExtra<android.net.Uri>(Intent.EXTRA_STREAM)?.let { uris += it }
             Ui.share = ShareData(i.getStringExtra(Intent.EXTRA_TEXT).orEmpty(), uris)
             Nav.home()
+            if (i.component?.className?.endsWith(".ShareAi") == true) Nav.push(Screen.AiAll)
             // a person picked right in the share menu: straight into that chat
             i.getStringExtra("android.intent.extra.shortcut.ID")?.takeIf { Store.chat(it) != null && !Store.meta(it).locked }?.let { Nav.openChat(it) }
             return

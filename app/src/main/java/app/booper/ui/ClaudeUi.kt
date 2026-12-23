@@ -421,6 +421,13 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { l -> scope.launch(Dispatchers.IO) { l.take(10).forEach { u -> val f = readFile(ctx, u); withContext(Dispatchers.Main) { if (f != null) files += f else Toast.makeText(ctx, L("This file is too big"), Toast.LENGTH_SHORT).show() } } } }
     val list = rememberLazyListState()
     val shown = t.items
+    // something shared from another app waits in the box until it is sent
+    LaunchedEffect(Unit) {
+        val sh = Ui.share ?: return@LaunchedEffect
+        Ui.share = null
+        if (sh.text.isNotBlank()) text = sh.text
+        sh.uris.take(10).forEach { u -> withContext(Dispatchers.IO) { runCatching { readFile(ctx, u) }.getOrNull() }?.let { files.add(it) } }
+    }
     val row = ClaudeRow(t.id, kind, t.title, "", 0, org = t.org)
     Column(Modifier.fillMaxSize().background(aiBack()).statusBarsPadding().navigationBarsPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

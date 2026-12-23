@@ -339,8 +339,9 @@ fun InboxScreen() {
     val list = filterChats(if (Ui.share != null) "all" else Ui.space, all, meta, now, !everywhere && (Ui.filter == "unread" || Ui.filter == "unanswered"), Ui.query).let { l ->
         if (everywhere) l else when (Ui.filter) { "drafts" -> l.filter { Ui.drafts[it.key]?.isNotBlank() == true }; "groups" -> l.filter { it.group }; "dms" -> l.filter { !it.group }; else -> l }
     }
+    val offered = if (Ui.share != null) list.filter { meta[it.key]?.lowPriority != true } else list
     val pinned = if (s.showFavorites && Ui.space == "inbox" && !Ui.searching) list.filter { meta[it.key]?.pinned == true }.sortedBy { meta[it.key]?.pinOrder ?: 0L } else emptyList()
-    val rest = list - pinned.toSet()
+    val rest = offered - pinned.toSet()
 
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
