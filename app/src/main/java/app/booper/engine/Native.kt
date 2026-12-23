@@ -427,6 +427,8 @@ object Native : Listener {
     fun igUserPosts(acc: String, id: String, maxId: String): String = Mobile.igUserPosts(acc, id, maxId)
     fun igStoryLike(acc: String, media: String, on: Boolean) = Mobile.igStoryLike(acc, media, on)
     fun igLike(acc: String, media: String, on: Boolean) = Mobile.igLike(acc, media, on)
+    fun igSave(acc: String, media: String, on: Boolean) = Mobile.igSave(acc, media, on)
+    fun igSaved(acc: String, maxId: String): String = Mobile.igSaved(acc, maxId)
     fun igComments(acc: String, media: String): String = Mobile.igComments(acc, media)
     fun igComment(acc: String, media: String, text: String) = Mobile.igComment(acc, media, text)
     fun igHighlights(acc: String, user: String): String = Mobile.igHighlights(acc, user)

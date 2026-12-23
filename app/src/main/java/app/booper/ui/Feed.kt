@@ -1,5 +1,8 @@
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.Bookmark
+import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.foundation.layout.imePadding
@@ -418,6 +421,31 @@ private suspend fun redditPage(after: String, sort: String, query: String, nsfwO
     return redditPosts(got)
 }
 
+/** One page of what the account has saved. */
+internal suspend fun savedPage(src: String, after: String): Pair<List<FeedPost>, String> {
+    if (src == "ig") {
+        val acc = igAcc() ?: return emptyList<FeedPost>() to ""
+        val o = withContext(Dispatchers.IO) { JSONObject(Native.igSaved(acc, after)) }
+        val a = o.optJSONArray("posts") ?: org.json.JSONArray()
+        return (0 until a.length()).map { igFeedPost(a.getJSONObject(it)) } to o.optString("next")
+    }
+    val me = rp("redditUser").ifBlank { JSONObject(redditGet("api/me.json")).let { it.optJSONObject("data") ?: it }.optString("name") }
+    if (me.isBlank()) error(L("Sign in to Reddit again."))
+    val o = JSONObject(redditGet("user/" + enc(me) + "/saved.json?limit=50&raw_json=1&sr_detail=true&include_over_18=on" + if (after.isBlank()) "" else "&after=$after"))
+    val data = o.getJSONObject("data")
+    // saved comments are in the same list and are not posts
+    val ch = data.getJSONArray("children")
+    val only = org.json.JSONArray()
+    for (i in 0 until ch.length()) if (ch.getJSONObject(i).optString("kind") == "t3") only.put(ch.getJSONObject(i))
+    data.put("children", only)
+    return redditPosts(o.toString())
+}
+
+/** Saves a post on its own network, or takes it out again. */
+private suspend fun savePost(p: FeedPost, on: Boolean): Boolean =
+    if (p.net == Network.REDDIT) redditPost(if (on) "save" else "unsave", "id=" + p.id)
+    else withContext(Dispatchers.IO) { val acc = igAcc(); acc != null && runCatching { Native.igSave(acc, p.id, on) }.isSuccess }
+
 /** The posts of a Reddit listing and where it goes on. */
 private fun redditPosts(json: String): Pair<List<FeedPost>, String> {
     val root = JSONObject(json).getJSONObject("data")
@@ -437,6 +465,7 @@ private fun redditPosts(json: String): Pair<List<FeedPost>, String> {
             else d.optJSONObject("preview")?.optJSONArray("images")?.optJSONObject(0)?.optJSONObject("source")?.optString("url")?.takeIf { it.isNotBlank() }?.let { media.add(FeedMedia(unesc(it), false)) }
         }
         val body = d.optString("selftext")
+        if (d.optBoolean("saved")) savedMarks[d.optString("name")] = true
         val sr = d.optJSONObject("sr_detail")
         val icon = unesc(sr?.optString("community_icon")?.takeIf { it.startsWith("http") } ?: sr?.optString("icon_img").orEmpty())
         out.add(FeedPost(d.optString("name"), "r/" + d.optString("subreddit"), icon, d.optString("title") + if (body.isNotBlank()) "\n\n" + body else "", d.optLong("score"), d.optLong("created_utc") * 1000,
@@ -734,6 +763,7 @@ fun FeedScreen() {
     var query by FeedCache.query
     var searching by FeedCache.searching
     var refreshing by remember { mutableStateOf(false) }
+    var savedOpen by remember { mutableStateOf(false) }
     var lemmyDlg by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
     if (adding) SocialSheet({ adding = false }) {}
@@ -746,7 +776,7 @@ fun FeedScreen() {
     fun setNsfw(on: Boolean) { nsfwPicked = on; sp.edit().putBoolean("feedNsfwOnly", on).apply() }
     // one network at a time
     val tt = socialAcc(Network.TIKTOK)?.takeIf { sp.getBoolean("socialTiktok", false) }
-    val pages = listOfNotNull(if (ig != null) "ig" to Network.INSTAGRAM else null, if (talk) "rd" to Network.REDDIT else null, if (dc != null) "dc" to Network.DISCORD else null, if (app.booper.engine.GitHub.on) "gh" to null else null, if (tt != null) "tt" to Network.TIKTOK else null)
+    val pages = listOfNotNull(if (ig != null) "ig" to Network.INSTAGRAM else null, if (talk) "rd" to Network.REDDIT else null, if (dc != null) "dc" to Network.DISCORD else null, if (app.booper.engine.GitHub.on) "gh" to null else null, if (tt != null) "tt" to Network.TIKTOK else null, "fo" to null)
     val src = pages.firstOrNull { it.first == picked }?.first ?: pages.firstOrNull()?.first ?: "ig"
     val nsfwOnly = nsfwPicked && src == "rd"
     fun pick(k: String) { picked = k; rsp().edit().putString("feedSrc", k).apply() }
@@ -775,7 +805,7 @@ fun FeedScreen() {
     val err by cache.err
     // it goes on when the screen is left, so the next visit finds it done
     suspend fun load(reset: Boolean, quiet: Boolean = false) {
-        if (src == "dc" || src == "gh" || src == "tt") return
+        if (src == "dc" || src == "gh" || src == "tt" || src == "fo") return
         if (reset && refreshing) mySubs = null
         val to = cache; val what = ask
         try { feedScope.async { fill(to, what, reset, quiet) }.await() } finally { if (reset && !quiet) refreshing = false }
@@ -791,7 +821,7 @@ fun FeedScreen() {
         when (kind) { "pic" -> p.media.any { !it.video }; "video" -> p.media.any { it.video }; "text" -> p.media.isEmpty(); else -> true }
     fun visible(p: FeedPost) = p.id !in cache.hiddenSeen.value && fits(p)
     LaunchedEffect(key) {
-        if (src == "dc" || src == "gh" || src == "tt") return@LaunchedEffect
+        if (src == "dc" || src == "gh" || src == "tt" || src == "fo") return@LaunchedEffect
         if (cache.at == 0L && query.isBlank()) FeedCache.restore(cache)
         // back after a while: what was seen is gone, the rest is there at once
         if (cache.leftAt > 0L && query.isBlank() && s.feedHideSeen && System.currentTimeMillis() - cache.leftAt > 10 * 60_000L) {
@@ -867,17 +897,19 @@ fun FeedScreen() {
                     // held: the whole page gets a lock, or loses it
                     .combinedClickable(onLongClick = { Places.flip("page:$k") }) { if (src != k) Places.enter("page:$k") { query = ""; typed = ""; searching = false; pick(k) } else scope.launch { cache.list.animateScrollToItem(0) } }, contentAlignment = Alignment.Center) {
                     val mark = if (k == "rd" && rd == null) app.booper.R.drawable.ic_net_lemmy else n?.glyph ?: app.booper.R.drawable.ic_net_github
-                    Icon(androidx.compose.ui.res.painterResource(mark), if (k == "rd" && rd == null) "Lemmy" else n?.title ?: "GitHub", Modifier.size(26.dp).graphicsLayer { alpha = if (src == k) 1f else 0.45f }, tint = Color.White)
+                    if (k == "fo") Icon(Icons.Outlined.Forum, L("Forums"), Modifier.size(26.dp).graphicsLayer { alpha = if (src == k) 1f else 0.45f }, tint = Color.White)
+                    else Icon(androidx.compose.ui.res.painterResource(mark), if (k == "rd" && rd == null) "Lemmy" else n?.title ?: "GitHub", Modifier.size(26.dp).graphicsLayer { alpha = if (src == k) 1f else 0.45f }, tint = Color.White)
                     if (Places.locked("page:$k")) Icon(Icons.Outlined.Lock, L("Locked"), Modifier.align(Alignment.BottomEnd).padding(2.dp).size(14.dp).clip(CircleShape).background(Color.Black), tint = Color.White)
                 }
             }
             Box(Modifier.size(44.dp).clip(CircleShape).clickable { adding = true }, contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Add, L("Add account"), Modifier.graphicsLayer { alpha = 0.7f }) }
             Box(Modifier.weight(1f))
-            if (src != "dc" && src != "gh" && (talk || ig != null)) IconButton({
+            if ((src == "ig" && ig != null) || (src == "rd" && rd != null)) IconButton({ savedOpen = !savedOpen }) { Icon(if (savedOpen) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder, L("Bookmarks")) }
+            if (src != "dc" && src != "gh" && src != "fo" && (talk || ig != null)) IconButton({
                 searching = !searching
                 if (!searching) { typed = ""; query = "" } else scope.launch { cache.list.scrollToItem(0) }
             }) { Icon(if (searching) Icons.Outlined.Close else Icons.Outlined.Search, L("Search")) }
-            if (src != "dc" && src != "gh") IconButton({ settings = true }) { Icon(Icons.Outlined.Settings, L("Settings")) }
+            if (src != "dc" && src != "gh" && src != "fo") IconButton({ settings = true }) { Icon(Icons.Outlined.Settings, L("Settings")) }
         }
         if (redditDlg) RedditKeyDialog { redditDlg = false; if (it) { rToken = ""; mySubs = null; scope.launch { load(true) } } }
         if (settings) FeedSettings({ settings = false }) {
@@ -929,6 +961,12 @@ fun FeedScreen() {
             return@Column
         }
         if (src == "gh") { GitPane(Modifier.weight(1f)); return@Column }
+        if (src == "fo") { ForumPane(Modifier.weight(1f)); return@Column }
+        if (savedOpen && ((src == "ig" && ig != null) || (src == "rd" && rd != null))) {
+            androidx.activity.compose.BackHandler { savedOpen = false }
+            androidx.compose.runtime.key(src) { SavedPane(src, { sub -> savedOpen = false; query = sub; typed = sub }, Modifier.weight(1f)) }
+            return@Column
+        }
         if (src == "tt" && tt != null) { AccountChips(Network.TIKTOK); androidx.compose.runtime.key(tt.id) { TikTokPane(tt.id, Modifier.weight(1f)) }; return@Column }
         if (src == "dc" && dc != null) { AccountChips(Network.DISCORD); androidx.compose.runtime.key(dc.id) { DiscordPane(dc.id, Modifier.weight(1f)) }; return@Column }
         if (query.isBlank() && !searching) AccountChips(if (src == "ig") Network.INSTAGRAM else Network.REDDIT)
@@ -1186,6 +1224,13 @@ internal fun PostCard(p: FeedPost, covered: Boolean, reveal: () -> Unit, openSub
                 IconButton({ talking = true }) { Icon(Icons.Outlined.ModeComment, L("Comments"), Modifier.size(22.dp)) }
             }
             if (p.net == Network.REDDIT) IconButton({ comments = true }) { Icon(Icons.Outlined.ModeComment, L("Comments"), Modifier.size(22.dp)) }
+            if (p.net == Network.INSTAGRAM || (p.net == Network.REDDIT && p.lemmy == 0L && p.id.startsWith("t3_"))) {
+                val kept = savedMarks[p.id] == true
+                IconButton({
+                    savedMarks[p.id] = !kept
+                    likes.launch { if (!savePost(p, !kept)) { savedMarks[p.id] = kept; android.widget.Toast.makeText(app.booper.engine.Engine.appContext(), L("Could not save"), android.widget.Toast.LENGTH_SHORT).show() } }
+                }) { Icon(if (kept) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder, L("Bookmarks"), Modifier.size(22.dp)) }
+            }
             if (m != null || p.link.isNotBlank()) IconButton({ sharing = GalleryItem(m?.url.orEmpty(), m?.video == true, link = p.link) }) { Icon(Icons.Outlined.Share, L("Share"), Modifier.size(22.dp)) }
         }
         if (p.media.isNotEmpty()) caption()
