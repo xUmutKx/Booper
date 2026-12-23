@@ -37,7 +37,7 @@ object Expire {
             var left = 0
             mine.forEach { (k, m) ->
                 val net = Store.account(k.substringBefore('|'))?.network?.id ?: return@forEach
-                runCatching { Mobile.deleteMessage(k.substringBefore('|'), net, k.substringAfter('|'), m.id) }
+                runCatching { Mobile.expireMessage(k.substringBefore('|'), net, k.substringAfter('|'), m.id) }
                     .onSuccess { Store.removeMessage(k, m.id) }.onFailure { left++ }
             }
             synchronized(this@Expire) {
