@@ -1,5 +1,7 @@
 package app.booper.ui
 
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.text.font.FontWeight
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.async
 import androidx.compose.material.icons.outlined.ModeComment
@@ -433,17 +435,23 @@ fun GalleryScreen(items: List<GalleryItem>, start: Int) {
                         val low = remember(it0.src, mv) { Engine.isPreview(it0.src) }
                         if (low && current) LaunchedEffect(it0.src) { Native.downloadMedia(Ui.chatKey, it0.src) }
                         if (model != null && mv >= 0) {
-                            androidx.compose.runtime.key(low) { AsyncImage(model, null, zm, contentScale = ContentScale.Fit) }
+                            androidx.compose.runtime.key(low) { RetryImage(model, zm) }
                             if (low) CircularProgressIndicator(color = Color.White)
                         }
                         else { LaunchedEffect(it0.src) { Native.downloadMedia(Ui.chatKey, it0.src) }; CircularProgressIndicator(color = Color.White) }
                     }
                     else -> {
                         val url = if (mv >= 0) videoUrl(it0.src)?.let { u -> remember(u, current) { fetchedVideo(u)?.absolutePath ?: u } } else null
-                        if (current && url != null) VideoPlayer(url, emptyMap(), !paused, if (fast) 2f else 1f, video, zm,
-                            onError = { Toast.makeText(ctx, L("Could not play video"), Toast.LENGTH_SHORT).show() }, onEnd = { video.seek(0); paused = true; controls = true })
+                        // a video that does not start is tried twice more before it is given up
+                        var tries by remember(url) { mutableStateOf(0) }
+                        var dead by remember(url) { mutableStateOf(false) }
+                        if (current && url != null && !dead) androidx.compose.runtime.key(tries) {
+                            VideoPlayer(url, emptyMap(), !paused, if (fast) 2f else 1f, video, zm,
+                                onError = { if (tries < 2) tries++ else dead = true }, onEnd = { video.seek(0); paused = true; controls = true })
+                        }
+                        else if (current && dead) LoadFailed(L("Could not play video")) { tries = 0; dead = false }
                         else {
-                            imageModel(it0.src)?.let { m -> AsyncImage(m, null, zm, contentScale = ContentScale.Fit) }
+                            imageModel(it0.src)?.let { m -> RetryImage(m, zm) }
                             if (current) { LaunchedEffect(it0.src) { Native.downloadMedia(Ui.chatKey, it0.src) }; CircularProgressIndicator(color = Color.White) }
                         }
                     }
@@ -493,6 +501,34 @@ fun GalleryScreen(items: List<GalleryItem>, start: Int) {
 }
 
 private fun androidx.compose.ui.input.pointer.PointerInputChange.positionChanged() = position != previousPosition
+
+/** A picture that is asked for again by itself when it does not come, and says so instead of staying black. */
+@Composable
+private fun RetryImage(model: Any, modifier: Modifier) {
+    var tries by remember(model) { mutableStateOf(0) }
+    var failed by remember(model) { mutableStateOf(false) }
+    var shown by remember(model) { mutableStateOf(false) }
+    LaunchedEffect(model, failed) { if (failed && tries < 3) { delay(900L * (tries + 1)); failed = false; tries++ } }
+    // addresses copied out of a page may still carry "&amp;"; Reddit's preview host refuses some, the original then works
+    val data: Any = if (model is String) model.replace("&amp;", "&").let { u ->
+        if (tries >= 2 && "://preview.redd.it/" in u) u.substringBefore('?').replace("://preview.redd.it/", "://i.redd.it/") else u
+    } else model
+    val ctx = LocalContext.current
+    Box(contentAlignment = Alignment.Center) {
+        androidx.compose.runtime.key(tries) {
+            val request = coil.request.ImageRequest.Builder(ctx).data(data).apply { if (tries > 0) { addHeader("Accept", "image/*"); memoryCachePolicy(coil.request.CachePolicy.WRITE_ONLY); diskCachePolicy(coil.request.CachePolicy.WRITE_ONLY) } }.build()
+            AsyncImage(request, null, modifier, contentScale = ContentScale.Fit, onSuccess = { shown = true }, onError = { failed = true })
+        }
+        if (failed && tries >= 3) LoadFailed(L("Could not load")) { tries = 0; failed = false }
+        else if (!shown) CircularProgressIndicator(color = Color.White)
+    }
+}
+
+@Composable
+private fun LoadFailed(what: String, again: () -> Unit) = Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    Text(what, color = Color(0xFF9A9A9E), fontSize = 14.sp)
+    Text(L("Try again"), Modifier.clip(CircleShape).clickable(onClick = again).padding(horizontal = 18.dp, vertical = 10.dp), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+}
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable

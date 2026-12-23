@@ -341,6 +341,8 @@ fun AccountsScreen() {
                     NetTile(a.network, 32.dp, a.id); Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f).clickable { rename = a.id }) {
                         Text(a.name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        val mail = accountMail(a)
+                        if (mail.isNotEmpty() && mail != a.name) Text(mail, fontSize = 12.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(status[a.id] ?: if (a.loggedIn) L("Connected") else L("Login required"), fontSize = 12.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     BSwitch(a.enabled) { v ->

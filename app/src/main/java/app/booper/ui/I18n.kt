@@ -655,6 +655,7 @@ private val TR: Map<String, String> = hashMapOf(
     "Sakura tree" to "Sakura ağacı",
     "Emojis on notification buttons" to "Bildirim düğmelerinde emoji",
     "Off: plain signs, a tick, a cross and a heart" to "Kapalıyken sade işaretler: tik, çarpı, kalp",
+    "Could not load" to "Yüklenemedi",
     "Votes" to "Oylar",
     "Votes are anonymous" to "Oylar gizli",
     "Color by sender" to "Gönderene göre renk",
