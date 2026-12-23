@@ -388,6 +388,11 @@ object Native : Listener {
         val net = net(key)
         runCatching { Mobile.sharpPreview(key.substringBefore('|'), net, src.removePrefix("bm:")) }
     }
+    /** The name WhatsApp shows to others; [done] gets the reason when it did not work. */
+    fun setMyName(accId: String, name: String, done: (String?) -> Unit) = io.launch {
+        val error = runCatching { Mobile.setMyName(accId, "whatsapp", name) }.exceptionOrNull()?.let { it.message ?: "" }
+        kotlinx.coroutines.withContext(Dispatchers.Main) { done(error) }
+    }
     fun downloadMedia(key: String, src: String) = io.launch {
         val net = net(key)
         runCatching { Mobile.downloadMedia(key.substringBefore('|'), net, src.removePrefix("bm:").replace(".thumb.jpg", ".mp4")) }

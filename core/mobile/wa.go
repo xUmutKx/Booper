@@ -19,6 +19,7 @@ import (
 	"booper/core/meowcaller"
 
 	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/appstate"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waHistorySync"
 	"go.mau.fi/whatsmeow/store/sqlstore"
@@ -1020,9 +1021,13 @@ func (a *waAccount) sendMediaCtx(ctx context.Context, chat, mime, name string, d
 		msg = &waE2E.Message{DocumentMessage: &waE2E.DocumentMessage{ContextInfo: who, Caption: proto.String(caption), FileName: proto.String(name), Title: proto.String(name), Mimetype: proto.String(mime),
 			URL: &up.URL, DirectPath: &up.DirectPath, MediaKey: up.MediaKey, FileEncSHA256: up.FileEncSHA256, FileSHA256: up.FileSHA256, FileLength: ln}}
 	}
+	// a photo or video is opened once only when it travels inside the view-once envelope; the flag alone is not enough
+	if viewOnce && (kind == "image" || kind == "video") {
+		msg = &waE2E.Message{ViewOnceMessageV2: &waE2E.FutureProofMessage{Message: msg}}
+	}
 	if !channel {
 		at := proto.Int64(time.Now().Unix()) // without it an iPhone may take the file for one that is long gone
-		for _, m := range []*waE2E.Message{msg, msg.GetViewOnceMessageV2Extension().GetMessage()} {
+		for _, m := range []*waE2E.Message{msg, msg.GetViewOnceMessageV2().GetMessage(), msg.GetViewOnceMessageV2Extension().GetMessage()} {
 			switch {
 			case m.GetImageMessage() != nil:
 				m.ImageMessage.MediaKeyTimestamp = at
@@ -1045,10 +1050,8 @@ func (a *waAccount) sendMediaCtx(ctx context.Context, chat, mime, name string, d
 	}
 	key := "wa_" + safe(resp.ID)
 	caption = shown
-	if viewOnce {
-		caption = strings.TrimSpace("View once " + caption)
-	}
-	m := jMsg{ID: resp.ID, Out: true, Text: caption, Time: hm(resp.Timestamp), Date: dmy(resp.Timestamp), TS: resp.Timestamp.UnixMilli()}
+	once := viewOnce && (kind == "image" || kind == "video" || kind == "audio")
+	m := jMsg{ID: resp.ID, Out: true, VO: once, Text: caption, Time: hm(resp.Timestamp), Date: dmy(resp.Timestamp), TS: resp.Timestamp.UnixMilli()}
 	ext := map[string]string{"image": ".jpg", "video": ".mp4", "audio": ".ogg"}[kind]
 	if ext != "" {
 		_ = os.WriteFile(mediaPath(key+ext), data, 0o600)
@@ -1604,4 +1607,22 @@ func (a *waAccount) sharpen(name string) {
 	if os.WriteFile(p+".full.part", data, 0o600) == nil && os.Rename(p+".full.part", p+".full") == nil {
 		emit("media", a.id, map[string]any{"key": name})
 	}
+}
+
+// setMyName changes the name other people see for this account, as the phone's profile page does.
+func (a *waAccount) setMyName(name string) error {
+	if err := a.init(); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := a.client.SendAppState(ctx, appstate.BuildSettingPushName(name)); err != nil {
+		return err
+	}
+	a.client.Store.PushName = name
+	if err := a.client.Store.Save(ctx); err != nil {
+		return err
+	}
+	_ = a.client.SendPresence(ctx, types.PresenceAvailable)
+	return nil
 }

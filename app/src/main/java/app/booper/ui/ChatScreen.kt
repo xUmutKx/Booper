@@ -2107,7 +2107,10 @@ private fun ViewOnceCard(chatKey: String, msg: Message, bg: Color, fg: Color, sh
         }
         Spacer(Modifier.width(10.dp))
         Column {
-            Text(label, color = fg.copy(alpha = if (opened) 0.6f else 1f), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(label, color = fg.copy(alpha = if (opened) 0.6f else 1f), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                if (!opened) Icon(Icons.Outlined.Visibility, L("View once"), Modifier.padding(start = 6.dp).size(16.dp), tint = fg.copy(alpha = 0.7f))
+            }
             if (sub != null) Text(sub, color = fg.copy(alpha = 0.6f), fontSize = 12.sp)
         }
     }

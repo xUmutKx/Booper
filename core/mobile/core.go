@@ -526,6 +526,14 @@ func SendViewOnce(acc, network, chat, mime, name string, data []byte, caption st
 	return SendMedia(acc, network, chat, mime, name, data, caption)
 }
 
+// SetMyName changes the account's own profile name on WhatsApp.
+func SetMyName(acc, network, name string) error {
+	if network != "whatsapp" {
+		return fmt.Errorf("not supported")
+	}
+	return waEnsure(acc).setMyName(name)
+}
+
 // GroupDetails returns {"description":...,"people":[{name,phone,admin}]} for a WhatsApp group.
 func GroupDetails(acc, network, chat string) string {
 	switch network {

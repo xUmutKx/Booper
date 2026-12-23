@@ -301,9 +301,29 @@ fun AccountsScreen() {
     rename?.let { id ->
         val a = accounts.firstOrNull { it.id == id }
         var typed by remember(id) { mutableStateOf(a?.name.orEmpty()) }
+        val wa = a?.network == Network.WHATSAPP && a.loggedIn
+        var there by remember(id) { mutableStateOf(wa) }
+        val ctx = LocalContext.current
         AlertDialog(onDismissRequest = { rename = null }, title = { Text(L("Rename")) },
-            text = { OutlinedTextField(typed, { typed = it }, singleLine = true) },
-            confirmButton = { TextButton({ val n = typed.trim(); if (a != null && n.isNotEmpty()) Store.updateAccount(a.copy(name = n, custom = true)); rename = null }) { Text(L("Save")) } },
+            text = {
+                Column {
+                    OutlinedTextField(typed, { typed = it }, singleLine = true)
+                    if (wa) Row(Modifier.fillMaxWidth().clickable { there = !there }.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        androidx.compose.material3.Checkbox(there, { there = it })
+                        Text(L("Change my name on WhatsApp too"), fontSize = 14.sp)
+                    }
+                }
+            },
+            confirmButton = { TextButton({
+                val n = typed.trim()
+                if (a != null && n.isNotEmpty()) {
+                    Store.updateAccount(a.copy(name = n, custom = true))
+                    if (there) app.booper.engine.Native.setMyName(a.id, n.take(25)) { e ->
+                        android.widget.Toast.makeText(ctx, if (e == null) L("Name changed on WhatsApp") else L("WhatsApp did not take the name") + ": " + e, android.widget.Toast.LENGTH_LONG).show()
+                    }
+                }
+                rename = null
+            }) { Text(L("Save")) } },
             dismissButton = { TextButton({ rename = null }) { Text(L("Cancel")) } })
     }
     val isMain = { a: app.booper.data.Account -> a.network.kind == Kind.NATIVE || a.network == Network.TIKTOK }
