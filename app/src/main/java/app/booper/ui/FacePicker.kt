@@ -2,6 +2,10 @@ package app.booper.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -37,23 +41,36 @@ import app.booper.engine.Faces
 internal fun DrawnFace(face: IntArray, size: Dp) =
     Canvas(Modifier.size(size).clip(CircleShape)) { drawIntoCanvas { Faces.draw(it.nativeCanvas, this.size.width, face) } }
 
-/** A chat's avatar put together part by part; it is used everywhere the chat's photo is shown. */
+/** A picture for someone: suggestions in the two styles, put together part by part, or one from the gallery. */
 @Composable
-fun FacePicker(key: String, name: String, onDismiss: () -> Unit) {
-    var face by remember(key) { mutableStateOf(Faces.chosen(key) ?: Faces.of(name)) }
-    val parts = listOf(L("Head"), L("Hair and hat"), L("Glasses"), L("Mouth"), L("Clothes"))
-    fun step(i: Int, by: Int) { face = face.copyOf().also { it[i] = Math.floorMod(it[i] + by, Faces.counts[i]) } }
-    AlertDialog(onDismissRequest = onDismiss, containerColor = Color.Black, title = { Text(L("Avatar")) },
+fun FacePicker(key: String, name: String, gallery: () -> Unit, onDismiss: () -> Unit) {
+    val had = remember(key) { Faces.chosen(key) }
+    var style by remember(key) { mutableStateOf(if (had?.size == 5 || had == null && Faces.style == Faces.DRAWN) Faces.DRAWN else Faces.SIMPLE) }
+    var face by remember(key) { mutableStateOf(had ?: Faces.of(name, style)) }
+    var round by remember(key) { mutableStateOf(0) }
+    val ideas = remember(style, round) { (0 until 8).map { Faces.of("$name $round $it", style) } }
+    val parts = if (style == Faces.SIMPLE) listOf(L("Background"), L("Person"), L("Extra")) else listOf(L("Head"), L("Hair and hat"), L("Glasses"), L("Mouth"), L("Clothes"))
+    fun step(i: Int, by: Int) { face = face.copyOf().also { it[i] = Math.floorMod(it[i] + by, Faces.counts(style)[i]) } }
+    fun kind(s: Int) { if (s != style) { style = s; face = Faces.of(name, s) } }
+    AlertDialog(onDismissRequest = onDismiss, containerColor = Color.Black, title = { Text(L("Set profile picture")) },
         confirmButton = { TextButton({ Faces.keep(key, face); onDismiss() }) { Text(L("Save")) } },
-        dismissButton = {
-            Row {
-                TextButton({ Engine.setAvatarOverride(key, null); onDismiss() }) { Text(L("Default")) }
-                TextButton({ face = IntArray(Faces.counts.size) { (0 until Faces.counts[it]).random() } }) { Text(L("Surprise me")) }
-            }
-        },
+        dismissButton = { TextButton({ Engine.setAvatarOverride(key, null); onDismiss() }) { Text(L("Default")) } },
         text = {
-            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                androidx.compose.foundation.layout.Box(Modifier.border(1.dp, Color.White.copy(alpha = 0.3f), CircleShape)) { DrawnFace(face, 140.dp) }
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.border(1.dp, Color.White.copy(alpha = 0.3f), CircleShape)) { DrawnFace(face, 120.dp) }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Pill(L("Simple"), style == Faces.SIMPLE) { kind(Faces.SIMPLE) }
+                    Pill(L("Drawn"), style == Faces.DRAWN) { kind(Faces.DRAWN) }
+                }
+                ideas.chunked(4).forEach { line ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        line.forEach { f -> Box(Modifier.clip(CircleShape).border(1.dp, Color.White.copy(alpha = 0.3f), CircleShape).clickable { face = f }) { DrawnFace(f, 52.dp) } }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Pill(L("More suggestions"), false) { round++ }
+                    Pill(L("From gallery"), false) { gallery() }
+                }
                 parts.forEachIndexed { i, label ->
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         IconButton({ step(i, -1) }) { Icon(Icons.Outlined.ChevronLeft, null) }

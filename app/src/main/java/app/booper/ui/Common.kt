@@ -149,7 +149,7 @@ fun Avatar(src: String?, title: String, size: Dp = 56.dp, network: Network? = nu
             Modifier.size(size).clip(CircleShape).background(Color.Black).let { if (model == null) it.border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape) else it }.let { if (obscure && Build.VERSION.SDK_INT >= 31) it.blur(12.dp) else it },
             contentAlignment = Alignment.Center
         ) {
-            if (model == null && app.booper.engine.Faces.on) DrawnFace(app.booper.engine.Faces.of(title), size)
+            if (model == null && app.booper.engine.Faces.style > 0) DrawnFace(app.booper.engine.Faces.of(title), size)
             else Text(initials, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = (size.value * 0.34f).sp)
             // signed addresses change all the time, the picture behind them does not: it is kept under its own name
             val ctx = androidx.compose.ui.platform.LocalContext.current

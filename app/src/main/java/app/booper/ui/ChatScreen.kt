@@ -1794,7 +1794,7 @@ fun ChatInfoScreen(key: String) {
         "merge" -> MergePicker(key) { dlg = "" }
         "sound" -> ChatSoundDialog(key, m) { dlg = "" }
         "icon" -> GroupIconPicker(key) { dlg = "" }
-        "face" -> FacePicker(key, c?.name().orEmpty()) { dlg = "" }
+        "face" -> FacePicker(key, c?.name().orEmpty(), { dlg = "photos" }) { dlg = "" }
         "look" -> LookSheet(key, m) { dlg = "" }
         "note" -> NoteSheet(key, m.note) { dlg = "" }
         "photos" -> PhotosSheet(key, if (c?.group == true) ({ dlg = "icon" }) else null, if (c?.group == true) null else ({ dlg = "face" })) { dlg = "" }

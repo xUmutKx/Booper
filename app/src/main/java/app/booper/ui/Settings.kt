@@ -1,6 +1,5 @@
 package app.booper.ui
 
-import androidx.compose.material.icons.outlined.Face
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Sell
 import androidx.compose.material.icons.outlined.Backup
@@ -823,7 +822,14 @@ fun CustomizeScreen() {
         item { Header(L("Chat")) }
         item { SwitchRow(Icons.Outlined.CameraAlt, L("Camera button in composer"), null, s.cameraButton) { v -> set { it.copy(cameraButton = v) } } }
         item { SwitchRow(Icons.Outlined.Link, L("Link previews"), null, s.linkPreviews) { v -> set { it.copy(linkPreviews = v) } } }
-        item { SwitchRow(Icons.Outlined.Face, L("Drawn avatars"), L("People without a photo get a drawn face instead of letters"), app.booper.engine.Faces.on) { v -> app.booper.engine.Faces.on = v } }
+        item {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp)) {
+                Text(L("People without a photo"), fontSize = 16.sp)
+                Row(Modifier.padding(top = 8.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+                    listOf(L("Letters"), L("Simple"), L("Drawn")).forEachIndexed { i, n -> Pill(n, app.booper.engine.Faces.style == i) { app.booper.engine.Faces.style = i } }
+                }
+            }
+        }
         item {
             val store = androidx.compose.ui.platform.LocalContext.current.getSharedPreferences("booper", 0)
             var on by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(store.getBoolean("socialTiktok", false)) }

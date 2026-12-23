@@ -605,7 +605,7 @@ object Notifier {
     /** AMOLED black circle with white initials, used when a chat has no photo. */
     private fun initialsBitmap(title: String): android.graphics.Bitmap {
         val size = 192
-        if (Faces.on) return circle(Faces.bitmap(Faces.of(title), size))
+        if (Faces.style > 0) return circle(Faces.bitmap(Faces.of(title), size))
         val out = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
         val cv = android.graphics.Canvas(out)
         val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)

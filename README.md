@@ -18,7 +18,7 @@ No Booper server, no Booper account, no Google Play Services. Inspired by Beeper
 
 <p align="center"><img src="docs/chats.png" alt="One inbox" width="100%"></p>
 
-- Drawn avatars (hat, glasses, clothes) for people without a photo, switched on in Settings and picked on the profile picture; letters otherwise
+- For people without a photo: letters, simple black-and-white figures or detailed drawings, chosen in Settings or per person on the profile picture
 - Unified inbox with favourites, spaces, labels, archive, low priority, locked chats and local groups across networks
 - Swipe actions, long-press menu, snooze, reminders, send later, folders
 - Sent, delivered and read times; deleted and edited messages can be kept

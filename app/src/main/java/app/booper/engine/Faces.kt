@@ -10,16 +10,37 @@ import androidx.compose.runtime.setValue
 import androidx.core.graphics.PathParser
 
 /**
- * Drawn avatars, white lines on black, for people who have no photo. Every part is path data in a square of 100;
- * a face is one choice of each part, told apart by its hat, glasses or clothes.
+ * Avatars for people who have no photo, without colour. Every part is path data in a square of 100. Two kinds: a simple
+ * filled figure on a grey of choice with one thing that tells it apart (3 numbers), and a detailed line drawing (5 numbers).
  */
 object Faces {
     private fun sp() = Engine.appContext().getSharedPreferences("booper", 0)
-    private var read: Boolean? by mutableStateOf(null)
-    /** Whether people without a photo are drawn instead of shown by their letters. */
-    var on: Boolean
-        get() = read ?: sp().getBoolean("drawnFaces", false)
-        set(v) { read = v; sp().edit().putBoolean("drawnFaces", v).apply() }
+    const val LETTERS = 0
+    const val SIMPLE = 1
+    const val DRAWN = 2
+    private var read: Int? by mutableStateOf(null)
+    /** What people without a photo are shown as. */
+    var style: Int
+        get() = read ?: sp().getInt("faceStyle", LETTERS)
+        set(v) { read = v; sp().edit().putInt("faceStyle", v).apply() }
+
+    private val grounds = intArrayOf(0xFF000000.toInt(), 0xFF1C1C1E.toInt(), 0xFF3A3A3C.toInt(), 0xFF636366.toInt(), 0xFFAEAEB2.toInt(), 0xFFF2F2F7.toInt())
+    private const val SHOULDERS = "M17 100 C19 74 35 65 50 65 C65 65 81 74 83 100 Z"
+    private const val HEAD = "M32 40 a18 19 0 1 0 36 0 a18 19 0 1 0 -36 0 Z"
+    /** Neither, short hair, long hair, a bun, curls: drawn behind the head, then on it. */
+    private val behind = listOf("", "", "M28 40 C26 12 74 12 72 40 L76 68 H24 Z", "M41 17 a9 9 0 1 1 18 0 a9 9 0 1 1 -18 0 Z",
+        "M50 14 q10 -6 16 3 q11 1 9 12 q8 8 0 16 q2 10 -9 11 H34 q-11 -1 -9 -11 q-8 -8 0 -16 q-2 -11 9 -12 q6 -9 16 -3 Z")
+    private val above = listOf("", "M32 38 C30 14 68 14 68 38 C60 36 54 32 52 27 C46 34 40 37 32 38 Z", "M32 38 C32 16 68 16 68 38 C58 34 50 28 46 24 C43 31 38 36 32 38 Z",
+        "M32 37 C32 16 68 16 68 37 C60 27 40 27 32 37 Z", "M33 34 C34 18 66 18 67 34 C58 29 42 29 33 34 Z")
+    /** Nothing, cap, beanie, brimmed hat, glasses, sunglasses, headphones, bow tie. */
+    private val extras = listOf("",
+        "M31 31 C31 10 69 10 69 31 Z M60 26 H86 Q86 32 78 32 H60 Z",
+        "M30 33 C30 8 70 8 70 33 Z M30 27 H70 V35 H30 Z M45 12 a5 5 0 1 1 10 0 a5 5 0 1 1 -10 0 Z",
+        "M20 28 H80 V33 H20 Z M34 30 L37 11 Q50 7 63 11 L66 30 Z",
+        "M34 40 a7.5 7.5 0 1 0 15 0 a7.5 7.5 0 1 0 -15 0 Z M51 40 a7.5 7.5 0 1 0 15 0 a7.5 7.5 0 1 0 -15 0 Z",
+        "M33 35 H49 Q49 48 41 48 Q33 48 33 35 Z M51 35 H67 Q67 48 59 48 Q51 48 51 35 Z M47 36 H53 V39 H47 Z",
+        "M29 40 C29 8 71 8 71 40 L66 40 C66 14 34 14 34 40 Z M26 36 H35 V54 H26 Z M65 36 H74 V54 H65 Z",
+        "M50 74 L36 66 V82 Z M50 74 L64 66 V82 Z")
 
     private val heads = listOf(
         "M33 40 a17 19 0 1 0 34 0 a17 19 0 1 0 -34 0 Z",
@@ -52,16 +73,46 @@ object Faces {
         "M18 100 C20 74 34 68 42 66 Q50 75 58 66 C66 68 80 74 82 100 M24 83 H76 M20 93 H80",
         "M18 100 C20 74 34 68 42 66 L50 72 L58 66 C66 68 80 74 82 100 M50 72 L46 78 L50 96 L54 78 Z")
 
-    /** How many there are of each part, in the order a face is written: head, hair or hat, glasses, mouth, clothes. */
-    val counts = listOf(heads.size, tops.size, glasses.size, mouths.size, clothes.size)
+    /** How many there are of each part. Simple: background, person, extra. Drawn: head, hair or hat, glasses, mouth, clothes. */
+    fun counts(style: Int) = if (style == SIMPLE) listOf(grounds.size, behind.size, extras.size) else listOf(heads.size, tops.size, glasses.size, mouths.size, clothes.size)
 
     /** The face a name gets by itself, the same every time. */
-    fun of(name: String): IntArray {
+    fun of(name: String, style: Int = this.style): IntArray {
         var h = Engine.hash(name.trim().lowercase()).hashCode().toLong() and 0xffffffffL
-        return IntArray(counts.size) { i -> (h % counts[i]).toInt().also { h /= counts[i] } }
+        val n = counts(style)
+        // by itself a simple figure stays on the darker greys
+        return IntArray(n.size) { i -> (h % n[i]).toInt().also { h /= n[i] } }.also { if (style == SIMPLE) it[0] %= 4 }
+    }
+
+    private fun simple(c: Canvas, face: IntArray) {
+        val ground = Math.floorMod(face[0], grounds.size)
+        val dark = ground < 4
+        fun paint(v: Int) = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = v }
+        val back = paint(grounds[ground])
+        val skin = paint(if (dark) 0xFFF2F2F7.toInt() else 0xFF1C1C1E.toInt())
+        val soft = paint(if (dark) 0xFF8E8E93.toInt() else 0xFF48484A.toInt())
+        val gap = Paint(back).apply { style = Paint.Style.STROKE; strokeWidth = 2.4f; strokeJoin = Paint.Join.ROUND }
+        fun part(d: String, p: Paint) {
+            if (d.isEmpty()) return
+            val path = PathParser.createPathFromPathData(d) ?: return
+            c.drawPath(path, p); c.drawPath(path, gap)
+        }
+        c.drawRect(0f, 0f, 100f, 100f, back)
+        val who = Math.floorMod(face[1], behind.size)
+        val extra = Math.floorMod(face[2], extras.size)
+        part(behind[who], soft)
+        part(SHOULDERS, skin)
+        part(HEAD, skin)
+        // a hat takes the place of the hair on top
+        if (extra !in 1..3) part(above[who], soft)
+        when (extra) {
+            4 -> PathParser.createPathFromPathData(extras[4])?.let { c.drawPath(it, Paint(soft).apply { style = Paint.Style.STROKE; strokeWidth = 3.4f }); c.drawLine(49f, 39f, 51f, 39f, Paint(soft).apply { strokeWidth = 3.4f }) }
+            else -> part(extras[extra], soft)
+        }
     }
 
     fun draw(c: Canvas, size: Float, face: IntArray) {
+        if (face.size == 3) { c.save(); c.scale(size / 100f, size / 100f); simple(c, face); c.restore(); return }
         val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 3f; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND; color = Color.WHITE }
         val black = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK }
         val white = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
@@ -92,7 +143,7 @@ object Faces {
         Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888).also { draw(Canvas(it), size.toFloat(), face) }
 
     /** The face the user put together for a chat, to go on from there next time. */
-    fun chosen(key: String): IntArray? = sp().getString("face_$key", null)?.split(',')?.mapNotNull { it.toIntOrNull() }?.takeIf { it.size == counts.size }?.toIntArray()
+    fun chosen(key: String): IntArray? = sp().getString("face_$key", null)?.split(',')?.mapNotNull { it.toIntOrNull() }?.takeIf { it.size == 3 || it.size == 5 }?.toIntArray()
     fun keep(key: String, face: IntArray) {
         Engine.setAvatarOverride(key, java.io.ByteArrayOutputStream().also { bitmap(face).compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray())
         sp().edit().putString("face_$key", face.joinToString(",")).apply()
