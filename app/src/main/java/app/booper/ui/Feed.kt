@@ -1,5 +1,6 @@
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.FavoriteBorder
@@ -677,7 +678,33 @@ private object SeenPosts {
         LinkedHashSet(sp().getString("ids", "").orEmpty().split('\n').filter { it.isNotEmpty() })
             .also { it.addAll(rsp().getStringSet("feedSeen", emptySet()).orEmpty()) }
     }
-    fun all(): Set<String> = HashSet(ids)
+    // posts of people you follow on Instagram stay a while longer: id to the time it was first on the screen
+    private const val KEPT = 3 * 3600_000L
+    private val young: HashMap<String, Long> by lazy {
+        HashMap(sp().getString("young", "").orEmpty().split('\n').mapNotNull { l -> l.substringAfterLast(' ').toLongOrNull()?.let { l.substringBeforeLast(' ') to it } }.toMap())
+    }
+    private fun keepYoung() {
+        val limit = System.currentTimeMillis() - KEPT
+        young.values.removeAll { it < limit }
+        sp().edit().putString("young", young.entries.joinToString("\n") { it.key + " " + it.value }).apply()
+    }
+    fun all(): Set<String> {
+        val limit = System.currentTimeMillis() - KEPT
+        return HashSet(ids).apply { young.forEach { (id, at) -> if (at > limit) remove(id) } }
+    }
+    /** Seen on the screen; from now on it counts in three hours. */
+    fun later(new: List<String>) {
+        val fresh = new.filter { it !in ids }
+        if (fresh.isEmpty()) return
+        fresh.forEach { young[it] = System.currentTimeMillis() }
+        keepYoung()
+        add(fresh)
+    }
+    /** Liked or hidden by hand: gone with the next reload, however new it is. */
+    fun done(id: String) {
+        if (young.remove(id) != null) keepYoung()
+        add(listOf(id))
+    }
     fun add(new: List<String>) {
         var changed = false
         new.forEach { if (ids.add(it)) changed = true }
@@ -818,7 +845,11 @@ fun FeedScreen() {
     LaunchedEffect(state) {
         snapshotFlow {
             if (dragging) emptyList() else state.layoutInfo.let { info -> info.visibleItemsInfo.filter { it.offset < info.viewportEndOffset - 200 }.mapNotNull { (it.key as? String)?.takeIf { k -> k != "stories" } } }
-        }.collect { SeenPosts.add(it) }
+        }.collect { on ->
+            // followed people's Instagram posts count after three hours, everything else at once
+            val kept = posts.filter { it.id in on && it.net == Network.INSTAGRAM && !it.suggested && igLiked[it.id] != true }.map { it.id }.toSet()
+            SeenPosts.later(on.filter { it in kept }); SeenPosts.add(on.filterNot { it in kept })
+        }
     }
     LaunchedEffect(rd?.id) { if (rd != null) RedditFilter.flush() }
     val orange = androidx.compose.material3.FilterChipDefaults.filterChipColors(selectedContainerColor = Color(0xFFFF4500), selectedLabelColor = Color.White, selectedLeadingIconColor = Color.White)
@@ -937,7 +968,7 @@ fun FeedScreen() {
             // Instagram and WhatsApp stories; without an Instagram account the WhatsApp ones are still there
             if ((src == "ig" || ig == null) && !nsfwOnly && query.isBlank()) item(key = "stories") { StoriesRow() }
             itemsIndexed(shown, key = { _, p -> p.id }) { _, p ->
-                PostCard(p, covered(p), { revealed.add(p.id) }, { sub -> goTo(sub) }, hide = { SeenPosts.add(listOf(p.id)); cache.hiddenSeen.value += p.id },
+                PostCard(p, covered(p), { revealed.add(p.id) }, { sub -> goTo(sub) }, hide = { SeenPosts.done(p.id); cache.hiddenSeen.value += p.id },
                     onFlair = if (inR) { x: String -> seek = ""; find = "flair:$x" } else null) { url ->
                     // swiping in the viewer goes on through every photo and video of the posts below
                     val all = shown.filterNot { covered(it) }.flatMap { x -> x.media.map { GalleryItem(it.url, it.video, link = x.link) } }
@@ -951,6 +982,11 @@ fun FeedScreen() {
             }
         }
         ScrollThumb(state, Modifier.align(Alignment.CenterEnd)) { dragging = it }
+        val deep by remember(state) { androidx.compose.runtime.derivedStateOf { state.firstVisibleItemIndex > 3 } }
+        if (deep) Box(Modifier.align(Alignment.BottomEnd).padding(end = 24.dp, bottom = 16.dp).size(46.dp).clip(CircleShape).background(Color.Black).border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
+            .clickable { scope.launch { if (state.firstVisibleItemIndex > 8) state.scrollToItem(8); state.animateScrollToItem(0) } }, contentAlignment = Alignment.Center) {
+            Icon(Icons.Outlined.ArrowUpward, L("Back to the top"), Modifier.size(22.dp), tint = Color.White)
+        }
         }
     }
     }
@@ -1122,6 +1158,7 @@ internal fun PostCard(p: FeedPost, covered: Boolean, reveal: () -> Unit, openSub
                 IconButton({
                     val acc = igAcc() ?: return@IconButton
                     igLiked[p.id] = !liked
+                    if (!liked) SeenPosts.done(p.id)
                     likes.launch {
                         withContext(Dispatchers.IO) { runCatching { Native.igLike(acc, p.id, !liked) } }
                             .onFailure { igLiked[p.id] = liked; android.widget.Toast.makeText(app.booper.engine.Engine.appContext(), it.message, android.widget.Toast.LENGTH_SHORT).show() }
