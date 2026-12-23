@@ -478,7 +478,7 @@ object Notifier {
             .setContentIntent(open)
             .setGroup(acc.id)
         // Android gives a notification three buttons: emojis and words (a tap on either shows three to choose from) and Reply
-        s.emojis().firstOrNull()?.let { nb.addAction(NotificationCompat.Action.Builder(0, it, pickPi(c.key, "emoji")).setShowsUserInterface(false).build()) }
+        marks().firstOrNull()?.let { nb.addAction(NotificationCompat.Action.Builder(0, it, pickPi(c.key, "emoji")).setShowsUserInterface(false).build()) }
         words().firstOrNull()?.let { nb.addAction(NotificationCompat.Action.Builder(0, it + "…", pickPi(c.key, "words")).setShowsUserInterface(false).build()) }
         val input = RemoteInput.Builder("reply").setLabel(L("Message")).build()
         nb.addAction(if (s.inlineReply) NotificationCompat.Action.Builder(0, L("Reply"), replyPi)
@@ -689,6 +689,9 @@ object Notifier {
     /** After an inline reply: keep the notification and show the sent message in the thread. */
     private val threads = HashMap<String, Pair<NotificationCompat.Builder, NotificationCompat.MessagingStyle>>()
 
+    /** Plain signs on the buttons unless coloured emojis are asked for. */
+    private fun marks(): List<String> = if (Extra.flag("emojiButtons")) Prefs.v.emojis().take(3) else listOf("\u2713", "\u2717", "\u2665\uFE0E")
+
     /** The ready answers offered as words, the person's own when written in settings. */
     fun words(): List<String> = Extra.text("quickWords").split(',').map { it.trim() }.filter { it.isNotEmpty() }.take(3)
         .ifEmpty { listOf(L("Okay"), L("In a bit"), L("Sure")) }
@@ -700,7 +703,7 @@ object Notifier {
     fun pick(key: String, set: String) = runCatching {
         val (b, _) = synchronized(threads) { threads[key] } ?: return@runCatching
         b.clearActions()
-        (if (set == "words") words() else Prefs.v.emojis().take(3)).forEachIndexed { i, e ->
+        (if (set == "words") words() else marks()).forEachIndexed { i, e ->
             val pi = PendingIntent.getBroadcast(app, key.hashCode(), Intent(app, ActionReceiver::class.java).setAction(ActionReceiver.REPLY)
                 .setData(android.net.Uri.parse("booper:$set/$i/${android.net.Uri.encode(key)}")).putExtra("chat", key).putExtra("emoji", e),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)

@@ -1027,6 +1027,7 @@ fun NotificationsScreen() {
                     confirmButton = { TextButton({ app.booper.data.Extra.put("quickWords", t.trim()); ask = false }) { Text(L("Save")) } })
             }
         }
+        item { SwitchRow(Icons.Outlined.Key, L("Emojis on notification buttons"), L("Off: plain signs, a tick, a cross and a heart"), app.booper.data.Extra.flag("emojiButtons")) { app.booper.data.Extra.set("emojiButtons", it) } }
         item { SwitchRow(Icons.Outlined.Key, L("Hide content on the lock screen"), L("Only \"New message\" shows while the phone is locked"), app.booper.data.Extra.flag("hideOnLock")) { app.booper.data.Extra.set("hideOnLock", it) } }
         item { SwitchRow(Icons.Outlined.Key, L("Missed call reminder"), L("Half an hour after a missed call"), app.booper.data.Extra.flag("callReminder")) { app.booper.data.Extra.set("callReminder", it) } }
         item {

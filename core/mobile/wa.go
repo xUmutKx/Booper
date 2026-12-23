@@ -738,7 +738,8 @@ func textOf(m *waE2E.Message) (string, string) {
 
 func (a *waAccount) toMsg(e *events.Message) (jMsg, bool) {
 	msg := e.Message
-	if msg == nil || msg.GetProtocolMessage() != nil {
+	// the moving part of a motion photo is not a message of its own
+	if msg == nil || msg.GetProtocolMessage() != nil || msg.GetMessageContextInfo().GetMessageAssociation().GetAssociationType() == waE2E.MessageAssociation_MOTION_PHOTO {
 		return jMsg{}, false
 	}
 	a.mu.Lock()
@@ -997,6 +998,13 @@ func (a *waAccount) sendMediaCtx(ctx context.Context, chat, mime, name string, d
 	}
 	mt := map[string]whatsmeow.MediaType{"image": whatsmeow.MediaImage, "video": whatsmeow.MediaVideo, "audio": whatsmeow.MediaAudio, "document": whatsmeow.MediaDocument}[kind]
 	channel := jid.Server == types.NewsletterServer
+	// a motion photo goes as the still picture, and its moving part follows as a child of it
+	var clip []byte
+	if kind == "image" && !viewOnce && !channel {
+		if at := motionStart(data); at > 0 {
+			clip, data = data[at:], data[:at]
+		}
+	}
 	upload := a.client.Upload
 	if channel {
 		upload = a.client.UploadNewsletter
@@ -1057,6 +1065,12 @@ func (a *waAccount) sendMediaCtx(ctx context.Context, chat, mime, name string, d
 			}
 		}
 	}
+	if clip != nil {
+		if msg.ImageMessage.ContextInfo == nil {
+			msg.ImageMessage.ContextInfo = &waE2E.ContextInfo{}
+		}
+		msg.ImageMessage.ContextInfo.PairedMediaType = waE2E.ContextInfo_MOTION_PHOTO_PARENT.Enum()
+	}
 	var extra []whatsmeow.SendRequestExtra
 	if channel {
 		extra = []whatsmeow.SendRequestExtra{{MediaHandle: up.Handle}}
@@ -1064,6 +1078,9 @@ func (a *waAccount) sendMediaCtx(ctx context.Context, chat, mime, name string, d
 	resp, err := a.client.SendMessage(ctx, jid, msg, extra...)
 	if err != nil {
 		return "", err
+	}
+	if clip != nil {
+		fail(a.id, "motion photo", a.sendMotion(ctx, jid, resp.ID, clip))
 	}
 	key := "wa_" + safe(resp.ID)
 	caption = shown
