@@ -43,7 +43,7 @@ internal class MailList(val acc: String, val folder: String) {
  */
 internal object MailBoxes {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    init { scope.launch { Engine.front.collectLatest { if (it <= 0) { kotlinx.coroutines.delay(20_000); MailStore.rest() } } } }
+    init { scope.launch { Engine.front.collectLatest { if (it <= 0) { kotlinx.coroutines.delay(10 * 60_000L); MailStore.rest() } } } }
     var folder by mutableStateOf("INBOX")
     val state = LazyListState()
     private val lists = HashMap<String, MailList>()
@@ -103,11 +103,11 @@ internal object MailBoxes {
         l.heads.value = (page + l.heads.value.filter { it.uid !in ids && (it.date > until || it.date < since) }).distinctBy { it.uid }.sortedByDescending { it.date }
     }
 
-    /** The newest unread mails are fetched before they are opened; not on mobile data. */
+    /** The newest mails, unread ones first, are fetched before they are opened; not on mobile data. */
     private fun ahead(l: MailList) {
         if (!Native.freeNet()) return
         scope.launch {
-            l.heads.value.filter { it.unread }.take(5).forEach { h ->
+            l.heads.value.take(40).sortedByDescending { it.unread }.take(15).forEach { h ->
                 if (withContext(Dispatchers.IO) { bodyFile(l.acc, l.folder, h.uid).exists() }) return@forEach
                 val b = runCatching { MailStore.run(l.acc) { it.peek(l.folder, h.uid) } }.getOrNull() ?: return@launch
                 keep(l.acc, l.folder, h.uid, b)

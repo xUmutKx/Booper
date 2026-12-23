@@ -227,7 +227,7 @@ object MailStore {
         }
         try { if (a.page >= 0) gmailRoom.withPermit { go() } else go() }
         // nobody used it for a while: closed
-        finally { MailBoxes.scope.launch { kotlinx.coroutines.delay(5 * 60_000L); if (System.currentTimeMillis() - slot.used >= 5 * 60_000L - 500) shut(slot) } }
+        finally { MailBoxes.scope.launch { kotlinx.coroutines.delay(20 * 60_000L); if (System.currentTimeMillis() - slot.used >= 20 * 60_000L - 500) shut(slot) } }
     }
     /** The app is away: no page and no connection stays open behind it. */
     fun rest() = slots.values.forEach { shut(it) }
@@ -728,6 +728,8 @@ fun MailViewScreen(acc: String, folder: String, uid: Long, from: String, subject
                         useWideViewPort = true; loadWithOverviewMode = true; setSupportZoom(true); builtInZoomControls = true; displayZoomControls = false
                     }
                     webViewClient = object : android.webkit.WebViewClient() {
+                        override fun onPageCommitVisible(v: android.webkit.WebView, u: String?) { v.postDelayed({ v.alpha = 1f }, 60) }
+                        override fun onPageFinished(v: android.webkit.WebView, u: String?) { v.alpha = 1f }
                         override fun shouldOverrideUrlLoading(v: android.webkit.WebView, r: android.webkit.WebResourceRequest): Boolean {
                             runCatching { c.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, r.url)) }; return true
                         }
@@ -739,7 +741,7 @@ fun MailViewScreen(acc: String, folder: String, uid: Long, from: String, subject
                     }
                 } }, update = { w ->
                     val want = page to pics
-                    if (w.tag != want) { w.tag = want; w.settings.blockNetworkImage = !pics; w.settings.blockNetworkLoads = !pics; w.loadDataWithBaseURL(null, page, "text/html", "utf-8", null) }
+                    if (w.tag != want) { w.tag = want; w.settings.blockNetworkImage = !pics; w.settings.blockNetworkLoads = !pics; w.alpha = 0f; w.loadDataWithBaseURL(null, page, "text/html", "utf-8", null); w.postDelayed({ w.alpha = 1f }, 1500) }
                 }, onRelease = { it.destroy() }, modifier = Modifier.fillMaxSize())
             }
         }
