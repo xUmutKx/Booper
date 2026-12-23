@@ -173,6 +173,9 @@ class AiTalk(val app: PageAi, id0: String, title0: String, private val path: Str
     var tool by mutableStateOf("")
     private var modelSet = ""
     private var opening: Job? = null
+    /** Its screen is there. */
+    private var shown = false
+    private val address get() = (if (app.gem) "/app/" else "/c/") + id
     val fresh get() = id.isEmpty() && items.isEmpty()
 
     private fun turns(o: JSONObject?): List<AiTurn> {
@@ -214,6 +217,8 @@ class AiTalk(val app: PageAi, id0: String, title0: String, private val path: Str
     }
 
     fun open() {
+        shown = true
+        if (id.isNotEmpty()) Notifier.cancel(app.accId + "|" + address)
         if (opening?.isActive == true || working) return
         opening = app.scope.launch {
             loading = items.isEmpty() && id.isNotEmpty(); problem = ""
@@ -227,7 +232,7 @@ class AiTalk(val app: PageAi, id0: String, title0: String, private val path: Str
             } catch (e: CancellationException) { throw e } catch (e: Throwable) { problem = app.fail(e) } finally { loading = false }
         }
     }
-    fun close() { opening?.cancel(); app.keep(this) }
+    fun close() { shown = false; opening?.cancel(); app.keep(this) }
 
     private suspend fun read(first: Boolean) {
         if (!app.gem) {
@@ -263,9 +268,9 @@ class AiTalk(val app: PageAi, id0: String, title0: String, private val path: Str
         opening?.cancel()
         val mine = AiTurn("me" + System.nanoTime(), true, text, files = files.map { it.name }, waiting = true)
         val before = items.filter { !it.failed }; items = before + mine
-        working = true; problem = ""
+        working = true; problem = ""; halted = false
         app.scope.launch {
-            var sent = false
+            var sent = false; var done = false
             try {
                 own {
                     val old = app.snap(1); val had = old?.optInt("mine") ?: 0; val last = turns(old).lastOrNull()?.id
@@ -285,9 +290,13 @@ class AiTalk(val app: PageAi, id0: String, title0: String, private val path: Str
                     app.following = job; job.join()
                 }
                 if (id.isNotEmpty() && !temp && problem.isEmpty()) { app.keep(this@AiTalk); if (!app.gem) runCatching { read(false) }; runCatching { app.load() }; app.rows.firstOrNull { it.id == id }?.let { title = it.title } }
+                done = sent && problem.isEmpty() && !halted
             } catch (e: CancellationException) { throw e } catch (e: Throwable) {
                 problem = app.fail(e); if (!sent) items = before + mine.copy(waiting = false, failed = true)
             } finally { working = false; items = items.map { if (it.live) it.copy(live = false) else it } }
+            if (done && id.isNotEmpty() && !temp && !(shown && Engine.front.value > 0)) items.lastOrNull()?.takeIf { !it.me }?.let { a ->
+                Store.account(app.accId)?.let { Notifier.answer(it, address, title, a.text.ifBlank { if (a.images.isNotEmpty()) L("Photo") else "" }) }
+            }
         }
         return true
     }
@@ -296,6 +305,8 @@ class AiTalk(val app: PageAi, id0: String, title0: String, private val path: Str
         try {
             while (true) {
                 delay(if (System.currentTimeMillis() - begun < 30_000) 350 else 700)
+                // with Booper out of sight the page would be put to sleep in the middle of the answer
+                if (Engine.front.value <= 0) Engine.wakeWeb(60_000)
                 val s = app.snap(2)
                 if (s == null) { if (++gone > 40) throw IOException(L("The page did not answer")); app.ready(); continue }
                 gone = 0
@@ -311,6 +322,8 @@ class AiTalk(val app: PageAi, id0: String, title0: String, private val path: Str
             }
         } catch (e: CancellationException) { throw e } catch (e: Throwable) { problem = app.fail(e) }
     }
-    fun stop() = app.scope.launch { runCatching { app.now("stop()") } }
+    /** Stopped by the user: that needs no notification. */
+    private var halted = false
+    fun stop() = app.scope.launch { halted = true; runCatching { app.now("stop()") } }
     fun again(x: AiTurn) { items = items.filter { it.id != x.id }; send(x.text, emptyList()) }
 }

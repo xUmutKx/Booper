@@ -290,6 +290,14 @@ object Notifier {
         }.start()
     }
 
+    /** An assistant finished its answer while nobody was looking at it. [id]: the chat's address, as in the inbox. */
+    fun answer(acc: Account, id: String, title: String, text: String) {
+        val key = acc.id + "|" + id
+        val plain = text.replace(Regex("(?m)^\\s*#+\\s*|\\*\\*|`+"), "").replace(Regex("\\s*\\n\\s*"), "\n").trim().take(500)
+        val c = Store.chat(key) ?: Chat(acc.id, id, title.ifBlank { acc.network.title.substringBefore(" ·") })
+        message(acc, c.copy(title = title.ifBlank { c.title }, preview = plain.ifBlank { L("The answer is ready") }))
+    }
+
     private val recentWeb = HashMap<String, Long>()
     fun fromWeb(acc: Account, title: String, body: String, tag: String) {
         // Web notifications are used only when the list diff can't see the chat (e.g. list not rendered).

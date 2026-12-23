@@ -93,6 +93,7 @@ object Ai {
             Store.setChatField(key) { it.copy(preview = reply.take(200), time = hm.format(Date()), order = System.currentTimeMillis()) }
             Store.setStatus(acc.id, L("Connected"))
             writing.value = writing.value - key
+            if (!stopped) Store.chat(key)?.let { Notifier.answer(acc, it.id, it.title, reply) }
         }
     }
 

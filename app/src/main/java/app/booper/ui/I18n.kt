@@ -405,6 +405,8 @@ private val TR: Map<String, String> = hashMapOf(
     "Tap to send · long-press for favorite/delete · + makes a sticker from a photo" to "Göndermek için dokun · favori/sil için basılı tut · + fotoğraftan çıkartma yapar",
     "Remove from favorites" to "Favorilerden çıkar",
     "Add to favorites" to "Favorilere ekle",
+    "The answer is ready" to "Cevap hazır",
+    "Claude asks for permission" to "Claude izin istiyor",
     "Photo" to "Fotoğraf",
     "Sticker" to "Çıkartma",
     "Video" to "Video",

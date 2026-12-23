@@ -1,5 +1,6 @@
 package app.booper.engine
 
+import app.booper.data.Store
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -86,7 +87,25 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
     private var answer: Job? = null
     private val surface = if (kind == "chat") "chat" else "code"
 
+    /** Its screen is there. */
+    private var shown = false
+    private val address get() = "/$kind/" + if (kind == "code") "session_" + id.removePrefix("cse_").removePrefix("session_") else id
+    private var watch: Job? = null
+    @Volatile private var halted = false
+    private var told = ""
+    /** The page is kept running while an answer is written, also with Booper out of sight. */
+    private fun awake() { if (watch?.isActive != true) watch = scope.launch { while (isActive && working) { if (Engine.front.value <= 0) Engine.wakeWeb(60_000); delay(20_000) } } }
+    /** It stopped working: whoever is not looking hears of it, also when it waits for a yes. */
+    private fun ended() {
+        val last = items.lastOrNull { it is ClaudeItem.Answer || it is ClaudeItem.Ask || it is ClaudeItem.Choose }
+        val text = when (last) { is ClaudeItem.Answer -> last.text; is ClaudeItem.Ask -> L("Claude asks for permission") + ": " + last.title; is ClaudeItem.Choose -> last.questions.firstOrNull()?.text.orEmpty(); else -> null }
+        if (text != null && !halted && !temp && kind != "duet" && id.isNotEmpty() && last?.id != told && !(shown && Engine.front.value > 0)) Store.account(app.accId)?.let { told = last?.id.orEmpty(); Notifier.answer(it, address, title, text) }
+        if (!shown) { follow?.cancel(); follow = null }
+    }
+
     fun open() {
+        shown = true
+        if (id.isNotEmpty() && kind != "duet") Notifier.cancel(app.accId + "|" + address)
         if (follow?.isActive == true) return
         if (id.isEmpty()) { loading = false; app.run { }; return }
         follow = scope.launch {
@@ -104,7 +123,13 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         }
     }
     /** An answer that is being written goes on; only the listening stops. */
-    fun close() { follow?.cancel(); follow = null }
+    fun close() {
+        shown = false
+        val f = follow ?: return
+        if (kind != "code" || !working) { f.cancel(); follow = null; return }
+        // a session at work is listened to a while longer, so that its end can be told
+        scope.launch { delay(30 * 60_000L); if (!shown && follow === f) { f.cancel(); follow = null } }
+    }
     private fun fail(e: Throwable) { problem = e.message ?: L("Did not work") }
     private fun act(f: suspend () -> Unit) = scope.launch { try { app.start(); f() } catch (e: CancellationException) { throw e } catch (e: Throwable) { fail(e) } }
 
@@ -158,7 +183,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         val mine = ClaudeItem.Said("me" + System.nanoTime(), text, files.map { it.name }, System.currentTimeMillis(), true)
         items = items + mine
         answer = scope.launch {
-            var shown = false
+            var begun = false; var good = false
             try {
                 app.start(); if (org.isEmpty()) org = app.org
                 val fresh = id.isEmpty(); if (fresh) { id = app.newChat(temp); org = app.org }
@@ -168,14 +193,14 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
                     .put("tools", JSONArray().put(JSONObject().put("type", "web_search_v0").put("name", "web_search")))
                 model.ifEmpty { app.model["chat"].orEmpty() }.let { if (it.isNotEmpty()) b.put("model", it) }
                 val t = app.thinking(); t.keys().forEach { b.put(it, t.get(it)) }
-                working = true; since = System.currentTimeMillis(); doing = L("Thinking…"); problem = ""
+                working = true; since = System.currentTimeMillis(); doing = L("Thinking…"); problem = ""; halted = false; awake()
                 val content = ArrayList<JSONObject>(); val parts = HashMap<Int, StringBuilder>()
                 val before = items.filter { it.id != mine.id } + mine.copy(waiting = false); var drawn = 0L
-                fun draw(force: Boolean) { val now = System.currentTimeMillis(); if (force || now - drawn > 60) { drawn = now; items = before + synchronized(content) { blocks("live", content, now, true) }; shown = true } }
+                fun draw(force: Boolean) { val now = System.currentTimeMillis(); if (force || now - drawn > 60) { drawn = now; items = before + synchronized(content) { blocks("live", content, now, true) }; begun = true } }
                 app.stream("POST", "/api/organizations/$org/chat_conversations/$id/completion", b, org) { d ->
                     val e = JSONObject(d); val n = e.optInt("index", -1)
                     when (e.str("type")) {
-                        "message_start" -> { shown = true }
+                        "message_start" -> { begun = true }
                         "content_block_start" -> { val c = e.optJSONObject("content_block") ?: JSONObject(); synchronized(content) { while (content.size <= n) content += JSONObject(); content[n] = c }
                             doing = when (c.str("type")) { "thinking" -> L("Thinking…"); "tool_use" -> c.str("message").ifBlank { c.str("integration_name").ifBlank { c.str("name") } }; "text" -> L("Writing…"); else -> doing }; draw(true) }
                         "content_block_delta" -> synchronized(content) { content.getOrNull(n) }?.let { c ->
@@ -197,11 +222,13 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
                 throwLater?.let { throwLater = null; throw ClaudeApp.Failed(0, it) }
                 if (fresh && !temp) runCatching { app.ask("POST", "/api/organizations/$org/chat_conversations/$id/title", JSONObject().put("message_content", text).put("recent_titles", JSONArray()), org).str("title").let { if (it.isNotBlank()) title = it } }
                 if (!temp) runCatching { app.loadChats() }
+                good = true
             } catch (e: CancellationException) { throw e } catch (e: Throwable) {
-                fail(e); if (!shown) items = items.map { if (it.id == mine.id) mine.copy(waiting = false, failed = true) else it }
+                fail(e); if (!begun) items = items.map { if (it.id == mine.id) mine.copy(waiting = false, failed = true) else it }
             } finally { working = false; doing = "" }
             answer = null
-            if (shown) runCatching { loadChat() }
+            if (begun) runCatching { loadChat() }
+            if (good) ended()
             if (follow?.isActive != true) return@launch
         }
     }
@@ -357,11 +384,13 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         val asks = out.any { it is ClaudeItem.Ask || it is ClaudeItem.Choose }
         // the events say it first; the server knows better when a run was cut off
         val quiet = System.currentTimeMillis() - (list.lastOrNull()?.optLong("_at") ?: 0L) > 40_000
+        val was = working
         working = !asks && (if (quiet && serverSays != null) serverSays == "working" else on)
         since = from.takeIf { it > 0 } ?: since
         doing = if (!working) "" else when { live.isNotEmpty() -> L("Writing…"); now != null -> now.tool + "  " + now.title; liveStatus == "compacting" -> L("Summarizing earlier messages…"); liveTask.isNotBlank() -> liveTask; else -> L("Thinking…") }
         todo?.let { todos = it }
         items = out
+        if (working) { if (!was) halted = false; awake() } else if (was) scope.launch { delay(2500); if (!working) ended() }
     }
     private var liveStatus = ""
 
@@ -392,6 +421,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
     }
 
     fun stop() {
+        halted = true
         if (kind == "chat") { val a = answer; act { if (id.isNotEmpty()) runCatching { app.ask("POST", "/api/organizations/$org/chat_conversations/$id/stop_response", JSONObject(), org) }; delay(600); a?.cancel(); working = false; doing = "" ; runCatching { loadChat() } } }
         else if (kind == "code") act { control("interrupt") }
     }
