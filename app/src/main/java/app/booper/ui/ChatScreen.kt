@@ -639,8 +639,11 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                 Row(Modifier.weight(1f).clickable { if (!quick) Nav.push(Screen.ChatInfo(key)) }, verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = if (quick) Arrangement.Center else Arrangement.Start) {
                     val head = if (mv >= 0) chat?.avatarSrc() else null
-                    Box(Modifier.clip(CircleShape).clickable { if (quick) return@clickable; if (head != null) Nav.push(Screen.MediaView(head)) else Nav.push(Screen.ChatInfo(key)) }) {
-                        if (chat?.group == true && head == null) GroupHead(chat.key, 38.dp) else Avatar(head, chat?.name() ?: "", 38.dp, badge = false)
+                    Box {
+                        Box(Modifier.clip(CircleShape).clickable { if (quick) return@clickable; if (head != null) Nav.push(Screen.MediaView(head)) else Nav.push(Screen.ChatInfo(key)) }) {
+                            if (chat?.group == true && head == null) GroupHead(chat.key, 38.dp) else Avatar(head, chat?.name() ?: "", 38.dp, badge = false)
+                        }
+                        if (chat?.group != true) OnlineDot(links, 12.dp, Modifier.align(Alignment.TopEnd))
                     }
                     Spacer(Modifier.width(12.dp))
                     Column {
@@ -1396,6 +1399,12 @@ private fun LinkCard(url: String) {
     }
 }
 
+/** A green dot at the edge of a person's picture while they are online. */
+@Composable
+internal fun OnlineDot(keys: List<String>, size: androidx.compose.ui.unit.Dp, modifier: Modifier) {
+    if (keys.any { Native.presence[it]?.first == true }) Box(modifier.size(size).clip(CircleShape).background(Color.Black).padding(2.dp).clip(CircleShape).background(Color(0xFF25D366)))
+}
+
 /** "online" or when they were last here, from whichever id of the person tells it; null when nothing is known. */
 private fun seenText(keys: List<String>): String? {
     val all = keys.mapNotNull { Native.presence[it] }
@@ -1547,6 +1556,11 @@ fun ChatInfoScreen(key: String) {
                 TextButton({ ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link), null)); gLink = null }) { Text(L("Share")) }
             } })
     }
+    // the page of one person keeps asking whether they are online
+    if (c != null && !c.group && acc?.network?.native == true) DisposableEffect(key) {
+        val job = scope.launch { while (true) { kotlinx.coroutines.delay(800); Native.lookOnline(key); kotlinx.coroutines.delay(30_000) } }
+        onDispose { job.cancel(); if (Engine.visibleChat != key) Native.close(key) }
+    }
     val off = app.booper.data.Prefs.s.collectAsState().value.infoHidden.split(',').toSet()
     LazyColumn(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally, contentPadding = PaddingValues(bottom = 40.dp)) {
         item { Row(Modifier.fillMaxWidth().padding(10.dp)) { IconButton({ Nav.pop() }) { Icon(Icons.Outlined.Close, null, Modifier.size(24.dp)) } } }
@@ -1558,6 +1572,7 @@ fun ChatInfoScreen(key: String) {
                     val l = (Engine.photos(key) + listOfNotNull(c?.avatar)).distinct().map { GalleryItem(it, false) }
                     if (l.isNotEmpty()) Nav.push(Screen.Gallery(l, 0))
                 }) { if (c?.group == true && avs == null) GroupHead(c.key, 88.dp) else Avatar(avs, c?.name() ?: "", 88.dp, badge = false) }
+                if (c?.group != true) OnlineDot(Store.linked(key), 20.dp, Modifier.align(Alignment.TopEnd))
                 Box(Modifier.align(Alignment.BottomEnd).offset(x = 4.dp, y = 4.dp).size(30.dp).clip(CircleShape).background(Color.White)
                     .clickable { dlg = "photos" }, contentAlignment = Alignment.Center) {
                     Icon(Icons.Outlined.PhotoCamera, null, tint = Color.Black, modifier = Modifier.size(16.dp))

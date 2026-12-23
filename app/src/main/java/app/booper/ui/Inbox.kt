@@ -669,6 +669,7 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
             val gsrc = if (mv >= 0) c.avatarSrc() else null
             if (c.group && gsrc == null) GroupHead(c.key, av)
             else Avatar(gsrc, c.name(), av, acc?.network, m.locked, s.netBadges, c.accountId)
+            if (!c.group) OnlineDot(listOf(c.key), 14.dp, Modifier.align(Alignment.TopEnd))
             if (c.key in Ui.selected) Icon(Icons.Outlined.CheckCircle, null, Modifier.align(Alignment.BottomStart).size(22.dp).clip(CircleShape).background(Color.Black), tint = Color.White)
         }
         Spacer(Modifier.width(14.dp))

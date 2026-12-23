@@ -320,6 +320,10 @@ func (a *waAccount) handle(evt any) {
 			p["seen"] = e.LastSeen.UnixMilli()
 		}
 		emit("presence", a.id, p)
+		// a chat may be known by either of the person's two addresses
+		if raw := e.From.ToNonAD().String(); raw != p["chat"] {
+			emit("presence", a.id, map[string]any{"chat": raw, "on": p["on"], "seen": p["seen"]})
+		}
 	case *events.PairSuccess:
 		state(a.id, true, "Syncing chats…", e.BusinessName)
 	case *events.LoggedOut:
@@ -1275,6 +1279,12 @@ func (a *waAccount) chatOpen(chat string, on bool) {
 		_ = a.client.SendPresence(ctx, types.PresenceAvailable)
 		if jid.Server != types.GroupServer {
 			_ = a.client.SubscribePresence(ctx, jid)
+			// WhatsApp answers for the other address of the person in newer accounts
+			if jid.Server == types.DefaultUserServer && a.client.Store.LIDs != nil {
+				if lid, e := a.client.Store.LIDs.GetLIDForPN(ctx, jid); e == nil && !lid.IsEmpty() {
+					_ = a.client.SubscribePresence(ctx, lid)
+				}
+			}
 		}
 	} else {
 		// back to offline so the phone keeps getting its own notifications

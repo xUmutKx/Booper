@@ -485,7 +485,15 @@ object Native : Listener {
         }
     }
     /** WhatsApp only sends "typing…" while this device is online in the chat. */
-    fun close(key: String) = io.launch { if (!Prefs.v.incognito) runCatching { Mobile.chatOpen(key.substringBefore('|'), net(key), chatId(key), false) } }
+    fun close(key: String) = io.launch {
+        if (Prefs.v.incognito) return@launch
+        runCatching { Mobile.chatOpen(key.substringBefore('|'), net(key), chatId(key), false) }
+        // nothing more is heard from here, so "online" must not stay on the screen for ever
+        if (Store.meta(key).watch) return@launch
+        presence[key]?.takeIf { it.first }?.let { presence[key] = false to 0L }
+    }
+    /** Asks again who is online, for a page that shows it without the chat being open. */
+    fun lookOnline(key: String) = io.launch { if (!Prefs.v.incognito) runCatching { Mobile.chatOpen(key.substringBefore('|'), net(key), chatId(key), true) } }
     /** Once a video is here, its first frame replaces WhatsApp's tiny blurry preview. */
     private fun videoCover(key: String) = runCatching {
         if (!key.endsWith(".mp4")) return@runCatching
