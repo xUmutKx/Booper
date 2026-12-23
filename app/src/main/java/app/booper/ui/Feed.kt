@@ -1130,6 +1130,8 @@ private fun readComments(list: org.json.JSONArray, depth: Int, out: MutableList<
 fun RedditComments(link: String, lemmy: Long = 0, close: () -> Unit) {
     var list by remember(link) { mutableStateOf<List<RComment>?>(null) }
     var err by remember(link) { mutableStateOf("") }
+    // folded comments, by their place in the list
+    val folded = remember(link) { androidx.compose.runtime.mutableStateListOf<Int>() }
     LaunchedEffect(link) {
         runCatching {
             if (lemmy != 0L) return@runCatching Lemmy.comments(lemmy)
@@ -1143,18 +1145,30 @@ fun RedditComments(link: String, lemmy: Long = 0, close: () -> Unit) {
         val l = list
         if (l == null) Text("…", Modifier.fillMaxWidth().padding(30.dp))
         else if (l.isEmpty()) Text(err.ifBlank { L("No comments") }, Modifier.fillMaxWidth().padding(30.dp))
-        else androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxWidth()) {
-            items(l.size) { i ->
+        // the top of the screen stays free above the comments
+        else androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxWidth().heightIn(max = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.78f).dp)) {
+            // what is under a folded comment is left out
+            val shown = ArrayList<Int>()
+            var under = Int.MAX_VALUE
+            l.forEachIndexed { i, c -> if (c.depth <= under) { shown.add(i); under = if (i in folded) c.depth else Int.MAX_VALUE } }
+            items(shown.size, key = { shown[it] }) { at ->
+                val i = shown[at]
                 val c = l[i]
-                Column(Modifier.fillMaxWidth().padding(start = (14 + minOf(c.depth, 5) * 14).dp, end = 14.dp, top = 6.dp, bottom = 6.dp)) {
+                val closed = i in folded
+                Column(Modifier.fillMaxWidth().clickable { if (closed) folded.remove(i) else folded.add(i) }.padding(start = (14 + minOf(c.depth, 5) * 14).dp, end = 14.dp, top = 6.dp, bottom = 6.dp)) {
                     // every person has a colour of their own
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         val col = nameColor(c.author)
                         Box(Modifier.size(20.dp).clip(CircleShape).background(col), contentAlignment = Alignment.Center) { Text(c.author.take(1).uppercase(), color = Color.White, fontSize = 11.sp, lineHeight = 12.sp, fontWeight = FontWeight.Bold) }
                         Text(c.author, Modifier.padding(start = 6.dp), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = col)
                         if (c.op || c.mod) Text(if (c.mod) "MOD" else "OP", Modifier.padding(start = 6.dp).border(1.dp, col, CircleShape).padding(horizontal = 6.dp), fontSize = 10.sp, lineHeight = 14.sp, color = col)
+                        if (closed) {
+                            var n = 0
+                            while (i + n + 1 < l.size && l[i + n + 1].depth > c.depth) n++
+                            Text("+" + (n + 1), Modifier.padding(start = 8.dp), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
-                    Text(redditText(c.body, MaterialTheme.colorScheme.primary), Modifier.padding(top = 2.dp), fontSize = 14.sp)
+                    if (!closed) Text(redditText(c.body, MaterialTheme.colorScheme.primary), Modifier.padding(top = 2.dp), fontSize = 14.sp)
                 }
             }
         }
