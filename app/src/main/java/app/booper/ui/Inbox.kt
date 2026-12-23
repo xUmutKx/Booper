@@ -307,7 +307,7 @@ fun runAction(a: String, c: Chat) {
 }
 
 /** How far a row has to be slid before its action happens. */
-private const val SWIPE_AT = 0.7f
+private const val SWIPE_AT = 0.22f
 
 @Composable
 fun InboxScreen() {
@@ -605,9 +605,10 @@ private fun SwipeRow(c: Chat, m: ChatMeta, s: Settings) {
         backgroundContent = {
             val dir = state.dismissDirection
             val act = if (dir == SwipeToDismissBoxValue.StartToEnd) s.swipeRight else s.swipeLeft
-            val p = state.progress.coerceIn(0f, 1f)
-            val armed = p > 0.32f
-            val scale by androidx.compose.animation.core.animateFloatAsState(if (armed) 1.25f else 0.8f + p, label = "swipeIcon")
+            // full as soon as letting go would do it
+            val p = if (rowWidth == 0) 0f else (kotlin.math.abs(runCatching { state.requireOffset() }.getOrDefault(0f)) / (rowWidth * SWIPE_AT)).coerceIn(0f, 1f)
+            val armed = p >= 1f
+            val scale by androidx.compose.animation.core.animateFloatAsState(if (armed) 1.25f else 0.7f + 0.3f * p, label = "swipeIcon")
             val bg = Color.Black
             if (dir != SwipeToDismissBoxValue.Settled) Box(Modifier.fillMaxSize().background(bg).padding(horizontal = 30.dp),
                 contentAlignment = if (dir == SwipeToDismissBoxValue.StartToEnd) Alignment.CenterStart else Alignment.CenterEnd) {
