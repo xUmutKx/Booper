@@ -1,0 +1,193 @@
+package mobile
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strconv"
+	"time"
+)
+
+// ---- Sharing from the own account: a post (with a song if wanted), a story, an Instant ----
+
+// IgMe says who the signed-in account is: {"user":..,"pic":..}.
+func IgMe(acc string) (string, error) {
+	a := igEnsure(acc)
+	res, err := a.ask("GET", "accounts/current_user/?edit=true", nil)
+	if err != nil {
+		return "", err
+	}
+	u := obj(res["user"])
+	b, err := json.Marshal(map[string]any{"user": str(u["username"]), "pic": str(u["profile_pic_url"])})
+	return string(b), err
+}
+
+type igTrack struct {
+	ID        string `json:"id"`
+	Cluster   string `json:"cluster"`
+	Canonical string `json:"canonical"`
+	Title     string `json:"title"`
+	Artist    string `json:"artist"`
+	Start     int64  `json:"start"`
+}
+
+// IgMusic searches Instagram's music for a song to put on a post.
+func IgMusic(acc, query string) (string, error) {
+	a := igEnsure(acc)
+	res, err := a.ask("GET", "music/audio_global_search/?"+url.Values{"query": {query}, "browse_session_id": {uuid4()}}.Encode(), nil)
+	if err != nil {
+		return "", err
+	}
+	out := []igTrack{}
+	for _, x := range arr(res["items"]) {
+		t := obj(obj(x)["track"])
+		if t == nil {
+			continue
+		}
+		id := str(t["audio_asset_id"])
+		if id == "" {
+			id = str(t["id"])
+		}
+		var start int64
+		if h := arr(t["highlight_start_times_in_ms"]); len(h) > 0 {
+			start = num(h[0])
+		}
+		if id != "" && str(t["audio_cluster_id"]) != "" {
+			out = append(out, igTrack{id, str(t["audio_cluster_id"]), str(t["music_canonical_id"]), str(t["title"]), str(t["display_artist"]), start})
+		}
+	}
+	b, err := json.Marshal(out)
+	return string(b), err
+}
+
+func (a *igAccount) rupload(data []byte) (string, error) {
+	uploadID := strconv.FormatInt(time.Now().UnixMilli(), 10)
+	entity := uploadID + "_0_" + strconv.FormatInt(1000000000+time.Now().UnixNano()%8999999999, 10)
+	params, _ := json.Marshal(map[string]any{"upload_id": uploadID, "media_type": "1", "retry_context": `{"num_step_auto_retry":0,"num_reupload":0,"num_step_manual_retry":0}`,
+		"image_compression": `{"lib_name":"moz","lib_version":"3.1.m","quality":"80"}`, "xsharing_user_ids": "[]"})
+	req, err := http.NewRequest("POST", "https://i.instagram.com/rupload_igphoto/"+entity, bytes.NewReader(data))
+	if err != nil {
+		return "", err
+	}
+	for k, v := range map[string]string{"User-Agent": igUA, "X-IG-App-ID": igAppID, "Authorization": a.s.Auth, "X-Instagram-Rupload-Params": string(params),
+		"X_FB_PHOTO_WATERFALL_ID": uuid4(), "X-Entity-Type": "image/jpeg", "Offset": "0", "X-Entity-Name": entity,
+		"X-Entity-Length": strconv.Itoa(len(data)), "Content-Type": "application/octet-stream"} {
+		req.Header.Set(k, v)
+	}
+	resp, err := a.http.Do(req)
+	if err != nil {
+		return "", err
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return "", fmt.Errorf("instagram upload failed (%d)", resp.StatusCode)
+	}
+	return uploadID, nil
+}
+
+// IgShare publishes a JPEG of width x height as kind "post", "story" or "instant". caption and track (one entry of
+// IgMusic as JSON, or "") are used by posts only.
+func IgShare(acc, kind string, data []byte, width, height int, caption, track string) error {
+	a := igEnsure(acc)
+	if a.s.Auth == "" {
+		return fmt.Errorf("instagram: not signed in")
+	}
+	var song *igTrack
+	if track != "" && kind == "post" {
+		song = &igTrack{}
+		if err := json.Unmarshal([]byte(track), song); err != nil {
+			return err
+		}
+	}
+	session := ""
+	if song != nil {
+		res, err := a.ask("POST", "music/music_in_feed_audio_browser/", url.Values{"product": {"music_in_feed"}, "_uuid": {a.s.UUID}, "browse_session_id": {uuid4()}})
+		if err != nil {
+			return err
+		}
+		if session = str(res["alacorn_session_id"]); session == "" {
+			return fmt.Errorf("instagram: music cannot be added right now")
+		}
+	}
+	uploadID, err := a.rupload(data)
+	if err != nil {
+		return err
+	}
+	now := time.Now().Unix()
+	body := map[string]any{"upload_id": uploadID, "_uuid": a.s.UUID, "_uid": a.s.UserID, "device_id": a.s.AndroidID, "source_type": "4",
+		"edits":  map[string]any{"crop_original_size": []float64{float64(width), float64(height)}, "crop_center": []float64{0, 0}, "crop_zoom": 1.0},
+		"extra":  map[string]any{"source_width": width, "source_height": height},
+		"device": map[string]any{"manufacturer": "samsung", "model": "SM-S911B", "android_version": 34, "android_release": "14"}}
+	var path string
+	switch kind {
+	case "post":
+		path = "media/configure/"
+		body["caption"] = caption
+		if song != nil {
+			music := map[string]any{"audio_asset_id": song.ID, "audio_cluster_id": song.Cluster, "audio_asset_start_time_in_ms": song.Start,
+				"derived_content_start_time_in_ms": 0, "overlap_duration_in_ms": 30000, "product": "music_in_feed",
+				"song_name": song.Title, "artist_name": song.Artist, "alacorn_session_id": session, "audio_apply_source": 0}
+			if song.Canonical != "" {
+				music["music_canonical_id"] = song.Canonical
+			}
+			body["music_params"] = music
+		}
+	case "story":
+		path = "media/configure_to_story/"
+		body["configure_mode"], body["client_timestamp"], body["client_shared_at"] = "1", strconv.FormatInt(now, 10), strconv.FormatInt(now-5, 10)
+		body["original_media_type"], body["capture_type"], body["creation_surface"] = "photo", "normal", "camera"
+	case "instant":
+		path = "media/configure_to_quick_snap/"
+		body["audience"], body["product_type"], body["source_type"] = "mutual_followers", "quick_snap", "3"
+		body["original_width"], body["original_height"] = "0", "0"
+		body["async_publish"], body["publish_id"], body["quick_snap_data"] = "1", "1", map[string]any{}
+	default:
+		return fmt.Errorf("instagram: unknown kind")
+	}
+	_, err = a.ask("POST", path, signed(body))
+	return err
+}
+
+// IgAccount reads what can be edited of the own profile.
+func IgAccount(acc string) (string, error) {
+	a := igEnsure(acc)
+	res, err := a.ask("GET", "accounts/current_user/?edit=true", nil)
+	if err != nil {
+		return "", err
+	}
+	u := obj(res["user"])
+	b, err := json.Marshal(map[string]any{"name": str(u["full_name"]), "bio": str(u["biography"]), "link": str(u["external_url"])})
+	return string(b), err
+}
+
+// IgEdit changes the own name, bio and link. Instagram wants the whole profile back, so the rest is read first and
+// sent as it is.
+func IgEdit(acc, name, bio, link string) error {
+	a := igEnsure(acc)
+	res, err := a.ask("GET", "accounts/current_user/?edit=true", nil)
+	if err != nil {
+		return err
+	}
+	u := obj(res["user"])
+	if str(u["username"]) == "" {
+		return fmt.Errorf("instagram: the profile could not be read")
+	}
+	_, err = a.ask("POST", "accounts/edit_profile/", signed(map[string]any{
+		"username": str(u["username"]), "email": str(u["email"]), "phone_number": str(u["phone_number"]),
+		"full_name": name, "biography": bio, "external_url": link, "_uuid": a.s.UUID, "_uid": a.s.UserID, "device_id": a.s.AndroidID,
+	}))
+	return err
+}
+
+// IgPicture changes the own profile picture to a JPEG.
+func IgPicture(acc string, data []byte) error {
+	a := igEnsure(acc)
+	uploadID, err := a.rupload(data)
+	if err != nil {
+		return err
+	}
+	_, err = a.ask("POST", "accounts/change_profile_picture/", url.Values{"upload_id": {uploadID}, "use_fbuploader": {"true"}, "_uuid": {a.s.UUID}})
+	return err
+}

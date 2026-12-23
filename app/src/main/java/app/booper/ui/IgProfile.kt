@@ -129,10 +129,14 @@ fun IgProfileScreen(accId: String, user: String) {
     var showStory by remember { mutableStateOf(false) }
     var opened by remember { mutableStateOf<StoryGroup?>(null) }
     var follows by remember { mutableStateOf<String?>(null) }
+    var editing by remember { mutableStateOf(false) }
+    var reload by remember { mutableStateOf(0) }
+    var mine by remember { mutableStateOf(false) }
+    LaunchedEffect(accId, user) { mine = withContext(Dispatchers.IO) { runCatching { JSONObject(Native.igMe(accId)).optString("user") == user }.getOrDefault(false) } }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val closed = page.person?.let { it.private && !it.following && it.user != Store.account(accId)?.name } == true
-    LaunchedEffect(page) {
-        if (page.person == null) withContext(Dispatchers.IO) { runCatching {
+    LaunchedEffect(page, reload) {
+        if (page.person == null || reload > 0) withContext(Dispatchers.IO) { runCatching {
             val o = JSONObject(Native.igProfile(accId, user))
             IgPerson(o.getJSONObject("person")) to o.optJSONObject("story")?.let { igStoryGroup(accId, it) }
         } }.onSuccess { (p, st) -> page.person = p; page.story = st }.onFailure { page.err = it.message ?: "Instagram" }
@@ -177,6 +181,7 @@ fun IgProfileScreen(accId: String, user: String) {
                         }
                         if (p.bio.isNotBlank()) Text(p.bio, fontSize = 14.sp)
                         if (p.link.isNotBlank()) Text(linkified(p.link), fontSize = 14.sp)
+                        if (mine) androidx.compose.material3.OutlinedButton({ editing = true }, Modifier.fillMaxWidth().padding(top = 8.dp)) { Text(L("Edit profile")) }
                     } else if (page.err.isBlank()) Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                     if (page.kept.isNotEmpty()) androidx.compose.foundation.lazy.LazyRow(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(page.kept.size) { i ->
@@ -212,6 +217,7 @@ fun IgProfileScreen(accId: String, user: String) {
     val st = page.story
     if (showStory && st != null) StoryViewer(listOf(st), 0) { showStory = false }
     opened?.let { g -> StoryViewer(listOf(g), 0) { opened = null } }
+    if (editing) IgEditDialog(accId) { changed -> editing = false; if (changed) reload++ }
     val who = page.person
     follows?.let { kind -> if (who != null) FollowSheet(accId, who.id, kind) { follows = null } }
 }

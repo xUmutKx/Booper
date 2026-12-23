@@ -1,5 +1,7 @@
 package app.booper.ui
 
+import androidx.compose.foundation.layout.offset
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.material.icons.automirrored.outlined.Send
@@ -193,7 +195,7 @@ fun StoryRing(name: String, size: Int, pic: String? = null, muted: Boolean = fal
             Text(name.trimStart('~', '+', ' ').take(1).uppercase().ifBlank { "?" }, color = Color.White, fontWeight = FontWeight.Bold, fontSize = (size / 2.6f).sp)
             if (pic != null) AsyncImage(pic, null, Modifier.fillMaxSize().clip(CircleShape), contentScale = ContentScale.Crop)
         }
-        if (net != null) NetBadge(net, Modifier.align(Alignment.BottomEnd), (size * 0.34f).dp.coerceAtLeast(16.dp))
+        if (net != null) NetBadge(net, Modifier.align(Alignment.BottomEnd).offset(3.dp, 3.dp), (size * 0.27f).dp.coerceAtLeast(14.dp))
     }
 }
 
@@ -232,7 +234,6 @@ fun StoryViewer(groups: List<StoryGroup>, start: Int, onClose: () -> Unit) {
     val bars = WindowInsets.systemBars.union(WindowInsets.displayCutout).asPaddingValues()
     androidx.compose.ui.window.Dialog(onClose, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         WholeScreen()
-        if (g.instant) NoScreenshots()
         Box(Modifier.fillMaxSize().background(Color.Black).padding(bars).pointerInput(gi, ii) {
             var downAt = 0L
             detectTapGestures(
@@ -285,10 +286,10 @@ fun StoryViewer(groups: List<StoryGroup>, start: Int, onClose: () -> Unit) {
                                 }
                             }) { Icon(if (liked) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder, L("Like"), tint = if (liked) Color(0xFFFF3B5C) else Color.White) }
                         }
-                        if (md != null && !g.instant) IconButton({
+                        if (md != null) IconButton({
                             scope.launch { android.widget.Toast.makeText(ctx, if (saveItem(ctx, GalleryItem(md.src, isVideo))) L("Saved to gallery") else L("Could not save"), android.widget.Toast.LENGTH_SHORT).show() }
                         }) { Icon(Icons.Outlined.Download, L("Save"), tint = Color.White) }
-                        if (md != null && !g.instant) IconButton({ sharing = true }) { Icon(Icons.Outlined.Share, L("Share"), tint = Color.White) }
+                        if (md != null) IconButton({ sharing = true }) { Icon(Icons.Outlined.Share, L("Share"), tint = Color.White) }
                         IconButton(onClose) { Icon(Icons.Outlined.Close, null, tint = Color.White) }
                     }
                 }
@@ -319,16 +320,6 @@ fun StoryViewer(groups: List<StoryGroup>, start: Int, onClose: () -> Unit) {
     }
 }
 
-@Composable
-private fun NoScreenshots() {
-    val view = androidx.compose.ui.platform.LocalView.current
-    androidx.compose.runtime.DisposableEffect(view) {
-        val w = (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
-        w?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
-        onDispose { w?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
-    }
-}
-
 /**
  * Lets a dialog's window cover exactly the whole screen, under the status and navigation bar. Without this the content
  * of a full-screen dialog is taller than its window and whatever sits at the bottom is cut off.
@@ -349,14 +340,19 @@ private fun WholeScreen() {
 /** Instagram stories fetched last, so the row is there at once when a screen comes back. */
 private val igStoryCache = mutableStateOf(listOf<StoryGroup>())
 
-/** One line of rings with names; pinned people carry a pin. */
+/** One line of rings with names; pinned people carry a pin. [first] stands before them. */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun PeopleLine(line: List<StoryGroup>, open: (Int) -> Unit, hold: (StoryGroup) -> Unit) {
+private fun PeopleLine(line: List<StoryGroup>, open: (Int) -> Unit, hold: (StoryGroup) -> Unit, first: (@Composable () -> Unit)? = null) {
     androidx.compose.foundation.lazy.LazyRow(Modifier.fillMaxWidth().padding(vertical = 6.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (first != null) item { first() }
         items(line.size) { i ->
             Column(Modifier.width(64.dp).combinedClickable(onClick = { open(i) }, onLongClick = { hold(line[i]) }), horizontalAlignment = Alignment.CenterHorizontally) {
-                StoryRing(line[i].who, 58, line[i].pic, line[i].hidden, line[i].network, line[i].close)
+                // an Instant is a card, not a ring, so the two are told apart and the face stays uncovered
+                if (line[i].instant) Box(Modifier.size(58.dp).clip(RoundedCornerShape(16.dp)).border(2.dp, Color.White, RoundedCornerShape(16.dp)).padding(4.dp).clip(RoundedCornerShape(12.dp)).background(Color.Black), contentAlignment = Alignment.Center) {
+                    Text(line[i].who.take(1).uppercase(), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 22.sp)
+                    line[i].pic?.let { AsyncImage(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+                } else StoryRing(line[i].who, 58, line[i].pic, line[i].hidden, line[i].network, line[i].close)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (isPinnedPerson(line[i].who)) Icon(Icons.Outlined.PushPin, L("Pinned"), Modifier.padding(end = 2.dp).size(11.dp))
                     Text(line[i].who, fontSize = 11.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
@@ -366,15 +362,36 @@ private fun PeopleLine(line: List<StoryGroup>, open: (Int) -> Unit, hold: (Story
     }
 }
 
+private val ownCache = mutableStateOf(mapOf<String, Pair<String, String>>())
+/** The menu of the own circle: account and name, drawn outside the row so a picker coming back finds it. */
+private val ownMenu = mutableStateOf<Pair<String, String>?>(null)
+
+/** "Your story": your own picture, which opens your profile and what you can share. */
+@Composable
+private fun OwnCircle(accId: String) {
+    var all by ownCache
+    LaunchedEffect(accId) {
+        if (accId !in all) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { org.json.JSONObject(app.booper.engine.Native.igMe(accId)).let { it.optString("user") to it.optString("pic") } }.getOrNull()
+        }?.let { all = all + (accId to it) }
+    }
+    val (user, pic) = all[accId] ?: ("" to "")
+    Column(Modifier.width(64.dp).clickable { ownMenu.value = accId to user }, horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(58.dp)) {
+            StoryRing(user.ifBlank { "+" }, 58, pic.ifBlank { null }, muted = true)
+            Icon(Icons.Outlined.Add, null, Modifier.align(Alignment.BottomEnd).size(18.dp).clip(CircleShape).background(Color.Black).border(1.dp, Color.White, CircleShape), tint = Color.White)
+        }
+        Text(L("You"), fontSize = 11.sp, maxLines = 1)
+    }
+}
+
 private val instantCache = mutableStateOf(listOf<StoryGroup>())
 
-/** Instagram Instants on a line of their own. Looked at here, the sender is not told and they are not used up. */
+/** The Instants of every Instagram account, kept while the app runs; the error of a failed read comes with them. */
 @Composable
-fun InstantsRow() {
+private fun instants(): Pair<List<StoryGroup>, String> {
     var groups by instantCache
     var err by remember { mutableStateOf("") }
-    var open by remember { mutableStateOf<Int?>(null) }
-    var menu by remember { mutableStateOf<StoryGroup?>(null) }
     LaunchedEffect(Unit) {
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             Store.accounts.value.filter { it.enabled && it.network == app.booper.data.Network.INSTAGRAM }.map { a -> runCatching { instantGroups(app.booper.engine.Native.igInstants(a.id)) } }
@@ -383,6 +400,15 @@ fun InstantsRow() {
             if (got.any { it.isSuccess }) groups = got.flatMap { it.getOrDefault(emptyList()) }
         }
     }
+    return groups to err
+}
+
+/** Instagram Instants on a line of their own. Looked at here, the sender is not told and they are not used up; they can be saved. */
+@Composable
+fun InstantsRow() {
+    val (groups, err) = instants()
+    var open by remember { mutableStateOf<Int?>(null) }
+    var menu by remember { mutableStateOf<StoryGroup?>(null) }
     val line = groups.sortedByDescending { isPinnedPerson(it.who) }
     Text("Instants", Modifier.padding(start = 16.dp, top = 4.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
     if (err.isNotBlank()) Text(err, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -410,7 +436,7 @@ private fun instantGroups(json: String): List<StoryGroup> {
 /** Horizontal row of story rings shown above the inbox list. */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-fun StoriesRow() {
+fun StoriesRow(withInstants: Boolean = false) {
     val msgs by Store.messages.collectAsState()
     var ig by igStoryCache
     LaunchedEffect(Unit) { val new = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { igStoryGroups() }; if (new.isNotEmpty()) ig = new }
@@ -418,8 +444,13 @@ fun StoriesRow() {
     val groups = remember(msgs, ig, hv, pinned.value) { sortStories(storyGroups() + ig) }
     var open by remember { mutableStateOf<Pair<List<StoryGroup>, Int>?>(null) }
     var menu by remember { mutableStateOf<StoryGroup?>(null) }
-    if (groups.isEmpty()) return
-    PeopleLine(groups, { open = groups to it }, { menu = it })
+    val accs by Store.accounts.collectAsState()
+    val own = accs.firstOrNull { it.enabled && it.network == app.booper.data.Network.INSTAGRAM }?.id
+    val extra = if (withInstants && own != null) instants().first else emptyList()
+    val all = groups + extra
+    if (all.isEmpty() && own == null) return
+    PeopleLine(all, { open = all to it }, { menu = it }, own?.let { id -> { OwnCircle(id) } })
+    ownMenu.value?.let { (id, user) -> OwnIgMenu(id, user) { ownMenu.value = null } }
     open?.let { (line, i) -> StoryViewer(line, i) { open = null } }
     menu?.let { g ->
         androidx.compose.material3.AlertDialog(onDismissRequest = { menu = null }, confirmButton = { androidx.compose.material3.TextButton({ menu = null }) { Text(L("Close")) } },
