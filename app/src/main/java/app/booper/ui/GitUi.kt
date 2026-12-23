@@ -1,5 +1,6 @@
 package app.booper.ui
 
+import androidx.compose.runtime.LaunchedEffect
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -679,8 +680,11 @@ private fun StartBuild(repo: String, main: String, close: () -> Unit, done: () -
     if (branch) PickBranch(repo, ref, { branch = false }) { ref = it }
 }
 
+/** Runs whose APK was already fetched because their notification was tapped. */
+private val fetched = HashSet<Long>()
+
 @Composable
-internal fun GitRunScreen(repo: String, id: Long) {
+internal fun GitRunScreen(repo: String, id: Long, get: Boolean = false) {
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     var tick by remember { mutableIntStateOf(0) }
@@ -701,12 +705,21 @@ internal fun GitRunScreen(repo: String, id: Long) {
         }
     }) {
         val a = remember(left.obj) { list(left.obj?.optJSONArray("artifacts")) }; val l = remember(jobs.obj) { list(jobs.obj?.optJSONArray("jobs")) }
-        LazyColumn(Modifier.fillMaxSize()) {
+        fun fetch(f: JSONObject) {
+            val key = f.optLong("id")
+            if (key in load || f.optBoolean("expired")) return
+            load[key] = 0
+            scope.launch {
+                try { val l2 = GitHub.unpack(GitHub.download("repos/$repo/actions/artifacts/$key/zip", f.str("name") + "-$key.zip") { load[key] = it }); val apk = l2.singleOrNull() ?: l2.firstOrNull { it.name.endsWith(".apk", true) }
+                    if (apk != null) openFile(ctx, apk, apk.name) else files = l2 } catch (e: CancellationException) { throw e } catch (e: Exception) { toast(e.message) } finally { load.remove(key) }
+            }
+        }
+        val ready = a.firstOrNull { !it.optBoolean("expired") }
+        LaunchedEffect(ready?.optLong("id"), live) { if (get && !live && ready != null && fetched.add(id)) fetch(ready) }
+        LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
             if (a.isNotEmpty()) item { Header(L("Downloads")) }
             items(a, key = { "a" + it.optLong("id") }) { f -> val key = f.optLong("id")
-                Entry({ Down(load[key]) }, f.str("name"), if (f.optBoolean("expired")) L("Expired") else bytes(f.optLong("size_in_bytes"))) { if (key !in load && !f.optBoolean("expired")) { load[key] = 0; scope.launch {
-                    try { val l2 = GitHub.unpack(GitHub.download("repos/$repo/actions/artifacts/$key/zip", f.str("name") + "-$key.zip") { load[key] = it }); if (l2.size == 1) openFile(ctx, l2[0], l2[0].name) else files = l2 } catch (e: CancellationException) { throw e } catch (e: Exception) { toast(e.message) } finally { load.remove(key) }
-                } } }
+                Entry({ Down(load[key]) }, f.str("name"), if (f.optBoolean("expired")) L("Expired") else bytes(f.optLong("size_in_bytes"))) { fetch(f) }
             }
             item { Header(L("Steps")) }
             items(l, key = { it.optLong("id") }) { j -> val key = j.optLong("id"); val bad = j.str("conclusion") == "failure"; val on = (key in open) != (bad || j.str("status") == "in_progress")
@@ -716,6 +729,10 @@ internal fun GitRunScreen(repo: String, id: Long) {
                 }
             }
             status(jobs, l.isEmpty())
+        }
+        if (ready != null) Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).clip(CircleShape).background(Color.White).clickable { fetch(ready) }.padding(vertical = 13.dp), contentAlignment = Alignment.Center) {
+            val at = load[ready.optLong("id")]
+            Text(if (at == null) L("Download") + " " + ready.str("name") else L("Downloading…") + " $at%", color = Color.Black, fontWeight = FontWeight.SemiBold)
         }
     }
     files?.let { l -> AlertDialog({ files = null }, { TextButton({ files = null }) { Text(L("Close")) } }, containerColor = Color.Black, title = { Text(L("Files")) }, text = { LazyColumn { items(l) { f -> Entry({ Mark(Icons.Outlined.Description) }, f.name, bytes(f.length())) { openFile(ctx, f, f.name) } } } }) }

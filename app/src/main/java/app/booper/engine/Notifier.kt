@@ -230,12 +230,12 @@ object Notifier {
         return true
     }
     /** Something new on GitHub; [no] is the number of an issue or pull request. */
-    fun git(id: String, repo: String, title: String, type: String, no: Int, quiet: Boolean = false) {
+    fun git(id: String, repo: String, title: String, type: String, no: Int, quiet: Boolean = false, run: Long = 0) {
         if (!canPost()) return
         val n = ("git_$id").hashCode()
         val tab = when (type) { "Release" -> "releases"; "CheckSuite" -> "builds"; else -> "code" }
         val open = PendingIntent.getActivity(app, n, Intent(app, MainActivity::class.java).putExtra("gitRepo", repo).putExtra("gitTab", tab)
-            .putExtra("gitNo", if (type == "Issue" || type == "PullRequest") no else 0)
+            .putExtra("gitNo", if (type == "Issue" || type == "PullRequest") no else 0).putExtra("gitRun", run)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val show = Prefs.v.notifPreview && !Prefs.v.obscureAll
         val kind = when (type) { "Release" -> L("Release"); "Issue" -> "Issue"; "PullRequest" -> "Pull request"; "CheckSuite" -> L("Build"); else -> "GitHub" }

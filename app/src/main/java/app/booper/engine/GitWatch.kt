@@ -53,7 +53,7 @@ object GitWatch {
                 val mark = "${r.optLong("id")}.${r.optInt("run_attempt")}"
                 now.add(mark)
                 if (old != null && mark !in told && mode("follow") != OFF)
-                    Notifier.git("run_$mark", repo, "$name #${r.optInt("run_number")}: ${r.optString("conclusion")} · ${r.optString("display_title")}", "CheckSuite", 0, mode("follow") == QUIET)
+                    Notifier.git("run_$mark", repo, "$name #${r.optInt("run_number")}: ${r.optString("conclusion")} · ${r.optString("display_title")}", "CheckSuite", 0, mode("follow") == QUIET, if (r.optString("conclusion") == "success") r.optLong("id") else 0L)
             }
             sp().edit().putString(key, (now + told.filter { it !in now }).take(60).joinToString("\n")).apply()
         }
@@ -81,8 +81,12 @@ object GitWatch {
             val kind = if (o.optString("reason").endsWith("mention")) "mention" else when (s.optString("type")) {
                 "Issue" -> "issue"; "PullRequest" -> "pr"; "Release" -> "release"; "CheckSuite", "WorkflowRun" -> "build"; else -> "other" }
             if (mode(kind) == OFF) continue
-            Notifier.git(o.optString("id"), o.optJSONObject("repository")?.optString("full_name").orEmpty(), s.optString("title"), s.optString("type"),
-                s.optString("url").substringAfterLast('/').toIntOrNull() ?: 0, mode(kind) == QUIET)
+            val repo = o.optJSONObject("repository")?.optString("full_name").orEmpty()
+            // GitHub does not say which run it was: a finished build opens the newest one that went through
+            val run = if (kind == "build" && "succeeded" in s.optString("title")) runCatching {
+                org.json.JSONObject(GitHub.get("repos/$repo/actions/runs?status=success&per_page=1")).getJSONArray("workflow_runs").getJSONObject(0).getLong("id") }.getOrDefault(0L) else 0L
+            Notifier.git(o.optString("id"), repo, s.optString("title"), s.optString("type"),
+                s.optString("url").substringAfterLast('/').toIntOrNull() ?: 0, mode(kind) == QUIET, run)
         }
         sp().edit().putString(key, (now + told.filter { it !in now }).take(300).joinToString("\n")).apply()
         runCatching { lookRuns() }

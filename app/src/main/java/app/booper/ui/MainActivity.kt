@@ -232,10 +232,15 @@ class MainActivity : FragmentActivity() {
             i.getStringExtra("android.intent.extra.shortcut.ID")?.takeIf { Store.chat(it) != null && !Store.meta(it).locked }?.let { Nav.openChat(it) }
             return
         }
-        if (i?.getBooleanExtra("update", false) == true) { if (app.booper.engine.Updater.found != null) app.booper.engine.Updater.ask = true else app.booper.engine.Updater.check(true) }
+        if (i?.getBooleanExtra("update", false) == true) {
+            // the tap on the notification is the answer: the download starts, the dialog shows how far it is
+            val u = app.booper.engine.Updater
+            if (u.found != null) { u.ask = true; u.install() } else u.check(true) { if (u.found != null) u.install() }
+        }
         i?.getStringExtra("gitRepo")?.takeIf { it.isNotBlank() }?.let { repo ->
             val no = i.getIntExtra("gitNo", 0)
-            Nav.home(); Nav.push(if (no > 0) Screen.GitTalk(repo, no) else Screen.GitRepo(repo, i.getStringExtra("gitTab") ?: "code"))
+            val run = i.getLongExtra("gitRun", 0)
+            Nav.home(); Nav.push(if (no > 0) Screen.GitTalk(repo, no) else if (run > 0) Screen.GitRun(repo, run, true) else Screen.GitRepo(repo, i.getStringExtra("gitTab") ?: "code"))
         }
         if (i?.getBooleanExtra("mail", false) == true) {
             i.getStringExtra("mailAcc")?.takeIf { it.isNotBlank() }?.let { MailStore.select(it) }
@@ -482,7 +487,7 @@ internal fun ScreenOf(s: Screen) {
         Screen.Feed -> FeedScreen()
         is Screen.GitRepo -> GitRepoScreen(s.repo, s.tab)
         is Screen.GitTalk -> GitTalkScreen(s.repo, s.n)
-        is Screen.GitRun -> GitRunScreen(s.repo, s.id)
+        is Screen.GitRun -> GitRunScreen(s.repo, s.id, s.get)
         is Screen.GitFile -> GitFileScreen(s.repo, s.path, s.ref, s.push, s.fresh)
         is Screen.GitDiff -> GitDiffScreen(s.repo, s.what, s.title)
         is Screen.IgProfile -> IgProfileScreen(s.accId, s.user)
