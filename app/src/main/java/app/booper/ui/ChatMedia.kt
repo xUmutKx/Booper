@@ -58,6 +58,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -85,14 +86,24 @@ import kotlinx.coroutines.withContext
 
 private val anyLink = Regex("""(https?://|www\.)\S+""")
 
+/** What the next opening of "Search & Media" starts with: the messages of one person. */
+internal object ChatFind { var sender = "" }
+
+private val asking = Regex("""\?|(?<![\p{L}])(mi|mı|mu|mü|misin|mısın|musun|müsün|miyiz|mıyız|değil mi)(?![\p{L}])""", RegexOption.IGNORE_CASE)
+private fun isEmojiText(t: String) = t.isNotBlank() && t.none { it.isLetterOrDigit() } && t.codePoints().anyMatch { it >= 0x2190 }
+
 /** "Search & Media": everything of a chat, searchable: photos and videos, files, links, voice messages, text. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ChatMediaScreen(key: String) {
     val all by Store.messages.collectAsState()
     val mv by Engine.mediaVersion.collectAsState()
-    var tab by remember { mutableIntStateOf(0) }
+    val preset = remember { ChatFind.sender.also { ChatFind.sender = "" } }
+    var tab by remember { mutableIntStateOf(if (preset.isNotEmpty()) 4 else 0) }
     var q by remember { mutableStateOf("") }
+    // filters chosen from the tags under the search field
+    var by by remember { mutableStateOf(preset) }
+    var only by remember { mutableStateOf("") }
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val links = Store.linked(key)
@@ -135,12 +146,34 @@ fun ChatMediaScreen(key: String) {
         fetching = true
         try { for (i in 0 until 20) { if ((have.firstOrNull()?.let { day(it) } ?: 0L) <= from || !older()) break } } finally { fetching = false }
     }
-    fun match(m: Message, extra: String = "") = inSpan(m) && (q.isBlank() || m.text.contains(q, true) || m.sender.contains(q, true) || extra.contains(q, true))
+    fun match(m: Message, extra: String = "") = inSpan(m) && (by.isEmpty() || m.sender == by) && (when {
+        only.isEmpty() -> true
+        only == "questions" -> asking.containsMatchIn(m.text)
+        only == "starred" -> links.any { m.id in Store.meta(it).bookmarks }
+        else -> only in m.reactions
+    }) && (q.isBlank() || m.text.contains(q, true) || m.sender.contains(q, true) || extra.contains(q, true))
     fun source(m: Message) = merged.second[m.id] ?: key
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null) }
             OutlinedTextField(q, { q = it }, Modifier.weight(1f).padding(end = 10.dp), placeholder = { Text(L("Search in chat")) }, singleLine = true, shape = RoundedCornerShape(24.dp))
+        }
+        // tags: what is filtering now, and what the typed word could filter by
+        val tags = buildList<Pair<String, () -> Unit>> {
+            val w = q.trim()
+            if (w.length >= 2) {
+                if (L("Questions").startsWith(w, true) || "questions".startsWith(w, true)) add(L("Questions") to { only = "questions"; q = ""; tab = 4 })
+                if (L("Starred").startsWith(w, true) || "starred".startsWith(w, true)) add(L("Starred") to { only = "starred"; q = ""; tab = 4 })
+                msgs.asSequence().map { it.sender }.filter { it.isNotBlank() && it.contains(w, true) }.distinct().take(3).forEach { n -> add(n to { by = n; q = ""; tab = 4 }) }
+            }
+            if (isEmojiText(w)) add(L("Reacted with") + " " + w to { only = w; q = ""; tab = 4 })
+        }
+        if (tags.isNotEmpty() || by.isNotEmpty() || only.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            @Composable fun tag(t: String, on: Boolean, go: () -> Unit) = Text(if (on) "$t  ×" else t, Modifier.clip(androidx.compose.foundation.shape.CircleShape)
+                .background(if (on) Color.White else Color(0xFF1C1C1E)).clickable(onClick = go).padding(horizontal = 10.dp, vertical = 4.dp), fontSize = 12.sp, color = if (on) Color.Black else Color.White, maxLines = 1)
+            if (by.isNotEmpty()) tag(by, true) { by = "" }
+            if (only.isNotEmpty()) tag(when (only) { "questions" -> L("Questions"); "starred" -> L("Starred"); else -> only }, true) { only = "" }
+            tags.forEach { (t, go) -> tag(t, false, go) }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(L("Media") to Icons.Outlined.Image, L("Files") to Icons.Outlined.Description, L("Links") to Icons.Outlined.Link, L("Voice") to Icons.Outlined.Mic,
@@ -181,9 +214,9 @@ fun ChatMediaScreen(key: String) {
                 1 -> msgs.flatMap { m -> m.media.filter { it.type == "file" }.map { m to it.dur.substringBefore('|') } }.filter { kind == 0 || fileKind(it.second) == kind }
                 2 -> msgs.flatMap { m -> anyLink.findAll(m.text).map { m to it.value }.toList() }
                 3 -> msgs.filter { m -> m.media.any { it.type == "audio" } }.map { it to L("Voice message") }
-                else -> if (q.isBlank()) emptyList() else msgs.filter { it.text.isNotBlank() }.map { it to it.text }
+                else -> if (q.isBlank() && by.isEmpty() && only.isEmpty()) emptyList() else msgs.filter { it.text.isNotBlank() }.map { it to it.text }
             }.filter { match(it.first, it.second) }
-            if (rows.isEmpty()) Empty(if (tab == 4 && q.isBlank()) L("Type to search messages") else L("Nothing here"))
+            if (rows.isEmpty()) Empty(if (tab == 4 && q.isBlank() && by.isEmpty() && only.isEmpty()) L("Type to search messages") else L("Nothing here"))
             LazyColumn(Modifier.fillMaxSize()) {
                 items(rows) { (m, label) ->
                     Row(Modifier.fillMaxWidth().combinedClickable(onClick = {
@@ -314,6 +347,7 @@ fun PersonScreen(p: Screen.Person) {
             MenuRow(Icons.Outlined.PersonRemove, L("Remove from group")) { admin("remove") }
         }
         if (chat != null) MenuRow(Icons.Outlined.Description, L("Chat info")) { Nav.push(Screen.ChatInfo(chat.key)) }
+        if (p.group.isNotBlank()) MenuRow(Icons.Outlined.Search, L("Their messages in this group")) { ChatFind.sender = p.name; Nav.push(Screen.ChatMedia(p.group)) }
     }
 }
 

@@ -578,6 +578,8 @@ private val TR: Map<String, String> = hashMapOf(
     "Only \"New message\" shows while the phone is locked" to "Telefon kilitliyken yalnız \"Yeni mesaj\" görünür",
     "Missed call reminder" to "Cevapsız arama hatırlatması",
     "Half an hour after a missed call" to "Cevapsız aramadan yarım saat sonra",
+    "Reacted with" to "Tepki verilen",
+    "Their messages in this group" to "Bu gruptaki mesajları",
     "Votes" to "Oylar",
     "Votes are anonymous" to "Oylar gizli",
     "Color by sender" to "Gönderene göre renk",

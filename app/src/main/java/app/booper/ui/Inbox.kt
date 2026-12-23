@@ -99,6 +99,7 @@ import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.PersonAdd
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
@@ -1311,8 +1312,9 @@ fun NewChatScreen() {
 /** Messages of any chat (inbox or archive) that contain [q]. */
 private fun androidx.compose.foundation.lazy.LazyListScope.messageHits(msgs: Map<String, List<app.booper.data.Message>>, q: String, open: (String) -> Unit) {
     val hits = msgs.entries.asSequence().filter { e -> Store.meta(e.key).let { !it.locked && !it.hidden } && !isStoryChat(e.key.substringAfter('|')) }
-        .flatMap { (k, l) -> l.asSequence().filter { !it.viewOnce && it.text.contains(q, true) }.map { k to it } }
+        .flatMap { (k, l) -> l.asSequence().filter { !it.viewOnce && (it.text.contains(q, true) || (q.none { c -> c.isLetterOrDigit() } && q in it.reactions)) }.map { k to it } }
         .sortedByDescending { it.second.ts }.take(60).toList()
+    fileHits(msgs, q, open)
     if (hits.isEmpty()) return
     item(key = "mhead") { Text(L("Messages"), Modifier.padding(start = 24.dp, top = 18.dp, bottom = 6.dp), fontSize = 16.sp) }
     items(hits, key = { "m" + it.first + it.second.id }) { (k, m) ->
@@ -1323,6 +1325,25 @@ private fun androidx.compose.foundation.lazy.LazyListScope.messageHits(msgs: Map
             Column(Modifier.weight(1f)) {
                 Row { Text(c?.name() ?: "", Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis); Text(if (m.ts > 0) stamp(m.ts) else m.date.ifBlank { m.time }, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 Text((if (m.out) L("You") + ": " else "") + m.text, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+/** Files of any chat whose name contains [q]: between the people and the messages. */
+private fun androidx.compose.foundation.lazy.LazyListScope.fileHits(msgs: Map<String, List<app.booper.data.Message>>, q: String, open: (String) -> Unit) {
+    val hits = msgs.entries.asSequence().filter { e -> Store.meta(e.key).let { !it.locked && !it.hidden } }
+        .flatMap { (k, l) -> l.asSequence().filter { !it.viewOnce }.flatMap { m -> m.media.asSequence().filter { it.type == "file" && it.dur.substringBefore('|').contains(q, true) }.map { Triple(k, m, it) } } }
+        .sortedByDescending { it.second.ts }.take(12).toList()
+    if (hits.isEmpty()) return
+    item(key = "fhead") { Text(L("Files"), Modifier.padding(start = 24.dp, top = 18.dp, bottom = 6.dp), fontSize = 16.sp) }
+    items(hits, key = { "fl" + it.first + it.second.id + it.third.src }) { (k, m, md) ->
+        Row(Modifier.fillMaxWidth().clickable { open(k) }.padding(horizontal = 24.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.Description, null)
+            Spacer(Modifier.width(16.dp))
+            Column(Modifier.weight(1f)) {
+                Text(md.dur.substringBefore('|'), fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text((Store.chat(k)?.name() ?: "") + " · " + if (m.ts > 0) stamp(m.ts) else m.date, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
