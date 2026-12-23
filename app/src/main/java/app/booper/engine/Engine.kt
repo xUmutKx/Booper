@@ -360,6 +360,30 @@ object Engine {
         graves().edit().remove("dead").apply()
     }
 
+    /**
+     * A page of the account opened beside its own one, to look at or to press something on, then thrown away.
+     * The account's own page stays where it is, so nothing it is busy with is cut off.
+     */
+    @SuppressLint("SetJavaScriptEnabled")
+    suspend fun <T> aside(accId: String, url: String, use: suspend (suspend (String) -> String?) -> T): T = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+        val w = WebView(app)
+        try {
+            useProfile(w, accId)
+            w.settings.apply { javaScriptEnabled = true; domStorageEnabled = true; userAgentString = DESKTOP_UA }
+            cookies(accId).setAcceptThirdPartyCookies(w, true)
+            w.webViewClient = WebViewClient()
+            val d = app.resources.displayMetrics.density
+            val wide = (1366 * d).toInt(); val high = (2000 * d).toInt()
+            w.measure(View.MeasureSpec.makeMeasureSpec(wide, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(high, View.MeasureSpec.EXACTLY))
+            w.layout(0, 0, wide, high); w.onResume(); wakeWeb(90_000); w.loadUrl(url)
+            use { code ->
+                val answer = kotlinx.coroutines.CompletableDeferred<String?>()
+                w.evaluateJavascript(code) { answer.complete(it) }
+                kotlinx.coroutines.withTimeoutOrNull(5000) { answer.await() }?.let { runCatching { org.json.JSONTokener(it).nextValue() as? String }.getOrNull() }
+            }
+        } finally { w.destroy() }
+    }
+
     // ---------- visible mode (login / full web view)
     fun attach(accId: String, parent: ViewGroup, activity: Context) {
         val s = sessions[accId] ?: Store.account(accId)?.let { ensure(it) } ?: return

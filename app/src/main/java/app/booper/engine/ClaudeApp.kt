@@ -57,6 +57,15 @@ class ClaudeApp private constructor(val accId: String) {
             "performance.getEntriesByType('resource').forEach(function(r){var m=/\\/channels\\/(chan_[0-9A-Za-z]+)/.exec(r.name);if(m)add(m[1],'')});" +
             "return JSON.stringify(Object.keys(o).map(function(k){return o[k]}))})()"
         const val ROOT = "00000000-0000-4000-8000-000000000000"
+        // The saved limit reset has no address of its own that is known: the usage page's button is looked for and pressed.
+        private const val FIND = "var re=/^(reset for free|reset (my |your )?(usage|limits?|usage limits?)( now| for free)?|use (my |your )?(free |one-time )?(limit )?reset( now)?|reset now)$/i;" +
+            "function words(e){return ((e.innerText||e.getAttribute('aria-label')||'')+'').replace(/\\s+/g,' ').trim()}" +
+            "function buttons(r){return [].filter.call(r.querySelectorAll('button,[role=\"button\"]'),function(e){return !e.disabled})}" +
+            "var b=buttons(document).filter(function(e){return re.test(words(e))});"
+        private const val LOOK = "(function(){$FIND if(b.length)return 'yes';return document.querySelector('[role=\"progressbar\"],progress,meter')?'page':'wait'})()"
+        private const val PRESS = "(function(){$FIND if(!b.length)return 'gone';b[0].click();return 'pressed'})()"
+        private const val AGREE = "(function(){$FIND var d=document.querySelector('[role=\"dialog\"],[role=\"alertdialog\"]');if(!d)return 'none';" +
+            "var y=buttons(d).filter(function(e){var t=words(e);return re.test(t)||/^(reset|confirm|yes, reset|reset usage|reset limits?)$/i.test(t)});if(!y.length)return 'none';y[y.length-1].click();return 'agreed'})()"
     }
 
     class Failed(val code: Int, msg: String) : IOException(msg)
@@ -216,25 +225,24 @@ class ClaudeApp private constructor(val accId: String) {
             }
         } catch (e: Failed) { err = e }
         if (found.isEmpty()) duetPage().forEach { found[it.id] = it }
+        // Duet also works in sessions of its own, such as its inbox: they open here like any session
+        runCatching { loadSessions() }
+        sessions.filter { it.title.contains("duet", true) }.forEach { found[it.id] = it }
         if (found.isEmpty()) err?.let { throw it }
         spaces = found.values.sortedWith(compareByDescending<ClaudeRow> { it.title.contains("duet", true) }.thenByDescending { it.at })
     }
     /** Duet's own page knows its rooms: from its side bar, and from what it asked Claude for. Opening it starts nothing. */
     private suspend fun duetPage(): List<ClaudeRow> {
-        val acc = Store.account(accId) ?: return emptyList()
-        Engine.openPage(accId, "/duet")
         val out = LinkedHashMap<String, ClaudeRow>(); var calm = 0
-        withTimeoutOrNull(25_000) {
+        runCatching { Engine.aside(accId, "https://claude.ai/duet") { js -> withTimeoutOrNull(25_000) {
             while (calm < 3) {
                 delay(1000)
-                val d = CompletableDeferred<String?>()
-                Engine.eval(acc, DUET) { d.complete(it) }
-                val t = withTimeoutOrNull(5000) { d.await() }?.let { runCatching { JSONTokener(it).nextValue() as? String }.getOrNull() } ?: continue
+                val t = js(DUET) ?: continue
                 val a = runCatching { JSONArray(t) }.getOrNull().objects(); val had = out.size
                 a.forEach { o -> val id = o.str("id"); if (id.isNotEmpty() && (id !in out || out.getValue(id).title == "Claude Duet")) out[id] = ClaudeRow(id, "duet", o.str("name").ifBlank { "Claude Duet" }, "", 0, org = o.str("org").ifBlank { org }) }
                 calm = if (out.isNotEmpty() && out.size == had) calm + 1 else 0
             }
-        }
+        } } }
         return out.values.toList()
     }
 
@@ -255,6 +263,47 @@ class ClaudeApp private constructor(val accId: String) {
             (c.optJSONArray("tranches").objects() + c.optJSONArray("promo_tranches").objects()).filter { isoTime(it.str("expires_at")).let { t -> t == 0L || t > System.currentTimeMillis() } }
                 .groupBy { it.str("currency") }.map { (cur, t) -> "%.2f %s".format(t.sumOf { it.optLong("remaining_amount_minor_units") } / 100.0, cur.uppercase()) }.joinToString(" + ")
         }.getOrDefault("")
+    }
+
+    /** "" not asked, "looking", "yes" one is waiting, "no", "unknown" the page could not be read, "using". */
+    var reset by mutableStateOf("")
+        private set
+    private var resetSeen = 0L
+    private val usagePage = "https://claude.ai/settings/usage"
+
+    suspend fun lookReset(again: Boolean = false) {
+        if (reset == "looking" || reset == "using" || !again && reset.isNotEmpty() && reset != "unknown" && System.currentTimeMillis() - resetSeen < 600_000) return
+        reset = "looking"
+        reset = runCatching {
+            Engine.aside(accId, usagePage) { js ->
+                var seen = 0; var found = ""
+                for (i in 0 until 30) {
+                    delay(1000)
+                    when (js(LOOK)) { "yes" -> { found = "yes" }; "page" -> seen++ }
+                    // the button may come a little after the meters
+                    if (found == "yes" || seen >= 6) break
+                }
+                found.ifEmpty { if (seen > 0) "no" else "unknown" }
+            }
+        }.getOrDefault("unknown")
+        resetSeen = System.currentTimeMillis()
+    }
+
+    /** Uses the saved reset; true when the page no longer offers it afterwards. */
+    suspend fun useReset(): Boolean {
+        reset = "using"
+        val done = runCatching {
+            Engine.aside(accId, usagePage) { js ->
+                var pressed = false
+                for (i in 0 until 30) { delay(1000); if (js(PRESS) == "pressed") { pressed = true; break } }
+                if (!pressed) return@aside false
+                for (i in 0 until 8) { delay(700); if (js(AGREE) == "agreed") break }
+                delay(4000)
+                js(LOOK) != "yes"
+            }
+        }.getOrDefault(false)
+        reset = ""; runCatching { loadUsage() }; lookReset(true)
+        return done && reset != "yes"
     }
 
     suspend fun loadPlaces() {

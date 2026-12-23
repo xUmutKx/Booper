@@ -1,5 +1,6 @@
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.graphics.SolidColor
@@ -187,9 +188,11 @@ fun AiAllScreen() {
 
 /** A box to type a question into right where the lists are. */
 @Composable
-internal fun AskBar(hint: String, send: (String) -> Unit) {
+internal fun AskBar(hint: String, open: (() -> Unit)? = null, send: (String) -> Unit) {
     var q by rememberSaveable { mutableStateOf("") }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp).clip(RoundedCornerShape(28.dp)).background(Color.Black).border(1.dp, Color(0xFF262626), RoundedCornerShape(28.dp)).padding(start = 18.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp).clip(RoundedCornerShape(28.dp)).background(Color.Black).border(1.dp, Color(0xFF262626), RoundedCornerShape(28.dp)).padding(start = if (open == null) 18.dp else 6.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        // the empty chat itself, for attaching something or leaving no trace
+        if (open != null) Box(Modifier.size(40.dp).clip(CircleShape).clickable(onClick = open), contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Add, L("New chat"), tint = Color.White) }
         BasicTextField(q, { q = it }, Modifier.weight(1f), textStyle = TextStyle(color = Color.White, fontSize = 16.sp), cursorBrush = SolidColor(Color.White), maxLines = 5,
             decorationBox = { inner -> Box { if (q.isEmpty()) Text(hint, color = Color(0xFF9A9A9E), fontSize = 16.sp); inner() } })
         Box(Modifier.size(40.dp).clip(CircleShape).background(if (q.isBlank()) Color(0xFF1E1E1E) else Color.White).clickable(enabled = q.isNotBlank()) { val t = q.trim(); q = ""; send(t) }, contentAlignment = Alignment.Center) {

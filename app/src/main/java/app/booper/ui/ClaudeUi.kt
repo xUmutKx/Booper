@@ -203,10 +203,8 @@ fun ClaudeHome(accId: String) {
             Round(Icons.AutoMirrored.Outlined.ArrowBack, L("Back")) { Nav.pop() }
             Spacer(Modifier.weight(1f))
             Round(Icons.Outlined.Search, L("Search"), find != null) { find = if (find == null) "" else null }
-            Round(Icons.Outlined.VisibilityOff, L("Incognito chat")) { Nav.push(Screen.ClaudeTalk(accId, "chat", "", "", temp = true)) }
             Round(Icons.Outlined.DataUsage, L("Usage")) { usage = true }
             Round(Icons.Outlined.Forum, L("All AI chats")) { Nav.push(Screen.AiAll) }
-            Round(Icons.Outlined.OpenInBrowser, L("Open as a web page")) { Nav.push(Screen.Web(accId)) }
         }
         find?.let { f -> OutlinedTextField(f, { find = it }, Modifier.fillMaxWidth().padding(horizontal = 14.dp), singleLine = true, placeholder = { Text(L("Search")) }, shape = RoundedCornerShape(24.dp)) }
             ?: Row(Modifier.padding(horizontal = 12.dp).clip(RoundedCornerShape(16.dp)).clickable { switch = true }.padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -218,7 +216,7 @@ fun ClaudeHome(accId: String) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {
             if (rows.isEmpty()) item { Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) { if (app.busy) CircularProgressIndicator(Modifier.size(26.dp), color = Clay, strokeWidth = 2.dp) else if (app.problem.isBlank()) Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(if (tab == "duet") L("Claude did not list a Duet conversation") else L("Nothing here yet"), color = Dim)
-                if (tab == "duet") { TextButton({ load() }) { Text(L("Try again"), color = Color.White) }; TextButton({ Engine.openPage(accId, "/duet"); Nav.push(Screen.Web(accId, "Claude Duet")) }) { Text(L("Open Duet's page"), color = Color.White) } }
+                if (tab == "duet") TextButton({ load() }) { Text(L("Try again"), color = Color.White) }
             } } }
             val pinned = rows.filter { it.star }
             @Composable fun Entry(r: ClaudeRow) = LiftRow(menu?.id == r.id, menu != null && menu?.id != r.id, { menu = null }, {
@@ -237,7 +235,7 @@ fun ClaudeHome(accId: String) {
             items(rows.filter { !it.star }, key = { it.id }) { Entry(it) }
             if (tab == "duet" && rows.isNotEmpty()) item { Text(L("Duet works on its own and uses your plan's or its own credits. Booper only sends what you write here."), Modifier.padding(16.dp), color = Dim, fontSize = 12.5.sp) }
         }
-        if (tab == "chat") AskBar(L("Ask Claude")) { q ->
+        if (tab == "chat") AskBar(L("Ask Claude"), open = { Nav.push(Screen.ClaudeTalk(accId, "chat", "", "")) }) { q ->
             val no = System.nanoTime(); app.talk("", "chat", "", false, no).send(q)
             Nav.push(Screen.ClaudeTalk(accId, "chat", "", "", no = no))
         }
@@ -301,9 +299,35 @@ private fun UsageBody(app: ClaudeApp, talk: ClaudeTalk?) {
     Small("   " + L("Plan usage"))
     if (app.limits.isEmpty()) Text(if (app.busy) L("Loading…") else app.problem.ifBlank { L("Nothing here yet") }, Modifier.padding(horizontal = 24.dp, vertical = 10.dp), color = Dim)
     app.limits.forEach { Meter(it.name, it.percent, whenResets(it.resets), it.hot) }
-    // saved limit resets are used on the site's own page
-    MenuRow(Icons.Outlined.Refresh, L("Reset the limit"), L("Opens the usage page of claude.ai")) { Engine.openPage(app.accId, "/settings/usage"); Nav.push(Screen.Web(app.accId, L("Usage"))) }
+    ResetRow(app)
     if (app.credits.isNotBlank()) Row(Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 12.dp)) { Text(L("Credits left"), Modifier.weight(1f)); Text(app.credits, color = Dim) }
+}
+
+/** The saved limit reset of the account: shown when there is one, used from here. */
+@Composable
+private fun ResetRow(app: ClaudeApp) {
+    var sure by remember { mutableStateOf(false) }
+    val ctx = LocalContext.current.applicationContext
+    LaunchedEffect(Unit) { app.scope.launch { app.lookReset() } }
+    when (app.reset) {
+        "yes" -> MenuRow(Icons.Outlined.Refresh, L("Reset the limit"), L("A saved reset is waiting; it can be used once")) { sure = true }
+        "looking", "using" -> Row(Modifier.padding(horizontal = 24.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            CircularProgressIndicator(Modifier.size(16.dp), color = Clay, strokeWidth = 2.dp); Spacer(Modifier.width(12.dp))
+            Text(if (app.reset == "using") L("Resetting…") else L("Looking for a saved reset…"), color = Dim, fontSize = 13.sp)
+        }
+        "no" -> Text(L("No saved limit reset right now"), Modifier.padding(horizontal = 24.dp, vertical = 10.dp), color = Dim, fontSize = 13.sp)
+        "unknown" -> Text(L("Could not check for a saved reset. Tap to try again."), Modifier.fillMaxWidth().clickable { app.scope.launch { app.lookReset(true) } }.padding(horizontal = 24.dp, vertical = 10.dp), color = Dim, fontSize = 13.sp)
+    }
+    if (sure) AlertDialog({ sure = false }, containerColor = Color.Black, title = { Text(L("Reset the limit")) },
+        text = { Text(L("The saved reset is used up by this.")) },
+        confirmButton = { TextButton({
+            sure = false
+            app.scope.launch {
+                val done = app.useReset()
+                withContext(Dispatchers.Main) { Toast.makeText(ctx, if (done) L("The limit was reset") else L("Could not confirm the reset"), Toast.LENGTH_LONG).show() }
+            }
+        }) { Text(L("Reset")) } },
+        dismissButton = { TextButton({ sure = false }) { Text(L("Cancel")) } })
 }
 
 /** Model, thinking and, for Code, what it may do without asking. */
@@ -388,6 +412,8 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
             if (kind == "code" && !fresh) Round(Icons.Outlined.Archive, L("Archive")) {
                 app.run { app.archive(row); withContext(Dispatchers.Main) { Nav.pop() } }
             }
+            // only a chat that has not begun can be made one that leaves no trace
+            if (kind == "chat" && fresh && t.items.isEmpty()) Round(Icons.Outlined.VisibilityOff, L("Incognito chat"), temp) { Nav.replace(Screen.ClaudeTalk(accId, kind, "", "", temp = !temp)) }
             if (kind != "duet" && !fresh) Round(Icons.Outlined.Edit, if (kind == "code") L("New session") else L("New chat")) { Nav.replace(Screen.ClaudeTalk(accId, kind, "", "")) }
             if (!fresh) Box {
                 var menu by remember { mutableStateOf(false) }

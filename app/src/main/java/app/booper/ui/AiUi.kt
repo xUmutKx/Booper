@@ -211,14 +211,12 @@ fun AiHome(accId: String) {
             Round(Icons.AutoMirrored.Outlined.ArrowBack, L("Back")) { Nav.pop() }
             Spacer(Modifier.weight(1f))
             Round(Icons.Outlined.Search, L("Search"), find != null) { find = if (find == null) "" else null }
-            Round(Icons.Outlined.VisibilityOff, L("Temporary chat")) { Nav.push(Screen.AiTalk(accId, "", "", temp = true)) }
             if (acc.network == Network.CHATGPT_WEB) {
                 // Codex and the usage page (with the saved limit resets) are the site's own
                 Round(Icons.Outlined.Code, "Codex") { Engine.openPage(accId, "/codex"); Nav.push(Screen.Web(accId, "Codex")) }
                 Round(Icons.Outlined.DataUsage, L("Usage")) { Engine.openPage(accId, "/codex/settings/usage"); Nav.push(Screen.Web(accId, L("Usage"))) }
             }
             Round(Icons.Outlined.Forum, L("All AI chats")) { Nav.push(Screen.AiAll) }
-            Round(Icons.Outlined.OpenInBrowser, L("Open as a web page")) { Nav.push(Screen.Web(accId)) }
         }
         find?.let { f -> OutlinedTextField(f, { find = it }, Modifier.fillMaxWidth().padding(horizontal = 14.dp), singleLine = true, placeholder = { Text(L("Search")) }, shape = RoundedCornerShape(24.dp)) }
             ?: Row(Modifier.padding(horizontal = 12.dp).clip(RoundedCornerShape(16.dp)).clickable { switch = true }.padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -329,6 +327,8 @@ fun AiTalkScreen(accId: String, id: String, title: String, path: String = "", te
                 Text(if (temp) L("Temporary chat") else t.title.ifBlank { if (t.fresh) L("New chat") else app.name }, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(if (temp) L("Not kept, gone when you leave") else app.name, color = Dim, fontSize = 12.sp, maxLines = 1)
             }
+            // only a chat that has not begun can be made a temporary one
+            if (t.fresh && id.isEmpty() && path.isEmpty()) Round(Icons.Outlined.VisibilityOff, L("Temporary chat"), temp) { Nav.replace(Screen.AiTalk(accId, "", "", temp = !temp)) }
             if (!t.fresh) Round(Icons.Outlined.Edit, L("New chat")) { Nav.replace(Screen.AiTalk(accId, "", "", temp = false)) }
             if (t.id.isNotEmpty() && !temp) Round(Icons.Outlined.MoreVert, L("Info")) { sheet = "row" }
         }
