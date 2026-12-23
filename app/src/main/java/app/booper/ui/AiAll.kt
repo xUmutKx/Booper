@@ -1,5 +1,11 @@
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -114,7 +120,7 @@ fun AiAllScreen() {
         }
     }
 
-    Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding()) {
+    Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, L("Back"), tint = Color.White) }
             Text(L("All AI chats"), Modifier.weight(1f).padding(start = 6.dp), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
@@ -152,6 +158,12 @@ fun AiAllScreen() {
                 }
             }
         }
+        val whom = ai.firstOrNull { it.id == only && it.loggedIn } ?: ai.firstOrNull { it.loggedIn && (it.network in aiSites) }
+        if (whom != null && whom.network in aiSites) AskBar(L("Ask") + " " + aiName(whom.network)) { q ->
+            val no = System.nanoTime()
+            if (whom.network == Network.CLAUDE_WEB) { ClaudeApp.of(whom.id).talk("", "chat", "", false, no).send(q); Nav.push(Screen.ClaudeTalk(whom.id, "chat", "", "", no = no)) }
+            else { PageAi.of(whom.id).talk("", "", "", false, no).send(q, emptyList()); Nav.push(Screen.AiTalk(whom.id, "", "", no = no)) }
+        }
     }
 
     if (choose) ModalBottomSheet({ choose = false }, containerColor = Color.Black, contentColor = Color.White) {
@@ -174,6 +186,19 @@ fun AiAllScreen() {
             }
             aiSites.forEach { n -> MenuRow(Icons.Outlined.PersonAdd, L("Add account") + ": " + aiName(n)) { settings = false; addAi(n, ctx) } }
             MenuRow(Icons.Outlined.PersonAdd, L("All accounts")) { settings = false; Nav.push(Screen.Accounts) }
+        }
+    }
+}
+
+/** A box to type a question into right where the lists are. */
+@Composable
+internal fun AskBar(hint: String, send: (String) -> Unit) {
+    var q by rememberSaveable { mutableStateOf("") }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp).clip(RoundedCornerShape(28.dp)).background(Color.Black).border(1.dp, Color(0xFF262626), RoundedCornerShape(28.dp)).padding(start = 18.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        BasicTextField(q, { q = it }, Modifier.weight(1f), textStyle = TextStyle(color = Color.White, fontSize = 16.sp), cursorBrush = SolidColor(Color.White), maxLines = 5,
+            decorationBox = { inner -> Box { if (q.isEmpty()) Text(hint, color = Color(0xFF9A9A9E), fontSize = 16.sp); inner() } })
+        Box(Modifier.size(40.dp).clip(CircleShape).background(if (q.isBlank()) Color(0xFF1E1E1E) else Color.White).clickable(enabled = q.isNotBlank()) { val t = q.trim(); q = ""; send(t) }, contentAlignment = Alignment.Center) {
+            Icon(Icons.Outlined.ArrowUpward, L("Send"), Modifier.size(20.dp), tint = if (q.isBlank()) Color(0xFF9A9A9E) else Color.Black)
         }
     }
 }

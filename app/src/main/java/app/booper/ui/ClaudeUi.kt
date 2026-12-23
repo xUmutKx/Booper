@@ -200,7 +200,7 @@ fun ClaudeHome(accId: String) {
     var switch by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf<ClaudeRow?>(null) }
     fun load() = app.run { when (tab) { "chat" -> app.loadChats(); "code" -> app.loadSessions(); else -> app.loadSpaces() } }
-    LaunchedEffect(tab) { while (true) { load(); delay(if (tab == "code") 15_000 else 60_000) } }
+    LaunchedEffect(tab) { while (true) { load(); delay(if (tab == "code") 5_000 else 20_000) } }
     BackHandler(find != null) { find = null }
     Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -237,7 +237,11 @@ fun ClaudeHome(accId: String) {
             items(rows.filter { !it.star }, key = { it.id }) { Entry(it) }
             if (tab == "duet" && rows.isNotEmpty()) item { Text(L("Duet works on its own and uses your plan's or its own credits. Booper only sends what you write here."), Modifier.padding(16.dp), color = Dim, fontSize = 12.5.sp) }
         }
-        if (tab != "duet") Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp).clip(RoundedCornerShape(30.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(30.dp)).clickable { Nav.push(Screen.ClaudeTalk(accId, tab, "", "")) }.padding(horizontal = 18.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (tab == "chat") AskBar(L("Ask Claude")) { q ->
+            val no = System.nanoTime(); app.talk("", "chat", "", false, no).send(q)
+            Nav.push(Screen.ClaudeTalk(accId, "chat", "", "", no = no))
+        }
+        if (tab == "code") Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp).clip(RoundedCornerShape(30.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(30.dp)).clickable { Nav.push(Screen.ClaudeTalk(accId, tab, "", "")) }.padding(horizontal = 18.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Outlined.Add, null, tint = Color.White); Spacer(Modifier.width(12.dp)); Text(if (tab == "code") L("Start a coding session") else L("Ask Claude"), color = Dim, fontSize = 16.sp)
         }
         Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
@@ -377,12 +381,22 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                 if (temp) Text(L("Not kept in your history"), color = Dim, fontSize = 12.sp, maxLines = 1)
                 else if (sub.isNotBlank()) Text(sub, color = Dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            if (t.room > 0) { val part = t.used.toFloat() / t.room; Box(Modifier.size(44.dp).clip(CircleShape).background(Card).clickable { sheet = "usage" }.drawBehind {
+            if (t.room > 0 && t.used * 10 > t.room * 6) { val part = t.used.toFloat() / t.room; Box(Modifier.size(44.dp).clip(CircleShape).background(Card).clickable { sheet = "usage" }.drawBehind {
                 val w = 3.dp.toPx(); val i = 7.dp.toPx(); val sz = androidx.compose.ui.geometry.Size(size.width - 2 * i, size.height - 2 * i); val o = androidx.compose.ui.geometry.Offset(i, i)
                 drawArc(Color(0xFF2A2A2A), 0f, 360f, false, o, sz, style = Stroke(w)); drawArc(if (part > 0.75f) Warn else Blue, -90f, 360f * part.coerceAtMost(1f), false, o, sz, style = Stroke(w, cap = StrokeCap.Round))
             }, contentAlignment = Alignment.Center) { Text("${(part * 100).toInt()}", color = Color.White, fontSize = 11.sp) } }
-            if (kind != "chat" && !fresh && kind == "code") Round(Icons.Outlined.Difference, L("Changes")) { sheet = "changes" }
-            if (!fresh) Round(Icons.Outlined.MoreVert, L("Info")) { sheet = "info" }
+            if (kind == "code" && !fresh) Round(Icons.Outlined.Archive, L("Archive")) {
+                app.run { app.archive(row); withContext(Dispatchers.Main) { Nav.pop() } }
+            }
+            if (kind != "duet" && !fresh) Round(Icons.Outlined.Edit, if (kind == "code") L("New session") else L("New chat")) { Nav.replace(Screen.ClaudeTalk(accId, kind, "", "")) }
+            if (!fresh) Box {
+                var menu by remember { mutableStateOf(false) }
+                Round(Icons.Outlined.MoreVert, L("Info")) { if (kind == "code") menu = true else sheet = "info" }
+                androidx.compose.material3.DropdownMenu(menu, { menu = false }, containerColor = Color.Black) {
+                    androidx.compose.material3.DropdownMenuItem({ Text(L("Changes"), color = Color.White) }, { menu = false; sheet = "changes" })
+                    androidx.compose.material3.DropdownMenuItem({ Text(L("Info"), color = Color.White) }, { menu = false; sheet = "info" })
+                }
+            }
         }
         if (t.problem.isNotBlank()) Problem(t.problem, { t.problem = ""; t.close(); t.open() }) { Nav.push(Screen.Login(accId)) }
         else if (fresh && app.problem.isNotBlank()) Problem(app.problem, { app.run { if (kind == "code") app.loadPlaces() } }) { Nav.push(Screen.Login(accId)) }
@@ -392,7 +406,10 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                 items(shown.asReversed(), key = { it.id }) { x -> ItemView(t, x, app) }
                 if (t.older) item(key = "older") { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { TextButton({ t.more() }, enabled = !t.loading) { Text(L("Earlier messages"), color = Dim) } } }
                 if (shown.isEmpty()) item(key = "none") { Box(Modifier.fillMaxWidth().padding(vertical = 60.dp), contentAlignment = Alignment.Center) {
-                    if (t.loading && t.problem.isBlank()) CircularProgressIndicator(Modifier.size(26.dp), color = Clay, strokeWidth = 2.dp) else Text(if (kind == "code") L("What should Claude build?") else if (fresh) L("What can I help with?") else L("No messages yet"), color = Dim, fontSize = 20.sp) } }
+                    if (t.loading && t.problem.isBlank()) CircularProgressIndicator(Modifier.size(26.dp), color = Clay, strokeWidth = 2.dp) else Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        NetTile(Network.CLAUDE_WEB, 64.dp); Spacer(Modifier.height(18.dp))
+                        Text(if (kind == "code") L("What should Claude build?") else if (fresh) L("What can I help with?") else L("No messages yet"), color = Dim, fontSize = 20.sp)
+                    } } }
             }
             val away by remember { derivedStateOf { list.firstVisibleItemIndex > 2 } }
             if (away) Box(Modifier.align(Alignment.BottomCenter).padding(8.dp)) { Round(Icons.Outlined.ArrowDownward, L("To the end")) { scope.launch { list.animateScrollToItem(0) } } }

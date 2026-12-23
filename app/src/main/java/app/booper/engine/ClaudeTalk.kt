@@ -113,7 +113,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
             while (isActive) {
                 try {
                     app.start(); if (org.isEmpty()) org = app.org
-                    when (kind) { "code" -> followCode(); "duet" -> followDuet(); else -> { if (answer?.isActive != true) loadChat(); problem = ""; loading = false; delay(if (working) 5000 else 45_000) } }
+                    when (kind) { "code" -> followCode(); "duet" -> followDuet(); else -> { if (answer?.isActive != true) loadChat(); problem = ""; loading = false; delay(if (working) 3000 else 9_000) } }
                     wait = 1500L
                 } catch (e: CancellationException) { throw e } catch (e: Throwable) {
                     loading = false; problem = e.message.orEmpty()
@@ -301,13 +301,33 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         // after a break only the newest page is read again; what is known stays
         runCatching { about() }.onFailure { if (it is CancellationException || it is ClaudeApp.Failed && it.code == 404) throw it }
         page(""); draw(); loading = false; problem = ""
-        val watch = scope.launch { while (isActive) { delay(15_000); runCatching { about() }; draw() } }
+        // the stream alone falls behind now and then (it can stall without ending): the newest events are asked for too,
+        // and words held back by the drawing limit are drawn a moment later
+        val watch = scope.launch {
+            var n = 0
+            launch { while (isActive) { delay(if (working) 2_000 else 7_000); if (shown && Engine.front.value > 0) runCatching { if (latest()) draw() } } }
+            while (isActive) { delay(250); if (late) { late = false; draw() }; if (++n % 60 == 0) { runCatching { about() }; draw() } }
+        }
         try {
             app.stream("GET", "/v1/code/sessions/${cse()}/events/stream?from_sequence_num=$seq", null, org, caps) { d ->
-                val e = JSONObject(d); if (take(e)) draw()
+                val e = JSONObject(d); if (take(e)) draw() else late = true
             }
             delay(800)
         } finally { watch.cancel() }
+    }
+
+    @Volatile private var late = false
+    /** Events that have not arrived over the stream; true when there were any. */
+    private suspend fun latest(): Boolean {
+        val r = app.ask("GET", "/v1/code/sessions/${cse()}/events?limit=40&sort_order=desc", org = org, caps = caps)
+        var news = false
+        r.optJSONArray("data").objects().asReversed().forEach { e ->
+            val p = e.optJSONObject("payload") ?: e
+            val key = p.str("uuid").ifBlank { e.str("event_id") }.ifBlank { p.str("request_id") }
+            // only what is not known: an old answer read again would wipe the words being written now
+            if (key.isNotEmpty() && p.str("type") != "stream_event" && synchronized(events) { key !in events }) news = take(e) || news
+        }
+        return news
     }
 
     fun more() { if (!older || loading) return; loading = true; act { try { if (kind == "code") { page(next); draw() } else if (kind == "duet") timeline(next) } finally { loading = false } } }

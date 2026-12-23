@@ -446,6 +446,7 @@ private val TR: Map<String, String> = hashMapOf(
     "Opens the group there; press call" to "Grubu orada açar; arama tuşuna bas",
     "All AI chats" to "Tüm yapay zeka sohbetleri",
     "All accounts" to "Tüm hesaplar",
+    "Ask" to "Sor:",
     "Votes" to "Oylar",
     "Votes are anonymous" to "Oylar gizli",
     "Color by sender" to "Gönderene göre renk",

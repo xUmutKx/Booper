@@ -200,7 +200,11 @@ class ClaudeApp private constructor(val accId: String) {
         return ClaudeRow(s.str("id"), "code", s.str("title").ifBlank { L("New session") }, listOf(repo, what).filter { it.isNotBlank() }.joinToString(" · "), isoTime(s.str("last_event_at").ifBlank { s.str("updated_at") }), state, s.optBoolean("unread"), s.optJSONObject("config").str("model"), org)
     }
     suspend fun loadSessions() {
-        sessions = ask("GET", "/v1/code/sessions?limit=50").optJSONArray("data").objects().map(::row).sortedByDescending { it.at }
+        // the list also carries what was archived: that stays out, as does what was archived from here
+        val gone = sp.getStringSet("archived", emptySet()).orEmpty()
+        sessions = ask("GET", "/v1/code/sessions?limit=80").optJSONArray("data").objects()
+            .filter { s -> s.str("id") !in gone && s.str("archived_at").isEmpty() && listOf("status", "session_status", "status_bucket").none { s.str(it).equals("archived", true) } }
+            .map(::row).sortedByDescending { it.at }
     }
     suspend fun loadSpaces() {
         val found = LinkedHashMap<String, ClaudeRow>(); var err: Throwable? = null
@@ -317,7 +321,13 @@ class ClaudeApp private constructor(val accId: String) {
         if (r.kind == "code") ask("DELETE", "/v1/code/sessions/${r.id}") else ask("DELETE", "/api/organizations/${r.org}/chat_conversations/${r.id}", null, r.org)
         chats = chats.filter { it.id != r.id }; sessions = sessions.filter { it.id != r.id }
     }
-    suspend fun archive(r: ClaudeRow) { ask("POST", "/v1/code/sessions/${r.id}/archive", JSONObject()); sessions = sessions.filter { it.id != r.id } }
+    suspend fun archive(r: ClaudeRow) {
+        // the list names a session "cse_…", a screen opened from elsewhere may name it "session_…"
+        val id = if (r.id.startsWith("session_")) "cse_" + r.id.removePrefix("session_") else r.id
+        ask("POST", "/v1/code/sessions/$id/archive", JSONObject())
+        sp.edit().putStringSet("archived", sp.getStringSet("archived", emptySet()).orEmpty() + id + r.id).apply()
+        sessions = sessions.filter { it.id != r.id && it.id != id }
+    }
     private val talks = ConcurrentHashMap<String, ClaudeTalk>()
     /** New ones by their screen: looking at a picture in between must not lose them. */
     private val begun = LinkedHashMap<Long, ClaudeTalk>()
