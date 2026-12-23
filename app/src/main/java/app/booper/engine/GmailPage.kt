@@ -185,6 +185,16 @@ class GmailPage(private var n: Int, private val user: String = "") : MailBox {
         list(hash(folder))
         return js(w, run) == "y"
     }
+    /** A mail further down than the list shows: its conversation is opened and the button above it pressed. */
+    private suspend fun pressOpened(folder: String, uid: Long, words: String): Boolean {
+        val w = ready(); val thread = threads[uid] ?: java.lang.Long.toHexString(uid)
+        js(w, "(function(){location.hash=${JSONObject.quote("#" + hash(folder) + "/" + thread)};return ''})()")
+        val run = "(function(){if(![].slice.call(document.querySelectorAll('.a3s')).some(function(x){return x.offsetParent!==null}))return '';" +
+            "var b=[].slice.call(document.querySelectorAll('div[role=button][data-tooltip],div[role=button][aria-label]')).find(function(x){return x.offsetParent!==null&&/^($words)$/i.test(x.getAttribute('data-tooltip')||x.getAttribute('aria-label')||'')});" +
+            "if(!b)return '';['mousedown','mouseup','click'].forEach(function(t){b.dispatchEvent(new MouseEvent(t,{bubbles:true,cancelable:true,view:window}))});return 'y'})()"
+        for (i in 0 until 40) { delay(250); if (js(w, run) == "y") return true }
+        return false
+    }
     private fun tip(words: String) = "var b=[].slice.call(r.querySelectorAll('[data-tooltip],[aria-label]')).find(function(x){return /^($words)$/i.test(x.getAttribute('data-tooltip')||x.getAttribute('aria-label')||'')});if(b){hit(b);return 'y'}return ''"
 
     @Synchronized override fun flag(folder: String, uid: Long, flag: String, on: Boolean) {
@@ -196,7 +206,8 @@ class GmailPage(private var n: Int, private val user: String = "") : MailBox {
         }
     }
     @Synchronized override fun move(folder: String, uid: Long, dest: String?) {
-        if (!main { press(folder, uid, tip(if (dest == null) "Archive" else "Delete")) }) throw IOException(L("Gmail did not do this"))
+        val words = if (dest == null) "Archive" else "Delete|Delete forever"
+        if (!main { press(folder, uid, tip(words)) || pressOpened(folder, uid, words) }) throw IOException(L("Gmail did not do this"))
     }
     override fun unseenCount(folder: String): Int = main {
         js(ready(), "(function(){var a=document.querySelector('a[href$=${JSONObject.quote("#" + hash(folder)).replace("'", "\\'")}]');var m=a&&/(\\d[\\d,.]*)/.exec(a.getAttribute('aria-label')||'');return m?m[1].replace(/\\D/g,''):''})()").toIntOrNull() ?: 0

@@ -145,6 +145,17 @@ internal object MailBoxes {
         }
     } }
 
+    /** Takes a mail away on the server: into the Trash (for good when it already is there), or with [archive] out of the inbox. */
+    fun remove(acc: String, folder: String, uid: Long, archive: Boolean) {
+        edit(acc, folder, uid) { null }
+        act(acc, folder, uid) { s ->
+            if (archive) s.move(folder, uid, null) else {
+                val trash = (folders(acc).firstOrNull { it.use == "Trash" } ?: s.folders().firstOrNull { it.use == "Trash" })?.raw ?: throw java.io.IOException(L("No Trash folder found"))
+                s.move(folder, uid, if (trash == folder && s is app.booper.engine.ImapSession) null else trash)
+            }
+        }
+    }
+
     private suspend fun keep(acc: String, folder: String, uid: Long, b: MailBody) = withContext(Dispatchers.IO) { runCatching {
         if (b.html.length + b.text.length > 3_000_000) return@runCatching
         val o = JSONObject().put("t", b.text).put("h", b.html).put("a", JSONArray(b.attachments)).put("r", b.replyTo).put("to", b.to).put("cc", b.cc).put("id", b.messageId)

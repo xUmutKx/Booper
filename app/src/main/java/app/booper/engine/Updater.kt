@@ -67,7 +67,7 @@ object Updater {
         cn.setRequestProperty("Accept", "application/vnd.github+json"); cn.setRequestProperty("User-Agent", "BooperAndroid")
         val o = JSONObject(cn.inputStream.bufferedReader().use { it.readText() })
         val tag = o.getString("tag_name")
-        val code = Regex("^v?0\\.2\\.(\\d+)$").find(tag)?.groupValues?.get(1)?.toIntOrNull() ?: return null
+        val code = Regex("^v?\\d+\\.\\d+\\.(\\d+)$").find(tag)?.groupValues?.get(1)?.toIntOrNull() ?: return null
         val list = o.getJSONArray("assets")
         val a = (0 until list.length()).map { list.getJSONObject(it) }.firstOrNull { it.getString("name").endsWith(".apk") } ?: return null
         return Release(tag, code, a.getString("browser_download_url"), a.optLong("size"), a.optString("digest").removePrefix("sha256:"))

@@ -1,5 +1,7 @@
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.MarkEmailRead
+import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -348,6 +350,19 @@ private fun MailInbox(user: String, add: () -> Unit, openWeb: (String) -> Unit, 
     } }
     val rows = if (query.isNotBlank()) hits.orEmpty() else listed
     val busy = if (query.isNotBlank()) hits == null else boxes.any { it.busy.value }
+    // mails picked to act on together
+    fun id(r: MailRow) = r.acc + "\n" + r.folder + "\n" + r.h.uid
+    var picked by remember(boxes, query) { mutableStateOf(emptySet<String>()) }
+    var erase by remember { mutableStateOf(false) }
+    val chosen = rows.filter { id(it) in picked }
+    val inTrash = !all && folders.firstOrNull { it.raw == folder }?.use == "Trash"
+    fun remove(archive: Boolean) {
+        chosen.forEach { MailBoxes.remove(it.acc, it.folder, it.h.uid, archive) }
+        hits = hits?.filter { id(it) !in picked }
+        picked = emptySet()
+    }
+    if (erase) AlertDialog(onDismissRequest = { erase = false }, containerColor = Color.Black, title = { Text(L("Delete for good?")) }, text = { Text("${chosen.size}") },
+        confirmButton = { TextButton({ erase = false; remove(false) }) { Text(L("Delete")) } }, dismissButton = { TextButton({ erase = false }) { Text(L("Cancel")) } })
     LaunchedEffect(state, boxes, query) {
         if (query.isNotBlank()) return@LaunchedEffect
         snapshotFlow { (state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= state.layoutInfo.totalItemsCount - 10 && listed.isNotEmpty() }.collect { near ->
@@ -367,6 +382,7 @@ private fun MailInbox(user: String, add: () -> Unit, openWeb: (String) -> Unit, 
     remember(newest) { androidx.compose.runtime.snapshots.Snapshot.withoutReadObservation { if (state.firstVisibleItemIndex == 0) state.requestScrollToItem(0) } }
     val cur = folders.firstOrNull { it.raw == folder }
     androidx.activity.compose.BackHandler(searching) { searching = false; typed = ""; query = "" }
+    androidx.activity.compose.BackHandler(picked.isNotEmpty()) { picked = emptySet() }
     androidx.activity.compose.BackHandler(drawer.isOpen) { scope.launch { drawer.close() } }
     val grey = Color(0xFF9E9E9E)
     val pick = Color(0xFF1C1C1C)
@@ -404,7 +420,18 @@ private fun MailInbox(user: String, add: () -> Unit, openWeb: (String) -> Unit, 
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             Column(Modifier.fillMaxSize().statusBarsPadding()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (searching) {
+                    if (picked.isNotEmpty()) {
+                        IconButton({ picked = emptySet() }) { Icon(Icons.Outlined.Close, L("Cancel")) }
+                        Text("${chosen.size}", Modifier.weight(1f).padding(start = 8.dp), fontSize = 18.sp, fontWeight = FontWeight.Medium)
+                        IconButton({ picked = rows.mapTo(HashSet()) { id(it) } }) { Icon(Icons.Outlined.SelectAll, L("Select all")) }
+                        IconButton({
+                            val read = chosen.any { it.h.unread }
+                            chosen.forEach { r -> MailBoxes.edit(r.acc, r.folder, r.h.uid) { it.copy(unread = !read) }; MailBoxes.act(r.acc, r.folder, r.h.uid) { it.flag(r.folder, r.h.uid, "Seen", read) } }
+                            picked = emptySet()
+                        }) { Icon(if (chosen.any { it.h.unread }) Icons.Outlined.MarkEmailRead else Icons.Outlined.MarkEmailUnread, L("Read")) }
+                        if (!inTrash) IconButton({ remove(true) }) { Icon(Icons.Outlined.Archive, L("Archive")) }
+                        IconButton({ if (inTrash) erase = true else remove(false) }) { Icon(Icons.Outlined.Delete, L("Delete")) }
+                    } else if (searching) {
                         val focus = remember { androidx.compose.ui.focus.FocusRequester() }
                         LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
                         IconButton({ searching = false; typed = ""; query = "" }) { Icon(Icons.Outlined.Close, null) }
@@ -428,16 +455,21 @@ private fun MailInbox(user: String, add: () -> Unit, openWeb: (String) -> Unit, 
                     pulling = true
                     scope.launch { try { kotlinx.coroutines.coroutineScope { boxes.forEach { b -> launch { MailBoxes.refresh(b, true) } } } } finally { pulling = false } }
                 }, Modifier.weight(1f)) {
-                    LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 90.dp)) {
+                    LazyColumn(Modifier.fillMaxSize().dragSelect(state, rows.map { id(it) }, picked) { picked = it }, state = state, contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 90.dp)) {
                         itemsIndexed(rows, key = { _, m -> m.acc + "\n" + m.folder + "\n" + m.h.uid }) { _, m ->
                             val h = m.h
                             val strong = if (h.unread) FontWeight.Bold else FontWeight.Normal
                             val ink = if (h.unread) Color.White else grey
-                            Row(Modifier.fillMaxWidth().clickable {
+                            val on = id(m) in picked
+                            Row(Modifier.fillMaxWidth().background(if (on) pick else Color.Transparent).clickable {
+                                if (picked.isNotEmpty()) { picked = if (on) picked - id(m) else picked + id(m); return@clickable }
                                 if (h.unread) MailBoxes.opened(m.acc, m.folder, h.uid)
                                 Nav.push(Screen.MailView(m.folder, h.uid, h.from, h.subject, h.date, m.acc))
                             }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.Top) {
-                                Box(Modifier.padding(top = 4.dp)) { Letter(h.from, 42) }
+                                Box(Modifier.padding(top = 4.dp)) {
+                                    if (on) Box(Modifier.size(42.dp).clip(CircleShape).background(Color.White), contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Check, null, tint = Color.Black) }
+                                    else Letter(h.from, 42)
+                                }
                                 Column(Modifier.weight(1f).padding(start = 14.dp)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Text(h.from, Modifier.weight(1f), fontWeight = strong, color = ink, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -676,7 +708,7 @@ fun MailViewScreen(acc: String, folder: String, uid: Long, from: String, subject
             IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null) }
             Text(if (slim) subject else "", Modifier.weight(1f), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             IconButton({ act { it.move(folder, uid, null) } }) { Icon(Icons.Outlined.Archive, null) }
-            IconButton({ act { s -> val t = s.folders().firstOrNull { it.use == "Trash" }?.raw; s.move(folder, uid, t) } }) { Icon(Icons.Outlined.Delete, null) }
+            IconButton({ MailBoxes.remove(acc, folder, uid, false); Nav.pop() }) { Icon(Icons.Outlined.Delete, null) }
             IconButton({ MailBoxes.edit(acc, folder, uid) { it.copy(unread = true) }; MailBoxes.act(acc, folder, uid) { it.flag(folder, uid, "Seen", false) }; Nav.pop() }) { Icon(Icons.Outlined.MarkEmailUnread, null) }
         }
         val b = body

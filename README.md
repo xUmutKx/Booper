@@ -141,7 +141,7 @@ app/src/main/
 No local Android SDK needed — GitHub Actions builds every push:
 
 1. `actions/setup-go` → `gomobile bind -target=android/arm64` → `app/libs/core.aar`
-2. Gradle `assembleRelease` (R8) → signed `Booper.apk` → GitHub Release `v0.2.<run>`
+2. Gradle `assembleRelease` (R8) → signed `Booper.apk` → GitHub Release `v0.3.<run>`
 
 Locally (with SDK + NDK):
 
