@@ -1,5 +1,6 @@
 package app.booper.engine
 
+import app.booper.ui.MailStore
 import app.booper.ui.CallActivity
 import app.booper.ui.shortText
 import android.app.AlarmManager
@@ -195,10 +196,12 @@ object Notifier {
         val open = PendingIntent.getActivity(app, n, Intent(app, MainActivity::class.java).putExtra("mail", true).putExtra("mailAcc", account).putExtra("uid", uid).putExtra("from", from).putExtra("subject", subject).putExtra("date", date)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val show = Prefs.v.notifPreview && !Prefs.v.obscureAll
-        val b = NotificationCompat.Builder(app, CH_MAIL).setSmallIcon(R.drawable.ic_notify).setColor(0xFF000000.toInt())
+        val box = MailStore.account(account)
+        val mark = if (box == null || box.page >= 0 || "gmail" in box.imap) R.drawable.ic_net_gmail else R.drawable.ic_net_mail
+        val b = NotificationCompat.Builder(app, CH_MAIL).setSmallIcon(mark).setColor(0xFF000000.toInt())
             .setContentTitle(if (show) from.ifBlank { L("New mail") } else L("New mail")).setContentText(if (show) subject else null).setSubText(L("Mail"))
             .setCategory(NotificationCompat.CATEGORY_EMAIL).setPriority(NotificationCompat.PRIORITY_HIGH).setAutoCancel(true).setContentIntent(open)
-        if (show) b.setLargeIcon(initialsBitmap(from)).setStyle(NotificationCompat.BigTextStyle().bigText(if (text.isBlank()) subject else subject + "\n" + text.replace(Regex("\\s+"), " ").take(140)))
+        if (show) b.setLargeIcon(withNetwork(initialsBitmap(from), mark)).setStyle(NotificationCompat.BigTextStyle().bigText(if (text.isBlank()) subject else subject + "\n" + text.replace(Regex("\\s+"), " ").take(140)))
         if (date > 0) b.setWhen(date)
         // a mail of an app-password account is answered right here; one from the mail page is answered on the page
         if (uid > 0) b.addAction(NotificationCompat.Action.Builder(0, L("Reply"), PendingIntent.getBroadcast(app, n, Intent(app, ActionReceiver::class.java).setAction(ActionReceiver.MAIL_REPLY)
@@ -343,12 +346,14 @@ object Notifier {
         val text = Contacts.preview(body).let { b -> if (senderName != chatTitle && b.startsWith("$senderName: ")) b.removePrefix("$senderName: ") else b }
         // Chat photo when there is one, otherwise an AMOLED circle with the first letter.
         val photo = avatarBitmap(Engine.avatarOverride(c.key) ?: c.avatar ?: Store.chat(c.key)?.avatar)
-        val avatar = photo ?: initialsBitmap(chatTitle)
+        // an assistant without a picture shows its own mark
+        val ai = photo == null && acc.network in setOf(Network.CLAUDE, Network.CLAUDE_WEB, Network.CHATGPT, Network.CHATGPT_WEB, Network.GEMINI, Network.GEMINI_WEB)
+        val avatar = photo ?: if (ai) markBitmap(acc.network.glyph) else initialsBitmap(chatTitle)
         val canBubble = Build.VERSION.SDK_INT >= 30 && ((s.bubbles && m.bubble != 2 && !s.customNotif) || m.bubble == 1)
         val custom = s.customNotif && !canBubble
         // In groups the message author gets their own letter avatar; the group photo stays on the conversation.
-        val badged = withNetwork(avatar, acc.network.tile, pair = custom)
-        val single = if (custom) withNetwork(avatar, acc.network.tile) else badged
+        val badged = withNetwork(avatar, if (ai) 0 else acc.network.tile, pair = custom)
+        val single = if (custom) withNetwork(avatar, if (ai) 0 else acc.network.tile) else badged
         val senderIcon = if (c.group && senderName != chatTitle)
             avatarBitmap(Native.senderAvatars[senderName] ?: Native.senderAvatars[c.preview.substringBefore(": ", "")]) ?: initialsBitmap(senderName)
             else single
@@ -399,8 +404,8 @@ object Notifier {
                     if (app.getSystemService(NotificationManager::class.java).activeNotifications.none { it.id == id }) history.remove(c.key)
                     history.getOrPut(c.key) { mutableListOf() }.also { if (!hidden) { it.add(line); while (it.size > 7) it.removeAt(0) } }.toList()
                 }
-                val picture = if (image != null && !hidden && !(s.obscureAll || m.obscure)) picture(image, 1080) else null
-                val thumb = if (picture != null) picture(image!!, 160) else null
+                val picture = if (image != null && !hidden && !(s.obscureAll || m.obscure)) picture(image, 1080)?.let { wide(it) } else null
+                val thumb = if (picture != null) picture(image!!, 320) else null
                 val count = if (hidden) 0 else maxOf(c.unread, lines.size)
                 fun views(layout: Int, body2: CharSequence) = android.widget.RemoteViews(app.packageName, layout).apply {
                     setImageViewBitmap(R.id.n_avatar, badged)
@@ -420,8 +425,8 @@ object Notifier {
                 setCustomHeadsUpContentView(row())
                 val full = bold(if (hidden) body else lines.joinToString("\n").ifBlank { body }, c.group)
                 setCustomBigContentView(views(R.layout.notif_big, full).apply {
-                    // with a picture the text makes room so the whole picture shows
-                    if (picture != null) { setImageViewBitmap(R.id.n_picture, picture); setViewVisibility(R.id.n_picture, android.view.View.VISIBLE); setInt(R.id.n_text, "setMaxLines", 2) }
+                    // with a picture the text makes room
+                    if (picture != null) { setImageViewBitmap(R.id.n_picture, picture); setViewVisibility(R.id.n_picture, android.view.View.VISIBLE); setInt(R.id.n_text, "setMaxLines", 1) }
                 })
             }
             .setColor(0xFF000000.toInt())
@@ -545,6 +550,11 @@ object Notifier {
     /** Circular avatar for conversation-style notifications (file or https). */
     /** Lines shown so far in each custom notification. */
     private val history = HashMap<String, MutableList<String>>()
+    /** A tall picture would stand as a narrow strip: its middle, a little towards the top, fills the whole width. */
+    private fun wide(b: android.graphics.Bitmap): android.graphics.Bitmap {
+        val h = (b.width / 1.5f).toInt()
+        return if (h < 1 || b.height <= h) b else android.graphics.Bitmap.createBitmap(b, 0, (b.height - h) * 2 / 5, b.width, h)
+    }
     /** The picture file decoded to at most [max] pixels on its longer side. */
     private fun picture(f: java.io.File, max: Int): android.graphics.Bitmap? = runCatching {
         val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -568,6 +578,17 @@ object Notifier {
         }.getOrNull()
         if (bmp != null) synchronized(avatarCache) { if (avatarCache.size > 300) avatarCache.clear(); avatarCache[src] = bmp }
         return bmp
+    }
+    /** AMOLED black circle with a white mark in its middle. */
+    private fun markBitmap(res: Int): android.graphics.Bitmap {
+        val size = 192
+        val out = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
+        val cv = android.graphics.Canvas(out)
+        val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        p.color = android.graphics.Color.BLACK; cv.drawCircle(size / 2f, size / 2f, size / 2f, p)
+        p.style = android.graphics.Paint.Style.STROKE; p.strokeWidth = 3f; p.color = 0x55FFFFFF; cv.drawCircle(size / 2f, size / 2f, size / 2f - 2f, p)
+        androidx.core.content.ContextCompat.getDrawable(app, res)?.let { it.setBounds(44, 44, size - 44, size - 44); it.draw(cv) }
+        return out
     }
     /** AMOLED black circle with white initials, used when a chat has no photo. */
     private fun initialsBitmap(title: String): android.graphics.Bitmap {

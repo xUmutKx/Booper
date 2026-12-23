@@ -1,0 +1,4 @@
+<!-- Any other mail. All status bar icons share one line: 2 of 24, round ends. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="2" android:strokeLineJoin="round" android:strokeLineCap="round" android:pathData="M4.8,4.8H19.2A2.4,2.4 0 0 1 21.6,7.2V16.8A2.4,2.4 0 0 1 19.2,19.2H4.8A2.4,2.4 0 0 1 2.4,16.8V7.2A2.4,2.4 0 0 1 4.8,4.8ZM3.1,6.4L12,13.2L20.9,6.4"/>
+</vector>

@@ -30,7 +30,7 @@ class CallService : Service() {
         val face = l?.let { runCatching { Notifier.face(if (it.avatar == null) "" else it.key, it.avatar, who) }.getOrNull() }
         val live = l?.step == Voip.Step.ACTIVE && l.since > 0
         // the bar at the top and the notification count along; tapping leads back into the call
-        val n = NotificationCompat.Builder(this, Notifier.CH_TALK).setSmallIcon(R.drawable.ic_notify).setContentTitle(who)
+        val n = NotificationCompat.Builder(this, Notifier.CH_TALK).setSmallIcon(R.drawable.ic_net_whatsapp).setContentTitle(who)
             .setContentText(l?.let { Voip.words(it) } ?: L("In a call")).setLargeIcon(face)
             .setCategory(NotificationCompat.CATEGORY_CALL).setOngoing(true).setSilent(true).setContentIntent(open).setColor(0xFF25A556.toInt()).setColorized(true)
             .setWhen(if (live) l!!.since else System.currentTimeMillis()).setShowWhen(live).setUsesChronometer(live)

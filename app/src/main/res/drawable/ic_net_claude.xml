@@ -1,0 +1,4 @@
+<!-- Claude. All status bar icons share one line: 2 of 24, round ends. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.9" android:strokeLineJoin="round" android:strokeLineCap="round" android:pathData="M12,12L7.68,2.28M12,12L13.62,2.60M12,12L19.02,4.44M12,12L21.94,10.70M12,12L21.94,14.16M12,12L19.56,18.70M12,12L16.86,20.32M12,12L11.68,21.83M12,12L7.14,20.32M12,12L4.22,17.40M12,12L2.28,12.00M12,12L3.90,6.06"/>
+</vector>

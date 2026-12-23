@@ -1,0 +1,6 @@
+<!-- Reddit. All status bar icons share one line: 2 of 24, round ends. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="2" android:strokeLineJoin="round" android:strokeLineCap="round" android:pathData="M12,8.2C16.6,8.2 20.2,10.9 20.2,14.6C20.2,18.3 16.6,21 12,21C7.4,21 3.8,18.3 3.8,14.6C3.8,10.9 7.4,8.2 12,8.2ZM6.4,9.3A2.6,2.6 0 1 0 3.7,13.5M17.6,9.3A2.6,2.6 0 1 1 20.3,13.5M12,8.2C12,5.2 13.2,3.7 15.6,3.6"/>
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.6" android:strokeLineJoin="round" android:strokeLineCap="round" android:pathData="M9.3,17.3C10.8,18.4 13.2,18.4 14.7,17.3"/>
+    <path android:fillColor="#FFFFFFFF" android:pathData="M15.50,3.6A1.9,1.9 0 1 1 19.30,3.6A1.9,1.9 0 1 1 15.50,3.6ZM7.40,13.6A1.5,1.5 0 1 1 10.40,13.6A1.5,1.5 0 1 1 7.40,13.6ZM13.60,13.6A1.5,1.5 0 1 1 16.60,13.6A1.5,1.5 0 1 1 13.60,13.6Z"/>
+</vector>

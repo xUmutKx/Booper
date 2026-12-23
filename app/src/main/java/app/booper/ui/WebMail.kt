@@ -1,5 +1,6 @@
 package app.booper.ui
 
+import androidx.compose.foundation.background
 import android.annotation.SuppressLint
 import android.app.DownloadManager
 import android.content.Context
@@ -77,13 +78,33 @@ if(!document.getElementById('bcss')){var s=document.createElement('style');s.id=
 var l=lum(getComputedStyle(b).backgroundColor);if(l<0)l=lum(getComputedStyle(d).backgroundColor);
 var mid=document.elementFromPoint(innerWidth/2,innerHeight/2);while(mid&&lum(getComputedStyle(mid).backgroundColor)<0)mid=mid.parentElement;
 var m=mid?lum(getComputedStyle(mid).backgroundColor):-1;if(m>=0)l=m;
-d.classList.toggle('bdark',l<0||l>140);
+var inv=l<0||l>140;d.classList.toggle('bdark',inv);
+// nearly white (which turns nearly black) and dark grey areas both end up truly black
+var big=b.querySelectorAll('div,main,section,header,footer,form,nav,ul,li,table,tr,td,c-wiz');
+for(var k=-2,c=0;k<big.length&&c<1500;k++,c++){var e=k==-2?d:k==-1?b:big[k];var q=lum(getComputedStyle(e).backgroundColor);if(q<0)continue;
+if(inv&&q>222&&q<255)e.style.setProperty('background-color','#fff','important');
+else if(!inv&&q>0&&q<48&&(k<0||e.offsetWidth>innerWidth*0.5))e.style.setProperty('background-color','#000','important');}
 var els=b.querySelectorAll('a,button,div[role=button],span');
 for(var i=0;i<els.length;i++){var t=(els[i].textContent||'').trim();
 if(/^(Web sürümünü kullanın|Use the web version|Use web version|I am not interested)${'$'}/i.test(t)){els[i].click();return;}
 if(/^(Atla|Skip)${'$'}/.test(t)&&/(Ev adresi ayarlayın|Set a home address|Add a home address)/i.test(b.innerText)){els[i].click();return;}
 if(/(Gmail uygulamasını deneyin|için Gmail|Gmail app for|Try the Gmail app|better experience)/i.test(t)&&t.length<160){var n=els[i];while(n.parentElement&&n.parentElement!==b&&n.parentElement.offsetHeight<innerHeight*0.25)n=n.parentElement;n.style.display='none';}}}
 run();setInterval(run,700);})()"""
+
+/** Shows a page only once it is black, so no white flashes up while it loads. */
+internal open class BlackPage : WebViewClient() {
+    private var turn = 0
+    private fun show(v: WebView) { v.evaluateJavascript(MAIL_TIDY) { v.alpha = 1f } }
+    override fun onPageStarted(v: WebView, u: String?, icon: android.graphics.Bitmap?) {
+        v.alpha = 0f; val t = ++turn
+        // whatever happens to the page, it is not hidden for long
+        v.postDelayed({ if (t == turn) v.alpha = 1f }, 4000)
+    }
+    override fun onPageCommitVisible(v: WebView, u: String?) = show(v)
+    override fun onPageFinished(v: WebView, u: String?) = show(v)
+}
+/** Without a size of its own a page counts its height as zero, and what it lays out by the height of the screen gets squeezed. */
+internal fun WebView.fill() { layoutParams = android.view.ViewGroup.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT) }
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -99,7 +120,7 @@ fun WebMailScreen(url: String, open: (String) -> Unit, onLeave: () -> Unit) {
     BackHandler(canBack) { web?.goBack() }
     DisposableEffect(Unit) { onDispose { runCatching { Engine.cookies(MAIL_PROFILE).flush() } } }
 
-    Tabbed("mail") { Column(Modifier.fillMaxSize().statusBarsPadding()) {
+    Tabbed("mail") { Column(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black).statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(webMails.firstOrNull { it.second == url }?.first ?: L("Mail"), Modifier.weight(1f).padding(start = 14.dp), fontSize = 20.sp, fontWeight = FontWeight.Medium)
             IconButton({ web?.reload() }) { Icon(Icons.Outlined.Refresh, null) }
@@ -133,7 +154,8 @@ fun WebMailScreen(url: String, open: (String) -> Unit, onLeave: () -> Unit) {
                     useWideViewPort = true; loadWithOverviewMode = true; builtInZoomControls = true; displayZoomControls = false
                 }
                 Engine.cookies(MAIL_PROFILE).apply { setAcceptCookie(true); setAcceptThirdPartyCookies(w, true) }
-                w.webViewClient = object : WebViewClient() {
+                w.fill()
+                w.webViewClient = object : BlackPage() {
                     override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
                         if (r.url.scheme == "http" || r.url.scheme == "https") {
                             // links inside a mail are wrapped by the provider; they belong in the browser
@@ -143,7 +165,6 @@ fun WebMailScreen(url: String, open: (String) -> Unit, onLeave: () -> Unit) {
                         }
                         openOutside(c, r.url); return true
                     }
-                    override fun onPageFinished(v: WebView, u: String?) { v.evaluateJavascript(MAIL_TIDY, null) }
                     override fun doUpdateVisitedHistory(v: WebView, u: String?, reload: Boolean) {
                         v.evaluateJavascript(MAIL_TIDY, null)
                         canBack = v.canGoBack()

@@ -188,13 +188,23 @@ data class Scheduled(val id: String, val chatKey: String, val text: String, val 
 
 fun JSONArray?.strings(): List<String> = if (this == null) emptyList() else (0 until length()).map { getString(it) }
 
-/** User-drawn monochrome network glyphs (0 = letter tile). */
+/** White line marks of the networks, for the status bar. */
 val Network.glyph: Int get() = when (this) {
     Network.WHATSAPP -> app.booper.R.drawable.ic_net_whatsapp
     Network.TELEGRAM -> app.booper.R.drawable.ic_net_telegram
     Network.INSTAGRAM -> app.booper.R.drawable.ic_net_instagram
     Network.TIKTOK -> app.booper.R.drawable.ic_net_tiktok
-    else -> 0
+    Network.SIGNAL -> app.booper.R.drawable.ic_net_signal
+    Network.MESSENGER -> app.booper.R.drawable.ic_net_messenger
+    Network.REDDIT -> app.booper.R.drawable.ic_net_reddit
+    Network.DISCORD -> app.booper.R.drawable.ic_net_discord
+    Network.TWITTER -> app.booper.R.drawable.ic_net_x
+    Network.GMESSAGES -> app.booper.R.drawable.ic_net_gmessages
+    Network.SLACK -> app.booper.R.drawable.ic_net_slack
+    Network.LINKEDIN -> app.booper.R.drawable.ic_net_linkedin
+    Network.CHATGPT_WEB, Network.CHATGPT -> app.booper.R.drawable.ic_net_chatgpt
+    Network.CLAUDE_WEB, Network.CLAUDE -> app.booper.R.drawable.ic_net_claude
+    Network.GEMINI_WEB, Network.GEMINI -> app.booper.R.drawable.ic_net_gemini
 }
 
 /** Full network tile (black squircle with a white line logo); 0 = none. */

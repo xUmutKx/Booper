@@ -563,7 +563,9 @@ private fun GmailConnect(close: () -> Unit, done: () -> Unit) {
                     w.settings.javaScriptEnabled = true; w.settings.domStorageEnabled = true
                     w.settings.userAgentString = Engine.MOBILE_UA
                     w.setBackgroundColor(android.graphics.Color.BLACK)
-                    w.webViewClient = android.webkit.WebViewClient()
+                    w.settings.useWideViewPort = true; w.settings.loadWithOverviewMode = true
+                    w.fill()
+                    w.webViewClient = BlackPage()
                     val go = "continue=" + android.net.Uri.encode("https://mail.google.com/mail/")
                     w.loadUrl("https://accounts.google.com/" + if (MailStore.accounts().any { it.page >= 0 }) "AddSession?$go" else "ServiceLogin?service=mail&$go")
                     web = w
