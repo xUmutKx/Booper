@@ -1,5 +1,6 @@
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.Unarchive
 import androidx.compose.material.icons.outlined.Forum
 import app.booper.data.Network
 import androidx.compose.material.icons.outlined.VisibilityOff
@@ -190,6 +191,7 @@ private fun short(n: Long) = if (n >= 1_000_000) "%.1fM".format(n / 1e6) else if
 fun ClaudeHome(accId: String) {
     val app = remember(accId) { ClaudeApp.of(accId) }
     var tab by rememberSaveable { mutableStateOf("chat") }
+    var shelf by rememberSaveable(tab) { mutableStateOf(false) }
     var find by rememberSaveable { mutableStateOf<String?>(null) }
     var usage by remember { mutableStateOf(false) }
     var switch by remember { mutableStateOf(false) }
@@ -198,6 +200,7 @@ fun ClaudeHome(accId: String) {
     fun load() = app.run { when (tab) { "chat" -> app.loadChats(); "code" -> app.loadSessions(); else -> app.loadSpaces() } }
     LaunchedEffect(tab) { while (true) { load(); delay(if (tab == "code") 5_000 else 20_000) } }
     BackHandler(find != null) { find = null }
+    BackHandler(shelf) { shelf = false }
     Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Round(Icons.AutoMirrored.Outlined.ArrowBack, L("Back")) { Nav.pop() }
@@ -212,16 +215,20 @@ fun ClaudeHome(accId: String) {
                 Icon(Icons.Outlined.ExpandMore, L("Accounts"), Modifier.padding(start = 8.dp).size(24.dp), tint = Dim)
             }
         if (app.problem.isNotBlank()) Problem(app.problem, { load() }) { Nav.push(Screen.Login(accId)) }
-        val rows = when (tab) { "chat" -> app.chats; "code" -> app.sessions; else -> app.spaces }.filter { r -> find.isNullOrBlank() || r.title.contains(find!!, true) || r.sub.contains(find!!, true) }
+        val all = when (tab) { "chat" -> app.chats; "code" -> app.sessions; else -> app.spaces }
+        // each tab has its own archive: Code's is the one of the account, the others are kept on this phone
+        val putAway = if (tab == "code") app.shelved else all.filter { it.id in app.away }
+        val rows = (if (shelf) putAway else if (tab == "code") all else all.filter { it.id !in app.away }).filter { r -> find.isNullOrBlank() || r.title.contains(find!!, true) || r.sub.contains(find!!, true) }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {
             if (rows.isEmpty()) item { Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) { if (app.busy) CircularProgressIndicator(Modifier.size(26.dp), color = Clay, strokeWidth = 2.dp) else if (app.problem.isBlank()) Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(if (tab == "duet") L("Claude did not list a Duet conversation") else L("Nothing here yet"), color = Dim)
                 if (tab == "duet") TextButton({ load() }) { Text(L("Try again"), color = Color.White) }
             } } }
             val pinned = rows.filter { it.star }
-            @Composable fun Entry(r: ClaudeRow) = LiftRow(menu?.id == r.id, menu != null && menu?.id != r.id, { menu = null }, {
+            fun shelve(r: ClaudeRow) { if (tab == "code") app.run { if (shelf) app.unarchive(r) else app.archive(r) } else app.putAway(r.id, !shelf) }
+            @Composable fun Entry(r: ClaudeRow) = SwipeAway(r.id, if (shelf) Icons.Outlined.Unarchive else Icons.Outlined.Archive, menu == null, { shelve(r) }) { LiftRow(menu?.id == r.id, menu != null && menu?.id != r.id, { menu = null }, {
                 LiftAction(Icons.Outlined.Edit, L("Rename")) { acting = r to "rename"; menu = null }
-                if (r.kind == "code") LiftAction(Icons.Outlined.Archive, L("Archive")) { app.run { app.archive(r) }; menu = null }
+                LiftAction(if (shelf) Icons.Outlined.Unarchive else Icons.Outlined.Archive, L(if (shelf) "Unarchive" else "Archive")) { shelve(r); menu = null }
                 LiftAction(Icons.Outlined.Delete, L("Delete"), Color(0xFFFF6B6B)) { acting = r to "delete"; menu = null }
             }) { Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).combinedClickable(onLongClick = { if (r.kind != "duet") menu = r }) { if (menu != null) menu = null else Nav.push(Screen.ClaudeTalk(accId, r.kind, r.id, r.org)) }.padding(horizontal = 12.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -230,9 +237,13 @@ fun ClaudeHome(accId: String) {
                 }
                 Spacer(Modifier.width(10.dp)); Text(stamp(r.at), color = Dim, fontSize = 12.sp); Spacer(Modifier.width(10.dp))
                 Box(Modifier.width(10.dp), contentAlignment = Alignment.Center) { StateDot(r.state, r.unread) }
-            } }
+            } } }
+            if (shelf) item { Small(L("Archived")) }
             if (pinned.isNotEmpty()) { item { Small(L("Pinned")) }; items(pinned, key = { "p" + it.id }) { Entry(it) }; item { Small(L("Recents")) } }
             items(rows.filter { !it.star }, key = { it.id }) { Entry(it) }
+            if (shelf || putAway.isNotEmpty()) item {
+                TextButton({ shelf = !shelf; menu = null }, Modifier.fillMaxWidth()) { Text(if (shelf) L("Back to the list") else L("Archived") + " (" + putAway.size + ")", color = Dim) }
+            }
             if (tab == "duet" && rows.isNotEmpty()) item { Text(L("Duet works on its own and uses your plan's or its own credits. Booper only sends what you write here."), Modifier.padding(16.dp), color = Dim, fontSize = 12.5.sp) }
         }
         if (tab == "chat") AskBar(L("Ask Claude"), open = { Nav.push(Screen.ClaudeTalk(accId, "chat", "", "")) }) { q ->

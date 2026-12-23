@@ -1020,7 +1020,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                             if (!s.swipeReply) PopRow(Icons.AutoMirrored.Outlined.Reply, L("Reply")) { reply = msg; close() }
                             if (msg.out && native && acc?.network != Network.INSTAGRAM && msg.text.isNotBlank() && pollOf(msg.text) == null && placeOf(msg.text) == null) PopRow(Icons.Outlined.Edit, L("Edit")) { editing = msg; text = msg.text; close() }
                             if (msg.media.isNotEmpty()) PopRow(Icons.Outlined.Download, L("Download")) { val k = sk(msg); close(); scope.launch { saveMessageMedia(ctx, k, msg) } }
-                            if (msg.text.isNotBlank()) PopRow(Icons.Outlined.ContentCopy, L("Copy")) { clip.setText(AnnotatedString(msg.text)); close() }
+                            if (msg.text.isNotBlank()) PopRow(Icons.Outlined.ContentCopy, L("Copy")) { clip.setText(AnnotatedString(app.booper.engine.Clean.text(msg.text))); close() }
                             if (MsgTranslate.enabled && msg.text.isNotBlank() && !msg.viewOnce && placeOf(msg.text) == null) {
                                 if (msg.id in MsgTranslate.shown) PopRow(Icons.Outlined.Translate, L("Hide translation")) { MsgTranslate.shown.remove(msg.id); close() }
                                 else PopRow(Icons.Outlined.Translate, L("Translate")) { MsgTranslate.run(msg.id, msg.text); close() }
@@ -1124,7 +1124,7 @@ fun linkified(t: String, chatKey: String = ""): androidx.compose.ui.text.Annotat
                 val url = if (raw.startsWith("http")) raw else "https://$raw"
                 withLink(androidx.compose.ui.text.LinkAnnotation.Clickable(url, androidx.compose.ui.text.TextLinkStyles(androidx.compose.ui.text.SpanStyle(color = col, textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline))) {
                     if (inviteNetwork(url) != null) Ui.joinLink = url
-                    else runCatching { Engine.appContext().startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    else runCatching { Engine.appContext().startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(app.booper.engine.Clean.url(url))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                 }) { append(raw) }
                 append(mt.value.substring(raw.length))
                 i = mt.range.last + 1
@@ -1171,7 +1171,7 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
                 var home: kotlinx.coroutines.Job? = null
                 fun release() { home = back.launch { androidx.compose.animation.core.animate(drag, 0f) { v, _ -> drag = v } } }
                 // drag the message towards the middle: past the mark it buzzes, and letting go there replies to it
-                detectHorizontalDragGestures(onDragStart = { home?.cancel() }, onDragEnd = { if (kotlin.math.abs(drag) >= far) reply(); release() }, onDragCancel = { release() }) { _, d ->
+                sideways(can = { if (msg.out) it < 0 else it > 0 }, onStart = { home?.cancel() }, onEnd = { if (kotlin.math.abs(drag) >= far) reply(); release() }, onCancel = { release() }) { _, d ->
                     val was = kotlin.math.abs(drag) >= far
                     drag = (drag + d * 0.6f).coerceIn(if (msg.out) -far * 1.6f else 0f, if (msg.out) 0f else far * 1.6f)
                     if (!was && kotlin.math.abs(drag) >= far && s.haptics) hap.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -1427,7 +1427,7 @@ private fun LinkCard(url: String) {
     }
     val ctx = LocalContext.current
     val o = og ?: return
-    Column(Modifier.widthIn(max = 330.dp).clickable { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }) {
+    Column(Modifier.widthIn(max = 330.dp).clickable { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(app.booper.engine.Clean.url(url)))) }) {
         if (o.image.isNotBlank()) AsyncImage(o.image, null, Modifier.widthIn(max = 330.dp).heightIn(max = 220.dp).background(Color.Black), contentScale = ContentScale.Crop)
         Column(Modifier.padding(start = 18.dp, end = 18.dp, top = 14.dp)) {
             Text(o.title, fontSize = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)

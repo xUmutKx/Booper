@@ -392,7 +392,7 @@ fun InboxScreen() {
         } else LazyColumn(Modifier.weight(1f).vScrollbar(Ui.listState).pointerInput(Unit) {
             // a sideways swipe moves between Inbox and Archive: on the empty part of the list, or on the rows when they have no action of their own
             var dx = 0f
-            detectHorizontalDragGestures(onDragStart = { dx = 0f }, onDragEnd = {
+            sideways(onStart = { dx = 0f }, onEnd = {
                 if (!Ui.searching && Ui.selected.isEmpty()) {
                     if (dx < -90.dp.toPx() && Ui.space == "inbox") Ui.space = "archive"
                     else if (dx > 90.dp.toPx() && Ui.space == "archive") Ui.space = "inbox"
@@ -620,7 +620,10 @@ private fun SwipeRow(c: Chat, m: ChatMeta, s: Settings) {
         false
     }, positionalThreshold = { it * SWIPE_AT })
     box[0] = state
-    SwipeToDismissBox(state, modifier = Modifier.onSizeChanged { rowWidth = it.width }, enableDismissFromStartToEnd = s.swipeRight != "none", enableDismissFromEndToStart = s.swipeLeft != "none",
+    // a row only starts to move on a clearly sideways swipe, so scrolling does not drag it
+    val base = androidx.compose.ui.platform.LocalViewConfiguration.current
+    val firm = remember(base) { object : androidx.compose.ui.platform.ViewConfiguration by base { override val touchSlop: Float get() = base.touchSlop * 3f } }
+    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalViewConfiguration provides firm) { SwipeToDismissBox(state, modifier = Modifier.onSizeChanged { rowWidth = it.width }, enableDismissFromStartToEnd = s.swipeRight != "none", enableDismissFromEndToStart = s.swipeLeft != "none",
         backgroundContent = {
             val dir = state.dismissDirection
             val act = if (dir == SwipeToDismissBoxValue.StartToEnd) s.swipeRight else s.swipeLeft
@@ -637,7 +640,7 @@ private fun SwipeRow(c: Chat, m: ChatMeta, s: Settings) {
                     Text(actionLabel(act), color = Color.White.copy(alpha = p.coerceIn(0.4f, 1f)), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
-        }) { ChatRow(c, m, s) }
+        }) { ChatRow(c, m, s) } }
 }
 
 /** A row that is pulled to the right for its action; a swipe to the left is left to the list. */
@@ -649,18 +652,11 @@ private fun PullRow(c: Chat, m: ChatMeta, s: Settings) {
     val far = with(androidx.compose.ui.platform.LocalDensity.current) { 96.dp.toPx() }
     val cNow by androidx.compose.runtime.rememberUpdatedState(c)
     Box(Modifier.pointerInput(c.key, s.rowRight) {
-        awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false)
-            val st = awaitHorizontalTouchSlopOrCancellation(down.id) { ch, over -> if (over > 0 && Ui.selected.isEmpty()) { ch.consume(); dx = over } }
-            if (st != null) {
-                val ok = horizontalDrag(st.id) { ch ->
-                    val was = dx >= far
-                    dx = (dx + ch.position.x - ch.previousPosition.x).coerceIn(0f, far * 1.5f); ch.consume()
-                    if (!was && dx >= far && s.haptics) hap.performHapticFeedback(HapticFeedbackType.LongPress)
-                }
-                if (ok && dx >= far) runAction(s.rowRight, cNow)
-                scope.launch { androidx.compose.animation.core.animate(dx, 0f) { v, _ -> dx = v } }
-            }
+        fun back() { scope.launch { androidx.compose.animation.core.animate(dx, 0f) { v, _ -> dx = v } } }
+        sideways(can = { it > 0 && Ui.selected.isEmpty() }, onEnd = { if (dx >= far) runAction(s.rowRight, cNow); back() }, onCancel = { back() }) { _, d ->
+            val was = dx >= far
+            dx = (dx + d).coerceIn(0f, far * 1.5f)
+            if (!was && dx >= far && s.haptics) hap.performHapticFeedback(HapticFeedbackType.LongPress)
         }
     }) {
         val p = (dx / far).coerceIn(0f, 1f)

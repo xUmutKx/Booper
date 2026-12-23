@@ -5,7 +5,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -83,7 +82,7 @@ fun PhotoStack(messages: List<Message>, out: Boolean, indent: Boolean, sender: S
         .offset { androidx.compose.ui.unit.IntOffset(drag.toInt(), 0) }
         // a swipe replies, like on any other message
         .pointerInput(Unit) {
-            detectHorizontalDragGestures(onDragEnd = { if (kotlin.math.abs(drag) > 130f) reply(); drag = 0f }, onDragCancel = { drag = 0f }) { _, d ->
+            sideways(can = { if (out) it < 0 else it > 0 }, onEnd = { if (kotlin.math.abs(drag) > 130f) reply(); drag = 0f }, onCancel = { drag = 0f }) { _, d ->
                 drag = (drag + d * 0.5f).coerceIn(if (out) -320f else 0f, if (out) 0f else 320f)
             }
         }, horizontalAlignment = if (out) Alignment.End else Alignment.Start) {

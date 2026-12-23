@@ -743,7 +743,7 @@ private class WebOnlyClient : android.webkit.WebViewClient() {
 }
 
 /** Fallback TikTok page: stays on the video page, never hands over to an app, and shows white-on-black text if loading fails. */
-private class TtClient : android.webkit.WebViewClient() {
+private class TtClient : app.booper.engine.QuietClient() {
     override fun shouldOverrideUrlLoading(view: android.webkit.WebView, request: android.webkit.WebResourceRequest): Boolean {
         val u = request.url
         if (u.scheme?.lowercase() !in listOf("http", "https")) return true

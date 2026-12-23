@@ -1,5 +1,6 @@
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Sell
 import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.AutoAwesome
@@ -821,6 +822,11 @@ fun CustomizeScreen() {
         item { Header(L("Chat")) }
         item { SwitchRow(Icons.Outlined.CameraAlt, L("Camera button in composer"), null, s.cameraButton) { v -> set { it.copy(cameraButton = v) } } }
         item { SwitchRow(Icons.Outlined.Link, L("Link previews"), null, s.linkPreviews) { v -> set { it.copy(linkPreviews = v) } } }
+        item {
+            val store = androidx.compose.ui.platform.LocalContext.current.getSharedPreferences("booper", 0)
+            var on by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(store.getBoolean("socialTiktok", false)) }
+            SwitchRow(Icons.Outlined.PlayCircle, L("TikTok videos in Social"), null, on) { v -> on = v; store.edit().putBoolean("socialTiktok", v).apply() }
+        }
         item { SwitchRow(Icons.Outlined.Event, L("Date separators"), null, s.timeSeparators) { v -> set { it.copy(timeSeparators = v) } } }
         item { SwitchRow(Icons.Outlined.Reply, L("Swipe message to reply"), null, s.swipeReply) { v -> set { it.copy(swipeReply = v) } } }
         item {

@@ -158,6 +158,7 @@ internal fun SocialSheet(close: () -> Unit, open: () -> Unit) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
                 Text(L("Social"), Modifier.padding(start = 8.dp, bottom = 6.dp), fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
                 Net(Network.INSTAGRAM, "ig"); Net(Network.REDDIT, "rd"); Net(Network.DISCORD, "dc")
+                if (rsp().getBoolean("socialTiktok", false)) Net(Network.TIKTOK, "tt")
                 Line({ Mark(app.booper.R.drawable.ic_net_lemmy) }, "Lemmy", Lemmy.accounts.map { a -> Triple(a.user, a.user == Lemmy.user, { if (a.user == Lemmy.user && !a.stale) show("rd") else form = "lemmy" }) }) { form = "lemmy" }
                 Line({ Mark(app.booper.R.drawable.ic_net_github) }, "GitHub", app.booper.engine.GitHub.accounts.map { a -> Triple(a.user, a.user == app.booper.engine.GitHub.me?.user, { app.booper.engine.GitHub.use(a.user); show("gh") }) }) { form = "gh" }
             }
@@ -744,7 +745,8 @@ fun FeedScreen() {
     var nsfwPicked by remember { mutableStateOf(sp.getBoolean("feedNsfwOnly", false)) }
     fun setNsfw(on: Boolean) { nsfwPicked = on; sp.edit().putBoolean("feedNsfwOnly", on).apply() }
     // one network at a time
-    val pages = listOfNotNull(if (ig != null) "ig" to Network.INSTAGRAM else null, if (talk) "rd" to Network.REDDIT else null, if (dc != null) "dc" to Network.DISCORD else null, if (app.booper.engine.GitHub.on) "gh" to null else null)
+    val tt = socialAcc(Network.TIKTOK)?.takeIf { sp.getBoolean("socialTiktok", false) }
+    val pages = listOfNotNull(if (ig != null) "ig" to Network.INSTAGRAM else null, if (talk) "rd" to Network.REDDIT else null, if (dc != null) "dc" to Network.DISCORD else null, if (app.booper.engine.GitHub.on) "gh" to null else null, if (tt != null) "tt" to Network.TIKTOK else null)
     val src = pages.firstOrNull { it.first == picked }?.first ?: pages.firstOrNull()?.first ?: "ig"
     val nsfwOnly = nsfwPicked && src == "rd"
     fun pick(k: String) { picked = k; rsp().edit().putString("feedSrc", k).apply() }
@@ -773,7 +775,7 @@ fun FeedScreen() {
     val err by cache.err
     // it goes on when the screen is left, so the next visit finds it done
     suspend fun load(reset: Boolean, quiet: Boolean = false) {
-        if (src == "dc" || src == "gh") return
+        if (src == "dc" || src == "gh" || src == "tt") return
         if (reset && refreshing) mySubs = null
         val to = cache; val what = ask
         try { feedScope.async { fill(to, what, reset, quiet) }.await() } finally { if (reset && !quiet) refreshing = false }
@@ -789,7 +791,7 @@ fun FeedScreen() {
         when (kind) { "pic" -> p.media.any { !it.video }; "video" -> p.media.any { it.video }; "text" -> p.media.isEmpty(); else -> true }
     fun visible(p: FeedPost) = p.id !in cache.hiddenSeen.value && fits(p)
     LaunchedEffect(key) {
-        if (src == "dc" || src == "gh") return@LaunchedEffect
+        if (src == "dc" || src == "gh" || src == "tt") return@LaunchedEffect
         if (cache.at == 0L && query.isBlank()) FeedCache.restore(cache)
         // back after a while: what was seen is gone, the rest is there at once
         if (cache.leftAt > 0L && query.isBlank() && s.feedHideSeen && System.currentTimeMillis() - cache.leftAt > 10 * 60_000L) {
@@ -927,6 +929,7 @@ fun FeedScreen() {
             return@Column
         }
         if (src == "gh") { GitPane(Modifier.weight(1f)); return@Column }
+        if (src == "tt" && tt != null) { AccountChips(Network.TIKTOK); androidx.compose.runtime.key(tt.id) { TikTokPane(tt.id, Modifier.weight(1f)) }; return@Column }
         if (src == "dc" && dc != null) { AccountChips(Network.DISCORD); androidx.compose.runtime.key(dc.id) { DiscordPane(dc.id, Modifier.weight(1f)) }; return@Column }
         if (query.isBlank() && !searching) AccountChips(if (src == "ig") Network.INSTAGRAM else Network.REDDIT)
         if (err.isNotBlank()) Text(err, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
@@ -1108,8 +1111,8 @@ internal fun PostCard(p: FeedPost, covered: Boolean, reveal: () -> Unit, openSub
                     entry((if (isPinnedPerson(p.user)) L("Unpin") else L("Pin")) + " " + p.user) { pinPost(p.user) }
                     if (p.net == Network.REDDIT && p.nsfw) RedditBlockEntries(p, { menu = false }) { word = true }
                     if (p.link.isNotBlank()) {
-                        entry(L("Copy link")) { ctx.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("link", p.link)) }
-                        entry(L("Open in browser")) { runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(p.link)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } }
+                        entry(L("Copy link")) { ctx.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("link", app.booper.engine.Clean.url(p.link))) }
+                        entry(L("Open in browser")) { runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(app.booper.engine.Clean.url(p.link))).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } }
                     }
                 }
             }

@@ -84,6 +84,12 @@ class ClaudeApp private constructor(val accId: String) {
     var chats by mutableStateOf<List<ClaudeRow>>(emptyList())
     var sessions by mutableStateOf<List<ClaudeRow>>(emptyList())
     var spaces by mutableStateOf<List<ClaudeRow>>(emptyList())
+    /** Code sessions that are archived, and chats or Duet rooms put away on this phone. */
+    var shelved by mutableStateOf<List<ClaudeRow>>(emptyList())
+        private set
+    var away by mutableStateOf(sp.getStringSet("away", emptySet()).orEmpty().toSet())
+        private set
+    fun putAway(id: String, gone: Boolean) { away = if (gone) away + id else away - id; sp.edit().putStringSet("away", away).apply() }
     var limits by mutableStateOf<List<ClaudeLimit>>(emptyList())
     var credits by mutableStateOf("")
     var environments by mutableStateOf<List<ClaudeOption>>(emptyList())
@@ -211,9 +217,10 @@ class ClaudeApp private constructor(val accId: String) {
     suspend fun loadSessions() {
         // the list also carries what was archived: that stays out, as does what was archived from here
         val gone = sp.getStringSet("archived", emptySet()).orEmpty()
-        sessions = ask("GET", "/v1/code/sessions?limit=80").optJSONArray("data").objects()
-            .filter { s -> s.str("id") !in gone && s.str("archived_at").isEmpty() && listOf("status", "session_status", "status_bucket").none { s.str(it).equals("archived", true) } }
-            .map(::row).sortedByDescending { it.at }
+        val (put, open) = ask("GET", "/v1/code/sessions?limit=80").optJSONArray("data").objects()
+            .partition { s -> s.str("id") in gone || s.str("archived_at").isNotEmpty() || listOf("status", "session_status", "status_bucket").any { s.str(it).equals("archived", true) } }
+        sessions = open.map(::row).sortedByDescending { it.at }
+        shelved = put.map(::row).sortedByDescending { it.at }
     }
     suspend fun loadSpaces() {
         val found = LinkedHashMap<String, ClaudeRow>(); var err: Throwable? = null
@@ -376,6 +383,13 @@ class ClaudeApp private constructor(val accId: String) {
         ask("POST", "/v1/code/sessions/$id/archive", JSONObject())
         sp.edit().putStringSet("archived", sp.getStringSet("archived", emptySet()).orEmpty() + id + r.id).apply()
         sessions = sessions.filter { it.id != r.id && it.id != id }
+        shelved = listOf(r) + shelved.filter { it.id != r.id && it.id != id }
+    }
+    suspend fun unarchive(r: ClaudeRow) {
+        val id = if (r.id.startsWith("session_")) "cse_" + r.id.removePrefix("session_") else r.id
+        ask("POST", "/v1/code/sessions/$id/unarchive", JSONObject())
+        sp.edit().putStringSet("archived", sp.getStringSet("archived", emptySet()).orEmpty() - id - r.id).apply()
+        loadSessions()
     }
     private val talks = ConcurrentHashMap<String, ClaudeTalk>()
     /** New ones by their screen: looking at a picture in between must not lose them. */

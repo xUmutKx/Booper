@@ -264,12 +264,13 @@ object Engine {
         }
         cookies(s).apply { setAcceptCookie(true); setAcceptThirdPartyCookies(wv, true) }
         wv.addJavascriptInterface(JsBridge(a.id), "BooperNative")
-        val boot = "window.__BOOPER_NET='${a.network.id}';\n$shim"
+        val boot = Clean.NO_BEACON + "window.__BOOPER_NET='${a.network.id}';\n$shim"
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             WebViewCompat.addDocumentStartJavaScript(wv, boot, setOf("*"))
         }
         runCatching { if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) androidx.webkit.WebSettingsCompat.setRequestedWithHeaderOriginAllowList(wv.settings, emptySet()) }
         wv.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): android.webkit.WebResourceResponse? = Clean.answer(request)
             override fun onReceivedError(view: WebView, req: WebResourceRequest, err: android.webkit.WebResourceError) {
                 if (req.isForMainFrame && !a.network.native) Store.setStatus(a.id, "Page error ${err.errorCode}: ${err.description}")
             }
@@ -371,7 +372,7 @@ object Engine {
             useProfile(w, accId)
             w.settings.apply { javaScriptEnabled = true; domStorageEnabled = true; userAgentString = DESKTOP_UA }
             cookies(accId).setAcceptThirdPartyCookies(w, true)
-            w.webViewClient = WebViewClient()
+            w.webViewClient = QuietClient()
             val d = app.resources.displayMetrics.density
             val wide = (1366 * d).toInt(); val high = (2000 * d).toInt()
             w.measure(View.MeasureSpec.makeMeasureSpec(wide, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(high, View.MeasureSpec.EXACTLY))
@@ -484,7 +485,9 @@ object Engine {
     private fun loadMoreWeb(key: String) = js(key.substringBefore('|'), "__booper.loadMore()")
     fun refresh(key: String) = js(key.substringBefore('|'), "__booper.tick(true)")
 
-    fun send(key: String, text: String, replyTo: String = "") {
+    fun send(key: String, typed: String, replyTo: String = "") {
+        // links leave without the parts that say who passed them on
+        val text = Clean.text(typed)
         AutoArchive.onOutgoing(key)
         when (kind(key)) { Kind.NATIVE -> { Native.send(key, text, replyTo); return }; Kind.AI -> { Ai.send(key, text); return }; else -> {} }
         val acc = key.substringBefore('|')
@@ -501,7 +504,8 @@ object Engine {
     }
 
     /** A reply typed in the notification: goes out at once and reports whether it left. */
-    fun sendFromNotification(key: String, text: String, done: (Boolean) -> Unit) {
+    fun sendFromNotification(key: String, typed: String, done: (Boolean) -> Unit) {
+        val text = Clean.text(typed)
         if (kind(key) == Kind.NATIVE) { Native.sendNow(key, text) { ok -> if (ok) markRead(key); main.post { done(ok) } }; return }
         // a web page may still be starting
         main.postDelayed({ val ok = runCatching { send(key, text); markRead(key) }.isSuccess; done(ok) }, 600)

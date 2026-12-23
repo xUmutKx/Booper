@@ -106,6 +106,7 @@ fun DiscordLoginPage(accId: String, onClose: () -> Unit) {
             w.webChromeClient = android.webkit.WebChromeClient()
             w.webViewClient = object : android.webkit.WebViewClient() {
                 override fun shouldInterceptRequest(view: WebView, r: WebResourceRequest): WebResourceResponse? {
+                    app.booper.engine.Clean.answer(r)?.let { return it }
                     if (!done && r.url.host == "discord.com" && r.url.path.orEmpty().startsWith("/api/"))
                         r.requestHeaders.entries.firstOrNull { it.key.equals("Authorization", true) }?.value?.let { t -> main.post { found(t) } }
                     return null
