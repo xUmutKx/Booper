@@ -769,7 +769,6 @@ fun CustomizeScreen() {
         item { MenuRow(Icons.Outlined.Swipe, L("Favorite pulled up"), sub = actionLabel(s.favUp)) { swipe = "fu" } }
         item { MenuRow(Icons.Outlined.Swipe, L("Favorite pulled down"), sub = actionLabel(s.favDown)) { swipe = "fd" } }
         item { Header(L("Inbox")) }
-        item { SwitchRow(Icons.Outlined.AutoAwesome, L("Stories above the chats"), L("Stories and Instants as rings"), s.inboxRings) { v -> set { it.copy(inboxRings = v) } } }
         item { MenuRow(Icons.Outlined.MoreHoriz, L("Long-press menu"), sub = L("Which actions appear when a chat is held")) { menuPick = true } }
         item { MenuRow(Icons.Outlined.MoreHoriz, L("Chat info rows"), sub = L("Holding a row on that page hides it too")) { infoPick = true } }
         item { SwitchRow(Icons.Outlined.VerticalSplit, L("Open beside another chat"), L("Adds it to chat info: two chats on the screen at once"), s.secondChat) { v -> set { it.copy(secondChat = v) } } }

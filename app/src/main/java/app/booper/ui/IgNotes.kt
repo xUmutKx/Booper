@@ -5,22 +5,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.MusicNote
@@ -34,7 +27,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,16 +36,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import app.booper.data.Network
-import app.booper.data.Store
 import app.booper.engine.Engine
 import app.booper.engine.Native
-import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -90,56 +78,42 @@ internal fun SongPicker(accId: String, song: JSONObject?, pick: (JSONObject?) ->
     }
 }
 
-private class IgNoteRow(val id: String, val userId: String, val user: String, val pic: String, val text: String, val song: String, val mine: Boolean)
+internal class IgNoteRow(val id: String, val userId: String, val user: String, val pic: String, val text: String, val song: String, val mine: Boolean)
 
 private val noteCache = mutableStateOf(listOf<IgNoteRow>())
 /** When the notes were read last; 0 makes the next look read them again. */
 private var notesAt = 0L
 
-/** Instagram Notes: faces with what they say or play above them; the first place is the own note. */
+/** The Notes of an account, kept for a few minutes; [round] above 0 reads them again. The error of a failed read comes along. */
 @Composable
-fun NotesRow() {
-    val accounts by Store.accounts.collectAsState()
-    val acc = accounts.firstOrNull { it.enabled && it.network == Network.INSTAGRAM }?.id ?: return
+internal fun igNotes(accId: String?, round: Int): Pair<List<IgNoteRow>, String> {
     var notes by noteCache
     var err by remember { mutableStateOf("") }
-    var round by remember { mutableStateOf(0) }
-    var open by remember { mutableStateOf<IgNoteRow?>(null) }
-    var writing by remember { mutableStateOf(false) }
-    LaunchedEffect(acc, round) {
+    LaunchedEffect(accId, round) {
+        val acc = accId ?: return@LaunchedEffect
         if (round == 0 && notes.isNotEmpty() && System.currentTimeMillis() - notesAt < 5 * 60_000L) return@LaunchedEffect
         withContext(Dispatchers.IO) { runCatching {
             val a = JSONArray(Native.igNotes(acc))
             (0 until a.length()).map { a.getJSONObject(it).let { o -> IgNoteRow(o.optString("id"), o.optString("userId"), o.optString("user"), o.optString("pic"), o.optString("text"), o.optString("song"), o.optBoolean("mine")) } }
         } }.onSuccess { notes = it; notesAt = System.currentTimeMillis(); err = "" }.onFailure { err = it.message.orEmpty() }
     }
-    if (err.isNotBlank()) Text(err, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    val mine = notes.firstOrNull { it.mine }
-    val line = listOf(mine) + notes.filter { !it.mine }.sortedByDescending { isPinnedPerson(it.user) }
-    LazyRow(Modifier.fillMaxWidth().padding(top = 6.dp), contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(line.size) { i ->
-            val n = line[i]
-            Column(Modifier.width(84.dp).clickable { if (n == null || n.mine) writing = true else open = n }, horizontalAlignment = Alignment.CenterHorizontally) {
-                // the bubble stands above the face, not on it
-                Box(Modifier.height(44.dp).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
-                    val say = listOfNotNull(n?.text?.takeIf { it.isNotBlank() }, n?.song?.takeIf { it.isNotBlank() }).joinToString("\n")
-                    if (say.isNotBlank()) Text(say, Modifier.clip(RoundedCornerShape(12.dp)).background(Color.Black).border(1.dp, Color.White.copy(alpha = 0.5f), RoundedCornerShape(12.dp)).padding(horizontal = 7.dp, vertical = 3.dp),
-                        color = Color.White, fontSize = 11.sp, lineHeight = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-                }
-                Box(Modifier.padding(top = 3.dp).size(52.dp).clip(CircleShape).background(Color.Black).border(1.dp, Color.White.copy(alpha = 0.3f), CircleShape), contentAlignment = Alignment.Center) {
-                    if (n == null) Icon(Icons.Outlined.Add, null, tint = Color.White)
-                    else AsyncImage(n.pic, null, Modifier.size(52.dp).clip(CircleShape), contentScale = ContentScale.Crop)
-                }
-                Text(if (n == null || n.mine) L("Your note") else n.user, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
+    return notes to err
+}
+
+/** A note as the small bubble that sits on the top edge of a face. */
+@Composable
+internal fun NoteBubble(n: IgNoteRow, modifier: Modifier) {
+    Column(modifier.clip(RoundedCornerShape(11.dp)).background(Color.Black).border(1.dp, Color.White.copy(alpha = 0.5f), RoundedCornerShape(11.dp)).padding(horizontal = 6.dp, vertical = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        if (n.text.isNotBlank()) Text(n.text, color = Color.White, fontSize = 10.sp, lineHeight = 12.sp, maxLines = if (n.song.isBlank()) 2 else 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+        if (n.song.isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.MusicNote, null, Modifier.size(10.dp), tint = Color.White)
+            Text(n.song, color = Color.White, fontSize = 10.sp, lineHeight = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
-    if (writing) NoteDialog(acc, mine) { changed -> writing = false; if (changed) round++ }
-    open?.let { n -> ReadNoteDialog(acc, n) { open = null } }
 }
 
 @Composable
-private fun NoteDialog(accId: String, old: IgNoteRow?, done: (Boolean) -> Unit) {
+internal fun NoteDialog(accId: String, old: IgNoteRow?, done: (Boolean) -> Unit) {
     val scope = rememberCoroutineScope()
     var text by remember { mutableStateOf("") }
     var song by remember { mutableStateOf<JSONObject?>(null) }
@@ -170,7 +144,7 @@ private fun NoteDialog(accId: String, old: IgNoteRow?, done: (Boolean) -> Unit) 
 }
 
 @Composable
-private fun ReadNoteDialog(accId: String, n: IgNoteRow, done: () -> Unit) {
+internal fun ReadNoteDialog(accId: String, n: IgNoteRow, done: () -> Unit) {
     val scope = rememberCoroutineScope()
     var reply by remember { mutableStateOf("") }
     AlertDialog(onDismissRequest = done, title = { Text(n.user) },

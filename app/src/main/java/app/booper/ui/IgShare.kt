@@ -1,5 +1,6 @@
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.MusicNote
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.net.Uri
@@ -112,13 +113,14 @@ private fun prepared(uri: Uri, kind: String): Triple<ByteArray, Int, Int> {
 
 /** The own account in the story line: the profile and the three things to share. */
 @Composable
-internal fun OwnIgMenu(accId: String, user: String, close: () -> Unit) {
+internal fun OwnIgMenu(accId: String, user: String, note: (() -> Unit)? = null, close: () -> Unit) {
     var share by remember { mutableStateOf<String?>(null) }
     val kind = share
     if (kind != null) { IgShareDialog(accId, kind) { share = null; close() }; return }
     AlertDialog(onDismissRequest = close, confirmButton = { TextButton(close) { Text(L("Close")) } }, title = { Text(user.ifBlank { "Instagram" }) }, text = {
         Column {
             if (user.isNotBlank()) MenuRow(Icons.Outlined.Person, L("My profile")) { close(); Nav.push(Screen.IgProfile(accId, user)) }
+            if (note != null) MenuRow(Icons.Outlined.MusicNote, L("Your note")) { close(); note() }
             MenuRow(Icons.Outlined.Image, L("New post")) { share = "post" }
             MenuRow(Icons.Outlined.Add, L("New story")) { share = "story" }
             MenuRow(Icons.Outlined.PhotoCamera, L("New Instant")) { share = "instant" }
