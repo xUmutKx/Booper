@@ -39,10 +39,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 
-private data class Clip(val id: String, val cover: String, val by: String)
+private data class TikClip(val id: String, val cover: String, val by: String)
 
 /** What was read last, kept while the app lives. */
-private val read = mutableStateMapOf<String, List<Clip>>()
+private val read = mutableStateMapOf<String, List<TikClip>>()
 
 // TikTok's page asks for its own lists; they are read as they come, and the links on the page fill in the rest.
 private const val READ = "(function(){var w=window;if(!w.__bt){w.__bt={};var put=function(t){try{(JSON.parse(t).itemList||[]).forEach(function(i){var v=i.video||{};" +
@@ -54,13 +54,13 @@ private const val READ = "(function(){var w=window;if(!w.__bt){w.__bt={};var put
     "window.scrollBy(0,1800);var s=document.querySelector('[class*=\"DivColumnListContainer\"]');if(s)s.scrollBy(0,1800);" +
     "return JSON.stringify(Object.keys(w.__bt).map(function(k){return w.__bt[k]}))})()"
 
-private suspend fun fetch(acc: String, page: String, show: (List<Clip>) -> Unit) {
+private suspend fun fetch(acc: String, page: String, show: (List<TikClip>) -> Unit) {
     Engine.aside(acc, "https://www.tiktok.com/$page") { js ->
         var calm = 0; var had = 0
         for (i in 0 until 20) {
             delay(1200)
             val a = runCatching { JSONArray(js(READ) ?: "[]") }.getOrNull() ?: continue
-            val l = (0 until a.length()).map { a.getJSONObject(it) }.map { Clip(it.optString("id"), it.optString("cover"), it.optString("by")) }.filter { it.id.isNotBlank() }
+            val l = (0 until a.length()).map { a.getJSONObject(it) }.map { TikClip(it.optString("id"), it.optString("cover"), it.optString("by")) }.filter { it.id.isNotBlank() }
             if (l.isNotEmpty()) show(l)
             calm = if (l.size == had && had > 0) calm + 1 else 0; had = l.size
             if (calm >= 3 || had >= 60) break

@@ -101,7 +101,7 @@ fun AiAllScreen() {
             a.network == Network.CLAUDE_WEB -> ClaudeApp.of(a.id).let { c -> (c.chats + c.sessions).map { r ->
                 AnyChat(a.id + r.id, a, r.title, if (r.kind == "code") "Code" else "", r.at) { Nav.push(Screen.ClaudeTalk(a.id, r.kind, r.id, r.org)) } } }
             PageAi.has(a.network) -> PageAi.of(a.id).rows.map { r -> AnyChat(a.id + r.id, a, r.title, "", r.at) { Nav.push(Screen.AiTalk(a.id, r.id, r.title)) } }
-            else -> local[a.id].orEmpty().map { c -> AnyChat(c.key, a, c.title, c.preview, c.ts) { Nav.openChat(c.key) } }
+            else -> local[a.id].orEmpty().map { c -> AnyChat(c.key, a, c.title, c.preview, c.order) { Nav.openChat(c.key) } }
         }
     }.filter { (only.isEmpty() || it.acc.id == only) && (find.isNullOrBlank() || it.title.contains(find!!, true)) }.sortedByDescending { it.at }
     val busy = ai.any { it.loggedIn && (if (it.network == Network.CLAUDE_WEB) ClaudeApp.of(it.id).busy else PageAi.has(it.network) && PageAi.of(it.id).busy) }
