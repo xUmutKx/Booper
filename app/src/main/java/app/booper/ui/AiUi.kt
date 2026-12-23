@@ -199,6 +199,8 @@ fun AiHome(accId: String) {
     var hits by remember { mutableStateOf<List<AiRow>?>(null) }
     var switch by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf<AiRow?>(null) }
+    var acting by remember { mutableStateOf<Pair<AiRow, String>?>(null) }
+    val clip = LocalClipboardManager.current
     var project by remember { mutableStateOf<AiPlace?>(null) }
     LaunchedEffect(accId, acc.loggedIn) { while (acc.loggedIn) { app.run { app.load() }.join(); delay(90_000) } }
     LaunchedEffect(find) { val f = find.orEmpty().trim(); hits = null; if (f.length >= 2) { delay(450); hits = runCatching { app.find(f) }.getOrNull() } }
@@ -245,11 +247,15 @@ fun AiHome(accId: String) {
                 if (rows.isNotEmpty()) item { Head(L("Chats")) }
             }
             items(rows, key = { it.id }) { r ->
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).combinedClickable(onLongClick = { menu = r }) { open(r) }.padding(horizontal = 14.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+                LiftRow(menu?.id == r.id, menu != null && menu?.id != r.id, { menu = null }, {
+                    LiftAction(Icons.Outlined.Edit, L("Rename")) { acting = r to "rename"; menu = null }
+                    LiftAction(Icons.Outlined.Link, L("Copy link")) { clip.setText(AnnotatedString(app.link(r.id))); Toast.makeText(ctx, L("Copied"), Toast.LENGTH_SHORT).show(); menu = null }
+                    LiftAction(Icons.Outlined.Delete, L("Delete"), Color(0xFFFF6B6B)) { acting = r to "delete"; menu = null }
+                }) { Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).combinedClickable(onLongClick = { menu = r }) { if (menu != null) menu = null else open(r) }.padding(horizontal = 14.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(r.title.ifBlank { L("New chat") }, Modifier.weight(1f), color = Color.White, fontSize = 16.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (r.star) Icon(Icons.Outlined.PushPin, null, Modifier.padding(start = 8.dp).size(16.dp), tint = Dim)
                     if (r.at > 0) Text(stamp(r.at), Modifier.padding(start = 10.dp), color = Dim, fontSize = 12.sp)
-                }
+                } }
             }
             if (rows.isEmpty() || app.busy) item { Box(Modifier.fillMaxWidth().padding(if (rows.isEmpty()) 48.dp else 14.dp), contentAlignment = Alignment.Center) {
                 if (app.busy || (q.length >= 2 && hits == null && acc.loggedIn)) CircularProgressIndicator(Modifier.size(24.dp), color = Color.White, strokeWidth = 2.dp) else if (app.problem.isBlank()) Text(L("Nothing here yet"), color = Dim)
@@ -260,7 +266,7 @@ fun AiHome(accId: String) {
         }
     }
     if (switch) AiAccounts(acc.network, accId) { switch = false }
-    menu?.let { r -> RowSheet(app, r) { menu = null } }
+    acting?.let { (r, what) -> RowSheet(app, r, what) { acting = null } }
     project?.let { p ->
         var l by remember(p) { mutableStateOf<List<AiRow>?>(null) }
         LaunchedEffect(p) { l = runCatching { app.inside(p) }.getOrDefault(emptyList()) }
@@ -290,8 +296,8 @@ internal fun AiAccounts(n: Network, accId: String, done: () -> Unit) {
 
 
 @Composable
-private fun RowSheet(app: PageAi, r: AiRow, done: () -> Unit) {
-    var edit by remember { mutableStateOf(false) }; var sure by remember { mutableStateOf(false) }; var t by remember { mutableStateOf(r.title) }
+private fun RowSheet(app: PageAi, r: AiRow, start: String = "", done: () -> Unit) {
+    var edit by remember { mutableStateOf(start == "rename") }; var sure by remember { mutableStateOf(start == "delete") }; var t by remember { mutableStateOf(r.title) }
     val clip = LocalClipboardManager.current; val ctx = LocalContext.current
     if (edit) AlertDialog(done, containerColor = Color.Black, title = { Text(L("Rename")) }, text = { OutlinedTextField(t, { t = it }, singleLine = true) },
         confirmButton = { TextButton({ app.run { app.rename(r, t.trim()) }; done() }, enabled = t.isNotBlank()) { Text(L("Save")) } }, dismissButton = { TextButton(done) { Text(L("Cancel")) } })
@@ -334,10 +340,7 @@ fun AiTalkScreen(accId: String, id: String, title: String, path: String = "", te
                 items(shown.indices.reversed().toList(), key = { it }) { i -> shown.getOrNull(i)?.let { TurnView(t, it) } }
                 if (app.gem && t.id.isNotEmpty() && shown.size >= 8) item(key = "older") { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { TextButton({ t.older() }, enabled = !t.loading && !t.working) { Text(L("Earlier messages"), color = Dim) } } }
                 if (shown.isEmpty()) item(key = "none") { Box(Modifier.fillMaxWidth().padding(vertical = 70.dp), contentAlignment = Alignment.Center) {
-                    if (t.loading) CircularProgressIndicator(Modifier.size(26.dp), color = Color.White, strokeWidth = 2.dp) else if (t.problem.isBlank()) Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Store.account(accId)?.let { NetTile(it.network, 64.dp) }; Spacer(Modifier.height(18.dp))
-                        Text(if (temp) L("This chat stays out of your history") else L("What can I help with?"), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Medium)
-                    }
+                    if (t.loading) CircularProgressIndicator(Modifier.size(26.dp), color = Color.White, strokeWidth = 2.dp) else if (t.problem.isBlank()) Text(if (temp) L("This chat stays out of your history") else L("What can I help with?"), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Medium)
                 } }
             }
             val away by remember { derivedStateOf { list.firstVisibleItemIndex > 1 } }

@@ -194,6 +194,7 @@ fun ClaudeHome(accId: String) {
     var usage by remember { mutableStateOf(false) }
     var switch by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf<ClaudeRow?>(null) }
+    var acting by remember { mutableStateOf<Pair<ClaudeRow, String>?>(null) }
     fun load() = app.run { when (tab) { "chat" -> app.loadChats(); "code" -> app.loadSessions(); else -> app.loadSpaces() } }
     LaunchedEffect(tab) { while (true) { load(); delay(if (tab == "code") 5_000 else 20_000) } }
     BackHandler(find != null) { find = null }
@@ -220,14 +221,18 @@ fun ClaudeHome(accId: String) {
                 if (tab == "duet") { TextButton({ load() }) { Text(L("Try again"), color = Color.White) }; TextButton({ Engine.openPage(accId, "/duet"); Nav.push(Screen.Web(accId, "Claude Duet")) }) { Text(L("Open Duet's page"), color = Color.White) } }
             } } }
             val pinned = rows.filter { it.star }
-            @Composable fun Entry(r: ClaudeRow) = Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).combinedClickable(onLongClick = { if (r.kind != "duet") menu = r }) { Nav.push(Screen.ClaudeTalk(accId, r.kind, r.id, r.org)) }.padding(horizontal = 12.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            @Composable fun Entry(r: ClaudeRow) = LiftRow(menu?.id == r.id, menu != null && menu?.id != r.id, { menu = null }, {
+                LiftAction(Icons.Outlined.Edit, L("Rename")) { acting = r to "rename"; menu = null }
+                if (r.kind == "code") LiftAction(Icons.Outlined.Archive, L("Archive")) { app.run { app.archive(r) }; menu = null }
+                LiftAction(Icons.Outlined.Delete, L("Delete"), Color(0xFFFF6B6B)) { acting = r to "delete"; menu = null }
+            }) { Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).combinedClickable(onLongClick = { if (r.kind != "duet") menu = r }) { if (menu != null) menu = null else Nav.push(Screen.ClaudeTalk(accId, r.kind, r.id, r.org)) }.padding(horizontal = 12.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(r.title, color = Color.White, fontSize = 16.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = if (r.unread) FontWeight.SemiBold else FontWeight.Normal)
                     if (r.sub.isNotBlank()) Text(r.sub, color = if (r.state == "blocked") Warn else Dim, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Spacer(Modifier.width(10.dp)); Text(stamp(r.at), color = Dim, fontSize = 12.sp); Spacer(Modifier.width(10.dp))
                 Box(Modifier.width(10.dp), contentAlignment = Alignment.Center) { StateDot(r.state, r.unread) }
-            }
+            } }
             if (pinned.isNotEmpty()) { item { Small(L("Pinned")) }; items(pinned, key = { "p" + it.id }) { Entry(it) }; item { Small(L("Recents")) } }
             items(rows.filter { !it.star }, key = { it.id }) { Entry(it) }
             if (tab == "duet" && rows.isNotEmpty()) item { Text(L("Duet works on its own and uses your plan's or its own credits. Booper only sends what you write here."), Modifier.padding(16.dp), color = Dim, fontSize = 12.5.sp) }
@@ -249,7 +254,7 @@ fun ClaudeHome(accId: String) {
     }
     if (switch) AiAccounts(Network.CLAUDE_WEB, accId) { switch = false }
     if (usage) UsageSheet(app, null) { usage = false }
-    menu?.let { r -> RowMenu(app, r) { menu = null } }
+    acting?.let { (r, what) -> RowMenu(app, r, what) { acting = null } }
 }
 
 @Composable private fun Small(t: String) = Text(t, Modifier.padding(start = 12.dp, top = 14.dp, bottom = 4.dp), color = Dim, fontSize = 13.5.sp)
@@ -267,8 +272,8 @@ private fun Sheet(onDismiss: () -> Unit, content: @Composable () -> Unit) = Moda
 }
 
 @Composable
-private fun RowMenu(app: ClaudeApp, r: ClaudeRow, done: () -> Unit) {
-    var edit by remember { mutableStateOf(false) }; var sure by remember { mutableStateOf(false) }; var t by remember { mutableStateOf(r.title) }
+private fun RowMenu(app: ClaudeApp, r: ClaudeRow, start: String = "", done: () -> Unit) {
+    var edit by remember { mutableStateOf(start == "rename") }; var sure by remember { mutableStateOf(start == "delete") }; var t by remember { mutableStateOf(r.title) }
     if (edit) AlertDialog(done, containerColor = Color.Black, title = { Text(L("Rename")) }, text = { OutlinedTextField(t, { t = it }, singleLine = true) }, confirmButton = { TextButton({ app.run { app.rename(r, t.trim()) }; done() }, enabled = t.isNotBlank()) { Text(L("Save")) } }, dismissButton = { TextButton(done) { Text(L("Cancel")) } })
     else if (sure) AlertDialog(done, containerColor = Color.Black, title = { Text(L("Delete this conversation?")) }, text = { Text(L("It is deleted from your Claude account too.")) }, confirmButton = { TextButton({ app.run { app.delete(r) }; done() }) { Text(L("Delete"), color = Minus) } }, dismissButton = { TextButton(done) { Text(L("Cancel")) } })
     else Sheet(done) {
@@ -401,10 +406,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                 items(shown.asReversed(), key = { it.id }) { x -> ItemView(t, x, app) }
                 if (t.older) item(key = "older") { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { TextButton({ t.more() }, enabled = !t.loading) { Text(L("Earlier messages"), color = Dim) } } }
                 if (shown.isEmpty()) item(key = "none") { Box(Modifier.fillMaxWidth().padding(vertical = 60.dp), contentAlignment = Alignment.Center) {
-                    if (t.loading && t.problem.isBlank()) CircularProgressIndicator(Modifier.size(26.dp), color = Clay, strokeWidth = 2.dp) else Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        NetTile(Network.CLAUDE_WEB, 64.dp); Spacer(Modifier.height(18.dp))
-                        Text(if (kind == "code") L("What should Claude build?") else if (fresh) L("What can I help with?") else L("No messages yet"), color = Dim, fontSize = 20.sp)
-                    } } }
+                    if (t.loading && t.problem.isBlank()) CircularProgressIndicator(Modifier.size(26.dp), color = Clay, strokeWidth = 2.dp) else Text(if (kind == "code") L("What should Claude build?") else if (fresh) L("What can I help with?") else L("No messages yet"), color = Dim, fontSize = 20.sp) } }
             }
             val away by remember { derivedStateOf { list.firstVisibleItemIndex > 2 } }
             if (away) Box(Modifier.align(Alignment.BottomCenter).padding(8.dp)) { Round(Icons.Outlined.ArrowDownward, L("To the end")) { scope.launch { list.animateScrollToItem(0) } } }
