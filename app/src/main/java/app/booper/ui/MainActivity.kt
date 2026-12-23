@@ -213,6 +213,7 @@ class MainActivity : FragmentActivity() {
             return
         }
         if (i?.getBooleanExtra("update", false) == true) { if (app.booper.engine.Updater.found != null) app.booper.engine.Updater.ask = true else app.booper.engine.Updater.check(true) }
+        i?.getStringExtra("gitRepo")?.let { repo -> Nav.home(); Nav.push(Screen.GitRun(repo, i.getLongExtra("gitRun", 0))) }
         if (i?.getBooleanExtra("mail", false) == true) {
             i.getStringExtra("mailAcc")?.takeIf { it.isNotBlank() }?.let { MailStore.select(it) }
             Nav.home(); Nav.push(Screen.Mail)
@@ -406,6 +407,8 @@ fun ProblemReportDialog() {
 @Composable
 private fun OnePane(stack: androidx.compose.runtime.snapshots.SnapshotStateList<Screen>, forward: Boolean, base: (@Composable () -> Unit)?) {
     val tabs = setOf(Screen.Inbox, Screen.Mail, Screen.Feed)
+    // keeps tabs, folders and scroll positions of a page for when one goes back to it
+    val saved = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     AnimatedContent(stack.last(), transitionSpec = {
         // Inbox, Mail and Social change in place: the bar below them stands still
         if (initialState in tabs && targetState in tabs) return@AnimatedContent androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
@@ -413,7 +416,7 @@ private fun OnePane(stack: androidx.compose.runtime.snapshots.SnapshotStateList<
         if (forward) (androidx.compose.animation.slideInHorizontally(spec) { it / 3 } + fadeIn()) togetherWith (androidx.compose.animation.slideOutHorizontally(spec) { -it / 6 } + fadeOut())
         else (androidx.compose.animation.slideInHorizontally(spec) { -it / 6 } + fadeIn()) togetherWith (androidx.compose.animation.slideOutHorizontally(spec) { it / 3 } + fadeOut())
     }, label = "nav") { s ->
-        if (base != null && s === stack.first()) base() else ScreenOf(s)
+        saved.SaveableStateProvider(System.identityHashCode(s)) { if (base != null && s === stack.first()) base() else ScreenOf(s) }
     }
 }
 

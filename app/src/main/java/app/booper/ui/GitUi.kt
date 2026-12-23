@@ -223,6 +223,8 @@ private fun RepoList(path: String, tick: Int) {
 @Composable
 internal fun GitAccounts(close: () -> Unit) {
     var add by remember { mutableStateOf(!GitHub.on) }
+    val ac = LocalContext.current.applicationContext
+    LaunchedEffect(GitHub.me?.user) { app.booper.service.GitJob.plan(ac) }
     if (add) { GitSignIn { if (GitHub.on) add = false; close() }; return }
     ModalBottomSheet(close, containerColor = Color.Black, contentColor = Color.White) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 12.dp)) {
@@ -233,7 +235,19 @@ internal fun GitAccounts(close: () -> Unit) {
                 }) { GitHub.use(a.user); close() }
             }
             Entry({ Mark(Icons.Outlined.Add, Color.White) }, L("Add another account"), "") { add = true }
+            GitNotifyRows()
         }
+    }
+}
+
+@Composable
+internal fun GitNotifyRows() {
+    val ctx = LocalContext.current
+    @Composable fun row(t: String, sub: String, on: Boolean, set: (Boolean) -> Unit) = Entry({ Mark(Icons.Outlined.Notifications, Color.White) }, t, sub, end = { Switch(on, set) }) { set(!on) }
+    row(L("Tell me when a build finishes"), L("Actions of your recently pushed repositories; while Booper sleeps, up to 15 minutes late"), app.booper.engine.GitWatch.enabled) { app.booper.engine.GitWatch.enabled = it; app.booper.service.GitJob.plan(ctx.applicationContext) }
+    if (app.booper.engine.GitWatch.enabled) {
+        row(L("Only failed builds"), "", app.booper.engine.GitWatch.onlyFailed) { app.booper.engine.GitWatch.onlyFailed = it }
+        row(L("Only builds I started"), "", app.booper.engine.GitWatch.onlyMine) { app.booper.engine.GitWatch.onlyMine = it }
     }
 }
 
@@ -654,7 +668,7 @@ internal fun GitRunScreen(repo: String, id: Long) {
     val jobs = gitData("repos/$repo/actions/runs/$id/jobs?per_page=100", tick + if (live) 0 else 1000) { if (live) 6 else 0 }
     val left = gitData("repos/$repo/actions/runs/$id/artifacts?per_page=100", tick + if (live) 0 else 1000)
     val push = gitData("repos/$repo").obj?.optJSONObject("permissions")?.optBoolean("push") == true
-    var open by remember { mutableStateOf(setOf<Long>()) }
+    var closed by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(setOf<Long>()) }
     var files by remember { mutableStateOf<List<java.io.File>?>(null) }
     val load = remember { mutableStateMapOf<Long, Int>() }
     Page(run?.str("display_title") ?: "…", run?.let { "${it.str("name")} #${it.optInt("run_number")} · ${it.str("head_branch")}" }.orEmpty(), {
@@ -663,23 +677,59 @@ internal fun GitRunScreen(repo: String, id: Long) {
     }) {
         val a = remember(left.obj) { list(left.obj?.optJSONArray("artifacts")) }; val l = remember(jobs.obj) { list(jobs.obj?.optJSONArray("jobs")) }
         LazyColumn(Modifier.fillMaxSize()) {
+            item { run?.let { r -> Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                RunIcon(r)
+                Text(listOf(r.str("conclusion").ifBlank { r.str("status") }, took(r.str("run_started_at"), if (live) "" else r.str("updated_at")), r.optJSONObject("actor")?.str("login").orEmpty(), r.str("head_sha").take(7)).filter { it.isNotBlank() }.joinToString(" · "), Modifier.padding(start = 10.dp), color = Dim, fontSize = 13.5.sp)
+            } } }
+            item { Header(L("Steps")) }
+            items(l, key = { it.optLong("id") }) { j -> val key = j.optLong("id"); val on = key !in closed; val done = j.str("status") == "completed"
+                // the job's log, or only the lines written while one step ran
+                fun log(step: JSONObject?) { if (!done) toast(L("The log is there when the job has finished.")) else scope.act {
+                    var f = GitHub.download("repos/$repo/actions/jobs/$key/logs", "log-$key.txt")
+                    if (step != null) f = stepLog(f, step.str("started_at"), step.str("completed_at"), "log-$key-${step.optInt("number")}.txt")
+                    Nav.push(Screen.TextFile(f.absolutePath, (step ?: j).str("name") + ".txt"))
+                } }
+                Column {
+                    Entry({ RunIcon(j) }, j.str("name"), took(j.str("started_at"), j.str("completed_at")), end = { if (done) TextButton({ log(null) }) { Text(L("Log")) } }) { closed = if (key in closed) closed - key else closed + key }
+                    if (on) list(j.optJSONArray("steps")).forEach { s -> Row(Modifier.fillMaxWidth().clickable { log(s) }.padding(start = 56.dp, end = 16.dp, top = 9.dp, bottom = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                        val (i, c) = runMark(s); Icon(i, null, Modifier.size(17.dp), tint = if (s.str("status") == "queued" || s.str("status") == "pending") Dim else c)
+                        Text(s.str("name"), Modifier.weight(1f).padding(horizontal = 10.dp), color = Color(0xFFCFCFD3), fontSize = 14.sp)
+                        Text(took(s.str("started_at"), s.str("completed_at")), color = Dim, fontSize = 12.sp)
+                    } }
+                }
+            }
             if (a.isNotEmpty()) item { Header(L("Downloads")) }
             items(a, key = { "a" + it.optLong("id") }) { f -> val key = f.optLong("id")
                 Entry({ Down(load[key]) }, f.str("name"), if (f.optBoolean("expired")) L("Expired") else bytes(f.optLong("size_in_bytes"))) { if (key !in load && !f.optBoolean("expired")) { load[key] = 0; scope.launch {
                     try { val l2 = GitHub.unpack(GitHub.download("repos/$repo/actions/artifacts/$key/zip", f.str("name") + "-$key.zip") { load[key] = it }); if (l2.size == 1) openFile(ctx, l2[0], l2[0].name) else files = l2 } catch (e: CancellationException) { throw e } catch (e: Exception) { toast(e.message) } finally { load.remove(key) }
                 } } }
             }
-            item { Header(L("Steps")) }
-            items(l, key = { it.optLong("id") }) { j -> val key = j.optLong("id"); val bad = j.str("conclusion") == "failure"; val on = (key in open) != (bad || j.str("status") == "in_progress")
-                Column {
-                    Entry({ RunIcon(j) }, j.str("name"), ago(j.str("started_at")), end = { if (j.str("status") == "completed") TextButton({ scope.act { val f = GitHub.download("repos/$repo/actions/jobs/$key/logs", "log-$key.txt"); Nav.push(Screen.TextFile(f.absolutePath, j.str("name") + ".txt")) } }) { Text(L("Log")) } }) { open = if (key in open) open - key else open + key }
-                    if (on) list(j.optJSONArray("steps")).forEach { s -> Row(Modifier.padding(start = 64.dp, end = 16.dp, top = 3.dp, bottom = 3.dp), verticalAlignment = Alignment.CenterVertically) { val (i, c) = runMark(s); Icon(i, null, Modifier.size(15.dp), tint = if (s.str("status") == "queued" || s.str("status") == "pending") Dim else c); Text(s.str("name"), Modifier.padding(start = 8.dp), color = Color(0xFFCFCFD3), fontSize = 13.5.sp) } }
-                }
-            }
             status(jobs, l.isEmpty())
         }
     }
     files?.let { l -> AlertDialog({ files = null }, { TextButton({ files = null }) { Text(L("Close")) } }, containerColor = Color.Black, title = { Text(L("Files")) }, text = { LazyColumn { items(l) { f -> Entry({ Mark(Icons.Outlined.Description) }, f.name, bytes(f.length())) { openFile(ctx, f, f.name) } } } }) }
+}
+/** How long something ran, as m:ss; without an end it is still running. */
+private fun took(from: String, to: String): String {
+    val a = runCatching { java.time.Instant.parse(from).epochSecond }.getOrNull() ?: return ""
+    val b = runCatching { java.time.Instant.parse(to).epochSecond }.getOrNull() ?: return ""
+    val s = (b - a).coerceAtLeast(0)
+    return "${s / 60}:${"%02d".format(s % 60)}"
+}
+/** Every line of a job log starts with its time: those of one step are picked out by it, to the second. */
+private suspend fun stepLog(all: java.io.File, from: String, to: String, name: String): java.io.File = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    val a = from.take(19); val b = to.take(19)
+    val out = java.io.File(all.parentFile, name)
+    out.bufferedWriter().use { w ->
+        var take = false
+        all.useLines { lines -> lines.forEach { line ->
+            val t = line.removePrefix("\uFEFF")
+            // a line without a time belongs to the one before it
+            if (t.length > 19 && t[4] == '-' && t[10] == 'T') take = t.substring(0, 19).let { it >= a && it <= b }
+            if (take) w.appendLine(if (t.length > 29 && t[10] == 'T') t.substringAfter(' ') else t)
+        } }
+    }
+    out
 }
 @Composable private fun Down(p: Int?) { if (p == null) Mark(Icons.Outlined.Download, Color.White) else if (p in 1..99) CircularProgressIndicator({ p / 100f }, Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp) else CircularProgressIndicator(Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp) }
 
