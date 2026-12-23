@@ -351,6 +351,12 @@ object Native : Listener {
         val r = runCatching { Mobile.votePoll(key.substringBefore('|'), net(key), chatId(key), id, JSONArray(picks).toString()) }
         kotlinx.coroutines.withContext(Dispatchers.Main) { done(r.exceptionOrNull()?.let { it.message ?: "Failed" }) }
     }
+    /** WhatsApp has events of its own; elsewhere the same is written as a message. */
+    fun sendEvent(key: String, name: String, about: String, place: String, start: Long, plain: String, done: (String?) -> Unit) = io.launch {
+        if (net(key) != "whatsapp") { kotlinx.coroutines.withContext(Dispatchers.Main) { Engine.send(key, plain) }; return@launch }
+        val error = runCatching { Mobile.sendEvent(key.substringBefore('|'), net(key), chatId(key), name, about, place, start / 1000) }.exceptionOrNull()?.let { it.message ?: "" }
+        kotlinx.coroutines.withContext(Dispatchers.Main) { done(error) }
+    }
     fun sendPoll(key: String, question: String, options: List<String>, multi: Boolean, done: (String?) -> Unit) = io.launch {
         AutoArchive.onOutgoing(key)
         val r = runCatching { Mobile.sendPoll(key.substringBefore('|'), net(key), chatId(key), question, JSONArray(options).toString(), multi) }

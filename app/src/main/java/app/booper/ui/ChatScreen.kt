@@ -2,6 +2,7 @@
 
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.Event
 import androidx.compose.material.icons.outlined.VerticalSplit
 import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.BlurOn
@@ -530,6 +531,12 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
         newPoll = false; replied = true
         Native.sendPoll(key, q, o, multi) { err -> if (err != null) Toast.makeText(ctx, err, Toast.LENGTH_LONG).show() }
     }
+    var newEvent by remember { mutableStateOf(false) }
+    if (newEvent) EventDialog({ newEvent = false }) { name, about, place, at ->
+        newEvent = false; replied = true
+        val plain = listOf(L("Event") + ": " + name, java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT).format(java.util.Date(at)), place, about).filter { it.isNotBlank() }.joinToString("\n")
+        Native.sendEvent(key, name, about, place, at, plain) { err -> if (err != null) Toast.makeText(ctx, err, Toast.LENGTH_LONG).show() }
+    }
     var locSheet by remember { mutableStateOf(false) }
     if (locSheet) LocationSheet(key, acc?.network == Network.WHATSAPP || acc?.network == Network.TELEGRAM) { locSheet = false }
     val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(30)) { l ->
@@ -930,6 +937,12 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
         if (attach && !readOnly) LazyRow(Modifier.navigationBarsPadding().padding(bottom = 14.dp), contentPadding = PaddingValues(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             item { AttachBtn(Icons.Outlined.CameraAlt, L("Camera")) { camera() } }
             item { AttachBtn(Icons.Outlined.PhotoLibrary, L("Gallery")) { attach = false; pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) } }
+            item { AttachBtn(Icons.Outlined.LocationOn, L("Location")) { attach = false; locSheet = true } }
+            if (acc?.network == Network.WHATSAPP || acc?.network == Network.TELEGRAM) item { AttachBtn(Icons.Outlined.Poll, L("Poll")) { attach = false; newPoll = true } }
+            item { AttachBtn(Icons.Outlined.Event, L("Event")) { attach = false; newEvent = true } }
+            item { AttachBtn(Icons.Outlined.StickyNote2, L("Stickers")) { attach = false; stickers = true } }
+            if (acc?.network == Network.WHATSAPP || acc?.network == Network.TELEGRAM || acc?.network == Network.DISCORD || acc?.network == Network.SIGNAL)
+                item { AttachBtn(Icons.Outlined.Gif, L("GIF")) { attach = false; pickGif.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.SingleMimeType("image/gif"))) } }
             item { AttachBtn(Icons.Outlined.ContentPaste, L("Paste")) {
                 attach = false
                 val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
@@ -939,12 +952,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                 else Toast.makeText(ctx, L("Clipboard is empty"), Toast.LENGTH_SHORT).show()
             } }
             item { AttachBtn(Icons.Outlined.Folder, L("Files")) { attach = false; pickFile.launch(arrayOf("*/*")) } }
-            if (acc?.network == Network.WHATSAPP || acc?.network == Network.TELEGRAM || acc?.network == Network.DISCORD || acc?.network == Network.SIGNAL)
-                item { AttachBtn(Icons.Outlined.Gif, L("GIF")) { attach = false; pickGif.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.SingleMimeType("image/gif"))) } }
             item { AttachBtn(Icons.Outlined.EmojiEmotions, L("Emojis")) { attach = false; emojis = true } }
-            item { AttachBtn(Icons.Outlined.StickyNote2, L("Stickers")) { attach = false; stickers = true } }
-            item { AttachBtn(Icons.Outlined.LocationOn, L("Location")) { attach = false; locSheet = true } }
-            if (acc?.network == Network.WHATSAPP || acc?.network == Network.TELEGRAM) item { AttachBtn(Icons.Outlined.Poll, L("Poll")) { attach = false; newPoll = true } }
         }
         if (attach && !readOnly) RecentMedia { uri, mime -> attach = false; queue(uri, mime) }
         if (stickers && !readOnly) Box(Modifier.navigationBarsPadding()) { StickerPanel(key) { stickers = false } }

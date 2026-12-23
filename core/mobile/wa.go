@@ -826,6 +826,8 @@ func (a *waAccount) toMsg(e *events.Message) (jMsg, bool) {
 		m.Text = liveText(l.GetDegreesLatitude(), l.GetDegreesLongitude(), e.Info.Timestamp, 0)
 	case msg.GetContactMessage() != nil:
 		m.Text = "Contact: " + msg.GetContactMessage().GetDisplayName()
+	case msg.GetEventMessage() != nil:
+		m.Text = eventText(msg.GetEventMessage())
 	case pollOf(msg) != nil:
 		m.Text = a.learnPoll(e.Info, pollOf(msg))
 	}
