@@ -1336,6 +1336,8 @@ private fun PickRow(c: Chat) {
 }
 
 
+private val nameMark = Regex("""\{(isim|name)\}""", RegexOption.IGNORE_CASE)
+
 /** Blast: send the same message to several chats at once (each gets its own copy). */
 @Composable
 fun BlastScreen() {
@@ -1367,6 +1369,7 @@ fun BlastScreen() {
                 }
             }
         }
+        Text(L("Write {name} and each one gets their own first name"), Modifier.padding(horizontal = 18.dp, vertical = 2.dp), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
             TextField(text, { text = it }, Modifier.weight(1f), placeholder = { Text(L("Message")) }, maxLines = 5,
                 colors = TextFieldDefaults.colors(focusedContainerColor = Color(0xFF1C1C1E), unfocusedContainerColor = Color(0xFF1C1C1E), focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
@@ -1375,7 +1378,10 @@ fun BlastScreen() {
             IconButton({
                 val t = text.trim(); val to = sel.toList()
                 if (t.isEmpty() || to.isEmpty()) return@IconButton
-                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch { to.forEach { k -> app.booper.engine.Engine.send(k, t); kotlinx.coroutines.delay(700) } }
+                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch { to.forEach { k ->
+                    // each one is greeted by their own first name
+                    val c = Store.chat(k); val who = c?.name()?.let { n -> app.booper.engine.Contacts.name(n).trim().split(' ').firstOrNull { w -> w.any { it.isLetter() } } }.orEmpty()
+                    app.booper.engine.Engine.send(k, t.replace(nameMark, who).replace("  ", " ")); kotlinx.coroutines.delay(700) } }
                 android.widget.Toast.makeText(ctx, L("Sent to %d chats").format(to.size), android.widget.Toast.LENGTH_SHORT).show()
                 Nav.pop()
             }, enabled = text.isNotBlank() && sel.isNotEmpty()) { Icon(Icons.AutoMirrored.Outlined.Send, null) }

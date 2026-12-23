@@ -686,7 +686,7 @@ object Notifier {
         val own = synchronized(history) { history[key]?.also { it.add(L("You") + ": " + text) }?.joinToString("\n") }
         if (own != null && Prefs.v.customNotif && Store.meta(key).bubble != 1) {
             val group = Store.chat(key)?.group == true
-            val title = Store.meta(key).nick.ifBlank { Store.chat(key)?.title.orEmpty() }
+            val title = Store.meta(key).nick.ifBlank { Contacts.clean(Store.chat(key)?.title.orEmpty()) }
             val row = oneLine(title, bold(own.substringAfterLast("\n"), group))
             b.contentView?.setTextViewText(R.id.n_text, row)
             b.headsUpContentView?.setTextViewText(R.id.n_text, row)
