@@ -406,6 +406,7 @@ private val TR: Map<String, String> = hashMapOf(
     "Remove from favorites" to "Favorilerden çıkar",
     "Add to favorites" to "Favorilere ekle",
     "Backup and restore" to "Yedekleme ve geri yükleme",
+    "Search in" to "Ara:",
     "Votes" to "Oylar",
     "Votes are anonymous" to "Oylar gizli",
     "Color by sender" to "Gönderene göre renk",
