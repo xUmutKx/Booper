@@ -1,5 +1,6 @@
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.foundation.layout.offset
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.ui.focus.onFocusChanged
@@ -414,7 +415,7 @@ fun StoriesRow(instagram: Boolean = false) {
     var hv by remember { mutableIntStateOf(0) }
     val groups = remember(msgs, ig, hv, pinned.value) { sortStories(storyGroups() + ig) }
     var open by remember { mutableStateOf<Pair<List<StoryGroup>, Int>?>(null) }
-    var menu by remember { mutableStateOf<String?>(null) }
+    var menu by remember { mutableStateOf<Circle?>(null) }
     var round by remember { mutableIntStateOf(0) }
     var writing by remember { mutableStateOf(false) }
     var reading by remember { mutableStateOf<IgNoteRow?>(null) }
@@ -448,7 +449,7 @@ fun StoriesRow(instagram: Boolean = false) {
             val c = line[i]
             val story = c.story
             val face = story?.pic ?: c.instant?.pic ?: c.note?.pic
-            Column(Modifier.width(72.dp).combinedClickable(onClick = { show(c) }, onLongClick = { menu = c.who }), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.width(72.dp).combinedClickable(onClick = { show(c) }, onLongClick = { menu = c }), horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
                     Box(Modifier.padding(top = top).size(58.dp)) {
                         // only Instants: a card instead of a ring; both: the ring, marked with a small card
@@ -469,18 +470,18 @@ fun StoriesRow(instagram: Boolean = false) {
     }
     val error = failed.ifBlank { if (instagram) noNotes else "" }
     if (error.isNotBlank()) Text(error, Modifier.padding(horizontal = 16.dp), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    ownMenu.value?.let { (id, user) -> OwnIgMenu(id, user, note = if (instagram) ({ writing = true }) else null) { ownMenu.value = null } }
+    ownMenu.value?.let { (id, user) -> OwnIgMenu(id, user, ownCache.value[id]?.second, note = if (instagram) ({ writing = true }) else null) { ownMenu.value = null } }
     open?.let { (l, i) -> StoryViewer(l, i) { open = null } }
     if (writing && own != null) NoteDialog(own, mine) { changed -> writing = false; if (changed) round++ }
     reading?.let { n -> own?.let { ReadNoteDialog(it, n) { reading = null } } }
-    menu?.let { who ->
+    menu?.let { c ->
+        val who = c.who
         val hidden = who in hiddenStories()
-        androidx.compose.material3.AlertDialog(onDismissRequest = { menu = null }, confirmButton = { androidx.compose.material3.TextButton({ menu = null }) { Text(L("Close")) } },
-            title = { Text(who) }, text = {
-                Column {
-                    MenuRow(Icons.Outlined.PushPin, if (isPinnedPerson(who)) L("Unpin") else L("Pin")) { togglePinnedPerson(who); menu = null }
-                    MenuRow(if (hidden) Icons.Outlined.Notifications else Icons.Outlined.NotificationsOff, if (hidden) L("Unmute stories") else L("Mute stories")) { toggleHiddenStory(who); hv++; menu = null }
-                }
-            })
+        val insta = c.note != null || c.instant != null || c.story?.network == app.booper.data.Network.INSTAGRAM
+        PersonSheet(who, c.story?.pic ?: c.instant?.pic ?: c.note?.pic, { menu = null }) {
+            if (insta && own != null) SheetRow(Icons.Outlined.Person, L("Profile")) { menu = null; Nav.push(Screen.IgProfile(own, who)) }
+            SheetRow(Icons.Outlined.PushPin, if (isPinnedPerson(who)) L("Unpin") else L("Pin")) { togglePinnedPerson(who); menu = null }
+            SheetRow(if (hidden) Icons.Outlined.Notifications else Icons.Outlined.NotificationsOff, if (hidden) L("Unmute stories") else L("Mute stories")) { toggleHiddenStory(who); hv++; menu = null }
+        }
     }
 }

@@ -1,5 +1,9 @@
 package app.booper.ui
 
+import androidx.compose.material.icons.automirrored.outlined.Send
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material3.Button
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -10,21 +14,17 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -127,41 +127,36 @@ internal fun NoteDialog(accId: String, old: IgNoteRow?, done: (Boolean) -> Unit)
             r.onSuccess { done(true) }.onFailure { tell(it.message) }
         }
     }
-    AlertDialog(onDismissRequest = { if (!busy) done(false) }, title = { Text(L("Your note")) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (old != null) Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(listOf(old.text, old.song).filter { it.isNotBlank() }.joinToString("\n"), Modifier.weight(1f))
-                    TextButton({ if (!busy) run { Native.igNoteDelete(accId, old.id) } }) { Text(L("Delete")) }
-                }
-                OutlinedTextField(text, { text = it.take(60) }, Modifier.fillMaxWidth(), placeholder = { Text(L("Share a thought")) }, maxLines = 3)
-                SongPicker(accId, song) { song = it }
-                SwitchRow(Icons.Outlined.Group, L("Close friends only"), null, close) { close = it }
-            }
-        },
-        confirmButton = { TextButton({ run { Native.igNote(accId, text.trim(), song?.toString().orEmpty(), close) } }, enabled = !busy && (text.isNotBlank() || song != null)) { Text(L("Share")) } },
-        dismissButton = { TextButton({ if (!busy) done(false) }) { Text(L("Cancel")) } })
+    PersonSheet(L("Your note"), old?.pic, { if (!busy) done(false) }) {
+        if (old != null) {
+            Text(listOf(old.text, old.song).filter { it.isNotBlank() }.joinToString("\n"), Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+            SheetRow(Icons.Outlined.Delete, L("Delete")) { if (!busy) run { Native.igNoteDelete(accId, old.id) } }
+        }
+        OutlinedTextField(text, { text = it.take(60) }, Modifier.fillMaxWidth(), placeholder = { Text(L("Share a thought")) }, maxLines = 3, shape = RoundedCornerShape(20.dp))
+        SongPicker(accId, song) { song = it }
+        SwitchRow(Icons.Outlined.Group, L("Close friends only"), null, close) { close = it }
+        Button({ run { Native.igNote(accId, text.trim(), song?.toString().orEmpty(), close) } }, Modifier.fillMaxWidth(), enabled = !busy && (text.isNotBlank() || song != null)) { Text(L("Share")) }
+    }
 }
 
 @Composable
 internal fun ReadNoteDialog(accId: String, n: IgNoteRow, done: () -> Unit) {
     val scope = rememberCoroutineScope()
     var reply by remember { mutableStateOf("") }
-    AlertDialog(onDismissRequest = done, title = { Text(n.user) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (n.text.isNotBlank()) Text(n.text, fontSize = 17.sp)
-                if (n.song.isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Outlined.MusicNote, null, Modifier.size(18.dp)); Text(n.song, Modifier.padding(start = 6.dp)) }
-                OutlinedTextField(reply, { reply = it }, Modifier.fillMaxWidth(), placeholder = { Text(L("Send message")) }, maxLines = 4)
-            }
-        },
-        confirmButton = {
-            TextButton({
-                val t = reply.trim()
-                scope.launch {
-                    withContext(Dispatchers.IO) { runCatching { Native.igSayTo(accId, n.userId, t) } }.onSuccess { tell(L("Sent")); done() }.onFailure { tell(it.message) }
-                }
-            }, enabled = reply.isNotBlank()) { Text(L("Send")) }
-        },
-        dismissButton = { TextButton({ done(); Nav.push(Screen.IgProfile(accId, n.user)) }) { Text(L("Profile")) } })
+    PersonSheet(n.user, n.pic, done) {
+        if (n.text.isNotBlank()) Text(n.text, Modifier.fillMaxWidth(), fontSize = 18.sp, textAlign = TextAlign.Center)
+        if (n.song.isNotBlank()) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.MusicNote, null, Modifier.size(18.dp)); Text(n.song, Modifier.padding(start = 6.dp))
+        }
+        OutlinedTextField(reply, { reply = it }, Modifier.fillMaxWidth(), placeholder = { Text(L("Send message")) }, maxLines = 4, shape = RoundedCornerShape(20.dp),
+            trailingIcon = {
+                IconButton({
+                    val t = reply.trim()
+                    scope.launch {
+                        withContext(Dispatchers.IO) { runCatching { Native.igSayTo(accId, n.userId, t) } }.onSuccess { tell(L("Sent")); done() }.onFailure { tell(it.message) }
+                    }
+                }, enabled = reply.isNotBlank()) { Icon(Icons.AutoMirrored.Outlined.Send, L("Send")) }
+            })
+        SheetRow(Icons.Outlined.Person, L("Profile")) { done(); Nav.push(Screen.IgProfile(accId, n.user)) }
+    }
 }
