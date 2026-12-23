@@ -110,7 +110,78 @@ Object.assign(B.A, {
     load(id).then(msgs => { cache = { id, msgs }; }, e => console.log('[booper] claude ' + e))
       .finally(() => { busy = false; last = Date.now(); if (cache.id === id) B.tick(false); });
   };
+  // Code sessions are read from the session's own event list, the way claude.ai's page does it, so they are a normal chat:
+  // what you wrote, what Claude answered, and each tool it used in a line, with the changed lines of an edit.
+  let code = { id: '', events: [], after: '', msgs: [], busy: false, last: 0 };
+  const session = async (id, after) => {
+    let err = null;
+    for (const o of [...new Set([active(), ...await organizations()])].filter(Boolean)) {
+      const r = await fetch('/v1/sessions/' + id + '/events?limit=1000' + (after ? '&after_id=' + after : ''), { credentials: 'include', headers: {
+        accept: 'application/json', 'anthropic-version': '2023-06-01', 'anthropic-beta': 'ccr-byoc-2025-07-29', 'anthropic-client-feature': 'ccr', 'x-organization-uuid': o } });
+      if (r.ok) return r.json();
+      err = new Error(r.status + ' session ' + id);
+    }
+    throw err || new Error('no organization');
+  };
+  const clip = (s, n) => String(s || '').slice(0, n);
+  const diff = (a, b) => {
+    const x = a ? String(a).split('\n') : [], y = b ? String(b).split('\n') : [];
+    let s = 0; while (s < x.length && s < y.length && x[s] === y[s]) s++;
+    let e = 0; while (e < x.length - s && e < y.length - s && x[x.length - 1 - e] === y[y.length - 1 - e]) e++;
+    const gone = x.slice(s, x.length - e), came = y.slice(s, y.length - e);
+    const lines = gone.map(l => '− ' + l).concat(came.map(l => '+ ' + l));
+    return { plus: came.length, minus: gone.length, text: lines.slice(0, 14).map(l => clip(l, 90)).join('\n') + (lines.length > 14 ? '\n…' : '') };
+  };
+  const tool = (t) => {
+    const i = t.input || {}, file = String(i.file_path || i.notebook_path || '').split('/').slice(-2).join('/');
+    if (t.name === 'Edit' || t.name === 'Write') { const d = diff(i.old_string, t.name === 'Write' ? i.content : i.new_string); return '✎ ' + file + '  +' + d.plus + ' −' + d.minus + (d.text ? '\n' + d.text : ''); }
+    if (t.name === 'Bash') return '$ ' + clip(i.description || i.command, 120);
+    if (t.name === 'AskUserQuestion') return '❓ ' + (i.questions || []).map(q => q.question + '\n' + (q.options || []).map(o => '• ' + o.label).join('\n')).join('\n');
+    return '⚙ ' + t.name + ' ' + clip(file || i.description || i.pattern || i.query || i.url || '', 100);
+  };
+  const turns = (events) => {
+    const out = []; let mine = null;
+    events.forEach(ev => {
+      if (ev.parent_tool_use_id || ev.isSynthetic || ev.isMeta) return;
+      const c = ev.message && ev.message.content, at = ev.created_at || ev.timestamp, time = at ? new Date(at).toTimeString().slice(0, 5) : '';
+      const blocks = typeof c === 'string' ? [{ type: 'text', text: c }] : c || [];
+      if (ev.type === 'user') {
+        const text = blocks.filter(b => b.type === 'text').map(b => b.text).join('\n').replace(/<(system-reminder|task-notification)[\s\S]*?<\/\1>/g, '').trim();
+        const pics = blocks.filter(b => b.type === 'image').length;
+        if (!text && !pics) return;
+        mine = null;
+        out.push({ id: ev.uuid, out: true, text: ('🖼 '.repeat(pics) + clip(text, 12000)).trim(), sender: '', time, media: [] });
+      } else if (ev.type === 'assistant') {
+        const text = blocks.map(b => b.type === 'text' ? b.text.trim() : b.type === 'tool_use' ? tool(b) : '').filter(Boolean).join('\n\n');
+        if (!text) return;
+        if (mine) { mine.text = clip(mine.text + '\n\n' + text, 16000); mine.time = time; }
+        else out.push(mine = { id: ev.uuid, out: false, text: clip(text, 16000), sender: '', time, media: [] });
+      }
+    });
+    return out.slice(-200);
+  };
+  const follow = (id) => {
+    if (code.id !== id) code = { id, events: [], after: '', msgs: [], busy: false, last: 0 };
+    const c = code;
+    if (c.busy || Date.now() - c.last < 3000) return;
+    c.busy = true;
+    (async () => {
+      for (let n = 0; n < 40; n++) {
+        const r = await session(id, c.after);
+        const got = r.data || [];
+        c.events = c.events.concat(got).slice(-2000);
+        if (r.last_id) c.after = r.last_id;
+        if (!r.has_more || !got.length) break;
+      }
+      c.msgs = turns(c.events);
+    })().catch(e => console.log('[booper] claude code ' + e)).finally(() => { c.busy = false; c.last = Date.now(); if (code === c) B.tick(false); });
+  };
   B.A.messages = () => {
+    const task = /^\/code\/(session_[A-Za-z0-9]+)/.exec(B.active || '');
+    if (task) {
+      follow(task[1]);
+      if (code.id === task[1] && code.msgs.length) return code.msgs.map(m => Object.assign({}, m, { media: [] }));
+    }
     const chat = /^\/chat\/([0-9a-f-]{36})/.exec(B.active || '');
     if (chat) {
       refresh(chat[1]);

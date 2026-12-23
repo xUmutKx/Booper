@@ -422,7 +422,8 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     LaunchedEffect(key) {
         val a = Store.account(key.substringBefore('|'))
         if (bubble || quick || a?.network != app.booper.data.Network.CLAUDE_WEB) return@LaunchedEffect
-        kotlinx.coroutines.delay(7000)
+        // a Code session loads its whole history first, so it gets longer
+        kotlinx.coroutines.delay(if (key.substringAfter('|').startsWith("/code/")) 15000L else 7000L)
         if (Store.messages.value[key].isNullOrEmpty()) { Nav.pop(); Nav.openWebChat(key, a.id) }
     }
 
@@ -639,7 +640,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                     horizontalArrangement = if (quick) Arrangement.Center else Arrangement.Start) {
                     val head = if (mv >= 0) chat?.avatarSrc() else null
                     Box(Modifier.clip(CircleShape).clickable { if (quick) return@clickable; if (head != null) Nav.push(Screen.MediaView(head)) else Nav.push(Screen.ChatInfo(key)) }) {
-                        if (chat?.group == true && head == null) GroupDefault(38.dp) else Avatar(head, chat?.name() ?: "", 38.dp, badge = false)
+                        if (chat?.group == true && head == null) GroupHead(chat.key, 38.dp) else Avatar(head, chat?.name() ?: "", 38.dp, badge = false)
                     }
                     Spacer(Modifier.width(12.dp))
                     Column {
@@ -1171,15 +1172,18 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
                     val ratio = if (md.w > 0 && md.h > 0) (md.w.toFloat() / md.h).coerceIn(0.56f, 1.9f) else 0.75f
                     if (model != null && mv >= 0) androidx.compose.runtime.key(low) { AsyncImage(model, null, (if (sized) Modifier.width(260.dp).aspectRatio(ratio) else Modifier.widthIn(max = 300.dp).heightIn(max = if (md.type == "sticker") 170.dp else 440.dp))
                         .let { if (obscure && !reveal && Build.VERSION.SDK_INT >= 31) it.blur(24.dp) else if (low && Build.VERSION.SDK_INT >= 31) it.blur(8.dp) else it }, contentScale = if (sized) ContentScale.Crop else ContentScale.Fit) }
-                    else Row(Modifier.background(MaterialTheme.colorScheme.surfaceVariant).clickable {
-                        Native.downloadMedia(chatKey, md.src)
+                    else { var asked by remember(md.src) { mutableStateOf(false) }
+                    Row(Modifier.background(MaterialTheme.colorScheme.surfaceVariant).clickable {
+                        asked = true; Native.downloadMedia(chatKey, md.src)
                     }.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         // pictures and stickers fetch themselves when they scroll into view (no toast); the preview replaces this chip when ready
-                        var asked by remember(md.src) { mutableStateOf(false) }
-                        LaunchedEffect(md.src, mv) { if (!asked && md.type != "video" && s.autoPhotos && (md.type == "sticker" || !Engine.tapToLoad(chatKey)) && !md.src.startsWith("bm:pending_")) { asked = true; Native.downloadMedia(chatKey, md.src) } }
+                        var tried by remember(md.src) { mutableStateOf(false) }
+                        LaunchedEffect(md.src, mv) { if (!tried && md.type != "video" && s.autoPhotos && (md.type == "sticker" || !Engine.tapToLoad(chatKey)) && !md.src.startsWith("bm:pending_")) { tried = true; asked = true; Native.downloadMedia(chatKey, md.src) } }
+                        // nothing came: stop spinning, a tap tries again
+                        LaunchedEffect(asked) { if (asked) { kotlinx.coroutines.delay(20_000); asked = false } }
                         if (asked) androidx.compose.material3.CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp) else Icon(Icons.Outlined.Download, null, Modifier.size(24.dp))
                         Text(when (md.type) { "video" -> L("Video"); "sticker" -> L("Sticker"); else -> L("Photo") }, Modifier.padding(start = 10.dp), fontSize = 15.sp)
-                    }
+                    } }
                     if (low) Box(Modifier.align(Alignment.Center).size(48.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.6f)), contentAlignment = Alignment.Center) {
                         if (loading) androidx.compose.material3.CircularProgressIndicator(Modifier.size(26.dp), color = Color.White, strokeWidth = 2.dp)
                         else Icon(Icons.Outlined.Download, L("Download"), tint = Color.White, modifier = Modifier.size(26.dp))
@@ -1552,7 +1556,7 @@ fun ChatInfoScreen(key: String) {
                     // all photos: the ones chosen here, then the network's own
                     val l = (Engine.photos(key) + listOfNotNull(c?.avatar)).distinct().map { GalleryItem(it, false) }
                     if (l.isNotEmpty()) Nav.push(Screen.Gallery(l, 0))
-                }) { if (c?.group == true && avs == null) GroupDefault(88.dp) else Avatar(avs, c?.name() ?: "", 88.dp, badge = false) }
+                }) { if (c?.group == true && avs == null) GroupHead(c.key, 88.dp) else Avatar(avs, c?.name() ?: "", 88.dp, badge = false) }
                 Box(Modifier.align(Alignment.BottomEnd).offset(x = 4.dp, y = 4.dp).size(30.dp).clip(CircleShape).background(Color.White)
                     .clickable { dlg = "photos" }, contentAlignment = Alignment.Center) {
                     Icon(Icons.Outlined.PhotoCamera, null, tint = Color.Black, modifier = Modifier.size(16.dp))

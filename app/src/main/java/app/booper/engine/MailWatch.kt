@@ -36,24 +36,27 @@ object MailWatch {
             if (!enabled || !Prefs.v.backgroundSync || now - last in 0 until EVERY - 20_000) return
             last = now
         }
-        runCatching { if (MailStore.web.isNotBlank()) { if ("mail.google.com" in MailStore.web) gmail() } else if (MailStore.configured) imap() }
+        val accounts = MailStore.accounts()
+        accounts.forEach { runCatching { imap(it) } }
+        if (accounts.isEmpty() && "mail.google.com" in MailStore.web) runCatching { gmail() }
     }
 
     /** The newest number already dealt with; null the first time, when nothing may ring yet. */
-    private fun mark(who: String): Long? = sp().getString("mailMark", "").orEmpty().takeIf { it.startsWith("$who ") }?.substringAfterLast(' ')?.toLongOrNull()
-    private fun mark(who: String, v: Long) = sp().edit().putString("mailMark", "$who $v").apply()
+    private fun mark(who: String): Long? = sp().getString("mailMark_$who", null)?.toLongOrNull()
+        ?: sp().getString("mailMark", "").orEmpty().takeIf { it.startsWith("$who ") }?.substringAfterLast(' ')?.toLongOrNull()
+    private fun mark(who: String, v: Long) = sp().edit().putString("mailMark_$who", "$v").apply()
 
-    private fun imap() {
+    private fun imap(a: MailStore.Account) {
         // its own connection: the open mail screen keeps using the shared one
-        val s = ImapSession(MailStore.imap, MailStore.user, MailStore.pass)
+        val s = ImapSession(a.imap, a.user, a.pass)
         val heads = try { s.connect(); s.page("INBOX", 0, 20).first } finally { s.close() }
-        val who = MailStore.user + "@" + MailStore.imap
+        val who = a.user + "@" + a.imap
         val top = heads.maxOfOrNull { it.uid } ?: 0L
         val seen = mark(who)
         // a lower number than before means that the server numbered its mails anew, or the newest ones are gone
         if (seen != null && top > seen) heads.filter { it.unread && it.uid > seen }.sortedBy { it.uid }.takeLast(8)
-            .forEach { Notifier.mail("i${it.uid}", it.from, it.subject, "", it.uid, it.date) }
-        heads.filter { !it.unread }.forEach { Notifier.mailGone("i${it.uid}") }
+            .forEach { Notifier.mail("i${a.user}:${it.uid}", it.from, it.subject, it.snippet, it.uid, it.date, a.user) }
+        heads.filter { !it.unread }.forEach { Notifier.mailGone("i${a.user}:${it.uid}") }
         if (seen == null || top != seen) mark(who, top)
     }
 

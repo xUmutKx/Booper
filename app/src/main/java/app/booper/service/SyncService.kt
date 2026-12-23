@@ -150,13 +150,14 @@ class ActionReceiver : BroadcastReceiver() {
                 val pr = goAsync()
                 Thread {
                     try {
-                        runCatching {
-                            val s = app.booper.engine.ImapSession(MailStore.imap, MailStore.user, MailStore.pass)
+                        val a = MailStore.account(i.getStringExtra("mailAcc").orEmpty()) ?: MailStore.accounts().firstOrNull()
+                        if (a != null) runCatching {
+                            val s = app.booper.engine.ImapSession(a.imap, a.user, a.pass)
                             val b = try { s.connect(); s.body("INBOX", uid).also { s.flag("INBOX", uid, "Seen", true) } } finally { s.close() }
-                            app.booper.engine.MailSmtp.send(MailStore.smtp, MailStore.user, MailStore.pass, app.booper.engine.splitAddr(b.replyTo).second, "",
+                            app.booper.engine.MailSmtp.send(a.smtp, a.user, a.pass, app.booper.engine.splitAddr(b.replyTo).second, "",
                                 if (subject.startsWith("Re:", true)) subject else "Re: $subject", text, b.messageId)
                         }.onFailure { e -> android.os.Handler(android.os.Looper.getMainLooper()).post { android.widget.Toast.makeText(c, L("Not sent") + ": " + e.message, android.widget.Toast.LENGTH_LONG).show() } }
-                        Notifier.mailGone("i$uid")
+                        Notifier.mailGone("i${a?.user}:$uid")
                     } finally { pr.finish() }
                 }.start()
             }

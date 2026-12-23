@@ -36,6 +36,10 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Drafts
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Inbox
+import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.MarkEmailUnread
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.ReportGmailerrorred
@@ -64,6 +68,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -96,6 +101,31 @@ object MailStore {
     /** Start page of the mail service whose own site is used instead; "" for IMAP. */
     var web: String get() = sp().getString("mailWeb", "").orEmpty(); set(v) { sp().edit().putString("mailWeb", v).apply() }
     val configured get() = user.isNotBlank() && pass.isNotBlank()
+    /** The user chose to see the mail service's own page rather than the app's screens. */
+    var keepWeb: Boolean get() = sp().getBoolean("mailWebKeep", false); set(v) { sp().edit().putBoolean("mailWebKeep", v).apply() }
+
+    data class Account(val user: String, val pass: String, val imap: String, val smtp: String)
+    /** Every signed-in address; the one in use is also kept in [user], [pass], [imap] and [smtp]. */
+    fun accounts(): List<Account> {
+        val saved = runCatching { org.json.JSONArray(sp().getString("mailAccounts", "[]")) }.getOrNull()?.let { a ->
+            (0 until a.length()).map { a.getJSONObject(it) }.map { Account(it.getString("u"), app.booper.engine.Safe.unlock(it.getString("p")), it.getString("i"), it.getString("s")) }
+        }.orEmpty()
+        return if (configured && saved.none { it.user.equals(user, true) }) listOf(Account(user, pass, imap, smtp)) + saved else saved
+    }
+    private fun keep(l: List<Account>) = sp().edit().putString("mailAccounts", org.json.JSONArray().also { a ->
+        l.forEach { a.put(org.json.JSONObject().put("u", it.user).put("p", app.booper.engine.Safe.lock(it.pass)).put("i", it.imap).put("s", it.smtp)) }
+    }.toString()).apply()
+    fun account(name: String): Account? = accounts().firstOrNull { it.user.equals(name, true) }
+    private fun use(a: Account?) { user = a?.user.orEmpty(); pass = a?.pass.orEmpty(); if (a != null) { imap = a.imap; smtp = a.smtp }; reset() }
+    fun select(name: String) { val a = account(name) ?: return; if (!a.user.equals(user, true)) { keep(accounts()); use(a) } }
+    fun add(a: Account) { keep(accounts().filterNot { it.user.equals(a.user, true) } + a); web = ""; keepWeb = false; use(a) }
+    fun signOut() { val rest = accounts().filterNot { it.user.equals(user, true) }; keep(rest); use(rest.firstOrNull()) }
+    /** Signs in once to see that the address and password work, then keeps them. */
+    suspend fun tryAdd(a: Account) = withContext(Dispatchers.IO) {
+        val s = ImapSession(a.imap, a.user, a.pass)
+        try { s.connect() } finally { s.close() }
+        add(a)
+    }
     private var session: ImapSession? = null
     fun session(): ImapSession = session ?: ImapSession(imap, user, pass).also { session = it }
     fun reset() { session?.close(); session = null }
@@ -123,16 +153,35 @@ private fun mailTime(t: Long): String {
 
 private val mailColors = listOf(0xFF8E8E93, 0xFF6F7BC9, 0xFF7FA6B6, 0xFFB07F5F, 0xFF6FA67F, 0xFFA86FA6)
 
-@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun Letter(name: String, size: Int, onClick: (() -> Unit)? = null) {
+    Box(Modifier.size(size.dp).clip(CircleShape).background(Color(mailColors[(name.firstOrNull()?.code ?: 0) % mailColors.size])).then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier), contentAlignment = Alignment.Center) {
+        Text((name.firstOrNull { it.isLetterOrDigit() } ?: '?').uppercase(), color = Color.White, fontSize = (size * 0.45f).sp)
+    }
+}
+
 @Composable
 fun MailScreen() {
-    val scope = rememberCoroutineScope()
-    val ctx = LocalContext.current
-    var ready by remember { mutableStateOf(MailStore.configured) }
     var web by remember { mutableStateOf(MailStore.web) }
-    if (web.isNotBlank()) { WebMailScreen(web) { MailStore.web = ""; web = "" }; return }
-    if (!ready) { MailSetup({ MailStore.web = it; web = it }) { ready = true }; return }
+    var user by remember { mutableStateOf(if (MailStore.configured) MailStore.user else "") }
+    var adding by remember { mutableStateOf(false) }
+    fun refresh() { web = MailStore.web; user = if (MailStore.configured) MailStore.user else ""; adding = false }
+    // a Google page that was open before gives way to the app's own screens, unless the page was chosen on purpose
+    if (web.isNotBlank() && !adding && (MailStore.keepWeb || "google" !in web)) { WebMailScreen(web) { MailStore.web = ""; MailStore.keepWeb = false; refresh() }; return }
+    Amoled {
+        if (user.isBlank() || adding) {
+            androidx.activity.compose.BackHandler(adding) { adding = false }
+            MailSetup({ MailStore.web = it; MailStore.keepWeb = true; refresh() }) { refresh() }
+        } else androidx.compose.runtime.key(user) { MailInbox({ adding = true }) { refresh() } }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun MailInbox(add: () -> Unit, changed: () -> Unit) {
+    val scope = rememberCoroutineScope()
     var folders by remember { mutableStateOf(listOf<MailFolder>()) }
+    var counts by remember { mutableStateOf(mapOf<String, Int>()) }
     var folder by remember { mutableStateOf("INBOX") }
     val heads = remember { mutableStateListOf<MailHead>() }
     var low by remember { mutableStateOf(0) }
@@ -141,90 +190,147 @@ fun MailScreen() {
     var more by remember { mutableStateOf(true) }
     var editBar by remember { mutableStateOf(false) }
     var barKeys by remember { mutableStateOf(MailStore.bar) }
-    var menu by remember { mutableStateOf(false) }
+    var accounts by remember { mutableStateOf(false) }
+    var searching by remember { mutableStateOf(false) }
+    var typed by remember { mutableStateOf("") }
+    var query by remember { mutableStateOf("") }
+    val drawer = androidx.compose.material3.rememberDrawerState(androidx.compose.material3.DrawerValue.Closed)
+    var turn by remember { mutableStateOf(0) }
 
     suspend fun load(reset: Boolean) {
-        if (loading) return
+        if (loading && !reset) return
+        val mine = ++turn
         loading = true; err = ""
-        runCatching { MailStore.run { it.page(folder, if (reset) 0 else low) } }.onSuccess { (l, lo) ->
+        val f = folder; val q = query
+        runCatching { MailStore.run { if (q.isBlank()) it.page(f, if (reset) 0 else low) else it.search(f, q) to 1 } }.onSuccess { (l, lo) ->
+            // another folder or search was asked for meanwhile
+            if (mine != turn) return
             if (reset) heads.clear()
             heads.addAll(l.filter { n -> heads.none { it.uid == n.uid } }); low = lo; more = lo > 1
-        }.onFailure { err = it.message ?: "Error" }
-        loading = false
+        }.onFailure { if (mine == turn) err = it.message ?: "Error" }
+        if (mine == turn) loading = false
     }
     LaunchedEffect(Unit) {
         runCatching { MailStore.first { it.folders() } }.onSuccess { folders = it }.onFailure { err = it.message ?: "Error" }
-        load(true)
     }
-    LaunchedEffect(folder) { if (folders.isNotEmpty()) load(true) }
+    LaunchedEffect(folder, query) { heads.clear(); load(true) }
+    LaunchedEffect(drawer.isOpen) {
+        if (!drawer.isOpen) return@LaunchedEffect
+        folders.filter { it.use in setOf("Inbox", "Drafts", "Junk", "Trash", "Important") }.forEach { f ->
+            runCatching { MailStore.run { it.unseenCount(f.raw) } }.onSuccess { counts = counts + (f.raw to it) }
+        }
+    }
     val state = rememberLazyListState()
-    LaunchedEffect(state, heads.size) { snapshotFlow { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }.collect { if (more && heads.isNotEmpty() && it >= heads.size - 3) load(false) } }
+    LaunchedEffect(state, heads.size) { snapshotFlow { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }.collect { if (more && !loading && heads.isNotEmpty() && query.isBlank() && it >= heads.size - 3) load(false) } }
     val cur = folders.firstOrNull { it.raw == folder }
+    androidx.activity.compose.BackHandler(searching) { searching = false; typed = ""; query = "" }
+    androidx.activity.compose.BackHandler(drawer.isOpen) { scope.launch { drawer.close() } }
+    val grey = Color(0xFF9E9E9E)
 
-    Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null) }
-                Text(cur?.let { folderTitle(it) } ?: L("Inbox"), Modifier.weight(1f), fontSize = 22.sp, fontWeight = FontWeight.Medium)
-                IconButton({ scope.launch { load(true) } }) { Icon(Icons.Outlined.Refresh, null) }
-                Box {
-                    IconButton({ menu = true }) { Icon(Icons.Outlined.Settings, null) }
-                    androidx.compose.material3.DropdownMenu(menu, { menu = false }) {
-                        androidx.compose.material3.DropdownMenuItem(text = { Text(MailStore.user) }, onClick = { menu = false })
-                        androidx.compose.material3.DropdownMenuItem(text = { Text(L("Sign out")) }, onClick = { menu = false; MailStore.pass = ""; MailStore.reset(); ready = false })
+    androidx.compose.material3.ModalNavigationDrawer(drawerState = drawer, drawerContent = {
+        androidx.compose.material3.ModalDrawerSheet(Modifier.width(300.dp), drawerContainerColor = Color(0xFF111111), drawerContentColor = Color.White) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(end = 12.dp, bottom = 16.dp)) {
+                Text("Mail", Modifier.padding(20.dp), fontSize = 22.sp)
+                folders.sortedBy { f -> listOf("Inbox", "Flagged", "Important", "Sent", "Drafts", "All", "Junk", "Trash").indexOf(f.use).let { if (it < 0) 99 else it } }.forEach { f ->
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp)).background(if (f.raw == folder) Color(0xFF262626) else Color.Transparent)
+                        .clickable { folder = f.raw; scope.launch { drawer.close() } }.padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(folderIcon(f), null)
+                        Text(folderTitle(f), Modifier.weight(1f).padding(start = 20.dp), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        counts[f.raw]?.takeIf { it > 0 }?.let { Text(if (it > 99) "99+" else "$it", fontSize = 13.sp) }
                     }
                 }
-            }
-            if (err.isNotBlank()) Text(err, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
-            LazyColumn(Modifier.weight(1f), state = state) {
-                itemsIndexed(heads, key = { _, h -> folder + h.uid }) { _, h ->
-                    Row(Modifier.fillMaxWidth().clickable {
-                        if (h.unread) { val i = heads.indexOfFirst { it.uid == h.uid }; if (i >= 0) heads[i] = h.copy(unread = false) }
-                        Nav.push(Screen.MailView(folder, h.uid, h.from, h.subject, h.date))
-                    }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.Top) {
-                        Box(Modifier.size(46.dp).clip(CircleShape).background(Color(mailColors[(h.from.firstOrNull()?.code ?: 0) % mailColors.size])), contentAlignment = Alignment.Center) {
-                            Text((h.from.firstOrNull { it.isLetterOrDigit() } ?: '?').uppercase(), color = Color.White, fontSize = 20.sp)
-                        }
-                        Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
-                            Text(h.from, fontWeight = if (h.unread) FontWeight.Bold else FontWeight.Normal, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(h.subject, fontWeight = if (h.unread) FontWeight.SemiBold else FontWeight.Normal, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                                color = if (h.unread) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(mailTime(h.date), fontSize = 12.sp, fontWeight = if (h.unread) FontWeight.Bold else FontWeight.Normal, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Icon(if (h.starred) Icons.Outlined.Star else Icons.Outlined.StarBorder, null, Modifier.padding(top = 8.dp).size(24.dp).clickable {
-                                val i = heads.indexOfFirst { it.uid == h.uid }; if (i >= 0) heads[i] = h.copy(starred = !h.starred)
-                                scope.launch { runCatching { MailStore.run { it.flag(folder, h.uid, "Flagged", !h.starred) } } }
-                            }, tint = if (h.starred) Color(0xFFFFC107) else MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
-                if (loading) item { Text("…", Modifier.fillMaxWidth().padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                if (!loading && heads.isEmpty() && err.isBlank()) item { Text(L("Nothing here"), Modifier.fillMaxWidth().padding(40.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            }
-            // editable bottom panel: pinned folders / labels
-            Row(Modifier.fillMaxWidth().background(Color(0xFF101010)).navigationBarsPadding().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                barKeys.mapNotNull { k -> folders.firstOrNull { it.raw == k } ?: if (k == "INBOX") MailFolder("INBOX", "Inbox", "Inbox") else null }.forEach { f ->
-                    Row(Modifier.clip(RoundedCornerShape(18.dp)).background(if (folder == f.raw) Color(0xFF2B2B2E) else Color.Transparent)
-                        .combinedClickable(onClick = { folder = f.raw }, onLongClick = { editBar = true }).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(folderIcon(f), null, Modifier.size(22.dp))
-                        if (folder == f.raw) Text(folderTitle(f), Modifier.padding(start = 8.dp), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-                Icon(Icons.Outlined.Tune, null, Modifier.clip(CircleShape).clickable { editBar = true }.padding(10.dp).size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(Modifier.fillMaxWidth().clickable { editBar = true }.padding(horizontal = 20.dp, vertical = 14.dp)) { Icon(Icons.Outlined.Tune, null); Text(L("Edit bottom panel"), Modifier.padding(start = 20.dp), fontSize = 16.sp) }
             }
         }
-        Row(Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 84.dp).navigationBarsPadding().clip(RoundedCornerShape(20.dp)).background(Color(0xFF2B2B2E))
-            .clickable { Nav.push(Screen.MailCompose("", "", "", "")) }.padding(horizontal = 20.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Outlined.Edit, null); Text(L("Compose"), Modifier.padding(start = 10.dp), fontSize = 16.sp)
+    }) {
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+            Column(Modifier.fillMaxSize().statusBarsPadding()) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (searching) {
+                        val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+                        LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+                        IconButton({ searching = false; typed = ""; query = "" }) { Icon(Icons.Outlined.Close, null) }
+                        OutlinedTextField(typed, { typed = it }, Modifier.weight(1f).focusRequester(focus), singleLine = true, shape = CircleShape, placeholder = { Text(L("Search in mail")) },
+                            keyboardOptions = KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { query = typed.trim() }))
+                    } else {
+                        IconButton({ scope.launch { drawer.open() } }) { Icon(Icons.Outlined.Menu, null) }
+                        Text(L("Search in mail"), Modifier.weight(1f).clickable { searching = true }.padding(vertical = 10.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center, fontSize = 18.sp)
+                        Box(Modifier.padding(end = 6.dp)) { Letter(MailStore.user, 38) { accounts = true } }
+                    }
+                }
+                Text(cur?.let { folderTitle(it) } ?: L("Inbox"), Modifier.padding(start = 18.dp, top = 8.dp, bottom = 4.dp), fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                if (err.isNotBlank()) Text(err, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
+                androidx.compose.material3.pulltorefresh.PullToRefreshBox(false, { scope.launch { load(true) } }, Modifier.weight(1f)) {
+                    LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 90.dp)) {
+                        itemsIndexed(heads, key = { _, h -> folder + h.uid }) { _, h ->
+                            val strong = if (h.unread) FontWeight.Bold else FontWeight.Normal
+                            val ink = if (h.unread) Color.White else grey
+                            Row(Modifier.fillMaxWidth().clickable {
+                                if (h.unread) { val i = heads.indexOfFirst { it.uid == h.uid }; if (i >= 0) heads[i] = h.copy(unread = false) }
+                                Nav.push(Screen.MailView(folder, h.uid, h.from, h.subject, h.date))
+                            }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.Top) {
+                                Box(Modifier.padding(top = 4.dp)) { Letter(h.from, 42) }
+                                Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(h.from, Modifier.weight(1f), fontWeight = strong, color = ink, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(mailTime(h.date), fontSize = 12.sp, fontWeight = strong, color = ink)
+                                        if (h.unread) Box(Modifier.padding(start = 8.dp).size(8.dp).clip(CircleShape).background(Color(0xFFB0B0B0)))
+                                    }
+                                    Text(h.subject, fontWeight = strong, color = ink, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(h.snippet, Modifier.weight(1f), color = grey, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Icon(if (h.starred) Icons.Outlined.Star else Icons.Outlined.StarBorder, null, Modifier.padding(start = 8.dp).size(24.dp).clickable {
+                                            val i = heads.indexOfFirst { it.uid == h.uid }; if (i >= 0) heads[i] = h.copy(starred = !h.starred)
+                                            scope.launch { runCatching { MailStore.run { it.flag(folder, h.uid, "Flagged", !h.starred) } } }
+                                        }, tint = if (h.starred) Color(0xFFFFC107) else grey)
+                                    }
+                                }
+                            }
+                        }
+                        if (loading) item { Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.dp) } }
+                        if (!loading && heads.isEmpty() && err.isBlank()) item { Text(L("Nothing here"), Modifier.fillMaxWidth().padding(40.dp), color = grey) }
+                    }
+                }
+                // pinned folders: a bar only once there is more than the inbox to switch between
+                val pinned = barKeys.mapNotNull { k -> folders.firstOrNull { it.raw == k } }
+                if (pinned.size > 1) Row(Modifier.fillMaxWidth().background(Color(0xFF111111)).navigationBarsPadding().horizontalScroll(rememberScrollState()).padding(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    pinned.forEach { f ->
+                        Row(Modifier.clip(RoundedCornerShape(18.dp)).background(if (folder == f.raw) Color.Black else Color.Transparent)
+                            .combinedClickable(onClick = { folder = f.raw }, onLongClick = { editBar = true }).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(folderIcon(f), null, Modifier.size(22.dp))
+                            if (folder == f.raw) Text(folderTitle(f), Modifier.padding(start = 8.dp), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+            val lift = if (barKeys.size > 1) 76.dp else 20.dp
+            Row(Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 16.dp, bottom = lift).clip(RoundedCornerShape(18.dp)).background(Color(0xFF1C1C1C))
+                .clickable { Nav.push(Screen.MailCompose("", "", "", "")) }.padding(horizontal = 20.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.Edit, null); Text(L("Compose"), Modifier.padding(start = 10.dp), fontSize = 16.sp)
+            }
+        }
+    }
+    if (accounts) androidx.compose.material3.ModalBottomSheet({ accounts = false }, containerColor = Color.Black, contentColor = Color.White) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(MailStore.user, fontSize = 16.sp)
+            Box(Modifier.padding(16.dp)) { Letter(MailStore.user, 76) }
+            MailStore.accounts().filterNot { it.user.equals(MailStore.user, true) }.forEach { a ->
+                Row(Modifier.fillMaxWidth().clickable { accounts = false; MailStore.select(a.user); changed() }.padding(horizontal = 24.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Letter(a.user, 32); Text(a.user, Modifier.padding(start = 18.dp), fontSize = 16.sp)
+                }
+            }
+            Row(Modifier.fillMaxWidth().clickable { accounts = false; add() }.padding(horizontal = 24.dp, vertical = 14.dp)) { Icon(Icons.Outlined.Add, null); Text(L("Add another account"), Modifier.padding(start = 26.dp), fontSize = 16.sp) }
+            Row(Modifier.fillMaxWidth().clickable { accounts = false; MailStore.signOut(); changed() }.padding(horizontal = 24.dp, vertical = 14.dp)) { Icon(Icons.AutoMirrored.Outlined.Logout, null); Text(L("Sign out"), Modifier.padding(start = 26.dp), fontSize = 16.sp) }
+            Row(Modifier.fillMaxWidth().clickable { accounts = false; Nav.pop() }.padding(horizontal = 24.dp, vertical = 14.dp)) { Icon(Icons.Outlined.Close, null); Text(L("Close mail"), Modifier.padding(start = 26.dp), fontSize = 16.sp) }
         }
     }
     if (editBar) AlertDialog(onDismissRequest = { editBar = false }, title = { Text(L("Edit bottom panel")) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(L("Pick the folders and labels shown in the bottom bar."), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                (folders.ifEmpty { listOf(MailFolder("INBOX", "Inbox", "Inbox")) }).forEach { f ->
+                folders.forEach { f ->
                     Row(Modifier.fillMaxWidth().clickable { barKeys = if (f.raw in barKeys) barKeys - f.raw else barKeys + f.raw }, verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(f.raw in barKeys, { barKeys = if (f.raw in barKeys) barKeys - f.raw else barKeys + f.raw })
                         Icon(folderIcon(f), null, Modifier.size(20.dp)); Text(folderTitle(f), Modifier.padding(start = 10.dp))
@@ -236,12 +342,75 @@ fun MailScreen() {
         dismissButton = { TextButton({ editBar = false }) { Text(L("Cancel")) } })
 }
 
+/**
+ * Google's own app-password page. Once you have created one there, the password it shows is read and
+ * the app's mail screens are signed in with it.
+ */
+@android.annotation.SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun GmailConnect(close: () -> Unit, done: () -> Unit) {
+    var web by remember { mutableStateOf<android.webkit.WebView?>(null) }
+    var found by remember { mutableStateOf("") }
+    var address by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var err by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    fun connect() {
+        busy = true; err = ""
+        scope.launch {
+            runCatching { MailStore.tryAdd(MailStore.Account(address.trim(), found, "imap.gmail.com", "smtp.gmail.com")) }.onSuccess { done() }.onFailure { err = it.message ?: "Error" }
+            busy = false
+        }
+    }
+    androidx.activity.compose.BackHandler { if (web?.canGoBack() == true) web?.goBack() else close() }
+    LaunchedEffect(web) {
+        val w = web ?: return@LaunchedEffect
+        while (found.isBlank()) {
+            kotlinx.coroutines.delay(1000)
+            if (android.net.Uri.parse(w.url.orEmpty()).host != "myaccount.google.com") continue
+            w.evaluateJavascript(READ_PASSWORD) { r ->
+                val o = runCatching { org.json.JSONObject(org.json.JSONTokener(r).nextValue() as String) }.getOrNull() ?: return@evaluateJavascript
+                if (o.optString("e").isNotBlank()) address = o.optString("e")
+                if (o.optString("p").length == 16) { found = o.optString("p"); if (address.isNotBlank()) connect() }
+            }
+        }
+    }
+    Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().imePadding()) {
+        Row(verticalAlignment = Alignment.CenterVertically) { IconButton(close) { Icon(Icons.Outlined.Close, null) }; Text(L("Connect Gmail"), fontSize = 20.sp) }
+        Text(L("Sign in, then type the name Booper and press Create. Booper reads the password Google shows and keeps it only on this phone."), Modifier.padding(horizontal = 16.dp, vertical = 6.dp), fontSize = 14.sp)
+        if (found.isNotBlank()) Column(Modifier.padding(horizontal = 16.dp)) {
+            OutlinedTextField(address, { address = it }, label = { Text(L("Your address")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            TextButton({ if (!busy && "@" in address) connect() }) { Text(if (busy) "…" else L("Connect")) }
+        }
+        if (err.isNotBlank()) Text(err, Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.error)
+        AndroidView(factory = { c ->
+            android.webkit.WebView(c).also { w ->
+                Engine.useProfile(w, MAIL_PROFILE)
+                w.settings.javaScriptEnabled = true; w.settings.domStorageEnabled = true
+                w.settings.userAgentString = Engine.MOBILE_UA
+                w.setBackgroundColor(android.graphics.Color.BLACK)
+                w.webViewClient = android.webkit.WebViewClient()
+                w.loadUrl("https://myaccount.google.com/apppasswords")
+                web = w
+            }
+        }, onRelease = { it.destroy() }, modifier = Modifier.weight(1f).fillMaxWidth().navigationBarsPadding())
+    }
+}
+
+/** The new app password as Google's dialog shows it (four groups of four letters), and the address signed in. */
+private const val READ_PASSWORD = "(function(){var p='',e='';var all=document.querySelectorAll('[role=dialog] *');" +
+    "for(var i=0;i<all.length;i++){var t=(all[i].textContent||'').trim();if(/^[a-z]{4}(\\s?[a-z]{4}){3}$/.test(t)){p=t.replace(/\\s/g,'');break;}}" +
+    "var a=document.querySelectorAll('[aria-label]');for(var j=0;j<a.length;j++){var m=/[\\w.+-]+@[\\w-]+(\\.[\\w-]+)+/.exec(a[j].getAttribute('aria-label'));if(m){e=m[0];break;}}" +
+    "return JSON.stringify({p:p,e:e});})()"
+
 @Composable
 private fun MailSetup(openWeb: (String) -> Unit, done: () -> Unit) {
-    var user by remember { mutableStateOf(MailStore.user) }
+    var gmail by remember { mutableStateOf(false) }
+    if (gmail) { GmailConnect({ gmail = false }, done); return }
+    var user by remember { mutableStateOf("") }
     var pass by remember { mutableStateOf("") }
-    var imap by remember { mutableStateOf(MailStore.imap) }
-    var smtp by remember { mutableStateOf(MailStore.smtp) }
+    var imap by remember { mutableStateOf("imap.gmail.com") }
+    var smtp by remember { mutableStateOf("smtp.gmail.com") }
     var busy by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
@@ -254,47 +423,28 @@ private fun MailSetup(openWeb: (String) -> Unit, done: () -> Unit) {
         val r = withContext(kotlinx.coroutines.Dispatchers.IO) { mailAutoconfig(d) }
         imap = r.first; smtp = r.second
     }
-    Column(Modifier.fillMaxSize().statusBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(20.dp)) {
+    Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().imePadding().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(20.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) { IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null) }; Text(L("Mail"), fontSize = 22.sp, fontWeight = FontWeight.Medium) }
-        Text(L("Sign in the usual way, no app password needed:"), Modifier.padding(top = 8.dp), fontWeight = FontWeight.SemiBold)
-        webMails.forEach { (name, url) ->
-            Box(Modifier.padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceVariant).clickable { openWeb(url) }.padding(14.dp)) { Text(name, fontSize = 16.sp) }
+        Box(Modifier.padding(top = 16.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color.White).clickable { gmail = true }.padding(16.dp), contentAlignment = Alignment.Center) {
+            Text(L("Connect Gmail"), color = Color.Black, fontWeight = FontWeight.SemiBold)
         }
-        Text(L("School and work Google accounts: choose Gmail. Their own login page opens there."), Modifier.padding(top = 6.dp), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(L("Or with an app password"), Modifier.padding(top = 20.dp), fontWeight = FontWeight.SemiBold)
-        Text(L("Gmail works without Google services: turn on 2-step verification, then create an app password at myaccount.google.com/apppasswords and paste it here. Booper talks to the mail server directly."),
-            Modifier.padding(vertical = 12.dp), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        OutlinedTextField(user, { user = it }, label = { Text(L("E-mail")) }, singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
+        Text(L("Or with an app password"), Modifier.padding(top = 24.dp), fontWeight = FontWeight.SemiBold)
+        OutlinedTextField(user, { user = it }, label = { Text(L("E-mail")) }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
         OutlinedTextField(pass, { pass = it }, label = { Text(L("App password")) }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), visualTransformation = PasswordVisualTransformation())
-        Text(L("Servers are found from your address. Edit only if needed:"), Modifier.padding(top = 10.dp), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         OutlinedTextField(imap, { imap = it; manual = true }, label = { Text("IMAP") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
         OutlinedTextField(smtp, { smtp = it; manual = true }, label = { Text("SMTP") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
         if (err.isNotBlank()) Text(err, Modifier.padding(top = 10.dp), color = MaterialTheme.colorScheme.error)
-        val dom = user.substringAfter('@', "").trim().lowercase()
-        val microsoft = "office365" in imap || "outlook" in imap || (dom.isNotBlank() && listOf("outlook.", "hotmail.", "live.", "msn.").any { dom.startsWith(it) })
-        val lctx = androidx.compose.ui.platform.LocalContext.current
-        if (microsoft) Text(L("Microsoft (Outlook, Hotmail, Office 365) no longer accepts the account password over IMAP; choose Outlook or Microsoft 365 above instead."),
-            Modifier.padding(top = 10.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        else {
-            Text(L("School or work Google accounts (for example nku.edu.tr): the app password page only works if your school allows it. If it says it is not available, ask your IT office."),
-                Modifier.padding(top = 10.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(L("No Google services are needed: verify with an SMS code or an authenticator app, in any browser."),
-                Modifier.padding(top = 8.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            listOf("1. Turn on 2-step verification" to "https://myaccount.google.com/signinoptions/two-step-verification",
-                "2. Create an app password" to "https://myaccount.google.com/apppasswords").forEach { (label, url) ->
-                Text(L(label), Modifier.padding(top = 4.dp).clickable {
-                    runCatching { lctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) }
-                }.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.primary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-            }
-        }
-        Box(Modifier.padding(top = 18.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color.White).clickable(enabled = !busy) {
+        Box(Modifier.padding(top = 14.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0xFF2B2B2E)).clickable(enabled = !busy) {
             busy = true; err = ""
-            MailStore.user = user.trim(); MailStore.pass = pass.replace(" ", ""); MailStore.imap = imap.trim(); MailStore.smtp = smtp.trim(); MailStore.reset()
             scope.launch {
-                runCatching { MailStore.first { it.folders() } }.onSuccess { done() }.onFailure { err = it.message ?: "Error"; MailStore.pass = "" }
+                runCatching { MailStore.tryAdd(MailStore.Account(user.trim(), pass.replace(" ", ""), imap.trim(), smtp.trim())) }.onSuccess { done() }.onFailure { err = it.message ?: "Error" }
                 busy = false
             }
-        }.padding(16.dp), contentAlignment = Alignment.Center) { Text(if (busy) "…" else L("Connect"), color = Color.Black, fontWeight = FontWeight.SemiBold) }
+        }.padding(16.dp), contentAlignment = Alignment.Center) { Text(if (busy) "…" else L("Connect"), fontWeight = FontWeight.SemiBold) }
+        Text(L("Use the web page instead"), Modifier.padding(top = 24.dp), fontWeight = FontWeight.SemiBold)
+        webMails.forEach { (name, url) ->
+            Box(Modifier.padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0xFF111111)).clickable { openWeb(url) }.padding(14.dp)) { Text(name, fontSize = 16.sp) }
+        }
     }
 }
 
@@ -305,10 +455,11 @@ fun MailViewScreen(folder: String, uid: Long, from: String, subject: String, dat
     var err by remember { mutableStateOf("") }
     var pics by remember { mutableStateOf(false) }
     LaunchedEffect(uid) {
-        runCatching { MailStore.run { s -> val b = s.body(folder, uid); s.flag(folder, uid, "Seen", true); b } }.onSuccess { body = it; if (folder == "INBOX") app.booper.engine.Notifier.mailGone("i$uid") }.onFailure { err = it.message ?: "Error" }
+        runCatching { MailStore.run { s -> val b = s.body(folder, uid); s.flag(folder, uid, "Seen", true); b } }.onSuccess { body = it; if (folder == "INBOX") app.booper.engine.Notifier.mailGone("i${MailStore.user}:$uid") }.onFailure { err = it.message ?: "Error" }
     }
     fun act(f: (ImapSession) -> Unit) { scope.launch { runCatching { MailStore.run(f) }; Nav.pop() } }
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+    Amoled {
+    Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null) }
             Spacer(Modifier.weight(1f))
@@ -350,6 +501,7 @@ fun MailViewScreen(folder: String, uid: Long, from: String, subject: String, dat
             }
             MailPill(L("Forward")) { Nav.push(Screen.MailCompose("", "", if (subject.startsWith("Fwd:", true)) subject else "Fwd: $subject", "\n\n---------- Forwarded ----------\n" + from + "\n\n" + (b?.text.orEmpty()))) }
         }
+    }
     }
 }
 

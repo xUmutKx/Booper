@@ -11,7 +11,7 @@ import javax.net.ssl.SSLSocketFactory
 
 /** Plain IMAP/SMTP mail client (Gmail app password or any provider): no server, no Google services, no extra libraries. */
 
-data class MailHead(val uid: Long, val from: String, val fromAddr: String, val to: String, val subject: String, val date: Long, val unread: Boolean, val starred: Boolean)
+data class MailHead(val uid: Long, val from: String, val fromAddr: String, val to: String, val subject: String, val date: Long, val unread: Boolean, val starred: Boolean, val snippet: String = "")
 data class MailFolder(val raw: String, val name: String, val use: String)
 data class MailBody(val text: String, val html: String, val attachments: List<String>, val replyTo: String, val to: String, val cc: String, val messageId: String)
 
@@ -96,19 +96,50 @@ class ImapSession(private val host: String, private val user: String, private va
         val top = if (before <= 0) exists else before - 1
         if (top < 1) return emptyList<MailHead>() to 1
         val low = maxOf(1, top - size + 1)
-        val (ok, res) = cmd("FETCH $low:$top (UID FLAGS BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE)])")
+        val (ok, res) = cmd("FETCH $low:$top $HEADS")
         if (!ok) throw java.io.IOException("Fetch failed")
-        val heads = res.mapNotNull { u ->
-            val txt = u.parts.filterIsInstance<String>().joinToString(" ")
-            val uid = Regex("""UID (\d+)""").find(txt)?.groupValues?.get(1)?.toLongOrNull() ?: return@mapNotNull null
-            val flags = Regex("""FLAGS \(([^)]*)\)""").find(txt)?.groupValues?.get(1).orEmpty()
-            val hdr = parseHeaders((u.parts.firstOrNull { it is ByteArray } as? ByteArray)?.toString(Charsets.ISO_8859_1).orEmpty())
-            val from = decodeWords(hdr["from"].orEmpty())
-            val (nm, ad) = splitAddr(from)
-            MailHead(uid, nm.ifBlank { ad }, ad, decodeWords(hdr["to"].orEmpty()), decodeWords(hdr["subject"].orEmpty()).ifBlank { "(no subject)" }, parseDate(hdr["date"].orEmpty()),
-                !flags.contains("\\Seen", true), flags.contains("\\Flagged", true))
-        }.sortedByDescending { it.date }
-        return heads to low
+        return heads(res) to low
+    }
+
+    private val HEADS = "(UID FLAGS BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE CONTENT-TYPE CONTENT-TRANSFER-ENCODING)] BODY.PEEK[TEXT]<0.1500>)"
+
+    private fun heads(res: List<Untagged>): List<MailHead> = res.mapNotNull { u ->
+        val txt = u.parts.filterIsInstance<String>().joinToString(" ")
+        val uid = Regex("""UID (\d+)""").find(txt)?.groupValues?.get(1)?.toLongOrNull() ?: return@mapNotNull null
+        val flags = Regex("""FLAGS \(([^)]*)\)""").find(txt)?.groupValues?.get(1).orEmpty()
+        // each block of bytes is named by the text in front of it
+        fun part(name: String) = u.parts.indices.firstOrNull { u.parts[it] is ByteArray && (u.parts.getOrNull(it - 1) as? String)?.substringAfterLast("BODY[")?.startsWith(name) == true }?.let { u.parts[it] as ByteArray }
+        val head = part("HEADER") ?: ByteArray(0)
+        val hdr = parseHeaders(head.toString(Charsets.ISO_8859_1))
+        val from = decodeWords(hdr["from"].orEmpty())
+        val (nm, ad) = splitAddr(from)
+        val start = part("TEXT")?.let { body -> runCatching {
+            val m = parseMessage(head + body)
+            m.text.ifBlank { android.text.Html.fromHtml(m.html.replace(Regex("(?is)<(style|head|script)\\b.*?(</\\1>|$)"), " "), android.text.Html.FROM_HTML_MODE_LEGACY).toString() }
+                .replace(Regex("[\\s\u00a0\u200c\ufffc]+"), " ").trim().take(120)
+        }.getOrNull() }.orEmpty()
+        MailHead(uid, nm.ifBlank { ad }, ad, decodeWords(hdr["to"].orEmpty()), decodeWords(hdr["subject"].orEmpty()).ifBlank { "(no subject)" }, parseDate(hdr["date"].orEmpty()),
+            !flags.contains("\\Seen", true), flags.contains("\\Flagged", true), start)
+    }.sortedByDescending { it.date }
+
+    /** The newest mails of [folder] that hold [text] anywhere. */
+    @Synchronized fun search(folder: String, text: String): List<MailHead> {
+        select(folder)
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        val t = "A${++tag}"
+        out!!.write("$t UID SEARCH CHARSET UTF-8 TEXT {${bytes.size}}\r\n".toByteArray()); out!!.flush()
+        var line = readLine()
+        while (!line.startsWith("+")) { if (line.startsWith("$t ")) throw java.io.IOException("Search failed"); line = readLine() }
+        out!!.write(bytes); out!!.write("\r\n".toByteArray()); out!!.flush()
+        val ids = ArrayList<Long>()
+        while (true) {
+            line = readLine()
+            if (line.startsWith("$t ")) break
+            if (line.startsWith("* SEARCH")) ids += line.removePrefix("* SEARCH").trim().split(' ').mapNotNull { it.toLongOrNull() }
+        }
+        if (ids.isEmpty()) return emptyList()
+        val (ok, res) = cmd("UID FETCH ${ids.takeLast(40).joinToString(",")} $HEADS"); if (!ok) throw java.io.IOException("Fetch failed")
+        return heads(res)
     }
 
     @Synchronized fun body(folder: String, uid: Long): MailBody {

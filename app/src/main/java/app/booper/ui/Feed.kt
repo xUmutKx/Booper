@@ -200,38 +200,41 @@ private suspend fun redditGet(path: String): String {
     }
 }
 
-/** The NSFW subreddits the signed-in account has joined, as "a+b+c"; asked once per account and app start. */
-private var nsfwSubs: Pair<String?, String>? = null
-private suspend fun redditNsfwSubs(): String {
+/** The subreddits the signed-in account has joined (name to "is NSFW"); asked once per account and app start. */
+private var mySubs: Pair<String?, Map<String, Boolean>>? = null
+private suspend fun redditSubs(): Map<String, Boolean> {
     val acc = redditAcc()
-    nsfwSubs?.let { if (it.first == acc) return it.second }
-    val names = ArrayList<String>()
+    mySubs?.let { if (it.first == acc) return it.second }
+    val subs = LinkedHashMap<String, Boolean>()
     try {
         var after = ""
-        for (i in 0 until 5) {
+        for (i in 0 until 8) {
             val data = JSONObject(redditGet("subreddits/mine/subscriber.json?limit=100&raw_json=1&include_over_18=on" + if (after.isBlank()) "" else "&after=$after")).getJSONObject("data")
             val ch = data.getJSONArray("children")
-            for (k in 0 until ch.length()) ch.getJSONObject(k).getJSONObject("data").let { d -> if (d.optBoolean("over18") && !d.optString("display_name").startsWith("u_")) names.add(d.optString("display_name")) }
+            for (k in 0 until ch.length()) ch.getJSONObject(k).getJSONObject("data").let { d -> d.optString("display_name").let { n -> if (n.isNotBlank() && !n.startsWith("u_")) subs[n.lowercase()] = d.optBoolean("over18") } }
             after = if (data.isNull("after")) "" else data.optString("after")
             if (after.isBlank()) break
         }
-    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { return "" }
-    return names.take(100).joinToString("+").also { nsfwSubs = acc to it }
+    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { if (subs.isEmpty()) error(L("Your Reddit subreddits could not be read. Sign in to Reddit again.")) }
+    if (subs.isNotEmpty()) mySubs = acc to subs
+    return subs
 }
 
 /** One page of the home feed, of a subreddit ("r/name") or of a search, in the chosen order. */
 private suspend fun redditPage(after: String, sort: String, query: String, nsfwOnly: Boolean = false): Pair<List<FeedPost>, String> {
     if (redditCookie().isBlank() && withContext(Dispatchers.IO) { redditToken() } == null) return emptyList<FeedPost>() to ""
     val word = query.trim().removePrefix("/")
-    // only NSFW on the home feed: first the NSFW subreddits you joined, when they run out (or there are none) Reddit's search for NSFW posts
-    val home = nsfwOnly && word.isBlank()
-    val subs = if (home && !after.startsWith("q:")) redditNsfwSubs() else ""
-    val everywhere = home && subs.isEmpty()
-    val cursor = after.removePrefix("q:")
-    val searchSort = if (sort == "best" || sort == "rising") (if (everywhere) "hot" else "relevance") else sort
+    // the home feed holds only what you joined; the NSFW one only the NSFW subreddits you joined, never a search across Reddit
+    val home = word.isBlank()
+    val mine = if (home) redditSubs() else emptyMap()
+    val wanted = mine.filter { !nsfwOnly || it.value }.keys
+    if (home && (wanted.isEmpty())) return emptyList<FeedPost>() to ""
+    // "m:" = Reddit's own home page gave nothing of yours, so your subreddits are read directly
+    val multi = home && (nsfwOnly || after.startsWith("m:"))
+    val cursor = after.removePrefix("m:")
+    val searchSort = if (sort == "best" || sort == "rising") "relevance" else sort
     val path = when {
-        everywhere -> "search.json?q=" + enc("nsfw:yes") + "&sort=" + searchSort + "&"
-        home -> "r/" + subs + "/" + (if (sort == "best") "hot" else sort) + ".json?"
+        multi -> "r/" + wanted.shuffled(java.util.Random(java.time.LocalDate.now().toEpochDay())).take(100).joinToString("+") + "/" + (if (sort == "best") "hot" else sort) + ".json?"
         word.isBlank() -> "$sort.json?"
         word.startsWith("u/", true) -> "user/" + enc(word.substring(2).trim('/')) + "/submitted.json?sort=" + (if (sort == "best" || sort == "rising") "new" else sort) + "&"
         // "rising" of one subreddit is only a handful of posts
@@ -264,11 +267,10 @@ private suspend fun redditPage(after: String, sort: String, query: String, nsfwO
             d.optString("link_flair_text").takeIf { it != "null" }.orEmpty(), d.optBoolean("spoiler"), site = d.optString("url").lowercase(), joined = sr?.optBoolean("user_is_subscriber") == true))
     }
     val next = if (root.isNull("after")) "" else root.optString("after")
-    return out to when {
-        everywhere -> if (next.isBlank()) "" else "q:$next"
-        home && next.isBlank() -> "q:"
-        else -> next
-    }
+    if (!home) return out to next
+    val own = out.filter { it.user.removePrefix("r/").lowercase() in mine }
+    if (!multi && own.isEmpty() && cursor.isBlank()) return redditPage("m:", sort, query, nsfwOnly)
+    return own to if (multi && next.isNotBlank()) "m:$next" else next
 }
 
 /** What the Social tab has loaded; it lives outside the screen so opening a picture and coming back keeps everything. */
@@ -354,6 +356,7 @@ fun FeedScreen() {
     var rdMore by FeedCache.rdMore
     val key = "${ig?.id}|${rd?.id}|$sort|$query|$nsfwOnly|${s.feedHideSeen}"
     suspend fun load(reset: Boolean) {
+        if (reset && refreshing) mySubs = null
         if ((loading && !reset) || (ig == null && rd == null)) return
         // a new order or search replaces a load that is still running
         if (reset) turn++
@@ -369,7 +372,8 @@ fun FeedScreen() {
         kotlinx.coroutines.coroutineScope {
             val igJob = if (wantIg) async(Dispatchers.IO) { runCatching { JSONObject(Native.igFeed(ig!!.id, if (reset) "" else igNext)) } } else null
             val rdJob = if (wantRd) async { runCatching { redditPage(if (reset) "" else rdNext, sort, query, nsfwOnly) } } else null
-            val sgJob = if (wantRd && suggest && !nsfwOnly && query.isBlank()) async { runCatching { redditPage(if (reset) "" else FeedCache.sgNext, "hot", if (s.feedNsfwMix) "r/all" else "r/popular") } } else null
+            // a few posts from the rest of Reddit: of r/all, or of Reddit's NSFW search when only NSFW is shown
+            val sgJob = if (wantRd && suggest && query.isBlank()) async { runCatching { redditPage(if (reset) "" else FeedCache.sgNext, "hot", if (nsfwOnly) "nsfw:yes" else if (s.feedNsfwMix) "r/all" else "r/popular") } } else null
             igJob?.await()?.onSuccess { o ->
                 val a = o.optJSONArray("posts")
                 if (a != null) for (i in 0 until a.length()) {
@@ -385,9 +389,11 @@ fun FeedScreen() {
             }?.onFailure { errs.add(it.message ?: "Reddit"); if (reset && mine == turn) { rdNext = ""; rdMore = true } }
             sgJob?.await()?.onSuccess { (l, n) ->
                 if (mine == turn) FeedCache.sgNext = n
-                val extra = l.filter { !it.joined && fromReddit.none { h -> h.id == it.id } }.shuffled().take(fromReddit.size / 4 + 1).map { it.copy(suggested = true) }
-                // one after every fourth post of your own feed
-                if (fromReddit.isNotEmpty()) extra.forEachIndexed { i, p -> fromReddit.add(minOf(fromReddit.size, 4 + i * 5), p) }
+                // three to five a page at most, counted on what of your own is new, so they never take over the feed
+                val seen = if (app.booper.data.Prefs.v.feedHideSeen) SeenPosts.all() else emptySet()
+                val room = (fromReddit.count { it.id !in seen } / 5 + 2).coerceAtMost(5)
+                val extra = l.filter { !it.joined && it.id !in seen && fromReddit.none { h -> h.id == it.id } && (!nsfwOnly || it.nsfw) }.shuffled().take(room).map { it.copy(suggested = true) }
+                extra.forEachIndexed { i, p -> fromReddit.add(minOf(fromReddit.size, 4 + i * 5), p) }
             }
         }
         // the screen was left while loading: keep what is already shown
@@ -459,7 +465,7 @@ fun FeedScreen() {
             }) { Icon(if (searching) Icons.Outlined.Close else Icons.Outlined.Search, L("Search")) }
             IconButton({ settings = true }) { Icon(Icons.Outlined.Settings, L("Settings")) }
         }
-        if (redditDlg) RedditKeyDialog { redditDlg = false; if (it) { rToken = ""; nsfwSubs = null; scope.launch { load(true) } } }
+        if (redditDlg) RedditKeyDialog { redditDlg = false; if (it) { rToken = ""; mySubs = null; scope.launch { load(true) } } }
         if (settings) FeedSettings({ settings = false }) {
             if (rd != null) {
                 SwitchRow(Icons.Outlined.BlurOn, L("Blur NSFW"), null, blur) { blur = it; revealed.clear(); sp.edit().putBoolean("feedBlur", it).apply() }
@@ -489,7 +495,8 @@ fun FeedScreen() {
                 }, { NetBadge(Network.INSTAGRAM, Modifier, 22.dp) })
                 FilterChip(src != "ig", { if (nsfwOnly) setNsfw(false); pick(if (nsfwOnly || src == "all") "ig" else if (src == "ig") "all" else "ig") }, { NetBadge(Network.REDDIT, Modifier, 22.dp) }, colors = orange)
             }
-            if (rd != null) FilterChip(nsfwOnly, { setNsfw(!nsfwOnly); revealed.clear() }, { Text("NSFW", fontWeight = FontWeight.Bold) }, colors = orange)
+            if (rd != null) FilterChip(nsfwOnly, { setNsfw(!nsfwOnly); revealed.clear() }, { Text("NSFW", fontWeight = FontWeight.Bold) },
+                colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(selectedContainerColor = Color(0xFFE53935), selectedLabelColor = Color.White))
         }
         // what is typed looks for accounts on Instagram and for subreddits, people and posts on Reddit, whichever is chosen above
         val goTo = { q: String -> query = q; typed = q; if (q.isNotBlank() && src == "ig") pick("all") }
@@ -528,7 +535,7 @@ fun FeedScreen() {
             }
             if (loading) item { Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.dp) } }
             else if (shown.isEmpty() && err.isBlank() && (ig != null || rd != null)) item {
-                Text(if (nsfwOnly && posts.isEmpty()) L("No NSFW posts. Mature content may have to be switched on in your Reddit account.") else L("No new posts. Pull down to try again."),
+                Text(if (nsfwOnly && posts.isEmpty()) L("No NSFW posts from your subreddits. Join some, and switch mature content on in your Reddit account.") else L("No new posts. Pull down to try again."),
                     Modifier.fillMaxWidth().padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
@@ -540,7 +547,7 @@ fun FeedScreen() {
 
 /** Pure black behind the posts and the comments, whatever theme the rest of the app has. */
 @Composable
-private fun Amoled(content: @Composable () -> Unit) {
+internal fun Amoled(content: @Composable () -> Unit) {
     val now = MaterialTheme.colorScheme
     val dark = if (now.background.luminance() < 0.5f) now else androidx.compose.material3.darkColorScheme()
     MaterialTheme(colorScheme = dark.copy(background = Color.Black, surface = Color.Black), typography = MaterialTheme.typography, shapes = MaterialTheme.shapes) {

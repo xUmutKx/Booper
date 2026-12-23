@@ -124,9 +124,7 @@ object Nav {
     fun openChat(key: String) {
         // a chat of the hidden vault, from wherever it is opened, wants the vault's PIN first
         if (Store.meta(key).hidden && (Ui.space != HiddenVault.SPACE || HiddenVault.decoy) && HiddenVault.hasPin) { HiddenVault.ask = key; return }
-        // Claude's Code sessions cannot be read as messages: they open as Claude's own page inside Booper
-        val web = Store.account(key.substringBefore('|'))?.takeIf { it.network == app.booper.data.Network.CLAUDE_WEB && key.substringAfter('|').startsWith("/code/") }
-        val go = { if (web != null) openWebChat(key, web.id) else push(Screen.Chat(key)) }
+        val go = { push(Screen.Chat(key)) }
         if (Store.meta(key).locked && Prefs.v.chatLock) auth(L("Locked chat")) { go() } else go()
     }
 }
@@ -211,6 +209,7 @@ class MainActivity : FragmentActivity() {
         }
         if (i?.getBooleanExtra("update", false) == true) { if (app.booper.engine.Updater.found != null) app.booper.engine.Updater.ask = true else app.booper.engine.Updater.check(true) }
         if (i?.getBooleanExtra("mail", false) == true) {
+            i.getStringExtra("mailAcc")?.takeIf { it.isNotBlank() }?.let { MailStore.select(it) }
             Nav.home(); Nav.push(Screen.Mail)
             val uid = i.getLongExtra("uid", 0)
             if (uid > 0) Nav.push(Screen.MailView("INBOX", uid, i.getStringExtra("from").orEmpty(), i.getStringExtra("subject").orEmpty(), i.getLongExtra("date", 0)))

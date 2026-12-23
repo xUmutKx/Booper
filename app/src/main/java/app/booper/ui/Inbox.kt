@@ -126,6 +126,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
@@ -303,6 +304,9 @@ fun runAction(a: String, c: Chat) {
     }
 }
 
+/** How far a row has to be slid before its action happens. */
+private const val SWIPE_AT = 0.7f
+
 @Composable
 fun InboxScreen() {
     androidx.activity.compose.BackHandler(Ui.space == HiddenVault.SPACE) { HiddenVault.close() }
@@ -373,9 +377,8 @@ fun InboxScreen() {
                 androidx.compose.material3.Button({ Nav.push(Screen.Accounts) }, colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
                     contentPadding = PaddingValues(horizontal = 32.dp, vertical = 16.dp)) { Text(L("Add account"), fontSize = 18.sp) }
             }
-        } else LazyColumn(Modifier.weight(1f).vScrollbar(Ui.listState).pointerInput(s.swipePages) {
-            if (!s.swipePages) return@pointerInput
-            // a sideways swipe moves between Inbox and Archive
+        } else LazyColumn(Modifier.weight(1f).vScrollbar(Ui.listState).pointerInput(Unit) {
+            // a sideways swipe moves between Inbox and Archive: on the empty part of the list, or on the rows when they have no action of their own
             var dx = 0f
             detectHorizontalDragGestures(onDragStart = { dx = 0f }, onDragEnd = {
                 if (!Ui.searching && Ui.selected.isEmpty()) {
@@ -576,15 +579,19 @@ private fun SwipeRow(c: Chat, m: ChatMeta, s: Settings) {
         if (Ui.space == "archive" || s.rowRight == "none") ChatRow(c, m, s) else PullRow(c, m, s)
         return
     }
+    var rowWidth by remember { mutableStateOf(0) }
+    val box = remember { arrayOfNulls<androidx.compose.material3.SwipeToDismissBoxState>(1) }
     val state = rememberSwipeToDismissBoxState(confirmValueChange = { v ->
+        if (v != SwipeToDismissBoxValue.Settled && kotlin.math.abs(runCatching { box[0]?.requireOffset() }.getOrNull() ?: 0f) < rowWidth * SWIPE_AT) return@rememberSwipeToDismissBoxState false
         when (v) {
             SwipeToDismissBoxValue.StartToEnd -> { runAction(s.swipeRight, c); if (s.haptics) hap.performHapticFeedback(HapticFeedbackType.LongPress) }
             SwipeToDismissBoxValue.EndToStart -> { runAction(s.swipeLeft, c); if (s.haptics) hap.performHapticFeedback(HapticFeedbackType.LongPress) }
             else -> {}
         }
         false
-    }, positionalThreshold = { it * 0.32f })
-    SwipeToDismissBox(state, enableDismissFromStartToEnd = s.swipeRight != "none", enableDismissFromEndToStart = s.swipeLeft != "none",
+    }, positionalThreshold = { it * SWIPE_AT })
+    box[0] = state
+    SwipeToDismissBox(state, modifier = Modifier.onSizeChanged { rowWidth = it.width }, enableDismissFromStartToEnd = s.swipeRight != "none", enableDismissFromEndToStart = s.swipeLeft != "none",
         backgroundContent = {
             val dir = state.dismissDirection
             val act = if (dir == SwipeToDismissBoxValue.StartToEnd) s.swipeRight else s.swipeLeft
@@ -660,10 +667,8 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
     ) {
         Box(Modifier.padding(top = if (s.compact) 8.dp else 11.dp)) {
             val gsrc = if (mv >= 0) c.avatarSrc() else null
-            if (c.group && gsrc == null) {
-                val senders = Store.messages.value[c.key].orEmpty().asReversed().map { it.sender }.filter { it.isNotBlank() && !app.booper.engine.Contacts.isLid(it) }
-                if (senders.distinct().size > 1) GroupCollage(senders, av) else GroupDefault(av)
-            } else Avatar(gsrc, c.name(), av, acc?.network, m.locked, s.netBadges, c.accountId)
+            if (c.group && gsrc == null) GroupHead(c.key, av)
+            else Avatar(gsrc, c.name(), av, acc?.network, m.locked, s.netBadges, c.accountId)
             if (c.key in Ui.selected) Icon(Icons.Outlined.CheckCircle, null, Modifier.align(Alignment.BottomStart).size(22.dp).clip(CircleShape).background(Color.Black), tint = Color.White)
         }
         Spacer(Modifier.width(14.dp))

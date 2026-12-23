@@ -183,10 +183,10 @@ object Notifier {
     fun callEnd(id: String) = worker.execute { runCatching { NotificationManagerCompat.from(app).cancel(callId(id)) } }
 
     /** A new mail; [uid] is its number in the inbox, 0 when it can only be opened on the mail page. */
-    fun mail(id: String, from: String, subject: String, text: String, uid: Long, date: Long) {
+    fun mail(id: String, from: String, subject: String, text: String, uid: Long, date: Long, account: String = "") {
         if (!canPost() || !firstTime(id, "$from|$subject|${text.take(80)}|$date")) return
         val n = ("mail_$id").hashCode()
-        val open = PendingIntent.getActivity(app, n, Intent(app, MainActivity::class.java).putExtra("mail", true).putExtra("uid", uid).putExtra("from", from).putExtra("subject", subject).putExtra("date", date)
+        val open = PendingIntent.getActivity(app, n, Intent(app, MainActivity::class.java).putExtra("mail", true).putExtra("mailAcc", account).putExtra("uid", uid).putExtra("from", from).putExtra("subject", subject).putExtra("date", date)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val show = Prefs.v.notifPreview && !Prefs.v.obscureAll
         val b = NotificationCompat.Builder(app, CH_MAIL).setSmallIcon(R.drawable.ic_notify).setColor(0xFF000000.toInt())
@@ -196,10 +196,10 @@ object Notifier {
         if (date > 0) b.setWhen(date)
         // a mail of an app-password account is answered right here; one from the mail page is answered on the page
         if (uid > 0) b.addAction(NotificationCompat.Action.Builder(0, L("Reply"), PendingIntent.getBroadcast(app, n, Intent(app, ActionReceiver::class.java).setAction(ActionReceiver.MAIL_REPLY)
-            .putExtra("uid", uid).putExtra("subject", subject), PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+            .putExtra("mailAcc", account).putExtra("uid", uid).putExtra("subject", subject).putExtra("mailAcc", account), PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
             .addRemoteInput(RemoteInput.Builder("reply").setLabel(L("Reply")).build()).setAllowGeneratedReplies(false).build())
         else b.addAction(0, L("Reply"), open)
-        if (uid > 0) b.addAction(0, L("Mark as read"), PendingIntent.getBroadcast(app, n, Intent(app, ActionReceiver::class.java).setAction(ActionReceiver.MAIL_READ).putExtra("uid", uid), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+        if (uid > 0) b.addAction(0, L("Mark as read"), PendingIntent.getBroadcast(app, n, Intent(app, ActionReceiver::class.java).setAction(ActionReceiver.MAIL_READ).putExtra("mailAcc", account).putExtra("uid", uid), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
         runCatching { NotificationManagerCompat.from(app).notify(n, b.build()) }
     }
     /** The same mail rings once, however many times the server lists it. */

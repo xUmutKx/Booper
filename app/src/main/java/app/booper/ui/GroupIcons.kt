@@ -11,6 +11,56 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Work
+import androidx.compose.material.icons.outlined.Vaccines
+import androidx.compose.material.icons.outlined.Translate
+import androidx.compose.material.icons.outlined.Star
+import androidx.compose.material.icons.outlined.SportsSoccer
+import androidx.compose.material.icons.outlined.SportsEsports
+import androidx.compose.material.icons.outlined.Science
+import androidx.compose.material.icons.outlined.School
+import androidx.compose.material.icons.outlined.Restaurant
+import androidx.compose.material.icons.outlined.Quiz
+import androidx.compose.material.icons.outlined.Psychology
+import androidx.compose.material.icons.outlined.Pets
+import androidx.compose.material.icons.outlined.Park
+import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.MonitorHeart
+import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.outlined.Medication
+import androidx.compose.material.icons.outlined.MedicalServices
+import androidx.compose.material.icons.outlined.LocalPharmacy
+import androidx.compose.material.icons.outlined.LocalLibrary
+import androidx.compose.material.icons.outlined.LocalHospital
+import androidx.compose.material.icons.outlined.LocalCafe
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.HistoryEdu
+import androidx.compose.material.icons.outlined.HealthAndSafety
+import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.Gavel
+import androidx.compose.material.icons.outlined.Flight
+import androidx.compose.material.icons.outlined.FitnessCenter
+import androidx.compose.material.icons.outlined.Favorite
+import androidx.compose.material.icons.outlined.EventNote
+import androidx.compose.material.icons.outlined.EmojiEvents
+import androidx.compose.material.icons.outlined.Emergency
+import androidx.compose.material.icons.outlined.Draw
+import androidx.compose.material.icons.outlined.DirectionsCar
+import androidx.compose.material.icons.outlined.Coronavirus
+import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.Celebration
+import androidx.compose.material.icons.outlined.Campaign
+import androidx.compose.material.icons.outlined.Calculate
+import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.Bloodtype
+import androidx.compose.material.icons.outlined.Biotech
+import androidx.compose.material.icons.outlined.Bed
+import androidx.compose.material.icons.outlined.BeachAccess
+import androidx.compose.material.icons.outlined.Backpack
+import androidx.compose.material.icons.outlined.AutoStories
+import androidx.compose.material.icons.outlined.Architecture
+import androidx.compose.material.icons.outlined.Apartment
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -58,12 +108,30 @@ private val palm: ImageVector by lazy {
     }.build()
 }
 
+private val stethoscope: ImageVector by lazy {
+    ImageVector.Builder("Stethoscope", 24.dp, 24.dp, 24f, 24f).apply {
+        path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.8f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+            // ear pieces and the fork
+            moveTo(6f, 3f); lineTo(4f, 3f); lineTo(4f, 9f); curveTo(4f, 15.5f, 14f, 15.5f, 14f, 9f); lineTo(14f, 3f); lineTo(12f, 3f)
+            // the tube down to the chest piece
+            moveTo(9f, 14f); lineTo(9f, 16f); curveTo(9f, 22.5f, 18f, 22.5f, 18f, 16f); lineTo(18f, 13f)
+            moveTo(20f, 11f); curveTo(20f, 13.7f, 16f, 13.7f, 16f, 11f); curveTo(16f, 8.3f, 20f, 8.3f, 20f, 11f); close()
+        }
+    }.build()
+}
+
 private val groupIcons: List<ImageVector> by lazy {
     listOf(Icons.Outlined.Groups, palm, Icons.Outlined.Park, Icons.Outlined.BeachAccess, Icons.Outlined.Home, Icons.Outlined.Apartment, Icons.Outlined.Bed,
         Icons.Outlined.School, Icons.Outlined.MenuBook, Icons.Outlined.MedicalServices, Icons.Outlined.Science, Icons.Outlined.Work, Icons.Outlined.Code,
         Icons.Outlined.Campaign, Icons.Outlined.Celebration, Icons.Outlined.MusicNote, Icons.Outlined.Movie, Icons.Outlined.SportsEsports,
         Icons.Outlined.SportsSoccer, Icons.Outlined.FitnessCenter, Icons.Outlined.Restaurant, Icons.Outlined.LocalCafe, Icons.Outlined.Flight,
-        Icons.Outlined.DirectionsCar, Icons.Outlined.Pets, Icons.Outlined.Favorite, Icons.Outlined.Star, Icons.Outlined.Bolt)
+        Icons.Outlined.DirectionsCar, Icons.Outlined.Pets, Icons.Outlined.Favorite, Icons.Outlined.Star, Icons.Outlined.Bolt,
+        // medicine
+        stethoscope, Icons.Outlined.LocalHospital, Icons.Outlined.HealthAndSafety, Icons.Outlined.MonitorHeart, Icons.Outlined.Vaccines, Icons.Outlined.Medication,
+        Icons.Outlined.LocalPharmacy, Icons.Outlined.Biotech, Icons.Outlined.Bloodtype, Icons.Outlined.Psychology, Icons.Outlined.Coronavirus, Icons.Outlined.Emergency,
+        // school
+        Icons.Outlined.AutoStories, Icons.Outlined.LocalLibrary, Icons.Outlined.HistoryEdu, Icons.Outlined.Calculate, Icons.Outlined.Backpack, Icons.Outlined.Architecture,
+        Icons.Outlined.Translate, Icons.Outlined.Gavel, Icons.Outlined.Draw, Icons.Outlined.Quiz, Icons.Outlined.EventNote, Icons.Outlined.EmojiEvents)
 }
 
 /** A group with no photo and too few known members for a collage: a group sign, never one person's letter. */
@@ -72,6 +140,13 @@ fun GroupDefault(size: Dp) {
     Box(Modifier.size(size).clip(CircleShape).background(Color.Black).border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape), contentAlignment = Alignment.Center) {
         Icon(Icons.Outlined.Groups, null, Modifier.size(size * 0.58f), tint = Color.White)
     }
+}
+
+/** A group without a photo, the same in the list, on top of the chat and on its info page: its members' letters. */
+@Composable
+fun GroupHead(key: String, size: Dp) {
+    val senders = app.booper.data.Store.messages.value[key].orEmpty().asReversed().map { it.sender }.filter { it.isNotBlank() && !app.booper.engine.Contacts.isLid(it) }
+    if (senders.distinct().size > 1) GroupCollage(senders, size) else GroupDefault(size)
 }
 
 /** Pick a black-and-white picture for a chat; it is used everywhere the chat's photo is shown. */
