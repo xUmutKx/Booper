@@ -461,6 +461,8 @@ private val TR: Map<String, String> = hashMapOf(
     "TikTok videos in Social" to "Sosyalde TikTok videoları",
     "Back to the list" to "Listeye dön",
     "Archived" to "Arşivlenenler",
+    "Projects tab" to "Projeler sekmesi",
+    "Project settings" to "Proje ayarları",
     "Votes" to "Oylar",
     "Votes are anonymous" to "Oylar gizli",
     "Color by sender" to "Gönderene göre renk",

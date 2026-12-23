@@ -117,7 +117,8 @@ class PageAi private constructor(val accId: String) {
     private fun rowsOf(a: JSONArray?): List<AiRow> = (0 until (a?.length() ?: 0)).map { a!!.getJSONObject(it) }.map { AiRow(it.optString("id"), it.optString("title"), it.optLong("at"), it.optBoolean("star")) }.filter { it.id.isNotEmpty() }
     private fun keep() = sp(accId).edit().putString("rows", Safe.lock(JSONArray(rows.take(100).map { JSONObject().put("id", it.id).put("title", it.title).put("at", it.at).put("star", it.star) }).toString())).apply()
 
-    suspend fun load() {
+    suspend fun load() = quietly { loadNow() }
+    private suspend fun loadNow() {
         val o = call("list") as? JSONObject ?: return
         val l = rowsOf(o.optJSONArray("rows"))
         // what was already loaded further down stays

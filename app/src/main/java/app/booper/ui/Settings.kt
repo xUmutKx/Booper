@@ -747,7 +747,7 @@ fun CustomizeScreen() {
                 val hidden = s.infoHidden.split(',').filter { it.isNotBlank() }.toSet()
                 listOf("note" to "Private note", "stats" to "Chat statistics", "bookmarks" to "Bookmarks", "online" to "Tell me when online", "lang" to "Language of this chat",
                     "sysnotif" to "System notification settings", "remind" to "Remind me", "labels" to "Labels",
-                    "vault" to "Move to hidden vault", "pdf" to "Export as PDF", "beside" to "Open beside another chat", "search" to "Search & Media", "icon" to "Group icon", "media" to "Media visibility",
+                    "vault" to "Move to hidden vault", "pdf" to "Export as PDF", "beside" to "Open beside another chat", "search" to "Search & Media", "media" to "Media visibility",
                     "mute" to "Mute", "mentions" to "Only when I am mentioned", "sound" to "Sound and vibration", "look" to "Look of this chat", "bubble" to "Bubble", "merge" to "Merge with…", "unmerge" to "Unmerge",
                     "invite" to "Invite link", "leave" to "Leave group / channel", "obscure" to "Obscure Messages", "lock" to "Chat lock", "export" to "Export chat", "streak" to "Keep the TikTok streak").forEach { (id, name) ->
                     fun flip() = set { it.copy(infoHidden = (if (id in hidden) hidden - id else hidden + id).joinToString(",")) }

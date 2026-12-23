@@ -220,12 +220,15 @@ fun Modifier.dashedBorder(color: Color, radius: Dp = 22.dp, width: Dp = 2.dp) = 
     drawRoundRect(color, style = Stroke(width.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f))), cornerRadius = CornerRadius(radius.toPx()))
 }
 
+/** Rows stand closer together where a screen has many of them. */
+val LocalTight = androidx.compose.runtime.compositionLocalOf { false }
+
 @Composable
 fun MenuRow(icon: ImageVector, text: String, sub: String? = null, selected: Boolean = false, trailing: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp).clip(RoundedCornerShape(24.dp))
             .background(if (selected) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
-            .clickable(onClick = onClick).padding(horizontal = 18.dp, vertical = if (sub == null) 14.dp else 11.dp),
+            .clickable(onClick = onClick).padding(horizontal = 18.dp, vertical = if (LocalTight.current) { if (sub == null) 10.dp else 8.dp } else if (sub == null) 14.dp else 11.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(icon, null, Modifier.size(24.dp))

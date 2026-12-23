@@ -63,6 +63,8 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
     var id by mutableStateOf(id0); private set
     @Volatile var org = org0
     var title by mutableStateOf("")
+    /** The project a new chat is started in. */
+    var project = ""
     var items by mutableStateOf<List<ClaudeItem>>(emptyList())
     var working by mutableStateOf(false)
     /** What it is doing now, for the line under the conversation. */
@@ -109,14 +111,16 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         if (follow?.isActive == true) return
         if (id.isEmpty()) { loading = false; app.run { }; return }
         follow = scope.launch {
-            var wait = 1500L
+            var wait = 1500L; var bad = 0L
             while (isActive) {
                 try {
                     app.start(); if (org.isEmpty()) org = app.org
                     when (kind) { "code" -> followCode(); "duet" -> followDuet(); else -> { if (answer?.isActive != true) loadChat(); problem = ""; loading = false; delay(if (working) 3000 else 9_000) } }
-                    wait = 1500L
+                    wait = 1500L; bad = 0L
                 } catch (e: CancellationException) { throw e } catch (e: Throwable) {
-                    loading = false; problem = e.message.orEmpty()
+                    if (bad == 0L) bad = System.currentTimeMillis()
+                    // a moment's noise is not shown: only what still fails after a while, or will not change
+                    if (app.lasting(e) || System.currentTimeMillis() - bad > 18_000) { loading = false; problem = e.message.orEmpty() } else wait = 1500L
                     if (e is ClaudeApp.Failed && e.code in setOf(401, 403, 404)) { delay(30_000) } else { delay(wait); wait = minOf(wait * 2, 30_000) }
                 }
             }
@@ -186,7 +190,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
             var begun = false; var good = false
             try {
                 app.start(); if (org.isEmpty()) org = app.org
-                val fresh = id.isEmpty(); if (fresh) { id = app.newChat(temp); org = app.org }
+                val fresh = id.isEmpty(); if (fresh) id = app.newChat(temp, project, org)
                 val att = JSONArray(); val up = JSONArray()
                 files.forEach { f -> if (isText(f)) att.put(JSONObject().put("file_name", f.name).put("file_type", f.mime).put("file_size", f.bytes.size).put("extracted_content", String(f.bytes))) else up.put(app.upload(id, org, f)) }
                 val b = JSONObject().put("prompt", text).put("parent_message_uuid", leaf.ifEmpty { ClaudeApp.ROOT }).put("timezone", app.zone()).put("rendering_mode", "messages").put("attachments", att).put("files", up)
@@ -197,6 +201,9 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
                 val content = ArrayList<JSONObject>(); val parts = HashMap<Int, StringBuilder>()
                 val before = items.filter { it.id != mine.id } + mine.copy(waiting = false); var drawn = 0L
                 fun draw(force: Boolean) { val now = System.currentTimeMillis(); if (force || now - drawn > 60) { drawn = now; items = before + synchronized(content) { blocks("live", content, now, true) }; begun = true } }
+                // turned away by a busy server before anything came: asked again for a while, without a word
+                val asked = System.currentTimeMillis()
+                while (true) try {
                 app.stream("POST", "/api/organizations/$org/chat_conversations/$id/completion", b, org) { d ->
                     val e = JSONObject(d); val n = e.optInt("index", -1)
                     when (e.str("type")) {
@@ -217,6 +224,11 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
                         "content_block_stop" -> { synchronized(content) { content.getOrNull(n)?.let { c -> if (c.str("type") == "tool_use") parts[n]?.let { p -> runCatching { c.put("input", JSONObject(p.toString())) } } } }; draw(true) }
                         "error" -> throwLater = e.optJSONObject("error").str("message").ifBlank { L("Did not work") }
                     }
+                }
+                    break
+                } catch (e: ClaudeApp.Failed) {
+                    if (begun || e.code !in 500..599 || System.currentTimeMillis() - asked > 18_000) throw e
+                    delay(3000)
                 }
                 draw(true)
                 throwLater?.let { throwLater = null; throw ClaudeApp.Failed(0, it) }

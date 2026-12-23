@@ -1608,6 +1608,7 @@ fun ChatInfoScreen(key: String) {
         onDispose { job.cancel(); if (Engine.visibleChat != key) Native.close(key) }
     }
     val off = app.booper.data.Prefs.s.collectAsState().value.infoHidden.split(',').toSet()
+    androidx.compose.runtime.CompositionLocalProvider(LocalTight provides true) {
     LazyColumn(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().navigationBarsPadding(), state = GroupPages.scroll.getOrPut(key) { androidx.compose.foundation.lazy.LazyListState() }, horizontalAlignment = Alignment.CenterHorizontally, contentPadding = PaddingValues(bottom = 40.dp)) {
         // holding a row hides it here and for all other chats; Settings has the list to bring it back
         fun row(id: String, always: Boolean = false, content: @Composable () -> Unit) { if (always || id !in off) item { Column(Modifier.onHold { hideInfo(id); Toast.makeText(ctx, L("Hidden. Settings, Customize, Chat info rows brings it back"), Toast.LENGTH_LONG).show() }) { content() } } }
@@ -1618,7 +1619,7 @@ fun ChatInfoScreen(key: String) {
                 Box(Modifier.clip(CircleShape).clickable {
                     // all photos: the ones chosen here, then the network's own
                     val l = (Engine.photos(key) + listOfNotNull(c?.avatar)).distinct().map { GalleryItem(it, Engine.mediaFile(it)?.let { x -> Engine.isClip(x) } == true) }
-                    if (l.isNotEmpty()) Nav.push(Screen.Gallery(l, 0))
+                    if (l.isNotEmpty()) Nav.push(Screen.Gallery(l, 0)) else if (c?.group == true) dlg = "icon"
                 }) { if (c?.group == true && avs == null) GroupHead(c.key, 88.dp) else Avatar(avs, c?.name() ?: "", 88.dp, badge = false) }
                 if (c?.group != true) OnlineDot(Store.linked(key), 20.dp, Modifier.align(Alignment.TopEnd))
                 Box(Modifier.align(Alignment.BottomEnd).offset(x = 4.dp, y = 4.dp).size(30.dp).clip(CircleShape).background(Color.White)
@@ -1626,7 +1627,7 @@ fun ChatInfoScreen(key: String) {
                     Icon(Icons.Outlined.PhotoCamera, null, tint = Color.Black, modifier = Modifier.size(16.dp))
                 }
             }
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(10.dp))
             Row(Modifier.padding(horizontal = 24.dp).clip(RoundedCornerShape(14.dp)).clickable { dlg = "nick" }.padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(c?.name() ?: "", Modifier.weight(1f, false), fontSize = 22.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Icon(Icons.Outlined.Edit, L("Nickname"), Modifier.padding(start = 10.dp).size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1636,12 +1637,15 @@ fun ChatInfoScreen(key: String) {
                 acc?.network?.title, acc?.name).joinToString(" · ")
             Text(sub, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
             if (c?.group != true) seenText(Store.linked(key))?.let { Text(it, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp)) }
-            Row(Modifier.padding(vertical = 20.dp), horizontalArrangement = Arrangement.spacedBy(40.dp)) {
+            Row(Modifier.padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(30.dp)) {
                 Column(Modifier.clickable { callDlg2 = true }, horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(Icons.Outlined.Call, null, Modifier.size(24.dp)); Spacer(Modifier.height(8.dp)); Text(L("Call"), fontSize = 13.sp)
                 }
                 Column(Modifier.clickable { dlg = "info" }, horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(Icons.Outlined.AccountCircle, null, Modifier.size(24.dp)); Spacer(Modifier.height(8.dp)); Text(L("Info"), fontSize = 13.sp)
+                }
+                if ("search" !in off) Column(Modifier.onHold { hideInfo("search") }.clickable { Nav.push(Screen.ChatMedia(key)) }, horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Outlined.Search, null, Modifier.size(24.dp)); Spacer(Modifier.height(8.dp)); Text(L("Search"), fontSize = 13.sp)
                 }
                 if (groupOk && "invite" !in off) Column(Modifier.clickable { gRun("invite") { gLink = it } }, horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(Icons.Outlined.Link, null, Modifier.size(24.dp)); Spacer(Modifier.height(8.dp)); Text(L("Invite link"), fontSize = 13.sp)
@@ -1728,18 +1732,16 @@ fun ChatInfoScreen(key: String) {
                     confirmButton = { TextButton({ put(t.trim()); ask = false }) { Text(L("Save")) } }, dismissButton = { TextButton({ ask = false }) { Text(L("Cancel")) } })
             }
         } }
-        row("note") { MenuRow(Icons.Outlined.Description, L("Private note"), sub = m.note.ifBlank { L("Only you see it") }.let { if (it.length > 160) it.take(160) + "…" else it }) { dlg = "note" } }
-        row("stats") { MenuRow(Icons.Outlined.BarChart, L("Chat statistics"), sub = L("Who writes more, and when")) { Nav.push(Screen.ChatStats(key)) } }
+        row("note") { MenuRow(Icons.Outlined.Description, L("Private note"), sub = m.note.takeIf { it.isNotBlank() }?.let { if (it.length > 160) it.take(160) + "…" else it }) { dlg = "note" } }
+        row("stats") { MenuRow(Icons.Outlined.BarChart, L("Chat statistics")) { Nav.push(Screen.ChatStats(key)) } }
         if (!m.hidden && (Panes.on || app.booper.data.Prefs.v.secondChat)) row("beside") {
             var pick by remember { mutableStateOf(false) }
-            MenuRow(Icons.Outlined.VerticalSplit, L("Open beside another chat"), sub = L("Two chats on the screen at once")) { pick = true }
+            MenuRow(Icons.Outlined.VerticalSplit, L("Open beside another chat")) { pick = true }
             if (pick) ChatPicker(L("Second chat"), "", without = Store.linked(key).toSet() + key, single = true, onDismiss = { pick = false }) { to -> pick = false; openBeside(key, to.first()) }
         }
-        row("search") { MenuRow(Icons.Outlined.Search, L("Search & Media")) { Nav.push(Screen.ChatMedia(key)) } }
-        if (c?.group == true) row("icon") { MenuRow(Icons.Outlined.Groups, L("Group icon")) { dlg = "icon" } }
         row("media") {
             fun flip() { Store.editMeta(key) { it.copy(gallery = !it.gallery) }; if (Store.meta(key).gallery) scope.launch(Dispatchers.IO) { exportChatMedia(ctx, key) } }
-            MenuRow(Icons.Outlined.PhotoLibrary, L("Media visibility"), sub = L("Show downloaded media in the gallery"), trailing = { BSwitch(m.gallery) { flip() } }) { flip() }
+            MenuRow(Icons.Outlined.PhotoLibrary, L("Media visibility"), trailing = { BSwitch(m.gallery) { flip() } }) { flip() }
         }
         row("bookmarks") { MenuRow(Icons.Outlined.Bookmark, L("Bookmarks"), trailing = { Icon(Icons.Outlined.ChevronRight, null) }) { Nav.push(Screen.Starred(key)) } }
         row("mute") { MenuRow(if (m.muted) Icons.Outlined.Notifications else Icons.Outlined.NotificationsOff, if (m.muted) L("Unmute") else L("Mute")) { Store.editMeta(key) { it.copy(muted = !it.muted) } } }
@@ -1786,6 +1788,7 @@ fun ChatInfoScreen(key: String) {
         row("pdf") { MenuRow(Icons.Outlined.PictureAsPdf, L("Export as PDF"), sub = L("With bubbles and photos, to read or print")) { exportPdf.launch(((c?.name() ?: "chat").replace(Regex("[^\\p{L}\\p{N} ._-]"), "") + ".pdf")) } }
         row("export") { MenuRow(Icons.Outlined.Download, L("Export chat"), sub = L("Back up this chat as a text file")) { exportChat.launch(((c?.title ?: "chat").replace(Regex("[^\\p{L}\\p{N} ._-]"), "") + ".txt")) } }
     }
+    }
     when (dlg) {
         "remind" -> TimePickDialog(L("Remind me"), { dlg = "" }) { t -> Store.editMeta(key) { it.copy(reminderAt = t) }; Notifier.alarm(t, ActionReceiver.REMIND, key, key.hashCode() + 11) }
         "labels" -> LabelPicker(key) { dlg = "" }
@@ -1794,7 +1797,7 @@ fun ChatInfoScreen(key: String) {
         "icon" -> GroupIconPicker(key) { dlg = "" }
         "look" -> LookSheet(key, m) { dlg = "" }
         "note" -> NoteSheet(key, m.note) { dlg = "" }
-        "photos" -> PhotosSheet(key) { dlg = "" }
+        "photos" -> PhotosSheet(key, if (c?.group == true) ({ dlg = "icon" }) else null) { dlg = "" }
         "nick" -> NickSheet(key, m.nick, c?.title ?: "") { dlg = "" }
         "info" -> AlertDialog(onDismissRequest = { dlg = "" }, confirmButton = { TextButton({ dlg = "" }) { Text(L("Close")) } }, title = { Text(c?.title ?: "") }, text = {
             Text("${acc?.network?.title} · ${acc?.name}\nID: ${c?.id}\n${L("Messages stored")}: ${Store.messages.value[key]?.size ?: 0}")

@@ -31,6 +31,7 @@ fun isoTime(s: String): Long = runCatching { OffsetDateTime.parse(s).toInstant()
 
 data class ClaudeOption(val id: String, val name: String, val about: String = "", val best: Boolean = false)
 data class ClaudeModel(val id: String, val name: String, val about: String, val more: Boolean, val off: Boolean, val efforts: List<ClaudeOption>, val modes: List<ClaudeOption>)
+data class ClaudeProject(val id: String, val name: String, val about: String, val org: String)
 data class ClaudeRow(val id: String, val kind: String, val title: String, val sub: String, val at: Long, val state: String = "", val unread: Boolean = false, val model: String = "", val org: String = "", val star: Boolean = false)
 data class ClaudeLimit(val name: String, val percent: Int, val resets: Long, val hot: Boolean)
 data class ClaudeRepo(val owner: String, val name: String, val branch: String, val url: String) { val full get() = "$owner/$name" }
@@ -135,6 +136,9 @@ class ClaudeApp private constructor(val accId: String) {
         }
     }
 
+    /** A refusal that asking again will not change. */
+    fun lasting(e: Throwable) = e is Failed && e.code in 400..499 && e.code != 408
+
     private fun check(r: Pair<Int, String>): String {
         if (r.first in 200..299) return r.second
         val e = runCatching { JSONObject(r.second) }.getOrNull()
@@ -147,7 +151,8 @@ class ClaudeApp private constructor(val accId: String) {
         })
     }
     suspend fun ask(method: String, path: String, body: JSONObject? = null, org: String = this.org, caps: String = ""): JSONObject {
-        val t = check(raw(method, path, body, org, caps, null, null)).trim()
+        // only reading is tried again by itself; what changes something is asked once
+        val t = (if (method != "GET") check(raw(method, path, body, org, caps, null, null)) else quietly(::lasting) { check(raw(method, path, body, org, caps, null, null)) }).trim()
         return if (t.startsWith("[")) JSONObject().put("data", JSONArray(t)) else if (t.startsWith("{")) JSONObject(t) else JSONObject()
     }
     /** Returns when the stream has ended; cancelling the caller ends it. */
@@ -313,6 +318,30 @@ class ClaudeApp private constructor(val accId: String) {
         return done && reset != "yes"
     }
 
+    // ---------- projects
+    var projects by mutableStateOf<List<ClaudeProject>>(emptyList())
+        private set
+    var showProjects by mutableStateOf(sp.getBoolean("projects", false))
+        private set
+    /** The project whose sheet is up. */
+    var opened by mutableStateOf<ClaudeProject?>(null)
+    fun offerProjects(on: Boolean) { showProjects = on; sp.edit().putBoolean("projects", on).apply() }
+    suspend fun loadProjects() {
+        val out = ArrayList<Pair<Long, ClaudeProject>>(); var err: Throwable? = null
+        for (o in listOf(org) + (orgs - org)) try {
+            ask("GET", "/api/organizations/$o/projects", org = o).optJSONArray("data").objects().filter { it.str("archived_at").isEmpty() }
+                .forEach { out += isoTime(it.str("updated_at")) to ClaudeProject(it.str("uuid"), it.str("name"), it.str("description"), o) }
+        } catch (e: Failed) { err = e }
+        if (out.isEmpty()) err?.let { throw it }
+        projects = out.sortedByDescending { it.first }.map { it.second }.distinctBy { it.id }
+    }
+    suspend fun instructions(p: ClaudeProject): String = ask("GET", "/api/organizations/${p.org}/projects/${p.id}", org = p.org).str("prompt_template")
+    suspend fun saveProject(p: ClaudeProject, name: String, about: String, rules: String) {
+        ask("PUT", "/api/organizations/${p.org}/projects/${p.id}", JSONObject().put("name", name).put("description", about).put("prompt_template", rules), p.org)
+    }
+    suspend fun projectChats(p: ClaudeProject): List<ClaudeRow> = ask("GET", "/api/organizations/${p.org}/projects/${p.id}/conversations", org = p.org).optJSONArray("data").objects()
+        .map { c -> ClaudeRow(c.str("uuid"), "chat", c.str("name").ifBlank { L("New chat") }, "", isoTime(c.str("updated_at")), "", false, org = p.org) }.sortedByDescending { it.at }
+
     suspend fun loadPlaces() {
         environments = ask("GET", "/v1/environment_providers/private/organizations/$org/environments").optJSONArray("environments").objects()
             .filter { it.optBoolean("can_start_sessions", true) && it.str("state").let { s -> s.isEmpty() || s.equals("active", true) } }
@@ -329,13 +358,14 @@ class ClaudeApp private constructor(val accId: String) {
     fun thinking() = JSONObject().apply { effort["chat"].orEmpty().let { if (it.isNotEmpty()) put("effort", it) }; if (mode.isNotEmpty()) put("thinking_mode", mode) }
 
     /** Makes a chat and returns its id. */
-    suspend fun newChat(temp: Boolean = false): String {
+    suspend fun newChat(temp: Boolean = false, project: String = "", at: String = org): String {
         val id = UUID.randomUUID().toString()
         val b = JSONObject().put("uuid", id).put("name", "").put("include_conversation_preferences", true)
         // incognito: Claude keeps it out of the history and out of its memory
         if (temp) b.put("is_temporary", true)
         model["chat"].orEmpty().let { if (it.isNotEmpty()) b.put("model", it) }
-        ask("POST", "/api/organizations/$org/chat_conversations", b)
+        if (project.isNotEmpty()) b.put("project_uuid", project)
+        ask("POST", "/api/organizations/$at/chat_conversations", b, at)
         return id
     }
 

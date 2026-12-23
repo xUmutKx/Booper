@@ -111,7 +111,6 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -321,6 +320,8 @@ private const val SWIPE_AT = 0.22f
 fun InboxScreen() {
     val groups by LocalGroups.all.collectAsState()
     androidx.activity.compose.BackHandler(Ui.space == HiddenVault.SPACE) { HiddenVault.close() }
+    // back from a space, locked chats among them, or from a filter returns to the inbox instead of leaving the app
+    androidx.activity.compose.BackHandler((Ui.space != "inbox" || Ui.filter != "all") && Ui.space != HiddenVault.SPACE && Nav.mainStack.size <= 1) { Ui.space = "inbox"; Ui.filter = "all" }
     androidx.activity.compose.BackHandler(Ui.selected.isNotEmpty() || Ui.searching) { if (Ui.selected.isNotEmpty()) Ui.selected.clear() else { Ui.searching = false; Ui.query = "" } }
     val accounts by Store.accounts.collectAsState()
     val chatsMap by Store.chats.collectAsState()
@@ -1117,9 +1118,8 @@ fun SpacesScreen() {
                 }
             } }
         }
-        ExtendedFloatingActionButton(onClick = { Ui.labelDialog = true; Nav.pop() }, modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(22.dp),
-            icon = { Icon(Icons.Outlined.Add, null, Modifier.size(22.dp)) }, text = { Text(L("New Space"), fontSize = 15.sp) },
-            containerColor = Color.White, contentColor = Color.Black, shape = RoundedCornerShape(30.dp))
+        androidx.compose.material3.FloatingActionButton(onClick = { Ui.labelDialog = true; Nav.pop() }, modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(22.dp).border(1.dp, Color(0xFF3A3A3A), CircleShape),
+            containerColor = Color.Black, contentColor = Color.White, shape = CircleShape) { Icon(Icons.Outlined.Add, L("New Space"), Modifier.size(26.dp)) }
     }
 }
 

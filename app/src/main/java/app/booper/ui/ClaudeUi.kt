@@ -191,16 +191,18 @@ private fun short(n: Long) = if (n >= 1_000_000) "%.1fM".format(n / 1e6) else if
 fun ClaudeHome(accId: String) {
     val app = remember(accId) { ClaudeApp.of(accId) }
     var tab by rememberSaveable { mutableStateOf("chat") }
+    var peek by remember { mutableStateOf<String?>(null) }
     var shelf by rememberSaveable(tab) { mutableStateOf(false) }
     var find by rememberSaveable { mutableStateOf<String?>(null) }
     var usage by remember { mutableStateOf(false) }
     var switch by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf<ClaudeRow?>(null) }
     var acting by remember { mutableStateOf<Pair<ClaudeRow, String>?>(null) }
-    fun load() = app.run { when (tab) { "chat" -> app.loadChats(); "code" -> app.loadSessions(); else -> app.loadSpaces() } }
+    fun load() = app.run { when (tab) { "chat" -> app.loadChats(); "code" -> app.loadSessions(); "duet" -> app.loadSpaces(); else -> app.loadProjects() } }
     LaunchedEffect(tab) { while (true) { load(); delay(if (tab == "code") 5_000 else 20_000) } }
     BackHandler(find != null) { find = null }
     BackHandler(shelf) { shelf = false }
+    LaunchedEffect(app.showProjects) { if (!app.showProjects && tab == "projects") tab = "chat" }
     Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Round(Icons.AutoMirrored.Outlined.ArrowBack, L("Back")) { Nav.pop() }
@@ -215,11 +217,16 @@ fun ClaudeHome(accId: String) {
                 Icon(Icons.Outlined.ExpandMore, L("Accounts"), Modifier.padding(start = 8.dp).size(24.dp), tint = Dim)
             }
         if (app.problem.isNotBlank()) Problem(app.problem, { load() }) { Nav.push(Screen.Login(accId)) }
-        val all = when (tab) { "chat" -> app.chats; "code" -> app.sessions; else -> app.spaces }
+        val all = when (tab) { "chat" -> app.chats; "code" -> app.sessions; "duet" -> app.spaces; else -> emptyList() }
         // each tab has its own archive: Code's is the one of the account, the others are kept on this phone
         val putAway = if (tab == "code") app.shelved else all.filter { it.id in app.away }
         val rows = (if (shelf) putAway else if (tab == "code") all else all.filter { it.id !in app.away }).filter { r -> find.isNullOrBlank() || r.title.contains(find!!, true) || r.sub.contains(find!!, true) }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {
+            if (tab == "projects") {
+                if (app.projects.isEmpty()) item { Text(if (app.busy) L("Loading…") else L("Nothing here yet"), Modifier.padding(48.dp), color = Dim) }
+                items(app.projects, key = { it.id }) { p -> ProjectLine(p) { app.opened = p } }
+                return@LazyColumn
+            }
             if (rows.isEmpty()) item { Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) { if (app.busy) CircularProgressIndicator(Modifier.size(26.dp), color = Clay, strokeWidth = 2.dp) else if (app.problem.isBlank()) Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(if (tab == "duet") L("Claude did not list a Duet conversation") else L("Nothing here yet"), color = Dim)
                 if (tab == "duet") TextButton({ load() }) { Text(L("Try again"), color = Color.White) }
@@ -254,13 +261,21 @@ fun ClaudeHome(accId: String) {
             Icon(Icons.Outlined.Add, null, tint = Color.White); Spacer(Modifier.width(12.dp)); Text(if (tab == "code") L("Start a coding session") else L("Ask Claude"), color = Dim, fontSize = 16.sp)
         }
         Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-            listOf(Triple("chat", L("Chat"), Icons.AutoMirrored.Outlined.Chat), Triple("code", "Code", Icons.Outlined.Code), Triple("duet", "Duet", Icons.Outlined.Folder)).forEach { (k, n, i) ->
-                Column(Modifier.clip(RoundedCornerShape(24.dp)).background(if (tab == k) Color(0xFF1A1A1A) else Color.Transparent).clickable { tab = k }.padding(horizontal = 26.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(i, null, Modifier.size(22.dp), tint = if (tab == k) Color.White else Dim); Text(n, color = if (tab == k) Color.White else Dim, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            val tabs = listOf(Triple("chat", L("Chat"), Icons.AutoMirrored.Outlined.Chat), Triple("code", "Code", Icons.Outlined.Code), Triple("duet", "Duet", Icons.Outlined.Folder)) +
+                (if (app.showProjects) listOf(Triple("projects", L("Projects"), Icons.Outlined.Folder)) else emptyList())
+            tabs.forEach { (k, n, i) ->
+                Box {
+                    Column(Modifier.clip(RoundedCornerShape(24.dp)).background(if (tab == k) Color(0xFF1A1A1A) else Color.Transparent)
+                        .combinedClickable(onLongClick = { peek = k; app.run { when (k) { "chat" -> app.loadChats(); "code" -> app.loadSessions(); "duet" -> app.loadSpaces(); else -> app.loadProjects() } } }) { tab = k }
+                        .padding(horizontal = if (tabs.size > 3) 18.dp else 26.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(i, null, Modifier.size(22.dp), tint = if (tab == k) Color.White else Dim); Text(n, color = if (tab == k) Color.White else Dim, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    }
+                    TabPeek(app, accId, k, n, peek == k) { peek = null }
                 }
             }
         }
     }
+    app.opened?.let { p -> ProjectSheet(app, accId, p) { app.opened = null } }
     if (switch) AiAccounts(Network.CLAUDE_WEB, accId) { switch = false }
     if (usage) UsageSheet(app, null) { usage = false }
     acting?.let { (r, what) -> RowMenu(app, r, what) { acting = null } }
