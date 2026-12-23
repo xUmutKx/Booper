@@ -418,7 +418,11 @@ fun FeedScreen() {
         } finally { if (mine == turn) { loading = false; refreshing = false } }
     }
     fun more() = (igMore && src != "rd" && query.isBlank()) || (rdMore && src != "ig")
-    fun fits(p: FeedPost) = (if (nsfwOnly) p.nsfw else s.feedNsfwMix || !p.nsfw) && (suggest || !p.suggested) && !RedditFilter.hides(p) &&
+    // a person or a subreddit opened on purpose shows all it has; a person's page leaves nothing out, not even by the word filter
+    val asked = query.trim().removePrefix("/")
+    val person = asked.startsWith("u/", true)
+    val opened = person || asked.startsWith("r/", true)
+    fun fits(p: FeedPost) = (opened || if (nsfwOnly) p.nsfw else s.feedNsfwMix || !p.nsfw) && (suggest || !p.suggested) && (person || !RedditFilter.hides(p)) &&
         when (src) { "ig" -> p.net == Network.INSTAGRAM; "rd" -> p.net == Network.REDDIT; else -> true }
     fun visible(p: FeedPost) = p.id !in FeedCache.hiddenSeen.value && fits(p)
     LaunchedEffect(key) {
@@ -535,7 +539,7 @@ fun FeedScreen() {
             }
             if (loading) item { Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.dp) } }
             else if (shown.isEmpty() && err.isBlank() && (ig != null || rd != null)) item {
-                Text(if (nsfwOnly && posts.isEmpty()) L("No NSFW posts from your subreddits. Join some, and switch mature content on in your Reddit account.") else L("No new posts. Pull down to try again."),
+                Text(if (nsfwOnly && posts.isEmpty()) L("No NSFW posts from your subreddits. Join some, and switch mature content on in your Reddit account.") else if (query.isNotBlank()) L("Nothing here") else L("No new posts. Pull down to try again."),
                     Modifier.fillMaxWidth().padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
