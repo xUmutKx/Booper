@@ -12,7 +12,11 @@ class BooperApp : Application(), coil.ImageLoaderFactory {
     override fun newImageLoader(): coil.ImageLoader = coil.ImageLoader.Builder(this).components {
         add(coil.decode.SvgDecoder.Factory())
         if (android.os.Build.VERSION.SDK_INT >= 28) add(coil.decode.ImageDecoderDecoder.Factory()) else add(coil.decode.GifDecoder.Factory())
-    }.build()
+    }
+        // kept with the app's files: Android empties the cache folder when space runs low, and signed addresses can not be asked twice
+        .diskCache { coil.disk.DiskCache.Builder().directory(java.io.File(filesDir, "image_cache")).maxSizeBytes(300L * 1024 * 1024).build() }
+        .respectCacheHeaders(false)
+        .build()
 
     override fun onCreate() {
         super.onCreate()

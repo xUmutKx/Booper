@@ -609,6 +609,29 @@ object Native : Listener {
     /** {name, description, members, photo, channel, joined} — throws when the link is invalid/expired. */
     fun invitePreview(acc: String, link: String): String = Mobile.invitePreview(acc, Store.account(acc)?.network?.id ?: "", link)
     fun instagramUA(ua: String) = runCatching { Mobile.instagramUserAgent(ua) }
+    private val lost = java.util.LinkedHashSet<String>()
+    private val asked = java.util.Collections.synchronizedSet(HashSet<String>())
+    private var asking: kotlinx.coroutines.Job? = null
+    /** A saved picture address that no longer loads: the picture is asked for again, pinned and newest chats first. */
+    fun pictureLost(url: String) {
+        if (!url.startsWith("http") || !asked.add(url)) return
+        synchronized(lost) { lost.add(url) }
+        if (asking?.isActive == true) return
+        asking = io.launch {
+            while (true) {
+                kotlinx.coroutines.delay(1500)
+                val urls = synchronized(lost) { lost.toSet().also { lost.clear() } }
+                if (urls.isEmpty()) break
+                for ((acc, chats) in Store.chats.value) {
+                    if (Store.account(acc)?.network?.id != "whatsapp") continue
+                    val ids = chats.filter { it.avatar in urls && it.id.isNotBlank() }
+                        .sortedWith(compareByDescending<Chat> { Store.meta(it.key).pinned }.thenByDescending { it.order }).map { it.id }
+                    if (ids.isNotEmpty()) runCatching { Mobile.lostPictures(acc, "whatsapp", ids.joinToString(",")) }
+                }
+                kotlinx.coroutines.delay(5000)
+            }
+        }
+    }
     fun logout(acc: String) = io.launch { Store.account(acc)?.let { runCatching { Mobile.logout(acc, it.network.id) } } }
     fun interval(acc: String, sec: Int) = runCatching { Mobile.instagramInterval(acc, sec.toLong()) }
 
@@ -691,7 +714,8 @@ object Native : Listener {
                 if (li && account.network.id == "whatsapp") io.launch {
                     for (d in longArrayOf(6000, 25000, 60000, 120000)) {
                         kotlinx.coroutines.delay(d)
-                        val ids = Store.chats.value[acc].orEmpty().filter { it.avatar == null && it.id.isNotBlank() }.map { it.id }
+                        val ids = Store.chats.value[acc].orEmpty().filter { it.avatar == null && it.id.isNotBlank() }
+                            .sortedWith(compareByDescending<Chat> { Store.meta(it.key).pinned }.thenByDescending { it.order }).map { it.id }
                         if (ids.isNotEmpty()) runCatching { Mobile.fetchAvatars(acc, "whatsapp", ids.joinToString(",")) }
                     }
                     // pictures changed while Booper was not connected: once a day the chats of the last time are looked through

@@ -100,7 +100,7 @@ object Engine {
     /** What can be fetched again at any time: pictures of posts, the saved posts and mails, and the caches of the web pages. */
     fun cacheParts(): List<Pair<String, List<File>>> {
         val c = app.cacheDir
-        val pictures = listOf(File(c, "image_cache")); val web = listOf(File(c, "WebView"), File(c, "org.chromium.android_webview"))
+        val pictures = listOf(File(app.filesDir, "image_cache"), File(c, "image_cache")); val web = listOf(File(c, "WebView"), File(c, "org.chromium.android_webview"))
         val rest = c.listFiles().orEmpty().filter { it !in pictures && it !in web && it.name != "media" } + File(app.filesDir, "git")
         return listOf("Pictures of posts and profiles" to pictures, "Saved posts" to listOf(File(app.filesDir, "feed")), "Saved mails" to listOf(File(app.filesDir, "mail")), "Web pages" to web, "Temporary files" to rest)
     }
@@ -619,7 +619,7 @@ object Engine {
     }
 
     /** The address without host and signature: what stays the same when a server signs a picture anew. */
-    fun stableUrl(u: String): String? = if (Regex("https?://[^/]*(tiktokcdn|byteimg|ibyteimg|muscdn|cdninstagram|fbcdn|licdn)").containsMatchIn(u)) u.substringAfter("://").substringAfter('/').substringBefore('?').substringBefore("~") else null
+    fun stableUrl(u: String): String? = if (Regex("https?://[^/]*(tiktokcdn|byteimg|ibyteimg|muscdn|cdninstagram|fbcdn|licdn|whatsapp\\.net)").containsMatchIn(u)) u.substringAfter("://").substringAfter('/').substringBefore('?').substringBefore("~") else null
     private fun sameFile(a: String, b: String) = stableUrl(a).let { it != null && it == stableUrl(b) }
     fun hash(s: String): String = MessageDigest.getInstance("SHA-1").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }.take(16)
 

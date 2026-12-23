@@ -159,7 +159,7 @@ fun Avatar(src: String?, title: String, size: Dp = 56.dp, network: Network? = nu
             // signed addresses change all the time, the picture behind them does not: it is kept under its own name
             val ctx = androidx.compose.ui.platform.LocalContext.current
             val pic = remember(model) { (model as? String)?.let { u -> Engine.stableUrl(u)?.let { k -> coil.request.ImageRequest.Builder(ctx).data(u).memoryCacheKey("av:$k").diskCacheKey("av:$k").placeholderMemoryCacheKey("av:$k").build() } } ?: model }
-            if (pic != null && v >= 0) AsyncImage(pic, null, Modifier.size(size).clip(CircleShape), contentScale = ContentScale.Crop)
+            if (pic != null && v >= 0) AsyncImage(pic, null, Modifier.size(size).clip(CircleShape), contentScale = ContentScale.Crop, onError = { (model as? String)?.let { app.booper.engine.Native.pictureLost(it) } })
             if (clip && size >= 72.dp) ClipView(own!!, Modifier.size(size).clip(CircleShape))
         }
         if (network != null && badge) NetBadge(network, Modifier.align(Alignment.BottomEnd).offset(x = 2.dp, y = 2.dp), (size * 0.414f).coerceAtLeast(18.dp), accId)

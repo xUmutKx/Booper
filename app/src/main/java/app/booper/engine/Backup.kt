@@ -21,7 +21,7 @@ object Backup {
             ZipOutputStream(os).let { z ->
                 for ((name, dir) in roots(c)) {
                     if (!dir.exists()) continue
-                    dir.walkTopDown().onEnter { !(dir == c.filesDir && it.parentFile == dir && it.name in setOf("media", "mail", "feed", "git")) }.filter { it.isFile && !it.name.endsWith(".lost") && !it.name.endsWith(".tmp") }.forEach { f ->
+                    dir.walkTopDown().onEnter { !(dir == c.filesDir && it.parentFile == dir && it.name in setOf("media", "mail", "feed", "git", "image_cache")) }.filter { it.isFile && !it.name.endsWith(".lost") && !it.name.endsWith(".tmp") }.forEach { f ->
                         // the phone's own key does not go along: another phone could not use it
                         val open = Safe.portable(f)
                         z.putNextEntry(ZipEntry(name + "/" + f.relativeTo(dir).path))

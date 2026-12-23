@@ -304,6 +304,7 @@ private fun MailInbox(user: String, add: () -> Unit, openWeb: (String) -> Unit, 
     var hits by remember { mutableStateOf<List<MailRow>?>(null) }
     var hitErr by remember { mutableStateOf("") }
     var pulling by remember { mutableStateOf(false) }
+    var signingIn by remember { mutableStateOf(false) }
     val drawer = androidx.compose.material3.rememberDrawerState(androidx.compose.material3.DrawerValue.Closed)
     val state = MailBoxes.state
     fun top() { state.requestScrollToItem(0) }
@@ -314,6 +315,9 @@ private fun MailInbox(user: String, add: () -> Unit, openWeb: (String) -> Unit, 
     }
 
     val boxes = remember(all, user, folder, people) { if (all) people.map { MailBoxes.of(it.user, "INBOX") } else listOf(MailBoxes.of(user, folder)) }
+    if (signingIn) androidx.compose.ui.window.Dialog({ signingIn = false }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        GmailConnect({ signingIn = false }) { signingIn = false; MailBoxes.scope.launch { boxes.forEach { b -> launch { MailBoxes.refresh(b, true) } } } }
+    }
     // what is known is there at once; the servers are asked behind it, and again now and then
     LaunchedEffect(boxes) {
         while (true) {
@@ -449,7 +453,9 @@ private fun MailInbox(user: String, add: () -> Unit, openWeb: (String) -> Unit, 
                     if (busy && rows.isNotEmpty()) Text(L("Updating…"), fontSize = 12.sp, color = grey)
                 }
                 (if (query.isNotBlank()) listOf("" to hitErr) else boxes.map { it.acc to it.err.value }).filter { it.second.isNotBlank() }.forEach { (acc, e) ->
-                    Text((if (boxes.size > 1 && acc.isNotBlank() && acc !in e) "$acc: " else "") + e, Modifier.padding(horizontal = 18.dp, vertical = 6.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
+                    val signIn = L("Sign in to Gmail again") in e
+                    Text((if (boxes.size > 1 && acc.isNotBlank() && acc !in e) "$acc: " else "") + e + if (signIn) " · " + L("Tap to sign in") else "",
+                        Modifier.fillMaxWidth().clickable(enabled = signIn) { signingIn = true }.padding(horizontal = 18.dp, vertical = 6.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
                 }
                 androidx.compose.material3.pulltorefresh.PullToRefreshBox(pulling, {
                     pulling = true
