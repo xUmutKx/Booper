@@ -1581,3 +1581,27 @@ func fakeWaveform(b []byte) []byte {
 	}
 	return w
 }
+
+// sharpen fetches a waiting picture beside its tiny preview, so that the preview can be shown clearly. The file
+// keeps counting as not loaded; a tap only moves it into place.
+func (a *waAccount) sharpen(name string) {
+	p := mediaPath(name)
+	if _, err := os.Stat(lowMark(name)); err != nil || !strings.HasSuffix(name, ".jpg") {
+		return
+	}
+	if _, err := os.Stat(p + ".full"); err == nil || a.init() != nil {
+		return
+	}
+	b, err := os.ReadFile(p + ".pb")
+	m := &waE2E.ImageMessage{}
+	if err != nil || proto.Unmarshal(b, m) != nil {
+		return
+	}
+	data, err := a.client.Download(context.Background(), m)
+	if err != nil {
+		return
+	}
+	if os.WriteFile(p+".full.part", data, 0o600) == nil && os.Rename(p+".full.part", p+".full") == nil {
+		emit("media", a.id, map[string]any{"key": name})
+	}
+}

@@ -359,6 +359,11 @@ object Native : Listener {
         runCatching { Mobile.react(key.substringBefore('|'), net(key), chatId(key), msg, emoji) }
         Store.editMessage(key, msg) { it.copy(reactions = emoji) }
     }
+    /** A clear preview of a picture that still waits for its tap. Only worth it on Wi-Fi. */
+    fun sharpen(key: String, src: String) = io.launch {
+        val net = net(key)
+        runCatching { Mobile.sharpPreview(key.substringBefore('|'), net, src.removePrefix("bm:")) }
+    }
     fun downloadMedia(key: String, src: String) = io.launch {
         val net = net(key)
         runCatching { Mobile.downloadMedia(key.substringBefore('|'), net, src.removePrefix("bm:").replace(".thumb.jpg", ".mp4")) }

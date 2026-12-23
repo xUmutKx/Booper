@@ -434,6 +434,8 @@ private val TR: Map<String, String> = hashMapOf(
     "The video could not be prepared" to "Video hazırlanamadı",
     "Reset the limit" to "Limiti sıfırla",
     "Opens the usage page of claude.ai" to "claude.ai kullanım sayfasını açar",
+    "Big photos in notifications" to "Bildirimde büyük fotoğraf",
+    "No bubble button on those" to "Bunlarda balon düğmesi olmaz",
     "Votes" to "Oylar",
     "Votes are anonymous" to "Oylar gizli",
     "Color by sender" to "Gönderene göre renk",

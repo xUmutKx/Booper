@@ -278,10 +278,14 @@ object Notifier {
             val tap = Engine.tapToLoad(key)
             val wanted = if (md.type == "image" && !tap) minOf(if (md.w > 0) md.w else 640, 640) * 3 / 4 else 0
             fun width(f: java.io.File) = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true; android.graphics.BitmapFactory.decodeFile(f.absolutePath, this) }.outWidth
+            // a waiting picture: fetch a clear copy for the notification when that costs nothing
+            val clear = tap && md.type == "image" && Native.freeNet()
+            if (clear) Native.sharpen(key, md.src)
             var f: java.io.File? = null
-            for (i in 0 until if (tap) 8 else 40) {
+            for (i in 0 until if (clear) 32 else if (tap) 8 else 40) {
+                if (clear) { f = Engine.sharp(md.src); if (f != null) break }
                 f = Engine.mediaFile(md.src)?.takeIf { it.length() > 0 }
-                if (f != null && width(f) >= wanted) break
+                if (f != null && !clear && width(f) >= wanted) break
                 // not fetched by itself (auto download off): ask for it, unless only Wi-Fi is allowed
                 if (i == 6 && !tap && md.type == "image" && !Prefs.v.wifiOnly) Native.downloadMedia(key, md.src)
                 Thread.sleep(250)
@@ -378,10 +382,12 @@ object Notifier {
             app.grantUriPermission("com.android.systemui", uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             msg.setData(if (img.name.endsWith(".png")) "image/png" else if (img.name.endsWith(".webp")) "image/webp" else "image/jpeg", uri)
         }
+        val large = if (s.bigPhoto && !custom && !hidden && !(s.obscureAll || m.obscure) && image != null && !image.name.endsWith(".webp"))
+            picture(image, 1080)?.takeIf { maxOf(it.width, it.height) >= 400 } else null
         val style = NotificationCompat.MessagingStyle(me).setConversationTitle(if (c.group) chatTitle else null).setGroupConversation(c.group)
         if (!hidden) runCatching {
             val old = app.getSystemService(NotificationManager::class.java).activeNotifications.firstOrNull { it.id == id }?.notification
-                ?.let { NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(it) }
+                ?.let { NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(it) ?: synchronized(threads) { threads[c.key]?.second } }
             old?.messages?.takeLast(6)?.forEach { style.addMessage(it) }
         }
         style.addMessage(msg)
@@ -393,7 +399,9 @@ object Notifier {
             .setContentText(body)
             .apply {
                 if (own) return@apply
-                setStyle(style)
+                if (large != null) setStyle(NotificationCompat.BigPictureStyle().bigPicture(large).setBigContentTitle(chatTitle)
+                    .setSummaryText(if (c.group && senderName != chatTitle) "$senderName: ${text.ifBlank { L("Photo") }}" else text.ifBlank { L("Photo") }))
+                else setStyle(style)
                 // the shortcut makes this a conversation notification: large picture, one face per sender, bubble button
                 setShortcutId(c.key)
                 if (canBubble && Build.VERSION.SDK_INT >= 30) runCatching {
@@ -474,40 +482,39 @@ object Notifier {
         else if (s.noisyMode && !m.locked) main.post { speak("${c.title}: ${if (s.obscureAll || m.obscure) L("new message") else c.preview}") }
     }
 
-    /** The chat picture with the network logo as a mini round badge floating over its lower left edge. */
+    /** The chat picture with the network logo as a small round badge inside its lower left part. */
     private fun withNetwork(avatar: android.graphics.Bitmap, tile: Int, pair: Boolean = false): android.graphics.Bitmap {
         val size = 192
         val out = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
         val cv = android.graphics.Canvas(out)
         val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG)
         val logo = if (tile == 0) null else androidx.core.content.ContextCompat.getDrawable(app, tile)
-        // the picture leaves a small margin so the badge can hang over its edge
-        val inset = if (logo == null) 0 else 28
-        cv.drawBitmap(avatar, null, if (pair && logo != null) android.graphics.Rect(14, 0, size - 14, size - 28) else android.graphics.Rect(inset, 0, size, size - inset), p)
+        cv.drawBitmap(avatar, null, android.graphics.Rect(0, 0, size, size), p)
         if (logo != null) {
-            // a true square with the mark in its exact middle: the same gap on all four sides. Size and curve are
-            // those of the app badge Android hangs on the other corner; that one reaches a little below the picture, this one cannot
-            badge(cv, p, 0f, tile, logo)
-            // Booper's own layout: Android adds no badge there, so Booper's is drawn here too, the exact mirror of the other
-            if (pair) androidx.core.content.ContextCompat.getDrawable(app, R.drawable.ic_notify)?.let { badge(cv, p, size - 95f, R.drawable.ic_notify, it) }
+            // wholly inside the circle Android cuts the picture to: nothing sticks out, and the other corner
+            // stays free for the badge Android adds itself
+            badge(cv, p, 22f, tile, logo)
+            // Booper's own layout: Android adds no badge there, so Booper's is drawn here too, the mirror of the other
+            if (pair) androidx.core.content.ContextCompat.getDrawable(app, R.drawable.ic_notify)?.let { badge(cv, p, size - 22f - BADGE, R.drawable.ic_notify, it) }
         }
         return out
     }
-    /** One black square with a mark in its middle, standing on the lower edge of the 192 px picture. */
+    private val BADGE = 58f
+    /** One black disc with a mark in its middle, in the lower part of the 192 px picture. */
     private fun badge(cv: android.graphics.Canvas, p: android.graphics.Paint, left: Float, res: Int, logo: android.graphics.drawable.Drawable) {
-        val w = 95f; val bottom = 192f; val top = bottom - w
-        val shape = squircle(android.graphics.RectF(left, top, left + w, bottom))
+        val w = BADGE; val bottom = 170f; val top = bottom - w
+        val shape = android.graphics.Path().apply { addOval(android.graphics.RectF(left, top, left + w, bottom), android.graphics.Path.Direction.CW) }
         p.style = android.graphics.Paint.Style.FILL; p.color = android.graphics.Color.BLACK; cv.drawPath(shape, p)
         // the mark itself, without the empty margin of its file
         val m = markBounds(res, logo)
-        val k = 66f / maxOf(m.height(), m.width())
+        val k = 36f / maxOf(m.height(), m.width())
         cv.save(); cv.clipPath(shape)
         cv.translate(left + w / 2 - m.centerX() * k, top + w / 2 - m.centerY() * k); cv.scale(k, k)
         logo.setBounds(0, 0, MARK, MARK); logo.draw(cv)
         cv.restore()
         if (Prefs.v.netRing) {
-            p.style = android.graphics.Paint.Style.STROKE; p.strokeWidth = 4f; p.color = android.graphics.Color.WHITE
-            cv.drawPath(squircle(android.graphics.RectF(left + 2f, top + 2f, left + w - 2f, bottom - 2f)), p)
+            p.style = android.graphics.Paint.Style.STROKE; p.strokeWidth = 3f; p.color = android.graphics.Color.WHITE
+            cv.drawOval(android.graphics.RectF(left + 1.5f, top + 1.5f, left + w - 1.5f, bottom - 1.5f), p)
         }
     }
     /** The rounded square the launcher cuts app icons into. */

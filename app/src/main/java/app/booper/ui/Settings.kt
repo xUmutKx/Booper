@@ -1061,6 +1061,7 @@ fun LabsScreen() {
             }
         }
         item { SwitchRow(Icons.Outlined.ChatBubbleOutline, L("Chat bubbles"), L("Floating conversation bubbles from notifications"), s.bubbles) { v -> set { it.copy(bubbles = v) } } }
+        item { SwitchRow(Icons.Outlined.Image, L("Big photos in notifications"), L("No bubble button on those"), s.bigPhoto) { v -> set { it.copy(bigPhoto = v) } } }
         item { SwitchRow(Icons.Outlined.Fingerprint, L("Lock in bubbles"), L("Off: bubbles open without asking"), s.lockBubbles) { v -> set { it.copy(lockBubbles = v) } } }
         item { SwitchRow(Icons.Outlined.Archive, L("Archive in composer"), null, s.archiveInComposer) { v -> set { it.copy(archiveInComposer = v) } } }
         item { SwitchRow(Icons.Outlined.DoNotDisturbOn, L("Show bypass DND toggle"), null, s.showBypassDnd) { v -> set { it.copy(showBypassDnd = v) } } }

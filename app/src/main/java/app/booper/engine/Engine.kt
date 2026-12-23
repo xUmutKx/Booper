@@ -111,6 +111,8 @@ object Engine {
     }
     /** True while the file of a picture is only its small preview (groups: the real one comes with a tap). */
     fun isPreview(src: String) = src.startsWith("bm:") && File(mediaDir(), src.drop(3) + ".lq").exists()
+    /** The clear copy of a picture that still waits for its tap, when it has been fetched. */
+    fun sharp(src: String): File? = if (isPreview(src)) File(mediaDir(), src.drop(3) + ".full").takeIf { it.exists() } else null
     /** Like [mediaFile], but never a preview: for saving, sending on and the gallery. */
     fun fullFile(src: String): File? = if (isPreview(src)) null else mediaFile(src)
     /** Photos and videos of this chat wait for a tap. */

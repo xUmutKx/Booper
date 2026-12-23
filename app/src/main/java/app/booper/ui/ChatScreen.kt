@@ -1195,16 +1195,18 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
             }
             else if (md.type == "file") FileCard(md, bg, fg, shape, onLong)
             else {
-                val model = mediaModel(md.src)
-                // groups: a blurred preview until it is tapped
+                // groups: a preview until it is tapped
                 val low = remember(md.src, mv) { md.type == "image" && Engine.isPreview(md.src) }
+                val model = remember(md.src, mv) { Engine.sharp(md.src) } ?: mediaModel(md.src)
+                // WhatsApp's own preview is tiny: on Wi-Fi a clear one is fetched while it is looked at
+                if (low && (!obscure || reveal)) LaunchedEffect(md.src) { if (Native.freeNet()) Native.sharpen(chatKey, md.src) }
                 var loading by remember(md.src, low) { mutableStateOf(false) }
                 if (loading) LaunchedEffect(md.src) { kotlinx.coroutines.delay(30_000); loading = false }
                 // on Wi-Fi a photo that is looked at comes in full by itself
                 if (low && s.autoPhotos) LaunchedEffect(md.src) { kotlinx.coroutines.delay(300); if (Native.freeNet()) { loading = true; Native.downloadMedia(chatKey, md.src) } }
                 // a new file under the same name has to be read again, or the small preview stays
                 val stamp = remember(md.src, mv) { (model as? File)?.lastModified() ?: 0L }
-                val wide = remember(md.src, stamp, low) { if (low && model is File) android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }.also { android.graphics.BitmapFactory.decodeFile(model.path, it) }.outWidth else 0 }
+                val wide = remember(md.src, stamp, low, model) { if (low && model is File) android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }.also { android.graphics.BitmapFactory.decodeFile(model.path, it) }.outWidth else 0 }
                 Box(Modifier.padding(vertical = 2.dp).widthIn(max = 300.dp).clip(RoundedCornerShape(s.bubbleRadius.dp))
                     .combinedClickable(onClick = {
                         if (obscure && !reveal) { reveal = true }

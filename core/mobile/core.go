@@ -431,6 +431,12 @@ func LeaveChat(acc, network, chat string) {
 
 // DownloadMedia re-downloads a media file of an old message on request.
 func DownloadMedia(acc, network, name string) {
+	// a picture already fetched for its preview is only moved into place
+	if p := mediaPath(name); os.Rename(p+".full", p) == nil {
+		_ = os.Remove(lowMark(name))
+		emit("media", acc, map[string]any{"key": name})
+		return
+	}
 	switch network {
 	case "whatsapp":
 		go waEnsure(acc).downloadStored(name)
@@ -440,6 +446,13 @@ func DownloadMedia(acc, network, name string) {
 		go dcEnsure(acc).downloadStored(name)
 	case "signal":
 		go sgEnsure(acc).downloadStored(name)
+	}
+}
+
+// SharpPreview fetches a waiting WhatsApp picture for a clear preview, without counting it as loaded.
+func SharpPreview(acc, network, name string) {
+	if network == "whatsapp" {
+		go waEnsure(acc).sharpen(name)
 	}
 }
 
