@@ -295,6 +295,8 @@ private fun UsageBody(app: ClaudeApp, talk: ClaudeTalk?) {
     Small("   " + L("Plan usage"))
     if (app.limits.isEmpty()) Text(if (app.busy) L("Loading…") else app.problem.ifBlank { L("Nothing here yet") }, Modifier.padding(horizontal = 24.dp, vertical = 10.dp), color = Dim)
     app.limits.forEach { Meter(it.name, it.percent, whenResets(it.resets), it.hot) }
+    // saved limit resets are used on the site's own page
+    MenuRow(Icons.Outlined.Refresh, L("Reset the limit"), L("Opens the usage page of claude.ai")) { Engine.openPage(app.accId, "/settings/usage"); Nav.push(Screen.Web(app.accId, L("Usage"))) }
     if (app.credits.isNotBlank()) Row(Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 12.dp)) { Text(L("Credits left"), Modifier.weight(1f)); Text(app.credits, color = Dim) }
 }
 

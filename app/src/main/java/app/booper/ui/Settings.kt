@@ -621,7 +621,8 @@ fun WebScreen(accId: String, title: String = "") {
     val before = remember(accId) { loggedIn }
     LaunchedEffect(loggedIn) { if (loggedIn && !before && title.isBlank() && acc.network in aiSites) { kotlinx.coroutines.delay(1200); if (Nav.stack.lastOrNull().let { it == Screen.Login(accId, true) || it == Screen.Login(accId) || it == Screen.Web(accId) }) Nav.replace(aiHome(acc.network, accId)) } }
     var refused by remember(accId) { mutableStateOf(false) }
-    if (!loggedIn && acc.network in aiSites) LaunchedEffect(accId) { while (true) { kotlinx.coroutines.delay(1000); val u = Engine.session(accId)?.web?.url.orEmpty(); refused = "accounts.google.com" in u && ("/rejected" in u || "disallowed_useragent" in u) } }
+    val google = acc.network == Network.GEMINI_WEB || acc.network == Network.ANTIGRAVITY
+    if (!loggedIn && (acc.network in aiSites || google)) LaunchedEffect(accId) { while (true) { kotlinx.coroutines.delay(1000); val u = Engine.session(accId)?.web?.url.orEmpty(); refused = "accounts.google.com" in u && ("/rejected" in u || "disallowed_useragent" in u) } }
     LaunchedEffect(loggedIn) { if (loggedIn && Engine.isMobile(accId)) { kotlinx.coroutines.delay(1500); Engine.toggleMobile(accId) } }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -636,10 +637,10 @@ fun WebScreen(accId: String, title: String = "") {
         if (loggedIn && title.isBlank()) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFF16C47F)).clickable { if (acc.network in aiSites) Nav.replace(aiHome(acc.network, accId)) else Nav.home() }.padding(14.dp)) {
             Text(if (acc.network in aiSites) L("Connected") else L("Connected — tap to go to your inbox"), color = Color.Black, fontWeight = FontWeight.SemiBold)
         }
-        if (refused && acc.network != Network.GEMINI_WEB) Hint(L("Google does not allow this sign-in inside other apps. Go back and sign in with your e-mail address instead."))
-        if (!loggedIn && acc.network == Network.GEMINI_WEB) {
+        if (refused && !google) Hint(L("Google does not allow this sign-in inside other apps. Go back and sign in with your e-mail address instead."))
+        if (!loggedIn && google) {
             if (refused) Hint(L("Google refused this sign-in. If the account is signed in under Mail in Booper, use that one."))
-            OutlinedButton({ if (Engine.borrowGoogle(accId)) Engine.openPage(accId, "/app?hl=en") else Toast.makeText(ctx, L("No Google account is signed in under Mail on Gmail's own page"), Toast.LENGTH_LONG).show() }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) { Text(L("Use the Google account from Mail")) }
+            OutlinedButton({ if (Engine.borrowGoogle(accId)) Engine.openPage(accId, if (acc.network == Network.GEMINI_WEB) "/app?hl=en" else "/") else Toast.makeText(ctx, L("No Google account is signed in under Mail on Gmail's own page"), Toast.LENGTH_LONG).show() }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) { Text(L("Use the Google account from Mail")) }
         }
         AndroidView({ c -> FrameLayout(c).also { it.setBackgroundColor(android.graphics.Color.BLACK); Engine.attach(accId, it, ctx) } }, Modifier.fillMaxSize().background(Color.Black))
     }

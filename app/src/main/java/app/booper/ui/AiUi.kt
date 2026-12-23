@@ -1,5 +1,7 @@
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.DataUsage
+import androidx.compose.material.icons.outlined.Code
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material3.MaterialTheme
@@ -207,6 +209,11 @@ fun AiHome(accId: String) {
             Spacer(Modifier.weight(1f))
             Round(Icons.Outlined.Search, L("Search"), find != null) { find = if (find == null) "" else null }
             Round(Icons.Outlined.VisibilityOff, L("Temporary chat")) { Nav.push(Screen.AiTalk(accId, "", "", temp = true)) }
+            if (acc.network == Network.CHATGPT_WEB) {
+                // Codex and the usage page (with the saved limit resets) are the site's own
+                Round(Icons.Outlined.Code, "Codex") { Engine.openPage(accId, "/codex"); Nav.push(Screen.Web(accId, "Codex")) }
+                Round(Icons.Outlined.DataUsage, L("Usage")) { Engine.openPage(accId, "/codex/settings/usage"); Nav.push(Screen.Web(accId, L("Usage"))) }
+            }
             Round(Icons.Outlined.OpenInBrowser, L("Open as a web page")) { Nav.push(Screen.Web(accId)) }
         }
         find?.let { f -> OutlinedTextField(f, { find = it }, Modifier.fillMaxWidth().padding(horizontal = 14.dp), singleLine = true, placeholder = { Text(L("Search")) }, shape = RoundedCornerShape(24.dp)) }

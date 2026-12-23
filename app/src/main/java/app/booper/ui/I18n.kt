@@ -432,6 +432,8 @@ private val TR: Map<String, String> = hashMapOf(
     "Profile" to "Profil",
     "This song cannot be used" to "Bu şarkı kullanılamıyor",
     "The video could not be prepared" to "Video hazırlanamadı",
+    "Reset the limit" to "Limiti sıfırla",
+    "Opens the usage page of claude.ai" to "claude.ai kullanım sayfasını açar",
     "Votes" to "Oylar",
     "Votes are anonymous" to "Oylar gizli",
     "Color by sender" to "Gönderene göre renk",
