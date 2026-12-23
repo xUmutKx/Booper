@@ -783,6 +783,8 @@ object Native : Listener {
                 }
                 // delivered once more after a restart: neither counted nor announced a second time
                 val again = Store.knows(key, m.id)
+                // written down before anything that could still go wrong
+                if (!again && System.currentTimeMillis() - m.ts < 24 * 3600_000L) Store.journal(key, m)
                 Store.mergeMessages(key, listOf(m))
                 if (again) { if (!m.out) repeated.add("$key|${m.ts}") }
                 else if (!m.out) {

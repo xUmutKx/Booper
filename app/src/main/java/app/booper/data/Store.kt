@@ -54,6 +54,7 @@ object Store {
             }
         }
         loadStars()
+        runCatching { replay() }
         runCatching { aliasPrefs().all.forEach { (l, p) -> if (p is String) app.booper.engine.Contacts.learn(l, p) } }
         // the key could not be opened this time: nothing was read, so nothing may be concluded or written
         if (Safe.locked) return
@@ -454,7 +455,44 @@ object Store {
     }
     /** The app goes to the background and may be closed there: write now. */
     fun flush() { if (dirty.getAndSet(false)) io.launch { writeAll() } }
+    // ---------- messages that must not be lost
+    // The store is written a moment after a change. If the app dies in that moment the message is gone for good: the network
+    // does not send it twice. So each one is put into a small file of its own at once, emptied when the store is written.
+    private val log = Any()
+    fun journal(key: String, m: Message) = synchronized(log) {
+        runCatching { if (!Safe.locked) File(dir, "journal.txt").appendText(Safe.lock(JSONObject().put("k", key).put("m", msgJson(m)).toString()) + "\n") }
+        Unit
+    }
+    /** At start: what the last run could not write any more. */
+    private fun replay() {
+        if (Safe.locked) return
+        var any = false
+        for (name in listOf("journal.old", "journal.txt")) File(dir, name).takeIf { it.exists() }?.readLines()?.forEach { line ->
+            runCatching {
+                val o = JSONObject(Safe.unlock(line))
+                val key = o.getString("k")
+                val m = msgsFrom(JSONArray().put(o.getJSONObject("m"))).first()
+                val had = messages.value[key].orEmpty().any { it.id == m.id }
+                if (had) return@runCatching
+                mergeMessages(key, listOf(m))
+                any = true
+                val acc = key.substringBefore('|'); val id = key.substringAfter('|')
+                val list = chats.value[acc].orEmpty()
+                val old = list.firstOrNull { it.id == id }
+                if (old == null || m.ts >= old.order) {
+                    val preview = m.text.ifBlank { m.media.firstOrNull()?.type.orEmpty() }.take(120)
+                    val c = (old ?: Chat(acc, id, m.sender.ifBlank { id.substringBefore('@') })).copy(preview = preview, time = m.time, order = m.ts, unread = (old?.unread ?: 0) + if (m.out) 0 else 1)
+                    chats.value = chats.value + (acc to (listOf(c) + list.filterNot { it.id == id }))
+                }
+            }
+        }
+        if (any) save()
+    }
+
     @Synchronized private fun writeAll() {
+        // what comes in while this writes goes into a new file
+        val now = File(dir, "journal.txt"); val before = File(dir, "journal.old")
+        synchronized(log) { if (now.exists()) runCatching { if (before.exists()) { before.appendText(now.readText()); now.delete() } else now.renameTo(before) } }
         runCatching { autoMerge() }
         write("accounts", JSONArray(accounts.value.map { it.toJson() }))
         write("meta", JSONObject().apply { meta.value.forEach { (k, v) -> put(k, v.toJson()) } })
@@ -462,7 +500,8 @@ object Store {
         write("labels", JSONArray(labels.value.map { JSONObject().put("id", it.id).put("n", it.name).put("c", it.color) }))
         write("scheduled", JSONArray(scheduled.value.map { it.toJson() }))
         write("chats", JSONObject().apply { chats.value.forEach { (k, v) -> put(k, JSONArray(v.map(::chatJson))) } })
-        write("messages", JSONObject().apply { messages.value.forEach { (k, v) -> put(k, JSONArray(v.takeLast(300).map(::msgJson))) } })
+        val ok = write("messages", JSONObject().apply { messages.value.forEach { (k, v) -> put(k, JSONArray(v.takeLast(300).map(::msgJson))) } })
+        if (ok.isSuccess && !Safe.locked) before.delete()
     }
 
     fun clearCache() { messages.value = emptyMap(); save(); app.booper.engine.Past.drop("") }
