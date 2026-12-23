@@ -22,7 +22,7 @@ object Faces {
     private var read: Int? by mutableStateOf(null)
     /** What people without a photo are shown as. */
     var style: Int
-        get() = read ?: sp().getInt("faceStyle", SIMPLE)
+        get() = read ?: sp().getInt("faceStyle", LETTERS)
         set(v) { read = v; sp().edit().putInt("faceStyle", v).apply() }
 
     private val grounds = intArrayOf(0xFF000000.toInt(), 0xFF1C1C1E.toInt(), 0xFF3A3A3C.toInt(), 0xFF636366.toInt(), 0xFFAEAEB2.toInt(), 0xFFF2F2F7.toInt(),
@@ -85,8 +85,8 @@ object Faces {
         var h = Engine.hash(name.trim().lowercase()).hashCode().toLong() and 0xffffffffL
         val n = counts(style)
         val f = IntArray(n.size) { i -> (h % n[i]).toInt().also { h /= n[i] } }
-        // by itself a figure stays on the darker greys, or on a colour
-        if (style == SIMPLE) f[0] %= 4
+        // by itself a figure is on AMOLED black, or on a colour
+        if (style == SIMPLE) f[0] = 0
         if (style == COLOUR) f[0] = GREYS + f[0] % (grounds.size - GREYS)
         return f
     }

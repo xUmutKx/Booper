@@ -829,6 +829,10 @@ fun CustomizeScreen() {
                     listOf(L("Simple") to app.booper.engine.Faces.SIMPLE, L("Colour") to app.booper.engine.Faces.COLOUR, L("Drawn") to app.booper.engine.Faces.DRAWN, L("Letters") to app.booper.engine.Faces.LETTERS)
                         .forEach { (n, v) -> Pill(n, app.booper.engine.Faces.style == v) { app.booper.engine.Faces.style = v } }
                 }
+                // what the chosen style looks like
+                Row(Modifier.padding(top = 10.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
+                    listOf("Ada", "Bora", "Cem", "Deniz", "Ece").forEach { Avatar(null, it, 44.dp) }
+                }
             }
         }
         item {
