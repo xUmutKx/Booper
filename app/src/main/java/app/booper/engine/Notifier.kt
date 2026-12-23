@@ -473,6 +473,7 @@ object Notifier {
         // goes first, and Booper's layout takes its place in the shade, without a sound, once the pop-up is over.
         val first = if (custom && !s.popDetailed) make(false) else nb
         runCatching { NotificationManagerCompat.from(app).notify(id, first.build()) }
+        Popup.show(chatTitle, if (hidden || s.obscureAll || m.obscure || !s.notifPreview) L("New message") else Contacts.preview(c.preview), single, open)
         if (first !== nb) main.postDelayed({
             if (synchronized(threads) { threads[c.key]?.first } === nb) worker.execute { runCatching {
                 if (app.getSystemService(NotificationManager::class.java).activeNotifications.any { it.id == id }) NotificationManagerCompat.from(app).notify(id, nb.setOnlyAlertOnce(true).setSilent(true).build())

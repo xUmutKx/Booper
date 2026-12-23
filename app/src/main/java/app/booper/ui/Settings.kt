@@ -935,6 +935,22 @@ fun NotificationsScreen() {
                     else Intent(SysSettings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(SysSettings.EXTRA_APP_PACKAGE, ctx.packageName)) }
             }
         }
+        item {
+            val c = androidx.compose.ui.platform.LocalContext.current
+            var mode by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(app.booper.engine.Popup.mode) }
+            val front by Engine.front.collectAsState()
+            val allowed = androidx.compose.runtime.remember(front, mode) { SysSettings.canDrawOverlays(c) }
+            Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp)) {
+                Text(L("Booper's own small pop-up"), fontSize = 16.sp)
+                Text(if (mode > 0 && !allowed) L("Allow Booper to display over other apps, or it cannot show") else L("For phones that hold pop-ups back while a game or video fills the screen"), fontSize = 13.sp)
+                Row(Modifier.padding(top = 8.dp).horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+                    listOf(L("Off"), L("In full screen"), L("Over every app")).forEachIndexed { i, n -> Pill(n, mode == i) {
+                        mode = i; app.booper.engine.Popup.mode = i
+                        if (i > 0 && !SysSettings.canDrawOverlays(c)) runCatching { c.startActivity(Intent(SysSettings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:" + c.packageName))) }
+                    } }
+                }
+            }
+        }
         item { SwitchRow(Icons.Outlined.RadioButtonUnchecked, L("White ring around the network logo"), null, s.netRing) { v -> set { it.copy(netRing = v) } } }
         item {
             var v by remember(s.quickEmojis) { mutableStateOf(s.quickEmojis) }
