@@ -47,7 +47,7 @@ func InstagramLocale(loc string) {
 const (
 	igAPI       = "https://i.instagram.com/api/v1/"
 	igAppID     = "567067343352427"
-	igUADefault = "Instagram 458.0.0.0.137 Android (34/14; 425dpi; 1080x2340; samsung; SM-S911B; dm1q; qcom; en_US; 386404561)"
+	igUADefault = "Instagram 460.0.0.45.74 Android (34/14; 425dpi; 1080x2340; samsung; SM-S911B; dm1q; qcom; en_US; 386614099)"
 )
 
 type igSession struct {

@@ -12,18 +12,29 @@ jobs:
         with: { distribution: temurin, java-version: 17 }
       - uses: actions/setup-go@v5
         with: { go-version: "stable", cache: false }
+      - uses: actions/cache@v4
+        with:
+          path: siglib
+          key: libsignal-${{ hashFiles('core/build-signal.sh') }}
+      - name: Build libsignal
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          [ -f siglib/libsignal_ffi.a ] || sudo apt-get install -y -q protobuf-compiler
+          core/build-signal.sh siglib
       - name: Build Go core (gomobile)
         working-directory: core
         run: |
           set -o pipefail
           export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
-          go get go.mau.fi/whatsmeow@latest github.com/gotd/td@latest modernc.org/sqlite@latest google.golang.org/protobuf@latest golang.org/x/mobile@latest 2>&1 | tail -5
+          go get go.mau.fi/whatsmeow@latest github.com/gotd/td@latest modernc.org/sqlite@latest google.golang.org/protobuf@latest golang.org/x/mobile@latest go.mau.fi/mautrix-signal@v0.2612.0 rsc.io/qr@latest 2>&1 | tail -5
           go mod tidy
           go vet ./mobile 2>&1 | tee ../go.log
           go install golang.org/x/mobile/cmd/gomobile@latest golang.org/x/mobile/cmd/gobind@latest
           gomobile init
           mkdir -p ../app/libs
-          gomobile bind -target=android/arm64 -androidapi 26 -javapkg app.booper.go -trimpath -ldflags "-s -w" -o ../app/libs/core.aar ./mobile 2>&1 | tee -a ../go.log
+          export CGO_LDFLAGS="-L$GITHUB_WORKSPACE/siglib -Wl,--gc-sections -Wl,--exclude-libs,ALL -Wl,--icf=safe"
+          # without grpcnotrace a page template engine comes along that doubles the size
+          gomobile bind -tags grpcnotrace -target=android/arm64 -androidapi 26 -javapkg app.booper.go -trimpath -ldflags "-s -w" -o ../app/libs/core.aar ./mobile 2>&1 | tee -a ../go.log
           ls -la ../app/libs
       - name: Annotate Go errors
         if: failure()

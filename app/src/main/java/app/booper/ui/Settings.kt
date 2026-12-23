@@ -9,6 +9,7 @@ import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
+import androidx.compose.ui.graphics.asImageBitmap
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -508,8 +509,41 @@ private fun NativeLogin(accId: String) {
                 item { Button({ igWeb = true }, Modifier.padding(horizontal = 24.dp, vertical = 10.dp).fillMaxWidth()) { Text(if (acc.loggedIn) L("Sign in again") else L("Log in with Discord")) } }
                 if (acc.loggedIn) item { OutlinedButton({ Nav.push(Screen.Discord(accId)) }, Modifier.padding(horizontal = 24.dp).fillMaxWidth()) { Text(L("Friends and servers")) } }
             }
+            Network.SIGNAL -> {
+                if (ev.type == "qr" && ev.text == "scanned") item { Hint(L("Scanned. Confirm on your phone; Booper is being linked…")) }
+                else if (ev.type == "qr") {
+                    item { SignalCode(ev.text) }
+                    item { Hint(L("In the Signal app: Settings › Linked devices › Link new device, then scan this code. It changes every 45 seconds.")) }
+                    item { Hint(L("Signal is on this same phone? It only takes the code through the camera: photograph this screen with another phone (or share the picture to a computer) and scan it from there right away.")) }
+                    item { Hint(L("If Signal asks, choose to transfer your message history: that is the only way older messages get here.")) }
+                    item { TextButton({ Native.signalStop(accId) }, Modifier.padding(horizontal = 16.dp)) { Text(L("Cancel")) } }
+                } else if (!acc.loggedIn) {
+                    item { Hint(L("Booper is linked as another device of your Signal account, like Signal Desktop. The Signal app stays as it is.")) }
+                    item { Button({ Native.signalQr(accId) }, Modifier.padding(horizontal = 24.dp, vertical = 10.dp).fillMaxWidth()) { Text(L("Show linking code")) } }
+                }
+            }
             else -> {}
         }
+    }
+}
+
+/** Signal's linking code, with a button that shares it as a picture. */
+@Composable
+private fun SignalCode(code: String) {
+    val ctx = LocalContext.current
+    val png = remember(code) { Native.qrPicture(code) } ?: return
+    val bmp = remember(png) { android.graphics.BitmapFactory.decodeByteArray(png, 0, png.size) } ?: return
+    Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        androidx.compose.foundation.Image(bmp.asImageBitmap(), null, Modifier.size(300.dp).clip(RoundedCornerShape(20.dp)).background(Color.White).padding(8.dp),
+            filterQuality = androidx.compose.ui.graphics.FilterQuality.None)
+        TextButton({
+            runCatching {
+                val f = java.io.File(Engine.mediaDir(), "signal-code.png").apply { writeBytes(png) }
+                val uri = androidx.core.content.FileProvider.getUriForFile(ctx, "app.booper.files", f)
+                ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    .apply { clipData = android.content.ClipData.newRawUri(null, uri) }, null))
+            }
+        }) { Text(L("Share the code as a picture")) }
     }
 }
 
@@ -1175,7 +1209,7 @@ fun AboutScreen() {
                 Text(L("Version") + " ${BuildConfig.VERSION_NAME}", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(Native.version(), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
                 Spacer(Modifier.height(16.dp))
-                Text(L("A free and open source (GPL-3.0) unified messenger that runs entirely on your phone: no server, no Google Play Services. WhatsApp, Telegram, Instagram and Discord connect natively through an in-app Go core; networks without any open protocol run in a hidden session behind the same native UI. Not affiliated with Beeper."))
+                Text(L("A free and open source (GPL-3.0) unified messenger that runs entirely on your phone: no server, no Google Play Services. WhatsApp, Telegram, Instagram, Signal and Discord connect natively through an in-app Go core; networks without any open protocol run in a hidden session behind the same native UI. Not affiliated with Beeper."))
                 Spacer(Modifier.height(16.dp))
                 TextButton({ ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/xUmutKx/Booper"))) }) { Text("github.com/xUmutKx/Booper") }
             }

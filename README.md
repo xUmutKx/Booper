@@ -5,7 +5,7 @@ No server, no Google Play Services, no account with us. Inspired by Beeper's UX 
 
 | | |
 |---|---|
-| **Native (in-app protocol core)** | WhatsApp · Telegram · Instagram · Discord |
+| **Native (in-app protocol core)** | WhatsApp · Telegram · Instagram · Discord · Signal |
 | **Web session (no open protocol exists)** | TikTok · Messenger · Reddit · X · Google Messages · Slack · LinkedIn |
 | **AI assistants (your API key)** | ChatGPT · Claude · Gemini |
 
@@ -203,7 +203,8 @@ The signing key `app/booper.jks` is public on purpose so every build can update 
 
 - [ ] Instagram realtime via MQTT instead of polling; video/voice sending
 - [ ] Messenger native via `mautrix-meta/messagix`
-- [ ] Signal (libsignal), Google Messages native
+- [x] Signal, linked as another device (signalmeow and libsignal, both AGPL-3.0; the version is pinned in `core/build-signal.sh`)
+- [ ] Google Messages native
 - [ ] WhatsApp on-demand history backfill, group info, mentions
 - [ ] Telegram avatars, folders, stickers sending
 - [ ] Merged chats (same person across networks), blasts

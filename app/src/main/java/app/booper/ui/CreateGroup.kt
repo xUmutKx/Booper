@@ -74,7 +74,7 @@ import java.io.File
 private data class Member(val id: String, val name: String, val sub: String, val avatar: String?)
 
 /** WhatsApp, Telegram and Discord groups and Instagram group chats are made here; Messenger only on its own page. */
-private val groupNets = setOf(Network.WHATSAPP, Network.TELEGRAM, Network.INSTAGRAM, Network.DISCORD)
+private val groupNets = setOf(Network.WHATSAPP, Network.TELEGRAM, Network.INSTAGRAM, Network.DISCORD, Network.SIGNAL)
 
 /** The group picture as the networks take it: a square JPEG. */
 private fun squarePhoto(ctx: android.content.Context, uri: android.net.Uri): File? = runCatching {
@@ -214,6 +214,10 @@ private fun MemberList(acc: Account, picked: List<String>, modifier: Modifier, t
                     Member(if (n.isBlank() || ',' in n) o.optString("id") else n, n, "", o.optString("icon").ifBlank { null })
                 } }
             }.getOrDefault(emptyList())
+            else if (acc.network == Network.SIGNAL) {
+                val l = Native.signalPeople(acc.id)
+                (0 until l.length()).map { i -> l.getJSONObject(i).let { o -> Member(o.getString("id"), Contacts.name(o.optString("name")), o.optString("phone"), o.optString("icon").ifBlank { null }) } }
+            }
             else chats.asSequence().filter { !it.group && !isStoryChat(it.id) && !Store.meta(it.key).hidden }.mapNotNull { c ->
                 val shown = Contacts.name(Store.meta(c.key).nick.ifBlank { c.title })
                 when (acc.network) {

@@ -125,6 +125,21 @@ object Native : Listener {
     }
     fun whatsappQr(acc: String) = io.launch { runCatching { Mobile.loginWhatsAppQR(acc) }.onFailure { setLogin(acc, LoginEvent("error", it.message ?: "")) } }
 
+    /** Shows linking codes ("qr" events) until one is scanned with the Signal app. */
+    fun signalQr(acc: String) = io.launch {
+        setLogin(acc, LoginEvent("busy"))
+        runCatching { Mobile.loginSignalQR(acc) }.onFailure { setLogin(acc, LoginEvent("error", it.message ?: "error")) }
+    }
+    fun signalStop(acc: String) = io.launch { runCatching { Mobile.cancelSignalLogin(acc) }; if (login.value[acc]?.type != "done") setLogin(acc, LoginEvent("idle")) }
+    fun qrPicture(text: String): ByteArray? = runCatching { Mobile.qrPicture(text) }.getOrNull()
+    /** [{id,name,phone,icon}] of the account's Signal contacts. */
+    fun signalPeople(acc: String): org.json.JSONArray = runCatching { org.json.JSONArray(Mobile.signalPeople(acc)) }.getOrDefault(org.json.JSONArray())
+    /** Opens a chat with a contact's id or a phone number; [done] gets (error, chat key). */
+    fun signalOpen(acc: String, who: String, done: (String?, String) -> Unit) = io.launch {
+        val r = runCatching { Mobile.signalOpen(acc, who) }
+        kotlinx.coroutines.withContext(Dispatchers.Main) { done(r.exceptionOrNull()?.let { it.message ?: "Failed" }, r.getOrNull()?.let { "$acc|$it" }.orEmpty()) }
+    }
+
     fun telegramStart(acc: String, apiId: Long, hash: String, phone: String) = io.launch {
         setLogin(acc, LoginEvent("busy"))
         runCatching { Mobile.configureTelegram(acc, apiId, hash); Mobile.telegramSendCode(acc, phone) }

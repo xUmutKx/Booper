@@ -1115,6 +1115,12 @@ fun NewChatScreen() {
         (q.count { it.isDigit() } >= 4 && normDigits(q).let { n -> normDigits(c.title).contains(n) || normDigits(c.id.substringBefore('@')).contains(n) })) }.sortedByDescending { if (it.order > 1_000_000_000_000L) it.order else timeRank(it.time, it.order) }
     val digits = normDigits(q)
     val wa = accounts.firstOrNull { it.network == Network.WHATSAPP && it.loggedIn }
+    val sg = accounts.filter { it.network == Network.SIGNAL && it.loggedIn && it.enabled }.map { it.id }
+    val sgPeople by androidx.compose.runtime.produceState(emptyList<Pair<String, org.json.JSONObject>>(), sg) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { sg.flatMap { a -> app.booper.engine.Native.signalPeople(a).let { l -> (0 until l.length()).map { a to l.getJSONObject(it) } } } }
+    }
+    val sgCtx = androidx.compose.ui.platform.LocalContext.current
+    fun sgOpen(acc: String, who: String) { app.booper.engine.Native.signalOpen(acc, who) { e, key -> if (e != null) android.widget.Toast.makeText(sgCtx, L(e), android.widget.Toast.LENGTH_LONG).show() else { Nav.pop(); Nav.openChat(key) } } }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().navigationBarsPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null) }
@@ -1135,6 +1141,11 @@ fun NewChatScreen() {
                     Nav.pop(); Nav.openChat(key)
                 }
             }
+            // Signal: people without a chat yet, and any phone number
+            sgPeople.filter { (a, o) -> q.length >= 2 && o.optString("name").contains(q, true) && Store.chat("$a|" + o.getString("id")) == null }.take(20).forEach { (a, o) ->
+                item { NewRow(Icons.Outlined.Mail, o.optString("name") + " · Signal") { sgOpen(a, o.getString("id")) } }
+            }
+            if (digits.length >= 8) sg.forEach { a -> item { NewRow(Icons.Outlined.Mail, L("Message") + " +$digits · Signal") { sgOpen(a, "+$digits") } } }
             accounts.filter { it.network.kind == Kind.AI && it.loggedIn }.forEach { a -> item { NewRow(Icons.Outlined.Add, L("New chat") + " · " + a.name) { Nav.pop(); Nav.openChat(Ai.newChat(a)) } } }
             if (q.isBlank() && frequent.isNotEmpty()) {
                 item { Text(L("Frequently Contacted"), Modifier.padding(start = 24.dp, top = 18.dp, bottom = 6.dp), fontSize = 16.sp) }

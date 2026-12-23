@@ -8,7 +8,7 @@ enum class Kind { NATIVE, WEB, AI }
 
 /**
  * Supported networks.
- * NATIVE = in-process Go core (no browser): WhatsApp (whatsmeow), Telegram (gotd), Instagram (private mobile API), Discord (its own gateway).
+ * NATIVE = in-process Go core (no browser): WhatsApp (whatsmeow), Telegram (gotd), Instagram (private mobile API), Discord (its own gateway), Signal (signalmeow + libsignal).
  * WEB    = networks without any open protocol library (TikTok etc.): official site in a hidden session, native UI on top.
  * AI     = chat assistants over their official HTTP APIs with your own key.
  */
@@ -26,6 +26,7 @@ enum class Network(
     WHATSAPP("whatsapp", "WhatsApp", "", 0xFF25D366, Kind.NATIVE, "WA"),
     TELEGRAM("telegram", "Telegram", "", 0xFF2AABEE, Kind.NATIVE, "TG"),
     INSTAGRAM("instagram", "Instagram", "", 0xFFE1306C, Kind.NATIVE, "IG"),
+    SIGNAL("signal", "Signal", "", 0xFF3A76F0, Kind.NATIVE, "SG"),
     TIKTOK("tiktok", "TikTok", "https://www.tiktok.com/messages", 0xFFFE2C55, Kind.WEB, "TT", "https://www.tiktok.com/login/phone-or-email/email"),
     MESSENGER("messenger", "Messenger", "https://www.facebook.com/messages/", 0xFF0084FF, Kind.WEB, "FB", "https://m.facebook.com/login/"),
     REDDIT("reddit", "Reddit", "https://chat.reddit.com/", 0xFFFF4500, Kind.WEB, "RD", "https://www.reddit.com/login/"),
@@ -201,6 +202,7 @@ val Network.tile: Int get() = when (this) {
     Network.TELEGRAM -> app.booper.R.drawable.net_telegram
     Network.INSTAGRAM -> app.booper.R.drawable.net_instagram
     Network.TIKTOK -> app.booper.R.drawable.net_tiktok
+    Network.SIGNAL -> app.booper.R.drawable.net_signal
     Network.MESSENGER -> app.booper.R.drawable.net_messenger
     Network.REDDIT -> app.booper.R.drawable.net_reddit
     Network.DISCORD -> app.booper.R.drawable.net_discord

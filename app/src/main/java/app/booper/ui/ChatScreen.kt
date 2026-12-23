@@ -917,7 +917,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                 else Toast.makeText(ctx, L("Clipboard is empty"), Toast.LENGTH_SHORT).show()
             } }
             item { AttachBtn(Icons.Outlined.Folder, L("Files")) { attach = false; pickFile.launch(arrayOf("*/*")) } }
-            if (acc?.network == Network.WHATSAPP || acc?.network == Network.TELEGRAM || acc?.network == Network.DISCORD)
+            if (acc?.network == Network.WHATSAPP || acc?.network == Network.TELEGRAM || acc?.network == Network.DISCORD || acc?.network == Network.SIGNAL)
                 item { AttachBtn(Icons.Outlined.Gif, L("GIF")) { attach = false; pickGif.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.SingleMimeType("image/gif"))) } }
             item { AttachBtn(Icons.Outlined.EmojiEmotions, L("Emojis")) { attach = false; emojis = true } }
             item { AttachBtn(Icons.Outlined.StickyNote2, L("Stickers")) { attach = false; stickers = true } }
@@ -1061,7 +1061,7 @@ private fun bubbleShape(out: Boolean, r: Int, tails: Boolean, grouped: Boolean):
 /** Dark-theme outgoing bubble colour of each network's own app. */
 private fun nativeBubble(n: Network): Long = when (n) {
     Network.WHATSAPP -> 0xFF005C4B; Network.TELEGRAM -> 0xFF2B5278; Network.INSTAGRAM -> 0xFF6E3AF0
-    Network.MESSENGER -> 0xFF0A7CFF; Network.DISCORD -> 0xFF4752C4; Network.TIKTOK -> 0xFFD8264A
+    Network.MESSENGER -> 0xFF0A7CFF; Network.DISCORD -> 0xFF4752C4; Network.TIKTOK -> 0xFFD8264A; Network.SIGNAL -> 0xFF2C6BED
     else -> n.color
 }
 
@@ -1483,9 +1483,9 @@ fun ChatInfoScreen(key: String) {
     var gVer by remember { mutableStateOf(0) }
     var gEdit by remember { mutableStateOf("") }        // "name" | "topic" | "add"
     var gLink by remember { mutableStateOf<String?>(null) }
-    val groupOk = c?.group == true && (acc?.network == Network.WHATSAPP || acc?.network == Network.TELEGRAM)
+    val groupOk = c?.group == true && (acc?.network == Network.WHATSAPP || acc?.network == Network.TELEGRAM || acc?.network == Network.SIGNAL)
     // WhatsApp lets every member edit name/description unless "only admins can edit" is on
-    val canEdit = gAdmin || (acc?.network == Network.WHATSAPP && !gLocked)
+    val canEdit = gAdmin || ((acc?.network == Network.WHATSAPP || acc?.network == Network.SIGNAL) && !gLocked)
     fun gRun(action: String, arg: String = "", done: (String) -> Unit = { gVer++ }) = scope.launch {
         val res = withContext(Dispatchers.IO) { runCatching { Native.groupAction(key, action, arg) } }
         res.onSuccess { done(it) }.onFailure { Toast.makeText(ctx, L("Failed") + ": " + (it.message ?: ""), Toast.LENGTH_LONG).show() }
