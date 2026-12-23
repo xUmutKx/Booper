@@ -584,7 +584,7 @@ private val TR: Map<String, String> = hashMapOf(
     "It goes when they come online" to "Çevrimiçi olunca gidecek",
     "Cancel if they reply first" to "Önce cevap gelirse iptal et",
     "Appear offline on WhatsApp" to "WhatsApp'ta çevrimdışı görün",
-    "You are never shown as online. WhatsApp then does not show you who else is online either." to "Hiç çevrimiçi görünmezsin. WhatsApp bu durumda başkalarının çevrimiçi olduğunu da göstermez.",
+    "Booper does not send that you are online, and still asks who else is. WhatsApp may not answer while you are offline." to "Booper çevrimiçi olduğunu göndermez, başkalarınınkini yine ister. WhatsApp sen çevrimdışıyken cevap vermeyebilir.",
     "Hide that you are typing" to "Yazıyor bilgisini gizle",
     "Shoulder surfing filter" to "Omuz sörfü filtresi",
     "In chats only the lines around your finger can be read" to "Sohbette yalnız parmağının çevresi okunur",

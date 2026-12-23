@@ -18,8 +18,8 @@ import (
 
 var invisible atomic.Bool
 
-// SetInvisible keeps WhatsApp from being told that this phone is online. WhatsApp then tells nothing about
-// others being online either.
+// SetInvisible keeps WhatsApp from being told that this phone is online. Others are still subscribed to;
+// WhatsApp may hold their presence back from a client that is not online itself.
 func SetInvisible(on bool) { invisible.Store(on) }
 
 func (a *waAccount) online(ctx context.Context) {

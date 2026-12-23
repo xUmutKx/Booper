@@ -52,7 +52,7 @@ object Native : Listener {
             !cm.isActiveNetworkMetered
         }.getOrDefault(true)
         Mobile.setAutoGroups(Prefs.v.autoGroups)
-        Mobile.setInvisible(app.booper.data.Extra.flag("invisible"))
+        Mobile.setInvisible(app.booper.data.Extra.flag("invisible", true))
         val calm = ok && !(app.booper.data.Extra.flag("noRoaming") && roaming()) && !(app.booper.data.Extra.flag("noLowBattery") && battery() < 20)
         Prefs.v.let { Mobile.setAutoDownload(calm && it.autoPhotos, calm && it.autoVideos, calm && it.autoAudio) }
     }
