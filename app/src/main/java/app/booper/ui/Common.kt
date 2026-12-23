@@ -359,7 +359,11 @@ fun Modifier.vScrollbar(state: androidx.compose.foundation.lazy.LazyListState): 
     if (total > 0 && vis.isNotEmpty() && vis.size < total) {
         val h = size.height
         val barH = (h * vis.size / total).coerceIn(minOf(48f, h), h)
-        val y = ((h - barH) * (state.firstVisibleItemIndex.toFloat() / (total - vis.size).coerceAtLeast(1))).coerceIn(0f, h - barH)
+        val first = vis.first()
+        val part = if (first.size > 0) (state.firstVisibleItemScrollOffset.toFloat() / first.size).coerceIn(0f, 1f) else 0f
+        val f = if (!state.canScrollForward) 1f else ((state.firstVisibleItemIndex + part) / (total - vis.size).coerceAtLeast(1)).coerceIn(0f, 1f)
+        // a chat counts from its newest message at the bottom
+        val y = (h - barH) * if (info.reverseLayout) 1f - f else f
         drawRoundRect(Color.White.copy(alpha = 0.35f), Offset(size.width - 6f, y), Size(4f, barH), CornerRadius(2f, 2f))
     }
 }

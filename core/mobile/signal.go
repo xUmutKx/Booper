@@ -1288,6 +1288,7 @@ func (a *sgAccount) sendText(chat, text, replyTo string) (string, error) {
 	if err = a.write(ctx, cli, m, text); err != nil {
 		return "", err
 	}
+	sgTag(a.id, chat, m)
 	a.stamp(cli, chat, m)
 	if err = a.deliver(ctx, cli, chat, signalmeow.WrapDataMessage(m)); err != nil {
 		return "", err
@@ -1355,6 +1356,7 @@ func (a *sgAccount) sendMedia(ctx context.Context, chat, mime, name string, data
 	if err = a.write(ctx, cli, m, caption); err != nil {
 		return "", err
 	}
+	sgTag(a.id, chat, m)
 	a.stamp(cli, chat, m)
 	if err = a.deliver(ctx, cli, chat, signalmeow.WrapDataMessage(m)); err != nil {
 		return "", err
@@ -1491,6 +1493,7 @@ func (a *sgAccount) editMsg(chat, id, text string) {
 		a.quote(m, chat, j.QID) // an edit without it would take the answered message away
 	}
 	if err = a.write(ctx, cli, m, text); err == nil {
+		sgTag(a.id, chat, m)
 		a.stamp(cli, chat, m)
 		err = a.deliver(ctx, cli, chat, signalmeow.WrapEditMessage(&signalpb.EditMessage{TargetSentTimestamp: proto.Uint64(a.rev(id, ts)), DataMessage: m}))
 	}

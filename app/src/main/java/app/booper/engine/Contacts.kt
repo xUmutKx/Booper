@@ -47,8 +47,15 @@ object Contacts {
     /** WhatsApp LIDs are 13+ digit ids with no phone number behind them. */
     fun isLid(s: String) = s.trim().let { t -> t.length >= 13 && t.all { it.isDigit() } }
 
+    private val tag = Regex("""@(\+\d{8,15})(?!\d)""")
+    /** "@+905551234567" of someone the network has no name for: the address book may have one. */
+    fun tags(t: String): String = if ("@+" !in t) t else tag.replace(t) { "@" + name(it.groupValues[1]) }
+
+    fun byPhone(phone: String): String? = key(phone).takeIf { it.length >= 7 }?.let { map[it] }
+
     /** Rewrites a "+905551234567: text" preview prefix. */
-    fun preview(p: String): String {
+    fun preview(line: String): String {
+        val p = tags(line)
         if (map.isEmpty()) return p
         val i = p.indexOf(": "); if (i <= 0) return p
         val who = p.substring(0, i); val r = name(who)

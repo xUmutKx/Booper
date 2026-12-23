@@ -848,6 +848,9 @@ func (a *tgAccount) sendText(chat, text, replyTo string) (string, error) {
 		return "", err
 	}
 	req := &tg.MessagesSendMessageRequest{Peer: peer, Message: text, RandomID: randID()}
+	if e := a.tagged(chat, text); len(e) > 0 {
+		req.SetEntities(e)
+	}
 	if id, err := strconv.Atoi(replyTo); err == nil && id > 0 {
 		req.SetReplyTo(&tg.InputReplyToMessage{ReplyToMsgID: id})
 	}
@@ -945,7 +948,11 @@ func (a *tgAccount) sendMediaCtx(ctx context.Context, chat, mime, name string, d
 		}
 		media = ud
 	}
-	_, err = a.api.MessagesSendMedia(ctx, &tg.MessagesSendMediaRequest{Peer: peer, Media: media, Message: caption, RandomID: randID()})
+	req := &tg.MessagesSendMediaRequest{Peer: peer, Media: media, Message: caption, RandomID: randID()}
+	if e := a.tagged(chat, caption); len(e) > 0 {
+		req.SetEntities(e)
+	}
+	_, err = a.api.MessagesSendMedia(ctx, req)
 	if err != nil {
 		return "", err
 	}
@@ -1084,7 +1091,11 @@ func (a *tgAccount) editMsg(chat, msgID, text string) {
 	if err != nil || err2 != nil {
 		return
 	}
-	_, err = a.api.MessagesEditMessage(a.ctx, &tg.MessagesEditMessageRequest{Peer: peer, ID: id, Message: text})
+	req := &tg.MessagesEditMessageRequest{Peer: peer, ID: id, Message: text}
+	if e := a.tagged(chat, text); len(e) > 0 {
+		req.SetEntities(e)
+	}
+	_, err = a.api.MessagesEditMessage(a.ctx, req)
 	fail(a.id, "edit", err)
 }
 

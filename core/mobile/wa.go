@@ -824,6 +824,10 @@ func (a *waAccount) toMsg(e *events.Message) (jMsg, bool) {
 		m.Text = a.learnPoll(e.Info, pollOf(msg))
 	}
 	a.context(&m, contextOf(msg))
+	if len(contextOf(msg).GetMentionedJID()) > 0 {
+		a.learnGroup(e.Info.Chat)
+	}
+	a.nameAll(&m, contextOf(msg))
 	if e.IsViewOnce || viewOnceFlag(msg) {
 		m.VO = true
 		if len(m.Media) == 0 && m.Text != "" {
@@ -898,7 +902,11 @@ func (a *waAccount) sendText(chat, text, replyTo string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	wire, who := waTagged(a.id, chat, text)
 	msg := &waE2E.Message{Conversation: proto.String(text)}
+	if who != nil {
+		msg = &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: proto.String(wire), ContextInfo: who}}
+	}
 	if replyTo != "" {
 		a.mu.Lock()
 		sender := a.senders[replyTo]
@@ -907,7 +915,8 @@ func (a *waAccount) sendText(chat, text, replyTo string) (string, error) {
 		if !sender.IsEmpty() {
 			ci.Participant = proto.String(sender.String())
 		}
-		msg = &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: proto.String(text), ContextInfo: ci}}
+		ci.MentionedJID = who.GetMentionedJID()
+		msg = &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: proto.String(wire), ContextInfo: ci}}
 	}
 	resp, err := a.client.SendMessage(context.Background(), jid, msg)
 	if err != nil {
@@ -962,12 +971,14 @@ func (a *waAccount) sendMediaCtx(ctx context.Context, chat, mime, name string, d
 		return "", err
 	}
 	ln := proto.Uint64(uint64(len(data)))
+	shown := caption
+	caption, who := waTagged(a.id, chat, caption)
 	switch kind {
 	case "image":
-		msg = &waE2E.Message{ImageMessage: &waE2E.ImageMessage{Caption: proto.String(caption), Mimetype: proto.String(mime), URL: &up.URL, DirectPath: &up.DirectPath,
+		msg = &waE2E.Message{ImageMessage: &waE2E.ImageMessage{ContextInfo: who, Caption: proto.String(caption), Mimetype: proto.String(mime), URL: &up.URL, DirectPath: &up.DirectPath,
 			MediaKey: up.MediaKey, FileEncSHA256: up.FileEncSHA256, FileSHA256: up.FileSHA256, FileLength: ln, ViewOnce: proto.Bool(viewOnce)}}
 	case "video":
-		msg = &waE2E.Message{VideoMessage: &waE2E.VideoMessage{Caption: proto.String(caption), Mimetype: proto.String(mime), URL: &up.URL, DirectPath: &up.DirectPath,
+		msg = &waE2E.Message{VideoMessage: &waE2E.VideoMessage{ContextInfo: who, Caption: proto.String(caption), Mimetype: proto.String(mime), URL: &up.URL, DirectPath: &up.DirectPath,
 			MediaKey: up.MediaKey, FileEncSHA256: up.FileEncSHA256, FileSHA256: up.FileSHA256, FileLength: ln, ViewOnce: proto.Bool(viewOnce), GifPlayback: proto.Bool(gif)}}
 	case "audio":
 		ptt := strings.Contains(mime, "ogg") || strings.Contains(mime, "opus")
@@ -987,7 +998,7 @@ func (a *waAccount) sendMediaCtx(ctx context.Context, chat, mime, name string, d
 			msg = &waE2E.Message{ViewOnceMessageV2Extension: &waE2E.FutureProofMessage{Message: msg}}
 		}
 	default:
-		msg = &waE2E.Message{DocumentMessage: &waE2E.DocumentMessage{Caption: proto.String(caption), FileName: proto.String(name), Title: proto.String(name), Mimetype: proto.String(mime),
+		msg = &waE2E.Message{DocumentMessage: &waE2E.DocumentMessage{ContextInfo: who, Caption: proto.String(caption), FileName: proto.String(name), Title: proto.String(name), Mimetype: proto.String(mime),
 			URL: &up.URL, DirectPath: &up.DirectPath, MediaKey: up.MediaKey, FileEncSHA256: up.FileEncSHA256, FileSHA256: up.FileSHA256, FileLength: ln}}
 	}
 	var extra []whatsmeow.SendRequestExtra
@@ -999,6 +1010,7 @@ func (a *waAccount) sendMediaCtx(ctx context.Context, chat, mime, name string, d
 		return "", err
 	}
 	key := "wa_" + safe(resp.ID)
+	caption = shown
 	if viewOnce {
 		caption = strings.TrimSpace("View once " + caption)
 	}
@@ -1101,7 +1113,11 @@ func (a *waAccount) editMsg(chat, msgID, text string) {
 	if err != nil {
 		return
 	}
-	_, err = a.client.SendMessage(context.Background(), jid, a.client.BuildEdit(jid, msgID, &waE2E.Message{Conversation: proto.String(text)}))
+	m := &waE2E.Message{Conversation: proto.String(text)}
+	if wire, who := waTagged(a.id, chat, text); who != nil {
+		m = &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: proto.String(wire), ContextInfo: who}}
+	}
+	_, err = a.client.SendMessage(context.Background(), jid, a.client.BuildEdit(jid, msgID, m))
 	fail(a.id, "edit", err)
 }
 

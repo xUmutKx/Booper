@@ -47,6 +47,7 @@ func (a *waAccount) groupInfoFull(chat string) string {
 	if err != nil {
 		return "{}"
 	}
+	a.learnParticipants(gi)
 	out := groupInfo{Name: gi.Name, Description: gi.Topic, Announce: gi.IsAnnounce, Locked: gi.IsLocked}
 	var me, meLID string
 	if a.client.Store.ID != nil {
@@ -63,6 +64,9 @@ func (a *waAccount) groupInfoFull(chat string) string {
 		admin := p.IsAdmin || p.IsSuperAdmin
 		if isMe && admin {
 			out.IAmAdmin = true
+		}
+		if isMe && a.client.Store.PushName != "" {
+			name = a.client.Store.PushName
 		}
 		out.People = append(out.People, groupPart{ID: p.JID.String(), Name: name, Phone: phone, Admin: admin, Me: isMe})
 	}

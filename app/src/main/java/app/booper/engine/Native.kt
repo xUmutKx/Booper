@@ -364,6 +364,54 @@ object Native : Listener {
         runCatching { Mobile.editMessage(key.substringBefore('|'), net(key), chatId(key), id, text) }
         Store.rewrite(key, id, text)
     }
+    /** Chat -> the people in it who can be named with an "@". */
+    val people = androidx.compose.runtime.mutableStateMapOf<String, List<app.booper.ui.GroupPerson>>()
+    private val peopleAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    fun tag(key: String, p: app.booper.ui.GroupPerson) { if (p.id.isNotBlank()) runCatching { Mobile.tagPerson(key.substringBefore('|'), chatId(key), p.name, p.id) } }
+    /** Asks the network, at most every ten minutes; not for the main thread. */
+    fun loadPeople(key: String) {
+        val n = Store.account(key.substringBefore('|'))?.network ?: return
+        if (!Store.isCrowd(key) || key.endsWith("@newsletter")) return
+        val now = System.currentTimeMillis()
+        if (now - (peopleAt[key] ?: 0L) < 600_000L) return
+        val l = when (n) {
+            app.booper.data.Network.WHATSAPP, app.booper.data.Network.TELEGRAM, app.booper.data.Network.SIGNAL -> runCatching {
+                val a = JSONObject(groupDetails(key)).optJSONArray("people") ?: JSONArray()
+                (0 until a.length()).map { a.getJSONObject(it) }.mapNotNull { o ->
+                    val phone = o.optString("phone"); val raw = o.optString("name").trimStart('~', '@').trim()
+                    val shown = Contacts.byPhone(phone) ?: raw.takeIf { it.isNotBlank() }?.let { Contacts.name(it) } ?: phone.takeIf { it.isNotBlank() }?.let { Contacts.name("+$it") } ?: return@mapNotNull null
+                    app.booper.ui.GroupPerson(o.optString("id"), shown, phone, o.optBoolean("admin"), o.optBoolean("me"), raw)
+                }
+            }.getOrDefault(emptyList())
+            // Discord finds the person behind a name itself: whoever wrote here can be named
+            app.booper.data.Network.DISCORD -> Store.messages.value[key].orEmpty().filter { !it.out && it.sender.isNotBlank() }.map { it.sender }.distinct().map { app.booper.ui.GroupPerson("", it, "", false, false) }
+            else -> return
+        }.sortedBy { it.name.lowercase() }
+        if (l.isEmpty()) return
+        peopleAt[key] = now
+        l.forEach { tag(key, it) }
+        io.launch(kotlinx.coroutines.Dispatchers.Main) { people[key] = l }
+    }
+    private val idTag = Regex("""@\d{6,20}""")
+    /** Messages kept from before with "@137112972214290" in them get the names. */
+    fun nameOld(acc: String, only: String? = null) {
+        if (Store.account(acc)?.network != app.booper.data.Network.WHATSAPP) return
+        io.launch {
+            Store.chats.value[acc].orEmpty().filter { (only == null || it.key == only) && Store.isCrowd(it.key) }.forEach { c ->
+                val ms = Store.messages.value[c.key].orEmpty().filter { idTag.containsMatchIn(it.text) || idTag.containsMatchIn(it.quoted) }
+                if (ms.isEmpty() && !idTag.containsMatchIn(c.preview)) return@forEach
+                val old = (listOf(c.preview) + ms.flatMap { listOf(it.text, it.quoted) }).distinct()
+                val new = runCatching { JSONArray(Mobile.nameMentions(acc, c.id, JSONArray(old).toString())) }.getOrNull() ?: return@forEach
+                if (new.length() != old.size) return@forEach
+                val by = old.indices.associate { old[it] to Contacts.tags(new.getString(it)) }
+                ms.forEach { m ->
+                    val t = by[m.text] ?: m.text; val q = by[m.quoted] ?: m.quoted
+                    if (t != m.text || q != m.quoted) Store.editMessage(c.key, m.id) { if (it.text == m.text) it.copy(text = t, quoted = q) else it }
+                }
+                by[c.preview]?.takeIf { it != c.preview }?.let { p -> Store.setChatField(c.key) { if (it.preview == c.preview) it.copy(preview = p) else it } }
+            }
+        }
+    }
     /** Phone number (digits) behind a WhatsApp LID id, or "". */
     fun lidPhone(acc: String, id: String): String {
         if (!id.endsWith("@lid")) return ""
@@ -386,6 +434,7 @@ object Native : Listener {
     /** A text that is too long for the network goes out as several messages, one after the other. */
     private fun parts(key: String, text: String) = splitText(text, Store.account(key.substringBefore('|'))?.network?.textLimit ?: 20000)
     private fun sendParts(key: String, text: String, replyTo: String): Boolean {
+        if ('@' in text && !peopleAt.containsKey(key)) loadPeople(key)
         parts(key, text).forEachIndexed { i, p ->
             runCatching { Mobile.sendText(key.substringBefore('|'), net(key), chatId(key), p, if (i == 0) replyTo else "") }
                 .onFailure { Store.setStatus(key.substringBefore('|'), sendErr(key, it)); return false }
@@ -403,6 +452,7 @@ object Native : Listener {
         var tries = 0
         // what has left already is not sent a second time
         val left = ArrayDeque(parts(key, text))
+        if ('@' in text && !peopleAt.containsKey(key)) loadPeople(key)
         while (left.isNotEmpty() && tries < 6) {
             if (runCatching { Mobile.sendText(acc, net(key), chatId(key), left.first(), "") }.isSuccess) left.removeFirst()
             else { tries++; connect(acc); kotlinx.coroutines.delay(1200) }
@@ -486,9 +536,9 @@ object Native : Listener {
 
     private fun msgOf(o: JSONObject): Message {
         val med = o.optJSONArray("media") ?: JSONArray()
-        return Message(o.getString("id"), o.optBoolean("out"), o.optString("text").let { if (o.optString("id").startsWith("call_") || it in dcNotes) L(it) else it }, o.optString("time"), Contacts.name(o.optString("sender")),
+        return Message(o.getString("id"), o.optBoolean("out"), o.optString("text").let { if (o.optString("id").startsWith("call_") || it in dcNotes) L(it) else Contacts.tags(it) }, o.optString("time"), Contacts.name(o.optString("sender")),
             (0 until med.length()).map { i -> med.getJSONObject(i).let { Media(it.optString("type"), it.optString("src"), null, it.optInt("w"), it.optInt("h"), it.optString("dur")) } },
-            o.optString("react"), o.optString("quote"), o.optString("date"), o.optLong("ts"), viewOnce = o.optBoolean("vo"), replyId = o.optString("qid"), mention = o.optBoolean("me"), seen = o.optBoolean("seen"), delivered = o.optBoolean("dl"))
+            o.optString("react"), Contacts.tags(o.optString("quote")), o.optString("date"), o.optLong("ts"), viewOnce = o.optBoolean("vo"), replyId = o.optString("qid"), mention = o.optBoolean("me"), seen = o.optBoolean("seen"), delivered = o.optBoolean("dl"))
             .also { m -> if (o.optLong("dlAt") > 0) receipt(m.id, false, o.optLong("dlAt")); if (o.optLong("seenAt") > 0) receipt(m.id, true, o.optLong("seenAt")) }
             .also { m -> if (m.viewOnce) m.media.forEach { md -> voFiles.add(md.src.removePrefix("bm:").substringBefore('.')) } }
             .let { m -> if (m.viewOnce && m.id in voOpened()) m.copy(media = emptyList(), text = "vo:opened") else m }
@@ -576,6 +626,7 @@ object Native : Listener {
                     } + l.filter { it.id !in ids }
                 }
                 resolveLids(acc)
+                nameOld(acc)
             }
             "chat" -> {
                 val c = chatOf(acc, o.getJSONObject("chat"))
@@ -623,7 +674,7 @@ object Native : Listener {
                 else { if (m.ts > 0) Store.readElsewhere(key, m.ts); if (m.ts == 0L || System.currentTimeMillis() - m.ts < 10 * 60_000L) AutoArchive.onOutgoing(key) }
             }
             // a poll with new votes, an edited text, a live location that moved
-            "edited" -> Store.rewrite("$acc|${o.getString("chat")}", o.getString("id"), o.getString("text"))
+            "edited" -> Store.rewrite("$acc|${o.getString("chat")}", o.getString("id"), Contacts.tags(o.getString("text")))
             "revoked" -> {
                 val a = o.getJSONArray("ids"); val ids = (0 until a.length()).map { a.getString(it) }
                 val chat = o.optString("chat")
@@ -656,6 +707,7 @@ object Native : Listener {
                     l.map { c -> if (n.has(c.id) && (c.title.startsWith("+") || c.title == c.id || c.title.all { ch -> ch.isDigit() })) c.copy(title = n.getString(c.id)) else c }
                 }
                 resolveLids(acc)
+                nameOld(acc)
             }
             "typing" -> {
                 val ck = "$acc|${o.getString("chat")}"

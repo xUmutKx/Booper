@@ -203,6 +203,8 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -375,6 +377,11 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     // one entry per network: several ids of a person on the same network are a single chat
     val channels = remember(metaAll, home) { Store.channels(home) }
     var text by remember { mutableStateOf(Ui.drafts[key] ?: "") }
+    // the field with its cursor; text set from elsewhere puts the cursor at the end
+    var field by remember { mutableStateOf(TextFieldValue(text, TextRange(text.length))) }
+    val typed = if (field.text == text) field else TextFieldValue(text, TextRange(text.length))
+    fun put(v: TextFieldValue) { field = v; text = v.text }
+    LaunchedEffect(key) { withContext(Dispatchers.IO) { Native.loadPeople(key) }; Native.nameOld(key.substringBefore('|'), key) }
     // a chat that is sliding out must not take this back
     SideEffect { if (Engine.visibleChat == null || Engine.visibleChat == key) Ui.chatKey = key }
     var attach by remember { mutableStateOf(false) }
@@ -827,13 +834,14 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                             }
                         }
                     }
+                    TagList(key, typed) { put(it) }
                     Row(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 36.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(if (hd) "HD" else "SD", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp,
                             modifier = Modifier.clip(RoundedCornerShape(16.dp)).background(Color(0xFF2A2A2A)).clickable { hd = !hd }.padding(horizontal = 18.dp, vertical = 14.dp))
                         Spacer(Modifier.width(6.dp))
                         if (acc?.network == Network.WHATSAPP || acc?.network == Network.TELEGRAM) OnceButton(48.dp)
                         Spacer(Modifier.width(6.dp))
-                        TextField(text, { text = it }, Modifier.weight(1f), placeholder = { Text(L("Add a caption")) }, maxLines = 4,
+                        TextField(typed, { put(it) }, Modifier.weight(1f), placeholder = { Text(L("Add a caption")) }, maxLines = 4,
                             colors = TextFieldDefaults.colors(focusedContainerColor = Color(0xFF1C1C1E), unfocusedContainerColor = Color(0xFF1C1C1E), focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent, focusedTextColor = Color.White, unfocusedTextColor = Color.White),
                             shape = RoundedCornerShape(22.dp))
                         Spacer(Modifier.width(8.dp))
@@ -852,6 +860,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
             if (key in busy) Text(L("Stop"), Modifier.align(Alignment.CenterHorizontally).padding(4.dp).clip(CircleShape).background(Color(0xFF1C1C1E)).clickable { app.booper.engine.Ai.stop(key) }.padding(horizontal = 22.dp, vertical = 9.dp), color = Color.White, fontSize = 15.sp) }
         if (readOnly) Text(L("You cannot post here"), Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp).clip(RoundedCornerShape(22.dp))
             .border(1.dp, Color(0xFF3A3A3C), RoundedCornerShape(22.dp)).padding(vertical = 12.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (!readOnly && previewAt == null) TagList(key, typed) { put(it) }
         if (!readOnly) reply?.let { r ->
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(RoundedCornerShape(16.dp)).background(Color.Black).border(1.dp, Color.White.copy(alpha = 0.7f), RoundedCornerShape(16.dp)).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.AutoMirrored.Outlined.Reply, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp))
@@ -886,7 +895,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
             if (recording != null || voiceDraft != null) {
                 VoiceComposer(recording != null, recWave, recStart, voiceSecs, voiceDraft, Modifier.weight(1f), voicePart, onPart = { Voice.stop(); voicePart = it },
                     onPlay = { withVoice { f -> Voice.toggle("draft", f) } }, onCancel = { cancelVoice() })
-            } else PasteTarget(::queue, Modifier.weight(1f)) { TextField(text, { text = it; Native.typing(key, it.isNotBlank()) }, Modifier.fillMaxWidth().heightIn(max = 170.dp).focusRequester(focus),
+            } else PasteTarget(::queue, Modifier.weight(1f)) { TextField(typed, { put(it); Native.typing(key, it.text.isNotBlank()) }, Modifier.fillMaxWidth().heightIn(max = 170.dp).focusRequester(focus),
                 placeholder = { Text(L("Send a %s message").format(acc?.network?.title ?: ""), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 15.sp) },
                 colors = TextFieldDefaults.colors(focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
                     focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
@@ -1072,13 +1081,28 @@ private val linkRe = Regex("""(https?://|www\.)[^\s]+|(?<![\w@])(chat\.whatsapp\
 
 /** Text with tappable links (opens in the browser / the right app, invite links join inside Booper). */
 @Composable
-fun linkified(t: String): androidx.compose.ui.text.AnnotatedString {
+fun linkified(t: String, chatKey: String = ""): androidx.compose.ui.text.AnnotatedString {
+    val people = if (chatKey.isEmpty() || '@' !in t) emptyList() else Native.people[chatKey].orEmpty()
     val col = MaterialTheme.colorScheme.primary
-    return remember(t, col) {
+    return remember(t, col, people) {
         androidx.compose.ui.text.buildAnnotatedString {
             var i = 0
+            val tags = tagsIn(t, people)
+            // plain text up to [to], with the people named in it: a tap opens their info
+            fun plain(to: Int) {
+                tags.filter { it.from >= i && it.to <= to }.forEach { g ->
+                    append(t.substring(i, g.from))
+                    val style = androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.Bold)
+                    if (g.person.me) { pushStyle(style); append("@" + g.person.name); pop() }
+                    else withLink(androidx.compose.ui.text.LinkAnnotation.Clickable("person", androidx.compose.ui.text.TextLinkStyles(style.copy(textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline))) {
+                        openPerson(chatKey.substringBefore('|'), g.person.name, g.person.id, g.person.phone, chatKey)
+                    }) { append("@" + g.person.name) }
+                    i = g.to
+                }
+                append(t.substring(i, to)); i = to
+            }
             linkRe.findAll(t).forEach { mt ->
-                append(t.substring(i, mt.range.first))
+                plain(mt.range.first)
                 val raw = mt.value.trimEnd('.', ',', ')', '!', '?', ';', ':')
                 val url = if (raw.startsWith("http")) raw else "https://$raw"
                 withLink(androidx.compose.ui.text.LinkAnnotation.Clickable(url, androidx.compose.ui.text.TextLinkStyles(androidx.compose.ui.text.SpanStyle(color = col, textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline))) {
@@ -1088,7 +1112,7 @@ fun linkified(t: String): androidx.compose.ui.text.AnnotatedString {
                 append(mt.value.substring(raw.length))
                 i = mt.range.last + 1
             }
-            append(t.substring(i))
+            plain(t.length)
         }
     }
 }
@@ -1223,7 +1247,7 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
                     var expanded by remember(msg.id) { mutableStateOf(false) }
                     var overflow by remember(msg.id) { mutableStateOf(false) }
                     val maxL = if (expanded || s.collapseLines <= 0) Int.MAX_VALUE else s.collapseLines
-                    Text(if (obscure && !reveal) androidx.compose.ui.text.AnnotatedString(msg.text) else linkified(msg.text), color = fg, fontSize = s.msgFontSize.sp, lineHeight = (s.msgFontSize * 1.25f).sp, maxLines = maxL, overflow = TextOverflow.Ellipsis,
+                    Text(if (obscure && !reveal) androidx.compose.ui.text.AnnotatedString(msg.text) else linkified(msg.text, chatKey), color = fg, fontSize = s.msgFontSize.sp, lineHeight = (s.msgFontSize * 1.25f).sp, maxLines = maxL, overflow = TextOverflow.Ellipsis,
                         onTextLayout = { if (!expanded) overflow = it.hasVisualOverflow || (it.lineCount >= maxL && maxL != Int.MAX_VALUE && it.didOverflowHeight) },
                         modifier = Modifier.padding(start = 13.dp, end = 13.dp, top = 7.dp, bottom = if (overflow || expanded) 2.dp else 7.dp)
                             .let { if (obscure && !reveal && Build.VERSION.SDK_INT >= 31) it.blur(8.dp) else it })
@@ -2157,7 +2181,8 @@ private fun PopRow(icon: androidx.compose.ui.graphics.vector.ImageVector, text: 
     }
 }
 
-data class GroupPerson(val id: String, val name: String, val phone: String, val admin: Boolean, val me: Boolean)
+/** [alias]: the name they gave themselves, when the address book has another one. */
+data class GroupPerson(val id: String, val name: String, val phone: String, val admin: Boolean, val me: Boolean, val alias: String = "")
 
 @Composable
 private fun CallDialog(key: String, onDismiss: () -> Unit) {

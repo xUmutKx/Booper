@@ -18,7 +18,7 @@ func (a *waAccount) changed(e *events.Message, pm *waE2E.ProtocolMessage) {
 		emit("revoked", a.id, map[string]any{"chat": chat, "ids": []string{id}, "mine": e.Info.IsFromMe})
 	case waE2E.ProtocolMessage_MESSAGE_EDIT:
 		if t := editedText(pm.GetEditedMessage()); t != "" {
-			emit("edited", a.id, map[string]any{"chat": chat, "id": id, "text": t})
+			emit("edited", a.id, map[string]any{"chat": chat, "id": id, "text": a.named(t, contextOf(pm.GetEditedMessage()).GetMentionedJID())})
 		}
 	}
 }
@@ -55,6 +55,6 @@ func (a *waAccount) sealedEdit(e *events.Message) {
 		m = pm.GetEditedMessage()
 	}
 	if t := editedText(m); t != "" {
-		emit("edited", a.id, map[string]any{"chat": e.Info.Chat.String(), "id": sm.GetTargetMessageKey().GetID(), "text": t})
+		emit("edited", a.id, map[string]any{"chat": e.Info.Chat.String(), "id": sm.GetTargetMessageKey().GetID(), "text": a.named(t, contextOf(m).GetMentionedJID())})
 	}
 }
