@@ -652,6 +652,7 @@ private val TR: Map<String, String> = hashMapOf(
     "Ask for changes" to "Değişiklik iste",
     "Comment" to "Yorum",
     "Repository (owner/name)" to "Depo (sahip/ad)",
+    "Sakura tree" to "Sakura ağacı",
     "Votes" to "Oylar",
     "Votes are anonymous" to "Oylar gizli",
     "Color by sender" to "Gönderene göre renk",

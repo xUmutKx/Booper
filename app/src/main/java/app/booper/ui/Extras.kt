@@ -27,6 +27,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.AccessTime
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.TouchApp
+import androidx.compose.material.icons.outlined.SpaceBar
+import androidx.compose.material.icons.outlined.PanTool
+import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
@@ -143,7 +150,7 @@ fun UsageScreen() {
     val messages by Store.messages.collectAsState()
     val now = System.currentTimeMillis()
     val days = (6 downTo 0).map { back -> Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -back) }.timeInMillis }
-    val names = SimpleDateFormat("EEE", Locale(L("en")))
+    val names = SimpleDateFormat("EEE", Locale.getDefault())
     val since = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -6); set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0) }.timeInMillis
     val week = remember(messages) { messages.filterKeys { k -> Store.meta(k).let { !it.hidden && !it.locked } }.mapValues { e -> e.value.filter { it.ts in since..now } } }
     val all = remember(week) { week.values.flatten() }
@@ -335,20 +342,20 @@ fun ExtraRows(part: String) {
     var dlg by remember { mutableStateOf("") }
     if (part == "look") {
         val fonts = listOf("" to L("Default"), "serif" to L("Serif"), "mono" to L("Monospace"), "cursive" to L("Handwriting"), "condensed" to L("Narrow"))
-        MenuRow(androidx.compose.material.icons.Icons.Outlined.ArrowUpward, L("Font"), sub = fonts.firstOrNull { it.first == Extra.text("font") }?.second) {
+        MenuRow(Icons.Outlined.TextFields, L("Font"), sub = fonts.firstOrNull { it.first == Extra.text("font") }?.second) {
             Extra.put("font", fonts[(fonts.indexOfFirst { it.first == Extra.text("font") } + 1) % fonts.size].first)
         }
     }
     if (part == "customize") {
-        SwitchRow(Icons.Outlined.ArrowUpward, L("One-hand mode"), L("Everything starts lower on the screen"), Extra.flag("oneHand")) { Extra.set("oneHand", it) }
-        MenuRow(Icons.Outlined.ArrowUpward, L("Bottom bar"), sub = barOrder().joinToString(" · ") { id -> L(barItems.first { it.first == id }.second) }) { dlg = "bar" }
+        SwitchRow(Icons.Outlined.PanTool, L("One-hand mode"), L("Everything starts lower on the screen"), Extra.flag("oneHand")) { Extra.set("oneHand", it) }
+        MenuRow(Icons.Outlined.SpaceBar, L("Bottom bar"), sub = barOrder().joinToString(" · ") { id -> L(barItems.first { it.first == id }.second) }) { dlg = "bar" }
         val taps = listOf("" to L("Off"), "react" to L("React"), "reply" to L("Reply"), "copy" to L("Copy"))
-        MenuRow(Icons.Outlined.ArrowUpward, L("Double tap on a message"), sub = taps.firstOrNull { it.first == Extra.text("doubleTap") }?.second) {
+        MenuRow(Icons.Outlined.TouchApp, L("Double tap on a message"), sub = taps.firstOrNull { it.first == Extra.text("doubleTap") }?.second) {
             Extra.put("doubleTap", taps[(taps.indexOfFirst { it.first == Extra.text("doubleTap") } + 1) % taps.size].first)
         }
-        SwitchRow(Icons.Outlined.ArrowUpward, L("Show their time zone"), L("Chosen on the chat info page of each person"), Extra.flag("showZone")) { Extra.set("showZone", it) }
-        SwitchRow(Icons.Outlined.ArrowUpward, L("Reply later"), L("In the menu of a message; waiting ones stand on top of the chat"), Extra.flag("replyLater")) { Extra.set("replyLater", it) }
-        SwitchRow(Icons.Outlined.ArrowUpward, L("Copy with sender and time"), null, Extra.flag("copySign")) { Extra.set("copySign", it) }
+        SwitchRow(Icons.Outlined.Schedule, L("Show their time zone"), L("Chosen on the chat info page of each person"), Extra.flag("showZone")) { Extra.set("showZone", it) }
+        SwitchRow(Icons.Outlined.AccessTime, L("Reply later"), L("In the menu of a message; waiting ones stand on top of the chat"), Extra.flag("replyLater")) { Extra.set("replyLater", it) }
+        SwitchRow(Icons.Outlined.ContentCopy, L("Copy with sender and time"), null, Extra.flag("copySign")) { Extra.set("copySign", it) }
     }
     if (dlg == "bar") BarDialog { dlg = "" }
 }

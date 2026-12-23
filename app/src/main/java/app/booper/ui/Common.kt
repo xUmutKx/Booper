@@ -436,7 +436,7 @@ fun Modifier.vScrollbar(state: androidx.compose.foundation.lazy.LazyListState): 
     }
 }
 
-/** Soft animated particles behind the chat: 1 cherry blossoms, 2 supernova, 3 snow, 4 hearts, 5 stars, 6 bubbles, 7 black hole. */
+/** Soft animated particles behind the chat: 1 cherry blossoms, 2 supernova, 3 snow, 4 hearts, 5 stars, 6 bubbles, 7 black hole, 8 sakura tree. */
 @androidx.compose.runtime.Composable
 fun androidx.compose.ui.Modifier.bgAnimation(kind: Int): androidx.compose.ui.Modifier {
     if (kind == 0) return this
@@ -452,11 +452,25 @@ fun androidx.compose.ui.Modifier.bgAnimation(kind: Int): androidx.compose.ui.Mod
             drawCircle(Color.Black, core, center)
             drawCircle(Color(0xCCFFB066), core * 1.08f, center, style = androidx.compose.ui.graphics.drawscope.Stroke(2.5f * density))
         }
+        if (kind == 8) {
+            // a tree leaning in from the right, in bloom
+            val w = size.width; val h = size.height
+            val wood = Color(0xFF5A3A34).copy(alpha = 0.75f)
+            fun branch(x0: Float, y0: Float, x1: Float, y1: Float, thick: Float) = drawLine(wood, Offset(w * x0, h * y0), Offset(w * x1, h * y1), strokeWidth = thick * density, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+            branch(0.96f, 1.0f, 0.90f, 0.62f, 16f); branch(0.90f, 0.62f, 0.93f, 0.34f, 11f); branch(0.90f, 0.62f, 0.66f, 0.46f, 8f)
+            branch(0.92f, 0.44f, 0.72f, 0.24f, 6f); branch(0.93f, 0.34f, 1.0f, 0.20f, 5f); branch(0.72f, 0.50f, 0.55f, 0.52f, 4f)
+            listOf(0.66f to 0.46f, 0.72f to 0.24f, 0.93f to 0.33f, 0.55f to 0.52f, 1.0f to 0.20f, 0.80f to 0.36f, 0.84f to 0.55f).forEachIndexed { i, (bx, by) ->
+                for (k in 0 until 14) {
+                    val a = k * 2.4f + i; val r = (6f + (k * 7 % 23)) * density
+                    drawCircle(Color(if (k % 3 == 0) 0xFFFFD1DC else 0xFFF59BB4).copy(alpha = 0.55f), (3.5f + k % 4) * density, Offset(w * bx + kotlin.math.cos(a) * r, h * by + kotlin.math.sin(a) * r * 0.7f))
+                }
+            }
+        }
         seeds.forEach { sd ->
             val x0 = sd[0]; val y0 = sd[1]; val sz = sd[2]; val sp = sd[3]
             val p = (phase * (0.6f + sp) + y0) % 1f
             when (kind) {
-                1 -> {
+                1, 8 -> {
                     val x = ((x0 + kotlin.math.sin((p * 6.28f) + sp * 6f) * 0.06f).mod(1f)) * size.width
                     val y = p * size.height
                     rotate(p * 360f * (0.5f + sp), Offset(x, y)) {
