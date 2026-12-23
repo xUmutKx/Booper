@@ -382,6 +382,7 @@ object Native : Listener {
     fun igHighlights(acc: String, user: String): String = Mobile.igHighlights(acc, user)
     fun igHighlight(acc: String, id: String): String = Mobile.igHighlight(acc, id)
     fun igFollows(acc: String, user: String, kind: String, maxId: String, query: String): String = Mobile.igFollows(acc, user, kind, maxId, query)
+    fun igInstants(acc: String): String = Mobile.igInstants(acc)
     fun igStoryReply(acc: String, media: String, text: String) = Mobile.igStoryReply(acc, media, text)
     fun communities(acc: String): String = runCatching { Mobile.communities(acc, Store.account(acc)?.network?.id ?: "") }.getOrDefault("[]")
     fun groupDetails(key: String): String = runCatching { Mobile.groupDetails(key.substringBefore('|'), net(key), chatId(key)) }.getOrDefault("{}")

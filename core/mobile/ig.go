@@ -141,7 +141,7 @@ func signed(v map[string]any) url.Values {
 }
 
 // do performs a request and returns the decoded JSON object.
-func (a *igAccount) do(method, path string, form url.Values) (map[string]any, int, error) {
+func (a *igAccount) do(method, path string, form url.Values, extra ...string) (map[string]any, int, error) {
 	var body io.Reader
 	if form != nil {
 		body = strings.NewReader(form.Encode())
@@ -180,6 +180,10 @@ func (a *igAccount) do(method, path string, form url.Values) (map[string]any, in
 	}
 	if form != nil {
 		h.Set("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+	}
+	// further headers, as name and value in turn
+	for i := 0; i+1 < len(extra); i += 2 {
+		h.Set(extra[i], extra[i+1])
 	}
 	resp, err := a.http.Do(req)
 	if err != nil {

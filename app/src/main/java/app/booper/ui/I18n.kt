@@ -413,6 +413,7 @@ private val TR: Map<String, String> = hashMapOf(
     "Back to the top" to "Başa dön",
     "Followers" to "Takipçiler",
     "Following" to "Takip edilenler",
+    "No Instants right now" to "Şu an şipşak yok",
     "Votes" to "Oylar",
     "Votes are anonymous" to "Oylar gizli",
     "Color by sender" to "Gönderene göre renk",

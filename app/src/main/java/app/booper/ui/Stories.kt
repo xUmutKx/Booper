@@ -90,7 +90,7 @@ private val storyExtra = java.util.concurrent.ConcurrentHashMap<String, StoryExt
 /** Story items liked, by Instagram's id. */
 private val storyLikes = androidx.compose.runtime.mutableStateMapOf<String, Boolean>()
 
-data class StoryGroup(val who: String, val net: String, val items: List<Message>, val pic: String? = null, val close: Boolean = false) {
+data class StoryGroup(val who: String, val net: String, val items: List<Message>, val pic: String? = null, val close: Boolean = false, val instant: Boolean = false) {
     val network get() = app.booper.data.Network.entries.firstOrNull { it.title == net }
     val last get() = items.maxOf { it.ts }
     val hidden get() = who in hiddenStories()
@@ -232,6 +232,7 @@ fun StoryViewer(groups: List<StoryGroup>, start: Int, onClose: () -> Unit) {
     val bars = WindowInsets.systemBars.union(WindowInsets.displayCutout).asPaddingValues()
     androidx.compose.ui.window.Dialog(onClose, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         WholeScreen()
+        if (g.instant) NoScreenshots()
         Box(Modifier.fillMaxSize().background(Color.Black).padding(bars).pointerInput(gi, ii) {
             var downAt = 0L
             detectTapGestures(
@@ -284,10 +285,10 @@ fun StoryViewer(groups: List<StoryGroup>, start: Int, onClose: () -> Unit) {
                                 }
                             }) { Icon(if (liked) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder, L("Like"), tint = if (liked) Color(0xFFFF3B5C) else Color.White) }
                         }
-                        if (md != null) IconButton({
+                        if (md != null && !g.instant) IconButton({
                             scope.launch { android.widget.Toast.makeText(ctx, if (saveItem(ctx, GalleryItem(md.src, isVideo))) L("Saved to gallery") else L("Could not save"), android.widget.Toast.LENGTH_SHORT).show() }
                         }) { Icon(Icons.Outlined.Download, L("Save"), tint = Color.White) }
-                        if (md != null) IconButton({ sharing = true }) { Icon(Icons.Outlined.Share, L("Share"), tint = Color.White) }
+                        if (md != null && !g.instant) IconButton({ sharing = true }) { Icon(Icons.Outlined.Share, L("Share"), tint = Color.White) }
                         IconButton(onClose) { Icon(Icons.Outlined.Close, null, tint = Color.White) }
                     }
                 }
@@ -318,6 +319,16 @@ fun StoryViewer(groups: List<StoryGroup>, start: Int, onClose: () -> Unit) {
     }
 }
 
+@Composable
+private fun NoScreenshots() {
+    val view = androidx.compose.ui.platform.LocalView.current
+    androidx.compose.runtime.DisposableEffect(view) {
+        val w = (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+        w?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        onDispose { w?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
+    }
+}
+
 /**
  * Lets a dialog's window cover exactly the whole screen, under the status and navigation bar. Without this the content
  * of a full-screen dialog is taller than its window and whatever sits at the bottom is cut off.
@@ -338,6 +349,64 @@ private fun WholeScreen() {
 /** Instagram stories fetched last, so the row is there at once when a screen comes back. */
 private val igStoryCache = mutableStateOf(listOf<StoryGroup>())
 
+/** One line of rings with names; pinned people carry a pin. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun PeopleLine(line: List<StoryGroup>, open: (Int) -> Unit, hold: (StoryGroup) -> Unit) {
+    androidx.compose.foundation.lazy.LazyRow(Modifier.fillMaxWidth().padding(vertical = 6.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        items(line.size) { i ->
+            Column(Modifier.width(64.dp).combinedClickable(onClick = { open(i) }, onLongClick = { hold(line[i]) }), horizontalAlignment = Alignment.CenterHorizontally) {
+                StoryRing(line[i].who, 58, line[i].pic, line[i].hidden, line[i].network, line[i].close)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (isPinnedPerson(line[i].who)) Icon(Icons.Outlined.PushPin, L("Pinned"), Modifier.padding(end = 2.dp).size(11.dp))
+                    Text(line[i].who, fontSize = 11.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
+}
+
+private val instantCache = mutableStateOf(listOf<StoryGroup>())
+
+/** Instagram Instants on a line of their own. Looked at here, the sender is not told and they are not used up. */
+@Composable
+fun InstantsRow() {
+    var groups by instantCache
+    var err by remember { mutableStateOf("") }
+    var open by remember { mutableStateOf<Int?>(null) }
+    var menu by remember { mutableStateOf<StoryGroup?>(null) }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            Store.accounts.value.filter { it.enabled && it.network == app.booper.data.Network.INSTAGRAM }.map { a -> runCatching { instantGroups(app.booper.engine.Native.igInstants(a.id)) } }
+        }.let { got ->
+            err = got.firstNotNullOfOrNull { it.exceptionOrNull()?.message }.orEmpty()
+            if (got.any { it.isSuccess }) groups = got.flatMap { it.getOrDefault(emptyList()) }
+        }
+    }
+    val line = groups.sortedByDescending { isPinnedPerson(it.who) }
+    Text("Instants", Modifier.padding(start = 16.dp, top = 4.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+    if (err.isNotBlank()) Text(err, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    else if (line.isEmpty()) Text(L("No Instants right now"), Modifier.padding(horizontal = 16.dp, vertical = 4.dp), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    else PeopleLine(line, { open = it }, { menu = it })
+    open?.let { i -> StoryViewer(line, i) { open = null } }
+    menu?.let { g ->
+        androidx.compose.material3.AlertDialog(onDismissRequest = { menu = null }, confirmButton = { androidx.compose.material3.TextButton({ menu = null }) { Text(L("Close")) } },
+            title = { Text(g.who) }, text = { MenuRow(Icons.Outlined.PushPin, if (isPinnedPerson(g.who)) L("Unpin") else L("Pin")) { togglePinnedPerson(g.who); menu = null } })
+    }
+}
+
+private fun instantGroups(json: String): List<StoryGroup> {
+    val a = org.json.JSONArray(json)
+    return (0 until a.length()).map { i ->
+        val o = a.getJSONObject(i); val its = o.getJSONArray("items"); val who = o.optString("user")
+        StoryGroup(who, "Instagram", (0 until its.length()).map { k ->
+            val it = its.getJSONObject(k); val ts = it.optLong("ts")
+            Message("qs_${who}_${it.optString("id")}_$k", false, "", java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(ts)), who,
+                media = listOf(app.booper.data.Media(it.optString("type"), it.optString("url"))), ts = ts)
+        }, o.optString("pic").ifBlank { null }, instant = true)
+    }
+}
+
 /** Horizontal row of story rings shown above the inbox list. */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
@@ -350,22 +419,7 @@ fun StoriesRow() {
     var open by remember { mutableStateOf<Pair<List<StoryGroup>, Int>?>(null) }
     var menu by remember { mutableStateOf<StoryGroup?>(null) }
     if (groups.isEmpty()) return
-    // Instagram on one line, WhatsApp and the others on the next
-    Column {
-    listOf(groups.filter { it.network == app.booper.data.Network.INSTAGRAM }, groups.filter { it.network != app.booper.data.Network.INSTAGRAM }).filter { it.isNotEmpty() }.forEach { line ->
-        androidx.compose.foundation.lazy.LazyRow(Modifier.fillMaxWidth().padding(vertical = 6.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            items(line.size) { i ->
-                Column(Modifier.width(64.dp).combinedClickable(onClick = { open = line to i }, onLongClick = { menu = line[i] }), horizontalAlignment = Alignment.CenterHorizontally) {
-                    StoryRing(line[i].who, 58, line[i].pic, line[i].hidden, line[i].network, line[i].close)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (isPinnedPerson(line[i].who)) Icon(Icons.Outlined.PushPin, L("Pinned"), Modifier.padding(end = 2.dp).size(11.dp))
-                        Text(line[i].who, fontSize = 11.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                    }
-                }
-            }
-        }
-    }
-    }
+    PeopleLine(groups, { open = groups to it }, { menu = it })
     open?.let { (line, i) -> StoryViewer(line, i) { open = null } }
     menu?.let { g ->
         androidx.compose.material3.AlertDialog(onDismissRequest = { menu = null }, confirmButton = { androidx.compose.material3.TextButton({ menu = null }) { Text(L("Close")) } },
