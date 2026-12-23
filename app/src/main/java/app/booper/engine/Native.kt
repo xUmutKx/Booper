@@ -321,6 +321,7 @@ object Native : Listener {
     /** Who voted for what: {"hidden":true} or {"people":[...]}; blocks. */
     fun pollVoters(key: String, id: String): String = Mobile.pollVoters(key.substringBefore('|'), net(key), chatId(key), id)
     /** A person looked up for the profile screen (large picture, number, about); blocks. */
+    fun memberPic(acc: String, id: String): String = runCatching { Mobile.memberPic(acc, Store.account(acc)?.network?.id.orEmpty(), id) }.getOrDefault("")
     fun personCard(acc: String, chat: String, msg: String, id: String, name: String): String =
         Mobile.personCard(acc, Store.account(acc)?.network?.id.orEmpty(), chat.substringAfter('|'), msg, id, name)
     fun votePoll(key: String, id: String, picks: List<Int>, done: (String?) -> Unit) = io.launch {

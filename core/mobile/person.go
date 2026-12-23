@@ -328,3 +328,31 @@ func (a *tgAccount) pollVoters(chat, msgID string) ([]jVoter, bool, error) {
 	go a.avatars(faces)
 	return out, false, nil
 }
+
+// MemberPic is the address of one group member's picture in full size; empty when there is none or it is hidden.
+func MemberPic(acc, network, id string) string {
+	if network != "whatsapp" {
+		return ""
+	}
+	a := waEnsure(acc)
+	if a.init() != nil {
+		return ""
+	}
+	j, err := parseJID(id)
+	if err != nil {
+		return ""
+	}
+	j = j.ToNonAD()
+	ctx, stop := context.WithTimeout(context.Background(), 15*time.Second)
+	defer stop()
+	to := a.canon(j, types.EmptyJID)
+	for _, x := range []types.JID{to, j} {
+		if info, err := a.client.GetProfilePictureInfo(ctx, x, &whatsmeow.GetProfilePictureParams{}); err == nil && info != nil && info.URL != "" {
+			return info.URL
+		}
+		if to == j {
+			break
+		}
+	}
+	return ""
+}

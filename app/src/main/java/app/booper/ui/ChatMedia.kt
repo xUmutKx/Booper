@@ -254,7 +254,7 @@ fun PersonScreen(p: Screen.Person) {
             if (phone.isBlank() && acc?.network == Network.WHATSAPP) withContext(Dispatchers.IO) { Native.lidPhone(p.accId, p.id) }.takeIf { it.length >= 8 }?.let { phone = it }
             looking = false
         }
-        val small = chat?.avatarSrc() ?: Native.senderAvatars[p.name]
+        val small = MemberPics.byId[p.id] ?: chat?.avatarSrc() ?: Native.senderAvatars[p.name]
         val large = card?.optString("pic")?.takeIf { it.isNotBlank() }
         val pic = large ?: small
         Box(Modifier.clip(androidx.compose.foundation.shape.CircleShape).clickable { pic?.let { Nav.push(Screen.MediaView(it)) } }) {

@@ -412,6 +412,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     var recording by remember { mutableStateOf<MediaRecorder?>(null) }
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
+    GroupFacesFor(key)
     val list = rememberLazyListState()
     val firstUnread = remember(key) { chat?.unread ?: 0 }
     val opened = remember(key) { System.currentTimeMillis() - 5000 }
@@ -1483,6 +1484,13 @@ private fun ChatSoundDialog(key: String, m: ChatMeta, onDismiss: () -> Unit) {
     })
 }
 
+private fun groupPeople(o: org.json.JSONObject): List<GroupPerson> {
+    val ps = o.optJSONArray("people")
+    return (0 until (ps?.length() ?: 0)).map { i -> ps!!.getJSONObject(i).let {
+        GroupPerson(it.optString("id"), app.booper.engine.Contacts.name(it.optString("name").ifBlank { "+" + it.optString("phone") }), it.optString("phone"), it.optBoolean("admin"), it.optBoolean("me"))
+    } }.sortedWith(compareByDescending<GroupPerson> { it.me }.thenByDescending { it.admin }.thenBy { it.name.lowercase() })
+}
+
 @Composable
 fun ChatInfoScreen(key: String) {
     if (Store.account(key.substringBefore('|'))?.network?.kind == Kind.AI) { AiInfoScreen(key); return }
@@ -1524,8 +1532,10 @@ fun ChatInfoScreen(key: String) {
     }
     var callDlg2 by remember { mutableStateOf(false) }
     if (callDlg2) CallDialog(key) { callDlg2 = false }
-    var gDesc by remember { mutableStateOf("") }
-    var gPeople by remember { mutableStateOf(listOf<GroupPerson>()) }
+    // what was shown last time is there at once, so the page does not jump when you come back from a member
+    val last = remember(key) { runCatching { org.json.JSONObject(GroupPages.details[key] ?: "{}") }.getOrDefault(org.json.JSONObject()) }
+    var gDesc by remember { mutableStateOf(last.optString("description")) }
+    var gPeople by remember { mutableStateOf(groupPeople(last)) }
     var gName by remember { mutableStateOf("") }
     var gAdmin by remember { mutableStateOf(false) }
     var gAnnounce by remember { mutableStateOf(false) }
@@ -1540,7 +1550,7 @@ fun ChatInfoScreen(key: String) {
         val res = withContext(Dispatchers.IO) { runCatching { Native.groupAction(key, action, arg) } }
         res.onSuccess { done(it) }.onFailure { Toast.makeText(ctx, L("Failed") + ": " + (it.message ?: ""), Toast.LENGTH_LONG).show() }
     }
-    var showPeople by remember { mutableStateOf(false) }
+    val showPeople = GroupPages.open[key] == true
     var pq by remember { mutableStateOf("") }
     var community by remember { mutableStateOf<Pair<String, List<String>>?>(null) }
     LaunchedEffect(key, gVer) {
@@ -1554,11 +1564,10 @@ fun ChatInfoScreen(key: String) {
                 }
             }
             runCatching {
-                val o = org.json.JSONObject(Native.groupDetails(key))
-                val ps = o.optJSONArray("people")
-                val l = (0 until (ps?.length() ?: 0)).map { i -> ps!!.getJSONObject(i).let {
-                    GroupPerson(it.optString("id"), app.booper.engine.Contacts.name(it.optString("name").ifBlank { "+" + it.optString("phone") }), it.optString("phone"), it.optBoolean("admin"), it.optBoolean("me"))
-                } }.sortedWith(compareByDescending<GroupPerson> { it.me }.thenByDescending { it.admin }.thenBy { it.name.lowercase() })
+                val json = Native.groupDetails(key)
+                if (json != "{}") GroupPages.details[key] = json
+                val o = org.json.JSONObject(json)
+                val l = groupPeople(o)
                 withContext(Dispatchers.Main) {
                     gDesc = o.optString("description"); gPeople = l; gName = o.optString("name"); gAdmin = o.optBoolean("iAmAdmin")
                     gAnnounce = o.optBoolean("announce"); gLocked = o.optBoolean("locked")
@@ -1600,7 +1609,7 @@ fun ChatInfoScreen(key: String) {
         onDispose { job.cancel(); if (Engine.visibleChat != key) Native.close(key) }
     }
     val off = app.booper.data.Prefs.s.collectAsState().value.infoHidden.split(',').toSet()
-    LazyColumn(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally, contentPadding = PaddingValues(bottom = 40.dp)) {
+    LazyColumn(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().navigationBarsPadding(), state = GroupPages.scroll.getOrPut(key) { androidx.compose.foundation.lazy.LazyListState() }, horizontalAlignment = Alignment.CenterHorizontally, contentPadding = PaddingValues(bottom = 40.dp)) {
         // holding a row hides it here and for all other chats; Settings has the list to bring it back
         fun row(id: String, always: Boolean = false, content: @Composable () -> Unit) { if (always || id !in off) item { Column(Modifier.onHold { hideInfo(id); Toast.makeText(ctx, L("Hidden. Settings, Customize, Chat info rows brings it back"), Toast.LENGTH_LONG).show() }) { content() } } }
         item { Row(Modifier.fillMaxWidth().padding(10.dp)) { IconButton({ Nav.pop() }) { Icon(Icons.Outlined.Close, null, Modifier.size(24.dp)) } } }
@@ -1628,12 +1637,15 @@ fun ChatInfoScreen(key: String) {
                 acc?.network?.title, acc?.name).joinToString(" · ")
             Text(sub, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
             if (c?.group != true) seenText(Store.linked(key))?.let { Text(it, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp)) }
-            Row(Modifier.padding(vertical = 20.dp), horizontalArrangement = Arrangement.spacedBy(56.dp)) {
+            Row(Modifier.padding(vertical = 20.dp), horizontalArrangement = Arrangement.spacedBy(40.dp)) {
                 Column(Modifier.clickable { callDlg2 = true }, horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(Icons.Outlined.Call, null, Modifier.size(24.dp)); Spacer(Modifier.height(8.dp)); Text(L("Call"), fontSize = 13.sp)
                 }
                 Column(Modifier.clickable { dlg = "info" }, horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(Icons.Outlined.AccountCircle, null, Modifier.size(24.dp)); Spacer(Modifier.height(8.dp)); Text(L("Info"), fontSize = 13.sp)
+                }
+                if (groupOk && "invite" !in off) Column(Modifier.clickable { gRun("invite") { gLink = it } }, horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Outlined.Link, null, Modifier.size(24.dp)); Spacer(Modifier.height(8.dp)); Text(L("Invite link"), fontSize = 13.sp)
                 }
                 // saved or not, the system editor lets you add the number as a new contact or to an existing one
                 if (chatPhone(c) != null) {
@@ -1645,6 +1657,23 @@ fun ChatInfoScreen(key: String) {
             }
         }
         if (groupOk) {
+            if (gPeople.isNotEmpty()) item {
+                MenuRow(Icons.Outlined.Group, L("People") + " (${gPeople.size})", trailing = { Row(verticalAlignment = Alignment.CenterVertically) { if (!showPeople) FaceStack(acc?.id.orEmpty(), gPeople); Icon(if (showPeople) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null, Modifier.padding(start = 6.dp)) } }) { GroupPages.open[key] = !showPeople }
+            }
+            if (showPeople) {
+                item { OutlinedTextField(pq, { pq = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp), singleLine = true, placeholder = { Text(L("Search")) }, shape = RoundedCornerShape(24.dp)) }
+                items(gPeople.filter { pq.isBlank() || it.name.contains(pq, true) || it.phone.contains(pq) }) { gp ->
+                    val nm = if (gp.me) L("You") else gp.name; val ph = gp.phone; val adm = gp.admin
+                    Row(Modifier.fillMaxWidth().clickable(enabled = !gp.me) { openPerson(acc?.id.orEmpty(), gp.name, gp.id, gp.phone, key, gp.admin, gAdmin) }.padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        MemberFace(acc?.id.orEmpty(), gp.id, gp.name, 40, nameColor(nm))
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(nm, fontSize = 16.sp); if (ph.isNotBlank() && ph != nm.removePrefix("+")) Text("+$ph", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (adm) Text(L("Admin"), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
             community?.let { (cn, keys) ->
                 item { MenuRow(Icons.Outlined.Groups, L("Community") + ": " + cn, sub = "${keys.size - 1} " + L("groups")) {} }
                 item {
@@ -1679,33 +1708,12 @@ fun ChatInfoScreen(key: String) {
                     }
                 }
             }
-            if (canEdit) item { MenuRow(Icons.Outlined.Edit, L("Group name"), sub = gName.ifBlank { c?.title }) { gEdit = "name" } }
             if (gAdmin) item { MenuRow(Icons.Outlined.PersonAdd, L("Add members")) { gEdit = "add" } }
-            row("invite") { MenuRow(Icons.Outlined.Link, L("Invite link")) { gRun("invite") { gLink = it } } }
             if (acc?.network == Network.WHATSAPP && gAdmin) {
                 item { MenuRow(Icons.Outlined.Campaign, L("Only admins can send messages"), trailing = { BSwitch(gAnnounce) { v -> gAnnounce = v; gRun("announce", if (v) "1" else "0") } }) {
                     gAnnounce = !gAnnounce; gRun("announce", if (gAnnounce) "1" else "0") } }
                 item { MenuRow(Icons.Outlined.Lock, L("Only admins can edit group info"), trailing = { BSwitch(gLocked) { v -> gLocked = v; gRun("locked", if (v) "1" else "0") } }) {
                     gLocked = !gLocked; gRun("locked", if (gLocked) "1" else "0") } }
-            }
-            if (gPeople.isNotEmpty()) item {
-                MenuRow(Icons.Outlined.Group, L("People") + " (${gPeople.size})", trailing = { Icon(if (showPeople) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null) }) { showPeople = !showPeople }
-            }
-            if (showPeople) {
-                item { OutlinedTextField(pq, { pq = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp), singleLine = true, placeholder = { Text(L("Search")) }, shape = RoundedCornerShape(24.dp)) }
-                items(gPeople.filter { pq.isBlank() || it.name.contains(pq, true) || it.phone.contains(pq) }) { gp ->
-                    val nm = if (gp.me) L("You") else gp.name; val ph = gp.phone; val adm = gp.admin
-                    Row(Modifier.fillMaxWidth().clickable(enabled = !gp.me) { openPerson(acc?.id.orEmpty(), gp.name, gp.id, gp.phone, key, gp.admin, gAdmin) }.padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(36.dp).clip(CircleShape).background(Color.Black).border(1.dp, nameColor(nm), CircleShape), contentAlignment = Alignment.Center) {
-                            Text(nm.trimStart('~', '+', ' ').take(1).uppercase().ifBlank { "?" }, color = Color.White, fontWeight = FontWeight.Bold)
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(nm, fontSize = 16.sp); if (ph.isNotBlank() && ph != nm.removePrefix("+")) Text("+$ph", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        if (adm) Text(L("Admin"), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
             }
         }
         // merged people: the switch belongs to their TikTok chat
@@ -2235,7 +2243,19 @@ private fun CallDialog(key: String, onDismiss: () -> Unit) {
     val here = if (acc?.network == Network.WHATSAPP) app.booper.engine.Voip.target(key) else null
     AlertDialog(onDismissRequest = onDismiss, confirmButton = {}, title = { Text(L("Call")) }, text = {
         Column {
-            if (here != null) {
+            if (acc?.network == Network.WHATSAPP && Store.chat(key)?.group == true) {
+                val scope = rememberCoroutineScope()
+                val pkg = app.booper.engine.Calls.whatsApp(ctx)
+                if (pkg == null) Text(L("Group calls need the WhatsApp app"))
+                else MenuRow(Icons.Outlined.Call, L("Group call in the WhatsApp app"), sub = L("Opens the group there; press call")) {
+                    scope.launch {
+                        val link = withContext(Dispatchers.IO) { runCatching { Native.groupAction(key, "invite") } }
+                        onDismiss()
+                        link.onSuccess { l -> runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(l)).setPackage(pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
+                            .onFailure { e -> Toast.makeText(ctx.applicationContext, e.message, Toast.LENGTH_LONG).show() }
+                    }
+                }
+            } else if (here != null) {
                 MenuRow(Icons.Outlined.Call, L("WhatsApp voice call"), sub = L("In Booper, the WhatsApp app is not needed")) { onDismiss(); app.booper.engine.Calls.start(ctx, key, false) }
                 MenuRow(Icons.Outlined.Videocam, L("WhatsApp video call"), sub = L("New, may not work with every phone yet")) { onDismiss(); app.booper.engine.Calls.start(ctx, key, true) }
                 if (phone != null && app.booper.engine.Calls.whatsApp(ctx) != null) {
