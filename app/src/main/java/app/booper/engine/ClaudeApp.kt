@@ -1,5 +1,6 @@
 package app.booper.engine
 
+import org.json.JSONTokener
 import android.util.Base64
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,6 +50,12 @@ class ClaudeApp private constructor(val accId: String) {
             o.optJSONArray("data").strings().forEach { d -> runCatching { w.data?.invoke(d) } }
             if (o.has("end")) { waits.remove(o.optString("id")); w.done.complete(o.optInt("status") to o.optString("body")) }
         }
+        private const val DUET = "(function(){if(location.pathname.indexOf('/duet')!==0)return '[]';var o={},g=(/(?:^|; )lastActiveOrg=([^;]+)/.exec(document.cookie)||[])[1]||'';" +
+            "function add(i,n){if(!o[i])o[i]={id:i,name:'',org:g};if(n)o[i].name=n}" +
+            "[].forEach.call(document.querySelectorAll('[data-rail-room-id],a[href*=\"/duet/chan_\"]'),function(e){var i=e.getAttribute('data-rail-room-id')||(/chan_[0-9A-Za-z]+/.exec(e.getAttribute('href'))||[])[0];" +
+            "if(i)add(i,(e.getAttribute('aria-label')||e.innerText||'').split('\\n')[0].replace(/ channel$/,'').trim())});" +
+            "performance.getEntriesByType('resource').forEach(function(r){var m=/\\/channels\\/(chan_[0-9A-Za-z]+)/.exec(r.name);if(m)add(m[1],'')});" +
+            "return JSON.stringify(Object.keys(o).map(function(k){return o[k]}))})()"
         const val ROOT = "00000000-0000-4000-8000-000000000000"
     }
 
@@ -176,7 +183,7 @@ class ClaudeApp private constructor(val accId: String) {
     suspend fun loadChats() {
         val out = ArrayList<ClaudeRow>(); var err: Throwable? = null
         for (o in listOf(org) + (orgs - org)) try {
-            ask("GET", "/api/organizations/$o/chat_conversations?limit=80", org = o).optJSONArray("data").objects().forEach { c ->
+            ask("GET", "/api/organizations/$o/chat_conversations?limit=80", org = o).optJSONArray("data").objects().filter { !it.optBoolean("is_temporary") }.forEach { c ->
                 out += ClaudeRow(c.str("uuid"), "chat", c.str("name").ifBlank { L("New chat") }, "", isoTime(c.str("updated_at")), if (c.str("live_status").isNotEmpty() && c.str("live_status") != "idle") "working" else "", c.optBoolean("unread"), c.str("model"), o, c.optBoolean("is_starred"))
             }
         } catch (e: Failed) { err = e }
@@ -196,9 +203,35 @@ class ClaudeApp private constructor(val accId: String) {
         sessions = ask("GET", "/v1/code/sessions?limit=50").optJSONArray("data").objects().map(::row).sortedByDescending { it.at }
     }
     suspend fun loadSpaces() {
-        spaces = ask("GET", "/v1/code/channels?scope=joined&include_members=false&limit=50").optJSONArray("data").objects().filter { it.str("archived_at").isEmpty() }.map { c ->
-            ClaudeRow(c.str("id"), "duet", c.str("name").ifBlank { "Claude Duet" }, c.str("topic"), isoTime(c.str("last_message_at").ifBlank { c.str("updated_at") }), if (c.optBoolean("has_working_session")) "working" else "", c.optBoolean("has_unread"), org = org)
-        }.sortedWith(compareByDescending<ClaudeRow> { it.title.contains("duet", true) }.thenByDescending { it.at })
+        val found = LinkedHashMap<String, ClaudeRow>(); var err: Throwable? = null
+        // the rooms may belong to another of the account's organizations, and Duet's own conversation is not always among the joined ones
+        for (o in (listOf(org) + orgs).filter { it.isNotEmpty() }.distinct()) for (scope in listOf("scope=joined&", "")) try {
+            val r = ask("GET", "/v1/code/channels?${scope}include_members=false&limit=50", org = o)
+            (r.optJSONArray("data") ?: r.optJSONArray("channels") ?: r.optJSONArray("items")).objects().filter { it.str("id").isNotEmpty() && it.str("archived_at").isEmpty() }.forEach { c ->
+                found.getOrPut(c.str("id")) { ClaudeRow(c.str("id"), "duet", c.str("name").ifBlank { "Claude Duet" }, c.str("topic"), isoTime(c.str("last_message_at").ifBlank { c.str("updated_at") }), if (c.optBoolean("has_working_session")) "working" else "", c.optBoolean("has_unread"), org = o) }
+            }
+        } catch (e: Failed) { err = e }
+        if (found.isEmpty()) duetPage().forEach { found[it.id] = it }
+        if (found.isEmpty()) err?.let { throw it }
+        spaces = found.values.sortedWith(compareByDescending<ClaudeRow> { it.title.contains("duet", true) }.thenByDescending { it.at })
+    }
+    /** Duet's own page knows its rooms: from its side bar, and from what it asked Claude for. Opening it starts nothing. */
+    private suspend fun duetPage(): List<ClaudeRow> {
+        val acc = Store.account(accId) ?: return emptyList()
+        Engine.openPage(accId, "/duet")
+        val out = LinkedHashMap<String, ClaudeRow>(); var calm = 0
+        withTimeoutOrNull(25_000) {
+            while (calm < 3) {
+                delay(1000)
+                val d = CompletableDeferred<String?>()
+                Engine.eval(acc, DUET) { d.complete(it) }
+                val t = withTimeoutOrNull(5000) { d.await() }?.let { runCatching { JSONTokener(it).nextValue() as? String }.getOrNull() } ?: continue
+                val a = runCatching { JSONArray(t) }.getOrNull().objects(); val had = out.size
+                a.forEach { o -> val id = o.str("id"); if (id.isNotEmpty() && (id !in out || out.getValue(id).title == "Claude Duet")) out[id] = ClaudeRow(id, "duet", o.str("name").ifBlank { "Claude Duet" }, "", 0, org = o.str("org").ifBlank { org }) }
+                calm = if (out.isNotEmpty() && out.size == had) calm + 1 else 0
+            }
+        }
+        return out.values.toList()
     }
 
     suspend fun loadUsage() {
@@ -236,9 +269,11 @@ class ClaudeApp private constructor(val accId: String) {
     fun thinking() = JSONObject().apply { effort["chat"].orEmpty().let { if (it.isNotEmpty()) put("effort", it) }; if (mode.isNotEmpty()) put("thinking_mode", mode) }
 
     /** Makes a chat and returns its id. */
-    suspend fun newChat(): String {
+    suspend fun newChat(temp: Boolean = false): String {
         val id = UUID.randomUUID().toString()
         val b = JSONObject().put("uuid", id).put("name", "").put("include_conversation_preferences", true)
+        // incognito: Claude keeps it out of the history and out of its memory
+        if (temp) b.put("is_temporary", true)
         model["chat"].orEmpty().let { if (it.isNotEmpty()) b.put("model", it) }
         ask("POST", "/api/organizations/$org/chat_conversations", b)
         return id
@@ -284,9 +319,11 @@ class ClaudeApp private constructor(val accId: String) {
     }
     suspend fun archive(r: ClaudeRow) { ask("POST", "/v1/code/sessions/${r.id}/archive", JSONObject()); sessions = sessions.filter { it.id != r.id } }
     private val talks = ConcurrentHashMap<String, ClaudeTalk>()
+    /** New ones by their screen: looking at a picture in between must not lose them. */
+    private val begun = LinkedHashMap<Long, ClaudeTalk>()
     /** The same conversation again while its answer is still being written. */
-    fun talk(id: String, kind: String, org: String) = if (id.isEmpty()) ClaudeTalk(this, "", kind, org) else talks.getOrPut("$kind|$id") { ClaudeTalk(this, id, kind, org) }
-    fun keep(t: ClaudeTalk) { if (t.id.isNotEmpty()) talks["${t.kind}|${t.id}"] = t }
+    fun talk(id: String, kind: String, org: String, temp: Boolean = false, no: Long = 0): ClaudeTalk = if (id.isEmpty()) begun.getOrPut(no) { ClaudeTalk(this, "", kind, org, temp) }.also { while (begun.size > 8) begun.remove(begun.keys.first()) } else talks.getOrPut("$kind|$id") { ClaudeTalk(this, id, kind, org) }
+    fun keep(t: ClaudeTalk) { if (t.id.isNotEmpty() && !t.temp) talks["${t.kind}|${t.id}"] = t }
     fun orgsFor(first: String) = (listOf(first, org) + orgs).filter { it.isNotEmpty() }.distinct()
     fun zone(): String = TimeZone.getDefault().id
 }

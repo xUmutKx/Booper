@@ -24,6 +24,7 @@ type waVoice struct {
 	mic  chan []float32
 	hold int // pieces of the microphone to gather before speaking goes on
 	ear  chan []byte
+	gap  voicePatch // used by CallEar alone
 	over chan struct{}
 	once sync.Once
 
@@ -308,7 +309,8 @@ func CallSee(acc, id string) ([]byte, error) {
 	}
 }
 
-// CallEar waits up to ms for the next piece to play: empty when there was nothing, an error when the call is over.
+// CallEar waits up to ms for the next piece to play. A missing one is made up from what was heard before, for a moment;
+// after that it is empty. An error when the call is over.
 func CallEar(acc, id string, ms int) ([]byte, error) {
 	v := waEnsure(acc).voice(id)
 	if v == nil {
@@ -320,10 +322,13 @@ func CallEar(acc, id string, ms int) ([]byte, error) {
 		for len(v.ear) > 3 && quietPCM(b) {
 			b = <-v.ear
 		}
-		return b, nil
+		return v.gap.heard(b), nil
 	case <-v.over:
 		return nil, fmt.Errorf("over")
 	case <-time.After(time.Duration(ms) * time.Millisecond):
+		if b := v.gap.fill(); b != nil {
+			return b, nil
+		}
 		return []byte{}, nil
 	}
 }

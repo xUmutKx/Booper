@@ -14,7 +14,9 @@ import kotlinx.coroutines.launch
 
 /** Looks for new mail every few minutes while the background connection runs, and shows a notification for it. */
 object MailWatch {
-    private const val EVERY = 3 * 60_000L
+    /** Minutes between two looks; 0: every three while the chats are connected. */
+    var minutes: Int get() = sp().getInt("mailEvery", 0); set(v) { sp().edit().putInt("mailEvery", v).apply() }
+    private val every get() = if (minutes > 0) minutes * 60_000L else 3 * 60_000L
     private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var loop: Job? = null
     @Volatile private var last = 0L
@@ -23,14 +25,15 @@ object MailWatch {
 
     /** Called whenever the service starts or the phone wakes it. */
     @Synchronized fun start() {
-        if (loop?.isActive != true) loop = io.launch { while (isActive) { look(); delay(EVERY) } }
+        if (loop?.isActive != true) loop = io.launch { while (isActive) { look(); delay(every) } }
         else io.launch { look() }
     }
 
-    private suspend fun look() {
+    /** [woken]: by Android's own timer, which keeps the pause itself. */
+    suspend fun look(woken: Boolean = false) {
         val now = System.currentTimeMillis()
         synchronized(this) {
-            if (!enabled || !Prefs.v.backgroundSync || now - last in 0 until EVERY - 20_000) return
+            if (!enabled || (!woken && !Prefs.v.backgroundSync) || now - last in 0 until (if (woken) every / 2 else every - 20_000)) return
             last = now
         }
         val accounts = MailStore.accounts()

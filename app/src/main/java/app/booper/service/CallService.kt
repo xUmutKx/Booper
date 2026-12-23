@@ -1,5 +1,8 @@
 package app.booper.service
 
+import androidx.core.graphics.drawable.IconCompat
+import androidx.core.app.Person
+import android.os.Bundle
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
@@ -23,8 +26,17 @@ class CallService : Service() {
         val l = Voip.now.value
         val open = PendingIntent.getActivity(this, 43, Intent(this, CallActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val end = PendingIntent.getBroadcast(this, 43, Intent(this, ActionReceiver::class.java).setAction(ActionReceiver.HANGUP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val n = NotificationCompat.Builder(this, Notifier.CH_TALK).setSmallIcon(R.drawable.ic_notify).setContentTitle(l?.name ?: "Booper").setContentText(L("In a call"))
-            .setCategory(NotificationCompat.CATEGORY_CALL).setOngoing(true).setSilent(true).setContentIntent(open).addAction(0, L("Hang up"), end).build()
+        val who = l?.name?.ifBlank { null } ?: "Booper"
+        val face = l?.let { runCatching { Notifier.face(if (it.avatar == null) "" else it.key, it.avatar, who) }.getOrNull() }
+        val live = l?.step == Voip.Step.ACTIVE && l.since > 0
+        // the bar at the top and the notification count along; tapping leads back into the call
+        val n = NotificationCompat.Builder(this, Notifier.CH_TALK).setSmallIcon(R.drawable.ic_notify).setContentTitle(who)
+            .setContentText(l?.let { Voip.words(it) } ?: L("In a call")).setLargeIcon(face)
+            .setCategory(NotificationCompat.CATEGORY_CALL).setOngoing(true).setSilent(true).setContentIntent(open).setColor(0xFF25A556.toInt()).setColorized(true)
+            .setWhen(if (live) l!!.since else System.currentTimeMillis()).setShowWhen(live).setUsesChronometer(live)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .addExtras(Bundle().apply { putBoolean("android.requestPromotedOngoing", true) }) // the live chip of Android 16
+            .setStyle(NotificationCompat.CallStyle.forOngoingCall(Person.Builder().setName(who).setImportant(true).apply { if (face != null) setIcon(IconCompat.createWithBitmap(face)) }.build(), end).setIsVideo(l?.video == true)).build()
         fun has(p: String) = checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
         var type = 0
         if (Build.VERSION.SDK_INT >= 30) {

@@ -67,7 +67,12 @@ sealed class Screen {
     data class Discord(val accId: String) : Screen()
     data class Claude(val accId: String) : Screen()
     /** A conversation of a claude.ai account; [kind] is chat, code or duet, an empty [id] starts a new one. */
-    data class ClaudeTalk(val accId: String, val kind: String, val id: String, val org: String) : Screen()
+    data class ClaudeTalk(val accId: String, val kind: String, val id: String, val org: String, val temp: Boolean = false, val no: Long = if (id.isEmpty()) System.nanoTime() else 0L) : Screen()
+    /** ChatGPT or Gemini with an account; a talk without an id is a new one, inside [path] when that is a project, gem or notebook. [no] tells new ones apart. */
+    data class Ai(val accId: String) : Screen()
+    data class AiTalk(val accId: String, val id: String, val title: String, val path: String = "", val temp: Boolean = false, val no: Long = if (id.isEmpty()) System.nanoTime() else 0L) : Screen()
+    data class LocalGroup(val id: String) : Screen()
+    data class LocalGroupEdit(val id: String) : Screen()
     data class Chat(val key: String) : Screen()
     data class ChatInfo(val key: String) : Screen()
     data class MediaView(val src: String) : Screen()
@@ -130,7 +135,11 @@ fun Chat.avatarSrc(): String? = Engine.avatarOverride(key) ?: avatar
 fun Avatar(src: String?, title: String, size: Dp = 56.dp, network: Network? = null, obscure: Boolean = false, badge: Boolean = true, accId: String? = null) {
     val v by Engine.mediaVersion.collectAsState()
     Box(Modifier.size(size)) {
-        val model: Any? = src?.let { s -> Engine.mediaFile(s) ?: s.takeIf { it.startsWith("http") } }
+        val own = src?.let { Engine.mediaFile(it) }
+        // a video as profile picture plays where it is big enough and stands still in lists
+        val clip = own != null && src?.startsWith("av:") == true && Engine.isClip(own)
+        val still by androidx.compose.runtime.produceState<java.io.File?>(null, own, clip, v) { value = if (clip) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Engine.still(own!!) } else null }
+        val model: Any? = if (clip) still else own ?: src?.takeIf { it.startsWith("http") }
         val initials = title.split(' ', '-', '_', ',').filter { it.isNotBlank() && it[0].isLetterOrDigit() }.take(2)
             .joinToString("") { it.take(1).uppercase(Locale.getDefault()) }.ifBlank { title.take(1).ifBlank { "?" } }
         Box(
@@ -142,9 +151,30 @@ fun Avatar(src: String?, title: String, size: Dp = 56.dp, network: Network? = nu
             val ctx = androidx.compose.ui.platform.LocalContext.current
             val pic = remember(model) { (model as? String)?.let { u -> Engine.stableUrl(u)?.let { k -> coil.request.ImageRequest.Builder(ctx).data(u).memoryCacheKey("av:$k").diskCacheKey("av:$k").placeholderMemoryCacheKey("av:$k").build() } } ?: model }
             if (pic != null && v >= 0) AsyncImage(pic, null, Modifier.size(size).clip(CircleShape), contentScale = ContentScale.Crop)
+            if (clip && size >= 72.dp) ClipView(own!!, Modifier.size(size).clip(CircleShape))
         }
         if (network != null && badge) NetBadge(network, Modifier.align(Alignment.BottomEnd).offset(x = 2.dp, y = 2.dp), (size * 0.414f).coerceAtLeast(18.dp), accId)
     }
+}
+
+/** A short silent video that starts over at its end. */
+@Composable
+fun ClipView(f: java.io.File, modifier: Modifier) = androidx.compose.runtime.key(f.path + f.lastModified()) {
+    androidx.compose.ui.viewinterop.AndroidView({ c -> android.view.TextureView(c).also { t ->
+        t.isOpaque = false
+        t.surfaceTextureListener = object : android.view.TextureView.SurfaceTextureListener {
+            private var p: android.media.MediaPlayer? = null
+            private fun fit(w: Int, h: Int) { val m = p ?: return; if (m.videoWidth <= 0 || m.videoHeight <= 0 || w <= 0 || h <= 0) return
+                val r = (m.videoWidth.toFloat() / m.videoHeight) / (w.toFloat() / h)
+                t.setTransform(android.graphics.Matrix().apply { setScale(maxOf(1f, r), maxOf(1f, 1f / r), w / 2f, h / 2f) }) }
+            override fun onSurfaceTextureAvailable(s: android.graphics.SurfaceTexture, w: Int, h: Int) {
+                p = runCatching { android.media.MediaPlayer().apply { setDataSource(f.path); setSurface(android.view.Surface(s)); isLooping = true; setVolume(0f, 0f); setOnPreparedListener { fit(t.width, t.height); it.start() }; setOnErrorListener { _, _, _ -> true }; prepareAsync() } }.getOrNull()
+            }
+            override fun onSurfaceTextureSizeChanged(s: android.graphics.SurfaceTexture, w: Int, h: Int) = fit(w, h)
+            override fun onSurfaceTextureDestroyed(s: android.graphics.SurfaceTexture): Boolean { p?.release(); p = null; return true }
+            override fun onSurfaceTextureUpdated(s: android.graphics.SurfaceTexture) {}
+        }
+    } }, modifier)
 }
 
 /** Small monochrome network badge on the avatar edge (custom per-account icon if set). */

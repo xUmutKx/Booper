@@ -139,17 +139,21 @@ fun PhotosSheet(key: String, onDismiss: () -> Unit) {
     val mine = remember(mv) { Engine.photos(key) }
     var pick by remember { mutableStateOf("") }
     val add = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(20)) { l ->
-        scope.launch(Dispatchers.IO) { l.forEach { u -> runCatching { ctx.contentResolver.openInputStream(u)?.use { it.readBytes() } }.getOrNull()?.let { Engine.addPhoto(key, it) } } }
+        scope.launch(Dispatchers.IO) { l.forEach { u ->
+            val size = runCatching { ctx.contentResolver.openAssetFileDescriptor(u, "r")?.use { it.length } }.getOrNull() ?: 0L
+            // it plays over and over: a long film is no profile picture
+            if (size > 40_000_000L) withContext(Dispatchers.Main) { android.widget.Toast.makeText(ctx, L("This file is too big"), android.widget.Toast.LENGTH_SHORT).show() }
+            else runCatching { ctx.contentResolver.openInputStream(u)?.use { it.readBytes() } }.getOrNull()?.let { Engine.addPhoto(key, it) } } }
     }
     val chosen = pick.takeIf { it in mine } ?: mine.firstOrNull().orEmpty()
     Sheet(L("Photos"), onDismiss) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.size(84.dp).clip(CircleShape).background(Color(0xFF1C1C1E)).clickable { add.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, contentAlignment = Alignment.Center) {
+            Box(Modifier.size(84.dp).clip(CircleShape).background(Color(0xFF1C1C1E)).clickable { add.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }, contentAlignment = Alignment.Center) {
                 Icon(Icons.Outlined.Add, L("Add photos"), Modifier.size(28.dp))
             }
-            mine.forEach { src -> AsyncImage(Engine.mediaFile(src), null, Modifier.size(84.dp).clip(CircleShape).border(if (src == chosen) 3.dp else 0.dp, if (src == chosen) Color.White else Color.Transparent, CircleShape).clickable { pick = src }, contentScale = ContentScale.Crop) }
+            mine.forEach { src -> Box(Modifier.size(84.dp).clip(CircleShape).border(if (src == chosen) 3.dp else 0.dp, if (src == chosen) Color.White else Color.Transparent, CircleShape).clickable { pick = src }) { Avatar(src, "", 84.dp) } }
         }
-        Text(if (mine.isEmpty()) L("Choose one or more photos. Only you see them.") else L("The first one is in use. Open the photo to swipe through all of them."), Modifier.padding(top = 14.dp), fontSize = 13.sp, color = Color(0xFFAAAAAA))
+        Text(if (mine.isEmpty()) L("Choose photos, GIFs or short videos. Only you see them.") else L("The first one is in use. Open the photo to swipe through all of them."), Modifier.padding(top = 14.dp), fontSize = 13.sp, color = Color(0xFFAAAAAA))
         if (chosen.isNotEmpty()) Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (chosen != mine.first()) Pill(L("Use this one"), true) { val x = chosen; pick = ""; scope.launch(Dispatchers.IO) { runCatching { Engine.usePhoto(key, x) } } }
             Pill(L("Remove"), false) { val x = chosen; pick = ""; scope.launch(Dispatchers.IO) { runCatching { Engine.dropPhoto(key, x) } } }

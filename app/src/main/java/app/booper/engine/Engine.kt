@@ -129,6 +129,34 @@ object Engine {
     fun setAvatarOverride(key: String, bytes: ByteArray?) {
         val f = File(avatarDir(), hash(photoKey(key))); if (bytes == null) f.delete() else f.writeBytes(bytes); mediaVersion.value++
     }
+    private val clips = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+    /** A profile picture may be a short video too; it is told by its first bytes. */
+    fun isClip(f: File): Boolean = clips.getOrPut(f.path + f.lastModified() + f.length()) {
+        val b = ByteArray(12); val n = runCatching { f.inputStream().use { it.read(b) } }.getOrDefault(0)
+        n == 12 && ( // HEIC and AVIF photos have the same kind of header as videos
+            (String(b, 4, 4, Charsets.ISO_8859_1) == "ftyp" && String(b, 8, 4, Charsets.ISO_8859_1).lowercase() !in setOf("heic", "heix", "heim", "heis", "hevc", "mif1", "msf1", "avif", "avis")) || (b[0] == 0x1A.toByte() && b[1] == 0x45.toByte() && b[2] == 0xDF.toByte()))
+    }
+    /** One picture of it, for small places and notifications. */
+    fun still(f: File): File? {
+        val to = File(avatarDir(), "still_${f.name}_${f.lastModified()}")
+        if (to.exists()) return to
+        val r = android.media.MediaMetadataRetriever()
+        return runCatching {
+            r.setDataSource(f.path); val b = r.getFrameAtTime(0) ?: return null
+            val k = minOf(1f, 512f / minOf(b.width, b.height))
+            to.outputStream().use { o -> android.graphics.Bitmap.createScaledBitmap(b, (b.width * k).toInt().coerceAtLeast(1), (b.height * k).toInt().coerceAtLeast(1), true).compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, o) }; to
+        }.getOrNull().also { runCatching { r.release() } }
+    }
+    /** The Google account that is signed in for mail signs in here as well; Google often refuses a sign-in inside other apps. */
+    fun borrowGoogle(accId: String): Boolean {
+        val from = cookies(MAIL_PROFILE); val to = cookies(accId)
+        val wide = from.getCookie("https://www.google.com").orEmpty().split(';').map { it.trim() }.filter { '=' in it }
+        if (wide.none { it.startsWith("SID=") || it.startsWith("__Secure-1PSID=") }) return false
+        val names = wide.map { it.substringBefore('=') }.toSet()
+        wide.forEach { to.setCookie("https://www.google.com", it + if (it.startsWith("__Host-")) "; Path=/; Secure" else "; Domain=.google.com; Path=/; Secure") }
+        from.getCookie("https://accounts.google.com").orEmpty().split(';').map { it.trim() }.filter { '=' in it && it.substringBefore('=') !in names }.forEach { to.setCookie("https://accounts.google.com", "$it; Path=/; Secure") }
+        to.flush(); return true
+    }
     /** All photos chosen for a person, the one in use first. */
     fun photos(key: String): List<String> {
         val h = hash(photoKey(key)); if (!File(avatarDir(), h).exists()) return emptyList()
@@ -393,6 +421,7 @@ object Engine {
     }
     private fun logoutWeb(accId: String) = main.post {
         val s = sessions[accId]
+        PageAi.drop(accId)
         // a page that was never opened since the start is signed out just as well
         if (s == null) { dropProfile(accId); return@post }
         if (multiProfile) cookies(s).removeAllCookies(null) else forgetCookies(accId, s.account.network.url)
@@ -497,6 +526,7 @@ object Engine {
                 o.optString("self").takeIf { it.any(Char::isLetterOrDigit) && it != acc.name && li && !acc.custom }?.let { Store.updateAccount(Store.account(accId)!!.copy(name = it)) }
             }
             "claude" -> ClaudeApp.hear(json)
+            "ai" -> PageAi.hear(json)
             "diag" -> android.util.Log.d("Booper", "adapter diag $accId: ${json.take(400)}")
             // some editors only listen to a real key press
             "pressEnter" -> main.post { sessions[accId]?.web?.let { w ->

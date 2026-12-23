@@ -74,8 +74,8 @@ object HiddenVault {
     /** Hides at once when there is a PIN already, otherwise one is chosen first. */
     fun put(key: String) { if (hasPin) hide(key, true) else ask = "hide:$key" }
 
-    fun isOpen(): Boolean = Ui.space == SPACE || Nav.mainStack.any { s -> (s is Screen.Chat && Store.meta(s.key).hidden) || (s is Screen.ChatInfo && Store.meta(s.key).hidden) }
-    fun close() { if (isOpen()) { Ui.space = "inbox"; Ui.query = ""; Ui.searching = false; Ui.sheetFor = null; Nav.mainStack.apply { while (size > 1) removeAt(lastIndex) } } }
+    fun isOpen(): Boolean = Ui.space == SPACE || Panes.lanes.flatMap { it.stack }.any { s -> (s is Screen.Chat && Store.meta(s.key).hidden) || (s is Screen.ChatInfo && Store.meta(s.key).hidden) }
+    fun close() { if (isOpen()) { Ui.space = "inbox"; Ui.query = ""; Ui.searching = false; Ui.sheetFor = null; Panes.lanes.toList().forEach { Panes.close(it) } } }
 
     fun passed(what: String) {
         when {

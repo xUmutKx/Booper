@@ -37,6 +37,7 @@ enum class Network(
     LINKEDIN("linkedin", "LinkedIn", "https://www.linkedin.com/messaging/", 0xFF0A66C2, Kind.WEB, "IN", "https://www.linkedin.com/login"),
     CHATGPT_WEB("chatgptweb", "ChatGPT · account", "https://chatgpt.com/", 0xFF10A37F, Kind.WEB, "GPT", "https://chatgpt.com/auth/login"),
     CLAUDE_WEB("claudeweb", "Claude · account", "https://claude.ai/recents", 0xFFD97757, Kind.WEB, "CL", "https://claude.ai/login"),
+    GEMINI_WEB("geminiweb", "Gemini · account", "https://gemini.google.com/app?hl=en", 0xFF4285F4, Kind.WEB, "GM", "https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fgemini.google.com%2Fapp"),
     CHATGPT("chatgpt", "ChatGPT", "https://api.openai.com/v1/chat/completions", 0xFF10A37F, Kind.AI, "AI"),
     CLAUDE("claude", "Claude", "https://api.anthropic.com/v1/messages", 0xFFD97757, Kind.AI, "C"),
     GEMINI("gemini", "Gemini", "https://generativelanguage.googleapis.com/v1beta/models/", 0xFF4285F4, Kind.AI, "G");
@@ -212,6 +213,7 @@ val Network.tile: Int get() = when (this) {
     Network.LINKEDIN -> app.booper.R.drawable.net_linkedin
     Network.CHATGPT_WEB -> app.booper.R.drawable.net_chatgptweb
     Network.CLAUDE_WEB -> app.booper.R.drawable.net_claudeweb
+    Network.GEMINI_WEB -> app.booper.R.drawable.net_gemini
     Network.CHATGPT -> app.booper.R.drawable.net_chatgpt
     Network.CLAUDE -> app.booper.R.drawable.net_claude
     Network.GEMINI -> app.booper.R.drawable.net_gemini

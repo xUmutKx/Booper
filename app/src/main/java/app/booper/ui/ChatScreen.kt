@@ -1599,13 +1599,15 @@ fun ChatInfoScreen(key: String) {
     }
     val off = app.booper.data.Prefs.s.collectAsState().value.infoHidden.split(',').toSet()
     LazyColumn(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally, contentPadding = PaddingValues(bottom = 40.dp)) {
+        // holding a row hides it here and for all other chats; Settings has the list to bring it back
+        fun row(id: String, always: Boolean = false, content: @Composable () -> Unit) { if (always || id !in off) item { Column(Modifier.onHold { hideInfo(id); Toast.makeText(ctx, L("Hidden. Settings, Customize, Chat info rows brings it back"), Toast.LENGTH_LONG).show() }) { content() } } }
         item { Row(Modifier.fillMaxWidth().padding(10.dp)) { IconButton({ Nav.pop() }) { Icon(Icons.Outlined.Close, null, Modifier.size(24.dp)) } } }
         item {
             Box {
                 val avs = if (mv >= 0) c?.avatarSrc() else null
                 Box(Modifier.clip(CircleShape).clickable {
                     // all photos: the ones chosen here, then the network's own
-                    val l = (Engine.photos(key) + listOfNotNull(c?.avatar)).distinct().map { GalleryItem(it, false) }
+                    val l = (Engine.photos(key) + listOfNotNull(c?.avatar)).distinct().map { GalleryItem(it, Engine.mediaFile(it)?.let { x -> Engine.isClip(x) } == true) }
                     if (l.isNotEmpty()) Nav.push(Screen.Gallery(l, 0))
                 }) { if (c?.group == true && avs == null) GroupHead(c.key, 88.dp) else Avatar(avs, c?.name() ?: "", 88.dp, badge = false) }
                 if (c?.group != true) OnlineDot(Store.linked(key), 20.dp, Modifier.align(Alignment.TopEnd))
@@ -1677,7 +1679,7 @@ fun ChatInfoScreen(key: String) {
             }
             if (canEdit) item { MenuRow(Icons.Outlined.Edit, L("Group name"), sub = gName.ifBlank { c?.title }) { gEdit = "name" } }
             if (gAdmin) item { MenuRow(Icons.Outlined.PersonAdd, L("Add members")) { gEdit = "add" } }
-            item { MenuRow(Icons.Outlined.Link, L("Invite link")) { gRun("invite") { gLink = it } } }
+            row("invite") { MenuRow(Icons.Outlined.Link, L("Invite link")) { gRun("invite") { gLink = it } } }
             if (acc?.network == Network.WHATSAPP && gAdmin) {
                 item { MenuRow(Icons.Outlined.Campaign, L("Only admins can send messages"), trailing = { BSwitch(gAnnounce) { v -> gAnnounce = v; gRun("announce", if (v) "1" else "0") } }) {
                     gAnnounce = !gAnnounce; gRun("announce", if (gAnnounce) "1" else "0") } }
@@ -1705,7 +1707,7 @@ fun ChatInfoScreen(key: String) {
             }
         }
         // merged people: the switch belongs to their TikTok chat
-        Store.linked(key).firstOrNull { k -> Store.account(k.substringBefore('|'))?.network == app.booper.data.Network.TIKTOK && Store.chat(k)?.group != true }?.let { k -> item {
+        Store.linked(key).firstOrNull { k -> Store.account(k.substringBefore('|'))?.network == app.booper.data.Network.TIKTOK && Store.chat(k)?.group != true }?.let { k -> row("streak") {
             var on by remember(k) { mutableStateOf(app.booper.engine.Streak.text(k)) }
             var ask by remember { mutableStateOf(false) }
             fun put(t: String) { app.booper.engine.Streak.set(k, t); on = t }
@@ -1717,63 +1719,63 @@ fun ChatInfoScreen(key: String) {
                     confirmButton = { TextButton({ put(t.trim()); ask = false }) { Text(L("Save")) } }, dismissButton = { TextButton({ ask = false }) { Text(L("Cancel")) } })
             }
         } }
-        if ("note" !in off) item { MenuRow(Icons.Outlined.Description, L("Private note"), sub = m.note.ifBlank { L("Only you see it") }.let { if (it.length > 160) it.take(160) + "…" else it }) { dlg = "note" } }
-        if ("stats" !in off) item { MenuRow(Icons.Outlined.BarChart, L("Chat statistics"), sub = L("Who writes more, and when")) { Nav.push(Screen.ChatStats(key)) } }
-        if (!m.hidden && app.booper.data.Prefs.v.secondChat) item {
+        row("note") { MenuRow(Icons.Outlined.Description, L("Private note"), sub = m.note.ifBlank { L("Only you see it") }.let { if (it.length > 160) it.take(160) + "…" else it }) { dlg = "note" } }
+        row("stats") { MenuRow(Icons.Outlined.BarChart, L("Chat statistics"), sub = L("Who writes more, and when")) { Nav.push(Screen.ChatStats(key)) } }
+        if (!m.hidden && (Panes.on || app.booper.data.Prefs.v.secondChat)) row("beside") {
             var pick by remember { mutableStateOf(false) }
             MenuRow(Icons.Outlined.VerticalSplit, L("Open beside another chat"), sub = L("Two chats on the screen at once")) { pick = true }
             if (pick) ChatPicker(L("Second chat"), "", without = Store.linked(key).toSet() + key, single = true, onDismiss = { pick = false }) { to -> pick = false; openBeside(key, to.first()) }
         }
-        item { MenuRow(Icons.Outlined.Search, L("Search & Media")) { Nav.push(Screen.ChatMedia(key)) } }
-        if (c?.group == true) item { MenuRow(Icons.Outlined.Groups, L("Group icon")) { dlg = "icon" } }
-        item {
+        row("search") { MenuRow(Icons.Outlined.Search, L("Search & Media")) { Nav.push(Screen.ChatMedia(key)) } }
+        if (c?.group == true) row("icon") { MenuRow(Icons.Outlined.Groups, L("Group icon")) { dlg = "icon" } }
+        row("media") {
             fun flip() { Store.editMeta(key) { it.copy(gallery = !it.gallery) }; if (Store.meta(key).gallery) scope.launch(Dispatchers.IO) { exportChatMedia(ctx, key) } }
             MenuRow(Icons.Outlined.PhotoLibrary, L("Media visibility"), sub = L("Show downloaded media in the gallery"), trailing = { BSwitch(m.gallery) { flip() } }) { flip() }
         }
-        if ("bookmarks" !in off) item { MenuRow(Icons.Outlined.Bookmark, L("Bookmarks"), trailing = { Icon(Icons.Outlined.ChevronRight, null) }) { Nav.push(Screen.Starred(key)) } }
-        item { MenuRow(if (m.muted) Icons.Outlined.Notifications else Icons.Outlined.NotificationsOff, if (m.muted) L("Unmute") else L("Mute")) { Store.editMeta(key) { it.copy(muted = !it.muted) } } }
-        if (c?.group == true && acc?.network?.native == true) item {
+        row("bookmarks") { MenuRow(Icons.Outlined.Bookmark, L("Bookmarks"), trailing = { Icon(Icons.Outlined.ChevronRight, null) }) { Nav.push(Screen.Starred(key)) } }
+        row("mute") { MenuRow(if (m.muted) Icons.Outlined.Notifications else Icons.Outlined.NotificationsOff, if (m.muted) L("Unmute") else L("Mute")) { Store.editMeta(key) { it.copy(muted = !it.muted) } } }
+        if (c?.group == true && acc?.network?.native == true) row("mentions", m.mentions) {
             SwitchRow(Icons.Outlined.AlternateEmail, L("Only when I am mentioned"), L("This group notifies only when you are named or someone answers you"), m.mentions) { v -> Store.linked(key).forEach { k -> Store.editMeta(k) { it.copy(mentions = v, muted = if (v) false else it.muted) } } }
         }
-        if (c != null && !c.group && acc?.network?.native == true && ("online" !in off || m.watch)) item {
+        if (c != null && !c.group && acc?.network?.native == true) row("online", m.watch) {
             SwitchRow(Icons.Outlined.Visibility, L("Tell me when online"),
                 if (acc.network == Network.WHATSAPP) L("WhatsApp only tells this to those who are online themselves: you look online while this is on, and your phone's WhatsApp may stay silent") else L("If the person lets you see it"), m.watch) { v ->
                 Store.linked(key).forEach { k -> Store.editMeta(k) { it.copy(watch = v) }; Native.watch(k.substringBefore('|')) }
             }
         }
-        item { MenuRow(Icons.Outlined.MusicNote, L("Sound and vibration"), sub = if (m.sound.isEmpty() && m.vibrate == 0) L("Like the other chats") else listOfNotNull(m.sound.ifBlank { null }?.let { Notifier.soundLabel(it) },
+        row("sound") { MenuRow(Icons.Outlined.MusicNote, L("Sound and vibration"), sub = if (m.sound.isEmpty() && m.vibrate == 0) L("Like the other chats") else listOfNotNull(m.sound.ifBlank { null }?.let { Notifier.soundLabel(it) },
             L("Vibration").takeIf { m.vibrate != 0 }).joinToString(" · ")) { dlg = "sound" } }
-        if ("lang" !in off || m.lang.isNotEmpty()) item {
+        row("lang", m.lang.isNotEmpty()) {
             var pick by remember { mutableStateOf(false) }
             MenuRow(Icons.Outlined.Translate, L("Language of this chat"), sub = if (m.lang.isEmpty()) L("Phone's language") else app.booper.engine.MsgTranslate.name(m.lang)) { pick = true }
             if (pick) LanguageDialog(L("Language of this chat"), listOf("" to L("Phone's language")) + app.booper.engine.MsgTranslate.languages(), m.lang, { pick = false }) { v -> editPerson(key) { it.copy(lang = v) }; pick = false }
         }
-        item { MenuRow(Icons.Outlined.FormatPaint, L("Look of this chat"), sub = L("Bubble colors and background")) { dlg = "look" } }
-        item { MenuRow(Icons.Outlined.ChatBubbleOutline, L("Bubble"), sub = listOf(L("Default"), L("Always"), L("Never"))[m.bubble.coerceIn(0, 2)]) {
+        row("look") { MenuRow(Icons.Outlined.FormatPaint, L("Look of this chat"), sub = L("Bubble colors and background")) { dlg = "look" } }
+        row("bubble") { MenuRow(Icons.Outlined.ChatBubbleOutline, L("Bubble"), sub = listOf(L("Default"), L("Always"), L("Never"))[m.bubble.coerceIn(0, 2)]) {
             Store.editMeta(key) { it.copy(bubble = (it.bubble + 1) % 3) }
         } }
-        if (c?.group != true) item {
+        if (c?.group != true) row("merge") {
             val others = Store.channels(key).filter { Store.account(it.substringBefore('|'))?.network != acc?.network }
             MenuRow(Icons.AutoMirrored.Outlined.CallMerge, L("Merge with…"), sub = others.mapNotNull { k -> Store.account(k.substringBefore('|'))?.network?.title }.joinToString(", ").ifBlank { null }) { dlg = "merge" }
         }
-        if (Store.channels(key).size > 1) item { MenuRow(Icons.AutoMirrored.Outlined.CallSplit, L("Unmerge")) { Store.unmerge(key) } }
+        if (Store.channels(key).size > 1) row("unmerge") { MenuRow(Icons.AutoMirrored.Outlined.CallSplit, L("Unmerge")) { Store.unmerge(key) } }
         item { Spacer(Modifier.height(18.dp)) }
-        if (c?.group == true && acc?.network?.kind == Kind.NATIVE && acc.network != Network.INSTAGRAM) item {
+        if (c?.group == true && acc?.network?.kind == Kind.NATIVE && acc.network != Network.INSTAGRAM) row("leave") {
             MenuRow(Icons.AutoMirrored.Outlined.ExitToApp, L("Leave group / channel")) { Native.leave(key); Store.editMeta(key) { it.copy(archived = true) }; Nav.pop() }
         }
-        if ("sysnotif" !in off) item { MenuRow(Icons.Outlined.Notifications, L("System notification settings")) {
+        row("sysnotif") { MenuRow(Icons.Outlined.Notifications, L("System notification settings")) {
             ctx.startActivity(Intent(SysSettings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(SysSettings.EXTRA_APP_PACKAGE, ctx.packageName).putExtra(SysSettings.EXTRA_CHANNEL_ID, Notifier.channel(key)))
         } }
-        item { MenuRow(Icons.Outlined.VisibilityOff, L("Obscure Messages"), trailing = { BSwitch(m.obscure) { v -> Store.editMeta(key) { it.copy(obscure = v) } } }) { Store.editMeta(key) { it.copy(obscure = !it.obscure) } } }
-        if ("remind" !in off || m.reminderAt > 0) item { MenuRow(Icons.Outlined.AccessTime, if (m.reminderAt > 0) L("Remove reminder") else L("Remind me")) {
+        row("obscure") { MenuRow(Icons.Outlined.VisibilityOff, L("Obscure Messages"), trailing = { BSwitch(m.obscure) { v -> Store.editMeta(key) { it.copy(obscure = v) } } }) { Store.editMeta(key) { it.copy(obscure = !it.obscure) } } }
+        row("remind", m.reminderAt > 0) { MenuRow(Icons.Outlined.AccessTime, if (m.reminderAt > 0) L("Remove reminder") else L("Remind me")) {
             if (m.reminderAt > 0) Store.editMeta(key) { it.copy(reminderAt = 0) } else { dlg = "remind" } } }
-        if ("labels" !in off) item { MenuRow(Icons.AutoMirrored.Outlined.Label, L("Labels")) { dlg = "labels" } }
-        item { MenuRow(Icons.Outlined.Lock, L("Chat lock"), trailing = { BSwitch(m.locked) { v -> Nav.auth(L("Chat lock")) { Store.editMeta(key) { it.copy(locked = v) } } } }) {
+        row("labels") { MenuRow(Icons.AutoMirrored.Outlined.Label, L("Labels")) { dlg = "labels" } }
+        row("lock") { MenuRow(Icons.Outlined.Lock, L("Chat lock"), trailing = { BSwitch(m.locked) { v -> Nav.auth(L("Chat lock")) { Store.editMeta(key) { it.copy(locked = v) } } } }) {
             Nav.auth(L("Chat lock")) { Store.editMeta(key) { it.copy(locked = !it.locked) } } } }
-        if ("vault" !in off || m.hidden) item { MenuRow(Icons.Outlined.VisibilityOff, if (m.hidden) L("Take out of the vault") else L("Move to hidden vault"), sub = L("Appears nowhere and sends no notifications")) {
+        row("vault", m.hidden) { MenuRow(Icons.Outlined.VisibilityOff, if (m.hidden) L("Take out of the vault") else L("Move to hidden vault"), sub = L("Appears nowhere and sends no notifications")) {
             if (m.hidden) HiddenVault.hide(key, false) else { val had = HiddenVault.hasPin; HiddenVault.put(key); if (had) Nav.home() } } }
-        if ("pdf" !in off) item { MenuRow(Icons.Outlined.PictureAsPdf, L("Export as PDF"), sub = L("With bubbles and photos, to read or print")) { exportPdf.launch(((c?.name() ?: "chat").replace(Regex("[^\\p{L}\\p{N} ._-]"), "") + ".pdf")) } }
-        item { MenuRow(Icons.Outlined.Download, L("Export chat"), sub = L("Back up this chat as a text file")) { exportChat.launch(((c?.title ?: "chat").replace(Regex("[^\\p{L}\\p{N} ._-]"), "") + ".txt")) } }
+        row("pdf") { MenuRow(Icons.Outlined.PictureAsPdf, L("Export as PDF"), sub = L("With bubbles and photos, to read or print")) { exportPdf.launch(((c?.name() ?: "chat").replace(Regex("[^\\p{L}\\p{N} ._-]"), "") + ".pdf")) } }
+        row("export") { MenuRow(Icons.Outlined.Download, L("Export chat"), sub = L("Back up this chat as a text file")) { exportChat.launch(((c?.title ?: "chat").replace(Regex("[^\\p{L}\\p{N} ._-]"), "") + ".txt")) } }
     }
     when (dlg) {
         "remind" -> TimePickDialog(L("Remind me"), { dlg = "" }) { t -> Store.editMeta(key) { it.copy(reminderAt = t) }; Notifier.alarm(t, ActionReceiver.REMIND, key, key.hashCode() + 11) }
@@ -1788,6 +1790,29 @@ fun ChatInfoScreen(key: String) {
         "info" -> AlertDialog(onDismissRequest = { dlg = "" }, confirmButton = { TextButton({ dlg = "" }) { Text(L("Close")) } }, title = { Text(c?.title ?: "") }, text = {
             Text("${acc?.network?.title} · ${acc?.name}\nID: ${c?.id}\n${L("Messages stored")}: ${Store.messages.value[key]?.size ?: 0}")
         })
+    }
+}
+
+private fun hideInfo(id: String) = app.booper.data.Prefs.update { it.copy(infoHidden = (it.infoHidden.split(',').filter { x -> x.isNotBlank() } + id).distinct().joinToString(",")) }
+
+/** Holding what is inside runs [act], and lifting the finger then does not count as a tap. */
+@Composable
+fun Modifier.onHold(act: () -> Unit): Modifier {
+    val hap = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val a by androidx.compose.runtime.rememberUpdatedState(act)
+    return pointerInput(Unit) {
+        val first = androidx.compose.ui.input.pointer.PointerEventPass.Initial
+        awaitEachGesture {
+            val d = awaitFirstDown(requireUnconsumed = false, pass = first)
+            val ended = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                while (true) { val c = awaitPointerEvent(first).changes.firstOrNull { it.id == d.id } ?: break; if (!c.pressed || (c.position - d.position).getDistance() > viewConfiguration.touchSlop) break }
+                true
+            }
+            if (ended == null) {
+                hap.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); a()
+                do { val e = awaitPointerEvent(first); e.changes.forEach { it.consume() } } while (e.changes.any { it.pressed })
+            }
+        }
     }
 }
 

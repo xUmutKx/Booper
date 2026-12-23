@@ -1,0 +1,316 @@
+package app.booper.engine
+
+import android.util.Base64
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import app.booper.data.Account
+import app.booper.data.Network
+import app.booper.data.Store
+import app.booper.data.strings
+import app.booper.ui.L
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
+import org.json.JSONObject
+import org.json.JSONTokener
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+
+data class AiRow(val id: String, val title: String, val at: Long, val star: Boolean)
+/** Something else of the side bar: project, gem or notebook (one writes there too), or a plain page. */
+data class AiPlace(val kind: String, val title: String, val path: String, val id: String)
+data class AiTurn(val id: String, val me: Boolean, val text: String, val images: List<String> = emptyList(), val files: List<String> = emptyList(), val waiting: Boolean = false, val failed: Boolean = false, val live: Boolean = false)
+data class AiChoice(val id: String, val name: String, val about: String, val on: Boolean)
+
+/** ChatGPT or Gemini with the account that is signed in on its hidden page. The page does the asking, Booper only shows it. */
+class PageAi private constructor(val accId: String) {
+    companion object {
+        private val all = ConcurrentHashMap<String, PageAi>()
+        fun of(accId: String) = all.getOrPut(accId) { PageAi(accId) }
+        fun drop(accId: String) { all.remove(accId); sp(accId).edit().clear().apply() }
+        fun has(n: Network?) = n == Network.CHATGPT_WEB || n == Network.GEMINI_WEB
+        private val waits = ConcurrentHashMap<Int, CompletableDeferred<JSONObject>>()
+        private val count = AtomicInteger()
+        private val bridge by lazy { Engine.asset("js/aibridge.js") }
+        private fun sp(accId: String) = Engine.appContext().getSharedPreferences("pageai_$accId", 0)
+        /** Called by the page, on its own thread. */
+        fun hear(json: String) { val o = JSONObject(json); waits.remove(o.optInt("no"))?.complete(o) }
+
+        /** The conversation behind a chat of the inbox. */
+        fun path(id: String): String? = Regex("^/(?:u/\\d+/)?(?:c|app)/([\\w-]{8,})").find(id)?.groupValues?.get(1)
+    }
+
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val account: Account? get() = Store.account(accId)
+    val gem get() = account?.network == Network.GEMINI_WEB
+    val name get() = if (gem) "Gemini" else "ChatGPT"
+
+    var rows by mutableStateOf(runCatching { rowsOf(JSONArray(Safe.unlock(sp(accId).getString("rows", "").orEmpty()))) }.getOrDefault(emptyList()))
+    var more by mutableStateOf(false)
+    var places by mutableStateOf<List<AiPlace>>(emptyList())
+    var models by mutableStateOf<List<AiChoice>>(emptyList())
+    var tools by mutableStateOf<List<String>>(emptyList())
+    var busy by mutableStateOf(false)
+    var problem by mutableStateOf("")
+
+    /** The page shows one conversation at a time: whoever needs it waits here. */
+    internal val page = Mutex()
+    internal var holder: AiTalk? = null
+    internal var following: Job? = null
+
+    // ---------- asking the page
+    private suspend fun js(code: String): String? {
+        val acc = account ?: throw IOException(L("Account not connected"))
+        val d = CompletableDeferred<String?>()
+        Engine.eval(acc, code) { d.complete(it) }
+        return withTimeoutOrNull(8000) { d.await() }?.takeIf { it != "null" }?.let { r -> runCatching { JSONTokener(r).nextValue() as? String }.getOrNull() ?: r }
+    }
+    internal suspend fun ready() {
+        val ok = withTimeoutOrNull(40_000) {
+            while (js("(function(){if(!/^(chatgpt\\.com|gemini\\.google\\.com)$/.test(location.hostname)||!document.body||document.readyState==='loading'||!window.BooperNative)return '';if(!window.__bai){\n$bridge\n}return 'y'})()") != "y") delay(400)
+            true
+        }
+        if (ok != true) throw IOException(if (account?.loggedIn == true) L("The page did not answer") else L("Login required"))
+    }
+    /** Right away; empty when the page is just being loaded. */
+    internal suspend fun now(code: String): String = js("window.__bai?String(__bai.$code):''").orEmpty()
+    internal suspend fun call(name: String, args: JSONObject = JSONObject(), ms: Long = 30_000): Any? {
+        ready()
+        val no = count.incrementAndGet(); val d = CompletableDeferred<JSONObject>(); waits[no] = d
+        try {
+            if (now("run($no,${JSONObject.quote(name)},$args)") != "true") throw IOException(L("The page did not answer"))
+            val o = withTimeoutOrNull(ms) { d.await() } ?: throw IOException(L("The page did not answer"))
+            if (o.has("err")) throw IOException(words(o.optString("err")))
+            return o.opt("v")?.takeIf { it != JSONObject.NULL }
+        } finally { waits.remove(no) }
+    }
+    internal suspend fun snap(n: Int): JSONObject? = now("snap($n)").takeIf { it.startsWith("{") }?.let { JSONObject(it) }
+
+    private fun words(e: String) = when {
+        e == "signed out" || e == "HTTP 401" -> L("Login required")
+        e == "no box" -> L("The page has no message box at the moment")
+        e == "file not taken" -> L("The file was not taken")
+        e == "no temporary chat" -> L("This account offers no temporary chat")
+        e == "not sent" -> L("Not sent")
+        e == "no menu" || e == "not in the list" -> L("Not possible on this page right now")
+        e == "HTTP 429" -> L("Too many requests, try again later")
+        else -> e
+    }
+    internal fun fail(e: Throwable) = e.message?.ifBlank { null } ?: L("Did not work")
+    fun run(f: suspend () -> Unit): Job = scope.launch {
+        busy = true
+        try { f(); problem = "" } catch (e: CancellationException) { throw e } catch (e: Throwable) { problem = fail(e) } finally { busy = false }
+    }
+
+    // ---------- the side bar
+    private fun rowsOf(a: JSONArray?): List<AiRow> = (0 until (a?.length() ?: 0)).map { a!!.getJSONObject(it) }.map { AiRow(it.optString("id"), it.optString("title"), it.optLong("at"), it.optBoolean("star")) }.filter { it.id.isNotEmpty() }
+    private fun keep() = sp(accId).edit().putString("rows", Safe.lock(JSONArray(rows.take(100).map { JSONObject().put("id", it.id).put("title", it.title).put("at", it.at).put("star", it.star) }).toString())).apply()
+
+    suspend fun load() {
+        val o = call("list") as? JSONObject ?: return
+        val l = rowsOf(o.optJSONArray("rows"))
+        // what was already loaded further down stays
+        rows = if (l.isEmpty() && !o.optBoolean("more")) l else l + rows.drop(l.size).filter { r -> l.none { it.id == r.id } }
+        more = o.optBoolean("more"); keep()
+        if (places.isEmpty()) runCatching { loadPlaces() }
+        val a = account
+        if (a != null && !a.custom && !a.name.contains('@')) runCatching {
+            val me = (call("me") as? JSONObject)?.optString("name").orEmpty()
+            if (me.isNotBlank()) Store.account(accId)?.let { Store.updateAccount(it.copy(name = "$name · $me")) }
+        }
+    }
+    private suspend fun loadPlaces() {
+        val a = call("places") as? JSONArray ?: return
+        places = (0 until a.length()).map { a.getJSONObject(it) }.map { AiPlace(it.optString("kind"), it.optString("title"), it.optString("path"), it.optString("id")) }
+    }
+    suspend fun next() {
+        if (!more) return
+        val o = call("list", JSONObject().put("from", rows.size)) as? JSONObject ?: return
+        val l = rowsOf(o.optJSONArray("rows")); val had = rows.size
+        rows = rows + l.filter { r -> rows.none { it.id == r.id } }
+        more = o.optBoolean("more") && rows.size > had; keep()
+    }
+    suspend fun find(q: String): List<AiRow> = rowsOf((call("find", JSONObject().put("q", q)) as? JSONObject)?.optJSONArray("rows"))
+    /** The conversations of a project. */
+    suspend fun inside(p: AiPlace): List<AiRow> = if (gem || p.id.isEmpty()) emptyList() else rowsOf((call("inside", JSONObject().put("id", p.id)) as? JSONObject)?.optJSONArray("rows"))
+    suspend fun rename(r: AiRow, title: String) { call("rename", JSONObject().put("id", r.id).put("title", title)); rows = rows.map { if (it.id == r.id) it.copy(title = title) else it }; keep() }
+    suspend fun delete(r: AiRow) { call("remove", JSONObject().put("id", r.id)); rows = rows.filter { it.id != r.id }; talks.remove(r.id); keep(); Store.removeChat("$accId|" + (if (gem) "/app/" else "/c/") + r.id) }
+    fun link(id: String) = if (gem) "https://gemini.google.com/app/$id" else "https://chatgpt.com/c/$id"
+
+    private fun choices(a: JSONArray?) = (0 until (a?.length() ?: 0)).map { a!!.getJSONObject(it) }.map { AiChoice(it.optString("id"), it.optString("name"), it.optString("about"), it.optBoolean("on")) }
+    internal suspend fun loadModels() { models = choices(call("models") as? JSONArray) }
+    internal suspend fun loadTools() { tools = (call("tools") as? JSONArray).strings() }
+
+    private val talks = ConcurrentHashMap<String, AiTalk>()
+    /** New ones by their screen: looking at a picture in between must not lose them. */
+    private val begun = LinkedHashMap<Long, AiTalk>()
+    /** The same conversation again while its answer is still being written. */
+    fun talk(id: String, title: String, path: String, temp: Boolean, no: Long = 0): AiTalk = if (id.isEmpty()) begun.getOrPut(no) { AiTalk(this, "", title, path, temp) }.also { while (begun.size > 8) begun.remove(begun.keys.first()) } else talks.getOrPut(id) { AiTalk(this, id, title, path, temp) }
+    internal fun keep(t: AiTalk) { if (t.id.isNotEmpty() && !t.temp) talks[t.id] = t }
+}
+
+/** One conversation. A [temp] one is not kept by the service and is gone when another one is opened. */
+class AiTalk(val app: PageAi, id0: String, title0: String, private val path: String, val temp: Boolean) {
+    var id by mutableStateOf(id0); private set
+    var title by mutableStateOf(title0)
+    var items by mutableStateOf<List<AiTurn>>(emptyList())
+    var working by mutableStateOf(false)
+    var loading by mutableStateOf(false)
+    var problem by mutableStateOf("")
+    var model by mutableStateOf("")
+    /** A tool of the page for the next message, such as making a picture. */
+    var tool by mutableStateOf("")
+    private var modelSet = ""
+    private var opening: Job? = null
+    val fresh get() = id.isEmpty() && items.isEmpty()
+
+    private fun turns(o: JSONObject?): List<AiTurn> {
+        val a = o?.optJSONArray("msgs") ?: return emptyList()
+        return (0 until a.length()).map { a.getJSONObject(it) }.map { AiTurn(it.optString("id"), it.optBoolean("me"), it.optString("text"), it.optJSONArray("images").strings(), it.optJSONArray("files").strings()) }
+            .filter { it.text.isNotBlank() || it.images.isNotEmpty() || it.files.isNotEmpty() }
+    }
+
+    /** Runs [f] while the page belongs to this conversation. An answer another one waits for goes on over there, only without being watched. */
+    private suspend fun <T> own(f: suspend () -> T): T {
+        if (app.holder !== this) app.following?.cancel()
+        return app.page.withLock { val moved = app.holder !== this; if (moved) app.holder = this; f0(moved); f() }
+    }
+    /** Brings the page to this conversation. */
+    private suspend fun f0(moved: Boolean) {
+        if (moved && temp && items.isNotEmpty()) throw IOException(L("The temporary chat is over"))
+        app.ready()
+        // what has no address yet would be lost by going anywhere
+        if (!moved && id.isEmpty() && (items.isNotEmpty() || temp && (app.gem || model == modelSet))) return
+        try {
+            val m = if (!app.gem && model != modelSet) model else ""
+            fun q(s: String) = JSONObject.quote(s)
+            val r = app.now("go(${q(id)},${q(path)},$temp,${q(m)})")
+            if (r != "here") {
+                delay(500)
+                val ok = withTimeoutOrNull(30_000) {
+                    while (true) {
+                        app.ready(); val s = app.snap(0)
+                        if (s != null && s.optBoolean("box") && (if (id.isNotEmpty()) s.optString("id") == id && s.optInt("count") > 0 else path.isNotEmpty() || s.optInt("count") == 0)) break
+                        delay(350)
+                    }
+                    true
+                }
+                if (ok != true) throw IOException(app.snap(0)?.optString("note")?.ifBlank { null } ?: L("The conversation did not open"))
+            }
+            if (temp && app.gem) app.call("temp")
+            modelSet = model
+        } catch (e: Throwable) { app.holder = null; throw e }
+    }
+
+    fun open() {
+        if (opening?.isActive == true || working) return
+        opening = app.scope.launch {
+            loading = items.isEmpty() && id.isNotEmpty(); problem = ""
+            try {
+                if (id.isNotEmpty()) read(true)
+                loading = false
+                // the page goes there now, so that the first message does not have to wait
+                if (!app.gem || id.isEmpty()) own { }
+                if (app.models.isEmpty()) runCatching { own { app.loadModels() } }
+                if (app.tools.isEmpty()) runCatching { own { app.loadTools() } }
+            } catch (e: CancellationException) { throw e } catch (e: Throwable) { problem = app.fail(e) } finally { loading = false }
+        }
+    }
+    fun close() { opening?.cancel(); app.keep(this) }
+
+    private suspend fun read(first: Boolean) {
+        if (!app.gem) {
+            val o = runCatching { app.call("read", JSONObject().put("id", id)) as? JSONObject }.onFailure { if (it is CancellationException) throw it }.getOrNull()
+            val l = turns(o)
+            if (l.isNotEmpty()) { items = l; o!!.optString("title").let { if (it.isNotBlank()) title = it }; return }
+        }
+        own {
+            var before = -1
+            for (i in 0 until 12) { // the page brings a long conversation piece by piece
+                val s = app.snap(300); val l = turns(s)
+                if (l.isNotEmpty()) items = l
+                if (l.size == before && s?.optBoolean("busy") != true) break
+                before = l.size; delay(if (first) 500 else 300)
+            }
+        }
+        app.rows.firstOrNull { it.id == id }?.title?.let { title = it }
+    }
+    /** Gemini: messages further up. */
+    fun older() = app.scope.launch {
+        loading = true
+        try { own { app.now("older()"); for (i in 0 until 10) { delay(500); val l = turns(app.snap(400)); if (l.size > items.size) { items = l; break } } } } catch (e: CancellationException) { throw e } catch (e: Throwable) { problem = app.fail(e) } finally { loading = false }
+    }
+    fun retryOpen() { problem = ""; if (id.isNotEmpty()) items = emptyList(); app.holder = null; opening?.cancel(); open() }
+
+    fun useModel(c: AiChoice) {
+        model = c.id; app.models = app.models.map { it.copy(on = it.id == c.id) }
+        if (app.gem) app.scope.launch { try { own { app.call("model", JSONObject().put("id", c.id)) }; modelSet = model } catch (e: CancellationException) { throw e } catch (e: Throwable) { problem = app.fail(e) } }
+    }
+
+    fun send(text: String, files: List<ClaudeFile>): Boolean {
+        if (working || (text.isBlank() && files.isEmpty())) return false
+        opening?.cancel()
+        val mine = AiTurn("me" + System.nanoTime(), true, text, files = files.map { it.name }, waiting = true)
+        val before = items.filter { !it.failed }; items = before + mine
+        working = true; problem = ""
+        app.scope.launch {
+            var sent = false
+            try {
+                own {
+                    val old = app.snap(1); val had = old?.optInt("mine") ?: 0; val last = turns(old).lastOrNull()?.id
+                    if (tool.isNotEmpty()) { app.call("tool", JSONObject().put("name", tool)); tool = "" }
+                    if (files.isNotEmpty()) {
+                        app.now("clear()")
+                        files.forEach { f ->
+                            // in pieces: one long line of code would be too much for the page
+                            Base64.encodeToString(f.bytes, Base64.NO_WRAP).chunked(600_000).forEachIndexed { i, s -> app.now("part($i,\"$s\")") }
+                            app.now("file(${JSONObject.quote(f.name)},${JSONObject.quote(f.mime)})")
+                        }
+                    }
+                    app.call("send", JSONObject().put("text", text), if (files.isEmpty()) 40_000 else 130_000)
+                    sent = true
+                    val said = before + mine.copy(waiting = false); items = said
+                    val job = app.scope.launch { follow(said, had, last) }
+                    app.following = job; job.join()
+                }
+                if (id.isNotEmpty() && !temp && problem.isEmpty()) { app.keep(this@AiTalk); if (!app.gem) runCatching { read(false) }; runCatching { app.load() }; app.rows.firstOrNull { it.id == id }?.let { title = it.title } }
+            } catch (e: CancellationException) { throw e } catch (e: Throwable) {
+                problem = app.fail(e); if (!sent) items = before + mine.copy(waiting = false, failed = true)
+            } finally { working = false; items = items.map { if (it.live) it.copy(live = false) else it } }
+        }
+        return true
+    }
+    private suspend fun follow(said: List<AiTurn>, had: Int, last: String?) {
+        var still = 0; var gone = 0; val begun = System.currentTimeMillis()
+        try {
+            while (true) {
+                delay(if (System.currentTimeMillis() - begun < 30_000) 350 else 700)
+                val s = app.snap(2)
+                if (s == null) { if (++gone > 40) throw IOException(L("The page did not answer")); app.ready(); continue }
+                gone = 0
+                s.optString("id").let { if (it.isNotEmpty() && !temp) id = it }
+                val a = turns(s).lastOrNull()?.takeIf { !it.me && (s.optInt("mine") > had || it.id != last) }
+                if (a != null) items = said + a.copy(live = true)
+                if (s.optBoolean("busy")) { still = 0; continue }
+                still++
+                if (a != null && still >= 4) return
+                // nothing is written any more and nothing came: the page usually says why
+                val note = s.optString("note")
+                if (a == null && (still > 60 || (still > 12 && note.isNotBlank()))) throw IOException(note.ifBlank { L("No answer") })
+            }
+        } catch (e: CancellationException) { throw e } catch (e: Throwable) { problem = app.fail(e) }
+    }
+    fun stop() = app.scope.launch { runCatching { app.now("stop()") } }
+    fun again(x: AiTurn) { items = items.filter { it.id != x.id }; send(x.text, emptyList()) }
+}

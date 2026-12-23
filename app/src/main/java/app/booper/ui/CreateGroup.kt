@@ -1,5 +1,6 @@
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.Groups
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.widget.Toast
@@ -151,6 +152,11 @@ fun CreateGroupScreen() {
             0 -> {
                 val nets = accounts.filter { it.enabled && ((it.loggedIn && it.network in groupNets) || it.network == Network.MESSENGER) }
                 LazyColumn(Modifier.weight(1f)) {
+                    item { Row(Modifier.fillMaxWidth().clickable { Nav.replace(Screen.LocalGroupEdit("")) }.padding(horizontal = 22.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.Groups, null, Modifier.size(36.dp)); Spacer(Modifier.width(16.dp))
+                        Column(Modifier.weight(1f)) { Text(L("Local group"), fontSize = 17.sp); Text(L("People from different networks, only on this phone"), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        Icon(Icons.Outlined.ChevronRight, null)
+                    } }
                     if (nets.isEmpty()) item { Text(L("No connected account for this network"), Modifier.padding(24.dp)) }
                     items(nets, key = { it.id }) { a ->
                         Row(Modifier.fillMaxWidth().clickable {

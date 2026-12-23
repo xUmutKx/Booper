@@ -38,6 +38,70 @@ object Voip {
                     val seen: Boolean = false, val turn: Int = 0, val quiet: Boolean = false)
 
     val now = MutableStateFlow<Live?>(null)
+
+    // ---------- pictures and data
+    /** How the own picture is sent. */
+    data class Plan(val w: Int, val h: Int, val bits: Int, val fps: Int)
+    /** How the connection is doing; losses in percent, -1 when unknown. */
+    data class Net(val down: Long, val up: Long, val downNow: Int, val upNow: Int, val frames: Int, val lossOut: Int, val lossIn: Int, val voiceLoss: Int, val rtt: Long)
+    private fun flags() = ctx.getSharedPreferences("booper", 0)
+    /** 0 off, 1 mini: a small own picture; 2 maximum: the other side's picture is loaded only after a tap, too. */
+    val saver by lazy { MutableStateFlow(flags().getInt("callSaver", 0)) }
+    /** 0 by the connection, 1 low, 2 medium, 3 high. */
+    val quality by lazy { MutableStateFlow(flags().getInt("callQuality", 0)) }
+    val net = MutableStateFlow<Net?>(null)
+    val plan = MutableStateFlow(Plan(480, 640, 600_000, 20))
+    /** With the maximum saver: the picture was asked for in this call. */
+    val opened = MutableStateFlow(false)
+    /** The call screen, or its small window, can be seen. */
+    @Volatile var onScreen = false; private set
+    @Volatile private var auto = 600_000
+
+    fun saver(v: Int) { saver.value = v; flags().edit().putInt("callSaver", v).apply(); opened.value = false; replan(); watch() }
+    fun quality(v: Int) { quality.value = v; flags().edit().putInt("callQuality", v).apply(); replan() }
+    fun open(on: Boolean) { opened.value = on; watch() }
+    fun screen(on: Boolean) { onScreen = on; watch() }
+    private fun replan() {
+        plan.value = when {
+            saver.value == 2 -> Plan(240, 320, 100_000, 8)
+            saver.value == 1 -> Plan(240, 320, 160_000, 10)
+            quality.value == 1 -> Plan(240, 320, 250_000, 15)
+            quality.value == 2 -> Plan(480, 640, 700_000, 20)
+            quality.value == 3 -> Plan(720, 960, 1_600_000, 24)
+            else -> Plan(480, 640, auto, if (auto < 220_000) 10 else if (auto < 400_000) 15 else 20)
+        }
+    }
+    /** Pictures nobody looks at are not taken. */
+    private fun watch() {
+        val l = now.value?.takeIf { it.step == Step.ACTIVE } ?: return
+        val on = onScreen && (saver.value != 2 || opened.value)
+        io.launch { runCatching { Mobile.callWatch(l.acc, l.id, on) } }
+    }
+    /** Follows the connection while the call runs and fits the own picture to it. */
+    private fun follow(acc: String, id: String) {
+        meter?.cancel(); net.value = null
+        meter = io.launch {
+            var before: JSONObject? = null; var at = 0L
+            while (now.value?.let { it.id == id && it.step == Step.ACTIVE } == true) {
+                val o = runCatching { JSONObject(Mobile.callStats(acc, id)) }.getOrNull()
+                if (o != null) {
+                    val t = System.nanoTime(); val b = before
+                    fun per(k: String) = if (b == null) 0.0 else (o.optLong(k) - b.optLong(k)).coerceAtLeast(0) * 1e9 / (t - at)
+                    net.value = Net(o.optLong("in"), o.optLong("out"), (per("in") * 8 / 1000).toInt(), (per("out") * 8 / 1000).toInt(), Math.round(per("frames")).toInt(),
+                        o.optInt("lossOut", -1), o.optInt("lossIn", -1), o.optInt("voiceLoss", -1), o.optLong("rtt"))
+                    // only a new report says something about what was sent since
+                    if (b != null && o.optLong("reports") > b.optLong("reports")) {
+                        val lost = o.optInt("lossOut", -1); val rtt = o.optLong("rtt")
+                        auto = (auto * when { lost > 10 -> 0.7; lost > 4 || rtt > 700 -> 0.85; lost in 0..2 -> 1.07; else -> 1.0 }).toInt().coerceIn(120_000, 1_200_000)
+                        replan()
+                    }
+                    before = o; at = t
+                }
+                delay(2000)
+            }
+        }
+    }
+    private var meter: Job? = null
     /** The camera has to give a whole picture next. */
     @Volatile var onWhole: (() -> Unit)? = null
     private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -76,7 +140,7 @@ object Voip {
         val m = Store.meta(k)
         now.value = Live(acc, k, "", m.nick.ifBlank { Contacts.name(c?.title.orEmpty()) }, Engine.avatarOverride(k) ?: c?.avatar, video, true, Step.CALLING, speaker = video, camera = video)
         val mine = ++count
-        begin()
+        fresh(); begin()
         io.launch {
             runCatching { Mobile.callStart(acc, k.substringAfter('|'), video) }.onSuccess { id ->
                 val l = now.value
@@ -91,7 +155,7 @@ object Voip {
         val l = now.value?.takeIf { it.step == Step.RINGING } ?: return
         now.value = l.copy(step = Step.CONNECTING, speaker = l.video, camera = l.video)
         Notifier.callEnd(l.id)
-        begin()
+        fresh(); begin()
         io.launch { runCatching { Mobile.callAnswer(l.acc, l.id) }.onFailure { android.util.Log.w("Booper", "answer", it); over(it.message.orEmpty()) } }
     }
     fun decline() {
@@ -132,6 +196,8 @@ object Voip {
                     if (a.muted) Mobile.callMute(acc, id, true)
                     if (a.video && !a.camera) Mobile.callCamera(acc, id, false, false)
                 } }
+                CallService.show(ctx) // shows how long it lasts
+                watch(); follow(acc, id)
                 sound(acc, id)
             }
             "seen" -> edit(id) { it.copy(seen = true) }
@@ -143,6 +209,8 @@ object Voip {
             "ended" -> { if (l.step == Step.RINGING) Notifier.callEnd(id); over(o.optString("why")) }
         }
     }
+
+    private fun fresh() { opened.value = false; net.value = null; auto = 600_000; replan() }
 
     // ---------- sound
     private fun begin() {
@@ -204,7 +272,8 @@ object Voip {
                 .setBufferSizeInBytes(maxOf(min, PIECE * 2)).setTransferMode(AudioTrack.MODE_STREAM).build() }.getOrNull()
             runCatching {
                 out!!.play()
-                while (on()) { val b = Mobile.callEar(acc, id, 200) ?: continue; if (b.isNotEmpty()) out.write(b, 0, b.size) }
+                // a piece that is late or lost is made up by the core before this runs dry (two pieces are waiting here)
+                while (on()) { val b = Mobile.callEar(acc, id, 100) ?: continue; if (b.isNotEmpty()) out.write(b, 0, b.size) }
             }.onFailure { android.util.Log.w("Booper", "ear", it) }
             runCatching { out?.stop() }; runCatching { out?.release() }
         }
@@ -217,7 +286,7 @@ object Voip {
         val ran = l.step != Step.RINGING
         if (l.id.isNotEmpty()) gone.add(l.id)
         now.value = l.copy(step = Step.ENDED, why = why, camera = false)
-        sounding = false; timer?.cancel(); hush()
+        sounding = false; timer?.cancel(); meter?.cancel(); hush()
         if (!ran) return
         runCatching { if (Build.VERSION.SDK_INT >= 31) am.clearCommunicationDevice() else { am.isSpeakerphoneOn = false }; Unit }
         runCatching { am.mode = AudioManager.MODE_NORMAL }

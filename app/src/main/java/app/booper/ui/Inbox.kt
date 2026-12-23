@@ -2,6 +2,10 @@
 
 package app.booper.ui
 
+import app.booper.engine.LocalGroups
+import app.booper.engine.LocalGroup
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.AlternateEmail
 import androidx.compose.material.icons.outlined.DirectionsCar
@@ -315,6 +319,7 @@ private const val SWIPE_AT = 0.22f
 
 @Composable
 fun InboxScreen() {
+    val groups by LocalGroups.all.collectAsState()
     androidx.activity.compose.BackHandler(Ui.space == HiddenVault.SPACE) { HiddenVault.close() }
     androidx.activity.compose.BackHandler(Ui.selected.isNotEmpty() || Ui.searching) { if (Ui.selected.isNotEmpty()) Ui.selected.clear() else { Ui.searching = false; Ui.query = "" } }
     val accounts by Store.accounts.collectAsState()
@@ -452,7 +457,14 @@ fun InboxScreen() {
                     }
                 }
             }
-            items(rest, key = { it.key }) { c -> Box(Modifier.animateItem()) { SwipeRow(c, meta[c.key] ?: ChatMeta(), s) } }
+            // local groups stand among the chats, where the newest message of their members puts them
+            if (groups.isNotEmpty() && Ui.space == "inbox" && Ui.query.isBlank() && Ui.filter == "all") {
+                fun rank(c: Chat) = if (c.order > 1_000_000_000_000L) c.order else timeRank(c.time, c.order)
+                val mixed = ArrayList<Any>(rest)
+                groups.map { g -> g to (g.members.mapNotNull { Store.chat(it) }.maxOfOrNull { rank(it) } ?: 0L) }.sortedByDescending { it.second }.forEach { (g, at) ->
+                    mixed.add(mixed.indexOfFirst { it is Chat && meta[it.key]?.pinned != true && rank(it) < at }.let { if (it < 0) mixed.size else it }, g) }
+                items(mixed, key = { (it as? Chat)?.key ?: ("lg:" + (it as LocalGroup).id) }) { x -> Box(Modifier.animateItem()) { if (x is Chat) SwipeRow(x, meta[x.key] ?: ChatMeta(), s) else LocalGroupRow(x as LocalGroup) } }
+            } else items(rest, key = { it.key }) { c -> Box(Modifier.animateItem()) { SwipeRow(c, meta[c.key] ?: ChatMeta(), s) } }
             if (Ui.searching && Ui.query.length >= 2 && Ui.space != HiddenVault.SPACE) messageHits(Store.messages.value, Ui.query) { k -> Ui.searching = false; Ui.query = ""; Nav.openChat(k) }
             if (list.isEmpty()) item {
                 Text(if (Ui.space == "requests") L("Message requests and chats from unknown numbers show up here.") else L("No chats here"),
@@ -559,7 +571,9 @@ private fun Favorite(c: Chat, m: ChatMeta, s: Settings, index: Int, rows: Int, o
                 if (!was && Math.abs(pull) >= farPx && s.haptics) hap.performHapticFeedback(HapticFeedbackType.LongPress)
             }
         }
-        .pointerInput(c.key, index) {
+        .pointerInput(c.key, index, Panes.on) {
+            // held sideways a favorite is carried into a column instead
+            if (Panes.on) return@pointerInput
             detectDragGesturesAfterLongPress(
                 onDragStart = { dragging = true },
                 onDrag = { ch, d -> ch.consume(); off += d.x },
@@ -572,7 +586,7 @@ private fun Favorite(c: Chat, m: ChatMeta, s: Settings, index: Int, rows: Int, o
                 onDragCancel = { dragging = false; off = 0f })
         },
         horizontalAlignment = Alignment.CenterHorizontally) {
-        Box {
+        Box(Modifier.paneSource(Screen.Chat(c.key), c.name(), { Nav.openChat(c.key) }, { Ui.sheetFor = c.key }) { if (c.group && c.avatarSrc() == null) GroupDefault(44.dp) else Avatar(c.avatarSrc(), c.name(), 44.dp, acc?.network, m.locked, accId = c.accountId) }) {
             if (c.group && c.avatarSrc() == null) GroupDefault(80.dp) else Avatar(c.avatarSrc(), c.name(), 80.dp, null, m.locked)
             if (c.unread > 0 || m.markedUnread) Box(Modifier.align(Alignment.TopEnd).size(22.dp).clip(CircleShape).background(MaterialTheme.colorScheme.background).padding(3.dp).clip(CircleShape).background(if (m.muted) Color.Black else MaterialTheme.colorScheme.onSurface).then(if (m.muted) Modifier.border(1.dp, Color.Gray, CircleShape) else Modifier))
             if (acc != null && s.netBadges) NetBadge(acc.network, Modifier.align(Alignment.BottomEnd), 24.dp, acc.id)
@@ -681,8 +695,9 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
             .padding(start = 16.dp),
         verticalAlignment = Alignment.Top
     ) {
-        Box(Modifier.padding(top = if (s.compact) 8.dp else 11.dp)) {
-            val gsrc = if (mv >= 0) c.avatarSrc() else null
+        val gsrc = if (mv >= 0) c.avatarSrc() else null
+        Box(Modifier.padding(top = if (s.compact) 8.dp else 11.dp).paneSource(Screen.Chat(c.key), app.booper.engine.Contacts.name(c.name()), { if (Ui.selected.isNotEmpty()) Ui.toggle(c.key) else Nav.openChat(c.key) },
+            { if (Ui.selected.isNotEmpty()) Ui.toggle(c.key) else Ui.sheetFor = c.key }) { if (c.group && gsrc == null) GroupHead(c.key, 44.dp) else Avatar(gsrc, c.name(), 44.dp, acc?.network, m.locked, true, c.accountId) }) {
             if (c.group && gsrc == null) GroupHead(c.key, av)
             else Avatar(gsrc, c.name(), av, acc?.network, m.locked, s.netBadges, c.accountId)
             if (!c.group) OnlineDot(listOf(c.key), 14.dp, Modifier.align(Alignment.TopEnd))
@@ -1064,9 +1079,16 @@ fun SpacesScreen() {
     val labels by Store.labels.collectAsState()
     val chatsMap by Store.chats.collectAsState()
     val meta by Store.meta.collectAsState()
-    val sched by Store.scheduled.collectAsState()
     var edit by remember { mutableStateOf(false) }
-    var menuFor by remember { mutableStateOf<String?>(null) }
+    val s by Prefs.s.collectAsState()
+    val hidden = s.spaceHidden.split(',').filter { it.isNotBlank() }.toSet()
+    val ids = remember(accounts, labels, s.spaceOrder, hidden, edit) {
+        val all = listOf("inbox", "archive") + aiSites.map { "ai:" + it.id } + listOf("past", "car", "label", "reminders", "later", "requests", "lowp") + accounts.filter { it.network !in aiSites }.map { "acc:" + it.id } + labels.map { "lab:" + it.id } + listOf("snoozed", "locked")
+        val l = s.spaceOrder.split(',').filter { it in all }.distinct().toMutableList()
+        // what is new since the order was chosen goes behind the row it normally follows
+        all.forEachIndexed { i, id -> if (id !in l) l.add(if (i == 0) 0 else l.indexOf(all[i - 1]) + 1, id) }
+        if (edit) l.toList() else l.filter { it == "inbox" || it !in hidden }
+    }
     fun go(s: String) { Ui.space = s; Nav.pop() }
     fun unread(pred: (Chat) -> Boolean) = chatsMap.values.flatten().filter { pred(it) && (it.unread > 0 || meta[it.key]?.markedUnread == true) && meta[it.key]?.hidden != true && !isStoryChat(it.id) }
         .distinctBy { c -> meta[c.key]?.link?.ifBlank { null } ?: c.key }.size
@@ -1081,46 +1103,88 @@ fun SpacesScreen() {
                     OutlinedButton({ Nav.push(Screen.Settings) }, contentPadding = PaddingValues(8.dp), modifier = Modifier.size(40.dp)) { Icon(Icons.Outlined.Settings, null, Modifier.size(20.dp)) }
                 }
             }
-            item { MenuRow(Icons.Outlined.Inbox, L("Inbox"), selected = Ui.space == "inbox", trailing = { Count(unread { meta[it.key]?.archived != true && meta[it.key]?.lowPriority != true }) }) { go("inbox") } }
-            item { MenuRow(Icons.Outlined.Archive, L("Archive"), selected = Ui.space == "archive") { go("archive") } }
-            item { MenuRow(Icons.Outlined.History, L("On this day")) { Nav.replace(Screen.Past) } }
-            item { MenuRow(Icons.Outlined.DirectionsCar, L("Car mode")) { Nav.replace(Screen.Car) } }
-            item { MenuRow(Icons.Outlined.AddBox, L("Create Label")) { Ui.labelDialog = true; Nav.pop() } }
-            item { MenuRow(Icons.Outlined.AccessTime, L("Reminders"), selected = Ui.space == "reminders") { go("reminders") } }
-            item { MenuRow(Icons.Outlined.Update, L("Send Later"), trailing = { Count(sched.count { meta[it.chatKey]?.hidden != true }) }) { Nav.replace(Screen.SendLater) } }
-            item { MenuRow(Icons.Outlined.Mail, L("Requests"), selected = Ui.space == "requests") { go("requests") } }
-            item { MenuRow(Icons.Outlined.KeyboardDoubleArrowDown, L("Low Priority"), selected = Ui.space == "lowp") { go("lowp") } }
-            items(accounts, key = { "a" + it.id }) { a ->
-                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp).clip(RoundedCornerShape(24.dp))
-                    .background(if (Ui.space == "acc:${a.id}") MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
-                    .clickable { go("acc:${a.id}") }.padding(start = 18.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    NetTile(a.network, 24.dp, a.id); Spacer(Modifier.width(20.dp))
-                    Text(a.name, fontSize = 17.sp, modifier = Modifier.weight(1f))
-                    Count(unread { it.accountId == a.id })
-                    Box {
-                        IconButton({ menuFor = a.id }) { Icon(Icons.Outlined.MoreHoriz, null) }
-                        DropdownMenu(menuFor == a.id, { menuFor = null }) {
-                            DropdownMenuItem({ Text(L("Login / connection")) }, { menuFor = null; Nav.push(Screen.Login(a.id)) }, leadingIcon = { Icon(Icons.Outlined.OpenInBrowser, null) })
-                            if (a.network == Network.CLAUDE_WEB && a.loggedIn) DropdownMenuItem({ Text(L("Chats, Code and Duet")) }, { menuFor = null; Nav.push(Screen.Claude(a.id)) }, leadingIcon = { Icon(Icons.Outlined.AutoAwesome, null) })
-                            if (a.network == Network.DISCORD && a.loggedIn) DropdownMenuItem({ Text(L("Friends and servers")) }, { menuFor = null; Nav.push(Screen.Discord(a.id)) }, leadingIcon = { Icon(Icons.Outlined.Groups, null) })
-                            DropdownMenuItem({ Text(L("Reconnect")) }, { menuFor = null; if (a.network.native) app.booper.engine.Native.connect(a.id) else Engine.reload(a.id) }, leadingIcon = { Icon(Icons.Outlined.Refresh, null) })
-                            DropdownMenuItem({ Text(L("Accounts")) }, { menuFor = null; Nav.push(Screen.Accounts) }, leadingIcon = { Icon(Icons.Outlined.Person, null) })
-                        }
+            items(ids, key = { it }) { id -> Box(Modifier.animateItem()) {
+                val gone = id in hidden
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f).graphicsLayer { alpha = if (gone) 0.4f else 1f }) { SpaceRow(id, edit, ::go, ::unread) }
+                    if (edit) {
+                        fun move(by: Int) { val l = ids.toMutableList(); val i = l.indexOf(id); val to = i + by; if (to in l.indices) { l.removeAt(i); l.add(to, id); Prefs.update { it.copy(spaceOrder = l.joinToString(",")) } } }
+                        IconButton({ move(-1) }, Modifier.size(38.dp)) { Icon(Icons.Outlined.KeyboardArrowUp, L("Up")) }
+                        IconButton({ move(1) }, Modifier.size(38.dp)) { Icon(Icons.Outlined.KeyboardArrowDown, L("Down")) }
+                        // the inbox always stays
+                        if (id != "inbox") IconButton({ Prefs.update { it.copy(spaceHidden = (if (gone) hidden - id else hidden + id).joinToString(",")) } }, Modifier.size(38.dp)) { Icon(if (gone) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, if (gone) L("Show") else L("Hide")) }
+                        else Spacer(Modifier.width(38.dp))
+                        Spacer(Modifier.width(8.dp))
                     }
                 }
-            }
-            items(labels, key = { "l" + it.id }) { l ->
-                MenuRow(Icons.AutoMirrored.Outlined.Label, l.name, selected = Ui.space == "label:${l.id}", trailing = {
-                    if (edit) IconButton({ Store.removeLabel(l.id); if (Ui.space == "label:${l.id}") Ui.space = "inbox" }) { Icon(Icons.Outlined.Delete, null) }
-                    else Box(Modifier.size(14.dp).clip(CircleShape).background(l.color.color()))
-                }) { go("label:${l.id}") }
-            }
-            item { MenuRow(Icons.Outlined.Bedtime, L("Snoozed"), selected = Ui.space == "snoozed") { go("snoozed") } }
-            item { MenuRow(Icons.Outlined.Lock, L("Locked chats"), selected = Ui.space == "locked") { Nav.auth(L("Locked chats")) { go("locked") } } }
+            } }
         }
         ExtendedFloatingActionButton(onClick = { Ui.labelDialog = true; Nav.pop() }, modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(22.dp),
             icon = { Icon(Icons.Outlined.Add, null, Modifier.size(22.dp)) }, text = { Text(L("New Space"), fontSize = 15.sp) },
             containerColor = Color.White, contentColor = Color.Black, shape = RoundedCornerShape(30.dp))
+    }
+}
+
+/** One row of Spaces by its id. */
+@Composable
+private fun SpaceRow(id: String, edit: Boolean, go: (String) -> Unit, unread: ((Chat) -> Boolean) -> Int) {
+    val accounts by Store.accounts.collectAsState()
+    val meta by Store.meta.collectAsState()
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var menu by remember { mutableStateOf(false) }
+    when (id) {
+        "inbox" -> MenuRow(Icons.Outlined.Inbox, L("Inbox"), selected = Ui.space == "inbox", trailing = { Count(unread { meta[it.key]?.archived != true && meta[it.key]?.lowPriority != true }) }) { go("inbox") }
+        "archive" -> MenuRow(Icons.Outlined.Archive, L("Archive"), selected = Ui.space == "archive") { go("archive") }
+        "past" -> MenuRow(Icons.Outlined.History, L("On this day")) { Nav.replace(Screen.Past) }
+        "car" -> MenuRow(Icons.Outlined.DirectionsCar, L("Car mode")) { Nav.replace(Screen.Car) }
+        "label" -> MenuRow(Icons.Outlined.AddBox, L("Create Label")) { Ui.labelDialog = true; Nav.pop() }
+        "reminders" -> MenuRow(Icons.Outlined.AccessTime, L("Reminders"), selected = Ui.space == "reminders") { go("reminders") }
+        "later" -> { val sched by Store.scheduled.collectAsState(); MenuRow(Icons.Outlined.Update, L("Send Later"), trailing = { Count(sched.count { meta[it.chatKey]?.hidden != true }) }) { Nav.replace(Screen.SendLater) } }
+        "requests" -> MenuRow(Icons.Outlined.Mail, L("Requests"), selected = Ui.space == "requests") { go("requests") }
+        "lowp" -> MenuRow(Icons.Outlined.KeyboardDoubleArrowDown, L("Low Priority"), selected = Ui.space == "lowp") { go("lowp") }
+        "snoozed" -> MenuRow(Icons.Outlined.Bedtime, L("Snoozed"), selected = Ui.space == "snoozed") { go("snoozed") }
+        "locked" -> MenuRow(Icons.Outlined.Lock, L("Locked chats"), selected = Ui.space == "locked") { Nav.auth(L("Locked chats")) { go("locked") } }
+        else -> if (id.startsWith("lab:")) {
+            val labels by Store.labels.collectAsState()
+            labels.firstOrNull { it.id == id.drop(4) }?.let { l -> MenuRow(Icons.AutoMirrored.Outlined.Label, l.name, selected = Ui.space == "label:${l.id}", trailing = {
+                if (edit) IconButton({ Store.removeLabel(l.id); if (Ui.space == "label:${l.id}") Ui.space = "inbox" }) { Icon(Icons.Outlined.Delete, L("Delete")) }
+                else Box(Modifier.size(14.dp).clip(CircleShape).background(l.color.color()))
+            }) { go("label:${l.id}") } }
+        } else {
+            // an account, or one of the assistants with all its accounts
+            val site = aiSites.firstOrNull { "ai:" + it.id == id }
+            val a = if (site != null) aiAccount(site, accounts) else accounts.firstOrNull { it.id == id.drop(4) }
+            if (site == null && a == null) return
+            val net = site ?: a!!.network; val name = if (site != null) aiName(site) else a!!.name
+            fun open() { if (site != null) openAi(site, ctx) else go("acc:${a!!.id}") }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp).clip(RoundedCornerShape(24.dp))
+                .background(if (a != null && Ui.space == "acc:${a.id}") MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
+                .clickable { open() }.padding(start = 18.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(if (site != null && a?.loggedIn == true) Modifier.paneSource(aiScreen(site, a.id), name, { open() }, { menu = true }) { NetTile(net, 34.dp) } else Modifier) { NetTile(net, 24.dp, a?.id) }
+                Spacer(Modifier.width(20.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(name, fontSize = 17.sp)
+                    if (site != null && a?.loggedIn != true) Text(L("Tap to sign in"), fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (a != null) Count(unread { it.accountId == a.id })
+                Box {
+                    IconButton({ menu = true }) { Icon(Icons.Outlined.MoreHoriz, null) }
+                    DropdownMenu(menu, { menu = false }) {
+                        if (site != null) {
+                            accounts.filter { it.network == site }.forEach { x -> DropdownMenuItem({ Text(x.name) }, { menu = false; Nav.push(if (x.loggedIn) aiHome(site, x.id) else Screen.Login(x.id)) }, leadingIcon = { Icon(Icons.Outlined.AutoAwesome, null) }) }
+                            DropdownMenuItem({ Text(L("Add another account")) }, { menu = false; addAi(site, ctx) }, leadingIcon = { Icon(Icons.Outlined.Add, null) })
+                        }
+                        if (a != null) {
+                            if (site != null) DropdownMenuItem({ Text(L("Its chats in the inbox")) }, { menu = false; go("acc:${a.id}") }, leadingIcon = { Icon(Icons.Outlined.Inbox, null) })
+                            DropdownMenuItem({ Text(L("Login / connection")) }, { menu = false; Nav.push(Screen.Login(a.id)) }, leadingIcon = { Icon(Icons.Outlined.OpenInBrowser, null) })
+                            if (a.network == Network.DISCORD && a.loggedIn) DropdownMenuItem({ Text(L("Friends and servers")) }, { menu = false; Nav.push(Screen.Discord(a.id)) }, leadingIcon = { Icon(Icons.Outlined.Groups, null) })
+                            DropdownMenuItem({ Text(L("Reconnect")) }, { menu = false; if (a.network.native) app.booper.engine.Native.connect(a.id) else Engine.reload(a.id) }, leadingIcon = { Icon(Icons.Outlined.Refresh, null) })
+                            DropdownMenuItem({ Text(L("Accounts")) }, { menu = false; Nav.push(Screen.Accounts) }, leadingIcon = { Icon(Icons.Outlined.Person, null) })
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1154,7 +1218,7 @@ fun NewChatScreen() {
         }
         LazyColumn(Modifier.weight(1f)) {
             item { NewRow(Icons.Outlined.Group, L("Create group")) { Nav.replace(Screen.CreateGroup) } }
-            accounts.filter { it.network == Network.CLAUDE_WEB && it.loggedIn && it.enabled }.forEach { a -> item { NewRow(Icons.Outlined.AutoAwesome, L("Chats, Code and Duet") + " · " + a.name) { Nav.pop(); Nav.push(Screen.Claude(a.id)) } } }
+            accounts.filter { it.network in aiSites && it.loggedIn && it.enabled }.forEach { a -> item { NewRow(Icons.Outlined.AutoAwesome, a.name) { Nav.pop(); Nav.push(aiHome(a.network, a.id)) } } }
             accounts.filter { it.network == Network.DISCORD && it.loggedIn && it.enabled }.forEach { a -> item { NewRow(Icons.Outlined.Groups, L("Friends and servers") + " · " + a.name) { Nav.pop(); Nav.push(Screen.Discord(a.id)) } } }
             item { NewRow(Icons.Outlined.Add, L("Join with link")) { Nav.pop(); Ui.joinLink = q.takeIf { "/" in it } ?: "" } }
             if (q.isBlank()) item { NewRow(Icons.Outlined.Campaign, L("Blast")) { Nav.pop(); Nav.push(Screen.Blast) } }

@@ -43,6 +43,8 @@ val LocalChat = androidx.compose.runtime.compositionLocalOf { "" }
 
 /** Opens [b] beside [a]; both take the place of the chat that was open. */
 fun openBeside(a: String, b: String) {
+    // held sideways there are columns for that
+    if (Nav.wide && !Nav.inBubble) { Panes.beside(Screen.Chat(b)); return }
     val go = { Nav.home(); Nav.push(Screen.Split(a, b)) }
     if (Store.meta(b).locked && Prefs.v.chatLock) Nav.auth(L("Locked chat")) { go() } else go()
 }

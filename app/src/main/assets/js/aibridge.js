@@ -1,0 +1,303 @@
+// The ChatGPT and Gemini screens of Booper: reads the account's own hidden page and writes through its own message box.
+window.__bai = (function () {
+  const X = { v: 1, gem: /gemini\.google\.com$/.test(location.hostname) };
+  const $ = (s, r) => { try { return (r || document).querySelector(s); } catch (e) { return null; } };
+  const $$ = (s, r) => { try { return Array.from((r || document).querySelectorAll(s)); } catch (e) { return []; } };
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const until = async (f, ms) => { const end = Date.now() + ms; for (;;) { const v = f(); if (v) return v; if (Date.now() > end) return null; await sleep(120); } };
+  const click = el => { const o = { bubbles: true, cancelable: true, view: window }; ['pointerdown', 'mousedown', 'pointerup', 'mouseup'].forEach(t => el.dispatchEvent(t[0] === 'p' ? new PointerEvent(t, o) : new MouseEvent(t, o))); el.click(); };
+  const line = s => String(s || '').replace(/\s+/g, ' ').trim();
+
+  // ---------- what the page shows, as markdown
+  const skip = /^(button|svg|style|script|mat-icon|noscript|sources-list|source-footnote|sup|audio|canvas)$/;
+  const local = src => { try { return window.__booper.local(src); } catch (e) { return src; } };
+  function inl(n, x) {
+    if (n.nodeType === 3) return n.nodeValue.replace(/\s+/g, ' ');
+    if (n.nodeType !== 1) return '';
+    const t = n.localName;
+    if (skip.test(t) || n.classList.contains('cdk-visually-hidden') || n.classList.contains('sr-only')) return '';
+    if (n.classList.contains('katex') || n.dataset.math) { const a = $('annotation', n); return '`' + line(n.dataset.math || (a ? a.textContent : n.textContent)) + '`'; }
+    if (t === 'br') return '\n';
+    if (t === 'img') { pic(n, x); return ''; }
+    const s = Array.from(n.childNodes).map(c => inl(c, x)).join('');
+    const w = m => s.trim() ? s.replace(/^(\s*)([\s\S]*?)(\s*)$/, (_, a, b, c) => a + m + b + m + c) : s;
+    const heavy = e => +getComputedStyle(e).fontWeight >= 600;
+    if (t === 'strong' || t === 'b' || (t === 'span' && heavy(n) && !heavy(n.parentElement))) return w('**');
+    if (t === 'em' || t === 'i') return w('*');
+    if (t === 'del' || t === 's') return w('~~');
+    if (t === 'code') return s ? '`' + n.textContent + '`' : '';
+    if (t === 'a' && /^https?:/.test(n.href) && s.trim()) return '[' + s.trim().replace(/[\[\]]/g, '') + '](' + n.href + ')';
+    return s;
+  }
+  const pic = (n, x) => { const src = n.currentSrc || n.src; if (src && (n.naturalWidth || n.width) > 90 && !/favicon|\/s2\/|avatar/i.test(src + n.className) && !x.some(y => y.o === src)) x.push({ o: src, u: local(src) }); };
+  const blocky = /^(p|div|ul|ol|li|pre|table|h[1-6]|blockquote|hr|section|article|response-element|code-block|table-block|message-content|structured-content-container|generated-image|single-image|figure)$/;
+  function blk(n, out, x, pad) {
+    let run = '';
+    const flush = () => { const t = run.replace(/[ \t]*\n[ \t]*/g, '\n').trim(); if (t) out.push(pad + t.replace(/\n/g, '\n' + pad)); run = ''; };
+    for (const c of n.childNodes) {
+      const t = c.nodeType === 1 ? c.localName : '';
+      if (t && skip.test(t)) continue;
+      if (!t || !(blocky.test(t) || $('p,ul,ol,pre,table,img,h1,h2,h3', c)) || c.classList.contains('katex')) { run += inl(c, x); continue; }
+      if (c.classList.contains('cdk-visually-hidden') || c.classList.contains('sr-only') || c.getAttribute('aria-hidden') === 'true') continue;
+      flush();
+      if (/^h[1-6]$/.test(t)) out.push(pad + '#'.repeat(+t[1]) + ' ' + line(inl(c, x)));
+      else if (t === 'hr') out.push(pad + '---');
+      else if (t === 'pre' || t === 'code-block' || c.dataset.testid === 'code-block') {
+        const code = $('code', c) || c; const kind = (/language-([\w+#-]+)/.exec(code.className) || [])[1] || line(($('.code-block-decoration span, .code-block-decoration, [data-suppress-highlight-to-ask] > span', c) || {}).textContent).split(' ')[0].toLowerCase() || '';
+        out.push(pad + '```' + kind + '\n' + String(code.innerText || code.textContent).replace(/\n$/, '').split('\n').map(l => pad + l).join('\n') + '\n' + pad + '```');
+      } else if (t === 'ul' || t === 'ol') {
+        let i = +(c.getAttribute('start') || 1); const rows = [];
+        for (const li of c.children) { if (li.localName !== 'li') continue; const o = []; blk(li, o, x, ''); const m = t === 'ol' ? (i++) + '. ' : '- '; rows.push(pad + m + o.join('\n').split('\n').map((l, k) => k ? pad + '   ' + l : l).join('\n')); }
+        out.push(rows.join('\n'));
+      } else if (t === 'blockquote') { const o = []; blk(c, o, x, ''); out.push(o.join('\n\n').split('\n').map(l => pad + '> ' + l).join('\n')); }
+      else if (t === 'table') {
+        const rows = $$('tr', c).map(r => '| ' + Array.from(r.children).map(d => line(inl(d, x)).replace(/\|/g, '/')).join(' | ') + ' |');
+        if (rows.length) { rows.splice(1, 0, '|' + ' --- |'.repeat($('tr', c).children.length)); out.push(rows.join('\n')); }
+      } else if (t === 'p') { run += inl(c, x); flush(); }
+      else blk(c, out, x, pad);
+    }
+    flush();
+  }
+  const md = (el, x) => { const o = []; blk(el, o, x, ''); return o.join('\n\n').trim(); };
+
+  // ---------- the conversation on the page
+  const turns = () => X.gem ? $$('user-query, model-response, section[data-test-id="user-query"], section[data-test-id="model-response"]') : $$('[data-message-author-role], li[data-message-role]');
+  const isMe = el => X.gem ? el.localName === 'user-query' || el.dataset.testId === 'user-query' : (el.getAttribute('data-message-author-role') || el.getAttribute('data-message-role')) === 'user';
+  function turn(el, i) {
+    const me = isMe(el), x = []; let text = '', files = [];
+    if (X.gem) {
+      // Gemini has two pages at present, which one comes is up to Google
+      if (el.localName === 'section') {
+        if (me) { const b = $('[data-testid="user-prompt-content"]', el) || el; text = $$('p', b).filter(q => !q.closest('[aria-hidden="true"]')).map(q => Array.from(q.childNodes).filter(n => n.nodeType === 3 || !(n.getAttribute && n.getAttribute('aria-hidden') === 'true')).map(n => n.nodeType === 3 ? n.nodeValue : n.localName === 'br' ? '\n' : n.innerText).join('')).join('\n').trim() || String(b.innerText || '').trim(); $$('img', el).forEach(n => pic(n, x)); }
+        else { const m = $$('[data-inline-copy-host]', el).pop(); text = m ? md(m, x) : ''; $$('img', el).forEach(n => pic(n, x)); }
+      } else if (me) { text = $$('.query-text-line', el).map(l => l.innerText.replace(/\n$/, '')).join('\n') || line(($('.query-text', el) || {}).innerText); $$('img', el).forEach(n => pic(n, x)); files = $$('[data-test-id="uploaded-file"], user-query-file-preview', el).map(f => line(f.innerText)).filter(Boolean); }
+      else { const m = $('message-content', el); text = m ? md($('.markdown', m) || m, x) : ''; $$('generated-image img, single-image img', el).forEach(n => pic(n, x)); }
+    } else if (me) { const b = $('.whitespace-pre-wrap, [data-user-message-copy]', el) || el; text = String(b.innerText || '').trim(); $$('img', el.closest('article, [data-testid^="conversation-turn"]') || el).forEach(n => pic(n, x)); }
+    else { const m = $$('.markdown, [data-message-content], [data-assistant-markdown]', el).filter((e, i, l) => !l.some(o => o !== e && o.contains(e))); text = (m.length ? m : [el]).map(e => md(e, x)).join('\n\n'); $$('img', el.closest('article, [data-testid^="conversation-turn"]') || el).forEach(n => pic(n, x)); }
+    const id = el.getAttribute('data-message-id') || (el.hasAttribute('data-message-role') && el.id) || (($('[data-model-response-turn-id]', el) || {}).dataset || {}).modelResponseTurnId || (($('[id^="message-content-id-"]', el) || {}).id || '').replace('message-content-id-', '') || 't' + i;
+    return { id, me, text, images: x.map(y => y.u), files };
+  }
+  const composer = () => X.gem ? $('rich-textarea [contenteditable="true"], .ql-editor[contenteditable="true"], [data-test-id="prompt-input"][contenteditable="true"], [contenteditable="true"][role="textbox"]') : $('#prompt-textarea, #mobile-composer-prompt, form [contenteditable="true"], form textarea');
+  const sendBtn = () => X.gem ? $('[data-test-id="send-button-container"] button, button.send-button, button[data-test-id="send-button"], button[aria-label="Send message"], button[aria-label="Send"]') : ($('button[data-testid="send-button"], #composer-submit-button') || $('button[aria-label="Send message"], button[aria-label="Send prompt"]'));
+  const stopBtn = () => X.gem ? $('button[aria-label="Stop response"], button.send-button.stop, [data-test-id="send-button-container"] mat-icon[fonticon="stop"], [data-test-id="send-button-container"] mat-icon[data-mat-icon-name="stop"]')
+    : $('button[data-testid="stop-button"], button[aria-label="Stop streaming"], button[aria-label="Stop generating"], button[aria-label="Stop answering"], button[aria-label="Stop"]');
+  const convId = () => { const m = X.gem ? /^\/(?:u\/\d+\/)?(?:app|gem\/[^/]+|notebooks?\/[^/]+)\/([0-9a-f]{8,})/.exec(location.pathname) : /\/u?c\/([\w-]+)/.exec(location.pathname); if (m || !X.gem) return m ? m[1] : '';
+    const e = $('section[data-test-id="user-query"] [jslog*="BardVeMetadataKey:"]'); try { return /c_([0-9a-f]{8,})/.exec(atob(/BardVeMetadataKey:([\w+/=]+)/.exec(e.getAttribute('jslog'))[1]))[1]; } catch (x) { return ''; } };
+  const signedIn = () => X.gem ? !!$('[data-test-id="conversation"], a[href*="SignOutOptions"]') || (!!composer() && !$('a[href*="ServiceLogin"], a[href*="gemini.google.com/signin"], [data-test-id="sign-in-button"], [data-test-id="mavatar-sign-in-button"]'))
+    : !!$('[data-testid="profile-button"], [data-testid="accounts-profile-button"], a[href^="/c/"]') || (!!composer() && !$('[data-testid="login-button"], [data-login-button], [data-mobile-auth-entry-action="login"], a[href^="/auth/login"]'));
+  const note = () => line($$('[role="alert"], snack-bar-container, .mat-mdc-snack-bar-label').filter(e => e.getClientRects().length).map(e => e.innerText).filter(Boolean).join(' ')).slice(0, 300);
+
+  /** The state of the page with its last [n] messages. */
+  X.snap = n => { const t = turns(); return JSON.stringify({ host: location.hostname, path: location.pathname, id: convId(), box: !!composer(), busy: !!stopBtn() || !!$('li[data-message-role="assistant"]:not([data-message-complete])') || (X.gem && !!$('model-response .markdown[aria-busy="true"], section[data-test-id="model-response"][data-turn-status]:not([data-turn-status="settled"]):not([data-turn-status="error"])')), signed: signedIn(), count: t.length,
+    mine: t.filter(isMe).length, note: note(), temp: /temporary-chat=true/.test(location.search) || !!$('[data-test-id="temp-chat-on"], .temp-chat-on, temp-chat-indicator'), msgs: t.slice(Math.max(0, t.length - n)).map((e, i) => turn(e, Math.max(0, t.length - n) + i)) }); };
+
+  // ---------- longer work; answers come through the bridge
+  const F = {};
+  X.run = (no, name, a) => { Promise.resolve().then(() => F[name](a || {})).then(v => tell({ no, v: v === undefined ? null : v })).catch(e => tell({ no, err: String((e && e.message) || e) })); return true; };
+  const tell = o => BooperNative.post('ai', JSON.stringify(o));
+
+  // the page's own list of conversations
+  function side() {
+    const seen = {};
+    return $$(X.gem ? '[data-test-id="conversation"], a[href*="/app/"]' : 'nav a[href*="/c/"], a[href^="/c/"]').map(el => {
+      const a = el.closest('a') || $('a', el); let id = a ? (X.gem ? /\/app\/([0-9a-f]{8,})/ : /\/c\/([\w-]+)/).exec(a.getAttribute('href')) : null;
+      if (!id && X.gem) id = /c_([0-9a-f]{8,})/.exec(el.getAttribute('jslog') || '');
+      if (!id || seen[id[1]]) return null; seen[id[1]] = 1;
+      const t = $('.conversation-title, [dir="auto"]', el) || el;
+      return { id: id[1], title: line(t.innerText || t.textContent).slice(0, 200), at: 0, star: !!$('mat-icon[fonticon="push_pin"], mat-icon[data-mat-icon-name="push_pin"], .pin-icon', el), el };
+    }).filter(r => r && r.title);
+  }
+  const plain = l => l.map(({ el, ...r }) => r);
+  const openSide = async () => { if (side().length) return; const b = $('[data-test-id="side-nav-menu-button"], button[data-testid="open-sidebar-button"], button[aria-label="Open sidebar"], button[aria-label="Main menu"]'); if (b && $('bard-sidenav.collapsed, .sidenav-closed, bard-sidenav') || (!X.gem && b)) { click(b); await until(() => side().length, 4000); } };
+
+  // ChatGPT: the page's own requests for the account's conversations
+  let pass = null, passAt = 0;
+  async function key() {
+    if (pass && Date.now() - passAt < 600000) return pass;
+    const r = await fetch('/api/auth/session', { credentials: 'include' }); const j = await r.json();
+    if (!j || !j.accessToken) throw new Error('signed out');
+    passAt = Date.now(); X.user = j.user || {}; return pass = j.accessToken;
+  }
+  async function api(path, method, body) {
+    const h = { Authorization: 'Bearer ' + await key() }; const acc = (/(?:^|; )_account=([^;]+)/.exec(document.cookie) || [])[1]; if (acc && acc !== 'personal') h['ChatGPT-Account-Id'] = decodeURIComponent(acc);
+    if (body) h['Content-Type'] = 'application/json';
+    const r = await fetch('/backend-api' + path, { method: method || 'GET', credentials: 'include', headers: h, body: body ? JSON.stringify(body) : undefined });
+    if (r.status === 401) pass = null;
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const t = await r.text(); return t ? JSON.parse(t) : {};
+  }
+  const when = t => typeof t === 'number' ? Math.round(t * 1000) : (Date.parse(t || '') || 0);
+  const row = c => ({ id: c.id || c.conversation_id, title: c.title || '', at: when(c.update_time || c.create_time), star: !!(c.pinned_time || c.is_starred) });
+
+  F.me = async () => {
+    if (X.gem) { const a = $('a[aria-label*="Google"][href*="accounts.google.com"]'); const m = a ? /[\w.+-]+@[\w.-]+/.exec(a.getAttribute('aria-label')) : null; return { name: m ? m[0] : '' }; }
+    await key(); return { name: X.user.email || X.user.name || '' };
+  };
+  F.list = async a => {
+    if (!X.gem) try {
+      const j = await api('/conversations?offset=' + (a.from || 0) + '&limit=50&order=updated'); const l = (j.items || []).map(row);
+      return { rows: l, more: (a.from || 0) + l.length < (j.total || 0) && l.length > 0 };
+    } catch (e) { if (/signed out/.test(e.message)) throw e; await openSide(); const l = side(); if (!l.length) throw e; return { rows: a.from ? [] : plain(l), more: false }; }
+    await openSide(); await until(() => side().length || $('a[href*="ServiceLogin"]'), 6000);
+    if (a.from) {
+      const l = side(); const n = l.length; const b = $('[data-test-id="show-more-button"], button.show-more-button'); if (b) click(b); if (l.length) l[l.length - 1].el.scrollIntoView();
+      await until(() => side().length > n, 5000); const all = plain(side()); return { rows: all.slice(a.from), more: all.length > n };
+    }
+    const l = plain(side()); return { rows: l, more: l.length >= 5 };
+  };
+  F.find = async a => {
+    if (X.gem) return { rows: plain(side()).filter(r => r.title.toLowerCase().includes(a.q.toLowerCase())) };
+    const j = await api('/conversations/search?query=' + encodeURIComponent(a.q) + '&cursor='); return { rows: (j.items || []).map(row) };
+  };
+  // projects, own GPTs, gems, notebooks and the other places of the side bar
+  F.places = async () => {
+    if (!X.gem) {
+      const j = await api('/gizmos/snorlax/sidebar?conversations_per_gizmo=0'); 
+      return (j.items || []).map(i => (i.gizmo || {}).gizmo || i.gizmo || i).filter(g => g && g.id).map(g => ({ kind: 'project', title: (g.display || {}).name || g.name || '', path: '/g/' + (g.short_url || g.id) + '/project', id: g.id })).filter(p => p.title);
+    }
+    await openSide(); const seen = {};
+    return $$('bard-sidenav a[href], side-navigation-v2 a[href], side-navigation-content a[href], side-nav-action-button a[href]').map(a => {
+      const p = a.getAttribute('href'); const t = line(a.getAttribute('aria-label') || a.innerText); if (!/^\//.test(p) || /^\/(app|u\/\d+\/app)(\/|$|\?)/.test(p) || seen[p] || !t) return null; seen[p] = 1;
+      const kind = /^\/(u\/\d+\/)?gem\//.test(p) ? 'gem' : /notebook/.test(p) ? 'notebook' : 'page'; return { kind, title: t.slice(0, 80), path: p, id: '' };
+    }).filter(Boolean);
+  };
+  F.inside = async a => { const j = await api('/gizmos/' + a.id + '/conversations?cursor=0'); return { rows: (j.items || []).map(row) }; };
+
+  // a whole conversation
+  const clean = s => String(s || '').replace(/\uE200[\s\S]*?\uE201/g, '').replace(/【[^】]*】/g, '').trim();
+  F.read = async a => {
+    if (X.gem) return null;
+    const j = await api('/conversation/' + a.id); const l = []; let n = (j.mapping || {})[j.current_node];
+    while (n) { if (n.message) l.unshift(n.message); n = j.mapping[n.parent]; }
+    const out = [];
+    for (const m of l) {
+      const who = (m.author || {}).role, meta = m.metadata || {}, c = m.content || {}; if (meta.is_visually_hidden_from_conversation) continue;
+      const parts = c.parts || []; const text = clean(parts.filter(p => typeof p === 'string').join('\n')); const pics = parts.filter(p => p && p.content_type === 'image_asset_pointer').map(p => String(p.asset_pointer || '').replace(/^.*:\/\//, ''));
+      if (who === 'user') out.push({ id: m.id, me: true, text, files: (meta.attachments || []).filter(f => !pics.includes(f.id)).map(f => f.name).filter(Boolean), pics, images: [], at: when(m.create_time) });
+      else if ((who === 'assistant' && (c.content_type === 'text' || c.content_type === 'multimodal_text') && (!m.recipient || m.recipient === 'all') && (text || pics.length)) || (who === 'tool' && pics.length)) {
+        const p = out[out.length - 1];
+        // what was said between two steps belongs to the same answer
+        if (p && !p.me) { p.text = [p.text, who === 'tool' ? '' : text].filter(Boolean).join('\n\n'); p.pics.push(...pics); p.id = m.id; } else out.push({ id: m.id, me: false, text: who === 'tool' ? '' : text, files: [], pics, images: [], at: when(m.create_time) });
+      }
+    }
+    // signed addresses of the pictures
+    await Promise.all(out.slice(-30).flatMap(m => m.pics.slice(0, 6).map(async id => { try { const r = await api('/files/download/' + id + '?conversation_id=' + a.id + '&inline=false'); if (r.download_url) m.images.push(r.download_url); } catch (e) {} })));
+    return { title: j.title || '', model: j.default_model_slug || '', msgs: out.map(({ pics, ...m }) => m) };
+  };
+
+  F.models = async () => {
+    if (!X.gem) { const j = await api('/models?history_and_training_disabled=false'); return (j.models || []).map(m => ({ id: m.slug, name: m.title || m.slug, about: m.description || '' })); }
+    const b = $('[data-test-id="bard-mode-menu-button"] button, button[data-test-id="bard-mode-menu-button"], [data-test-id="bard-mode-menu-button"], bard-mode-switcher button'); if (!b) return [];
+    const opts = () => $$('[data-test-id^="bard-mode-option"], .cdk-overlay-container [role="menuitemradio"], .cdk-overlay-container [role="menuitem"], .cdk-overlay-container [role="option"]').filter((e, i, l) => !l.some(o => o !== e && o.contains(e)));
+    click(b); await until(() => opts().length, 3000); await sleep(250);
+    const l = opts().map((e, i) => { const t = String(e.innerText || '').split('\n').map(line).filter(s => s && !/^[a-z_]+$/.test(s)); return { id: String(i), name: t[0] || '', about: t.slice(1).join(' · ').slice(0, 160), on: e.getAttribute('aria-checked') === 'true' || /is-selected|selected/.test(e.className) }; }).filter(m => m.name);
+    X.pick = async i => { if (!opts().length) { click(b); await until(() => opts().length, 3000); } const o = opts()[+i]; if (o) click(o); await sleep(300); };
+    const d = $('.cdk-overlay-backdrop'); if (d) d.click(); else document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 27, bubbles: true }));
+    return l;
+  };
+  F.model = async a => { if (!X.pick) await F.models(); if (X.pick) await X.pick(a.id); };
+
+  /** Shows conversation [id], a [path], or a new one, on the page. */
+  X.go = (id, path, temp, model) => {
+    if (X.gem) {
+      if (id) { if (convId() === id) return 'here'; const r = side().find(s => s.id === id); if (r) { click(r.el.closest('a') || $('a', r.el) || r.el); return 'moved'; } location.href = '/app/' + id; return 'loads'; }
+      if (path) { location.href = path; return 'loads'; }
+      if (!convId() && !turns().length && !temp && !X.wasTemp && location.pathname.replace(/\/$/, '').endsWith('/app')) return 'here';
+      X.wasTemp = false; location.href = '/app?hl=en'; return 'loads';
+    }
+    if (id && convId() === id && !model) return 'here';
+    if (!id && !path && !model && location.pathname === '/' && !turns().length && composer() && /temporary-chat=true/.test(location.search) === !!temp) return 'here';
+    const q = []; if (temp) q.push('temporary-chat=true'); if (model) q.push('model=' + encodeURIComponent(model));
+    const to = (id ? '/c/' + id : path || '/') + (q.length ? '?' + q.join('&') : '');
+    if (location.pathname + location.search === to && !turns().length) return 'here';
+    const a = id && !q.length ? $('a[href$="/c/' + id + '"]') : null; if (a) { click(a); return 'moved'; }
+    location.href = to; return 'loads';
+  };
+  F.temp = async () => {
+    if (!X.gem) return true;
+    const b = await until(() => $('[data-test-id="temp-chat-button"] button, button[data-test-id="temp-chat-button"], [data-test-id="temp-chat-button"], button[aria-label="Temporary chat"]'), 6000);
+    if (!b) throw new Error('no temporary chat'); click(b); X.wasTemp = true; await sleep(700); return true;
+  };
+
+  let got = [];
+  X.part = (n, s) => { got[n] = s; return n; };
+  X.clear = () => { got = []; X.files = []; return true; };
+  X.file = (name, mime) => { const bin = atob(got.join('')); got = []; const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); (X.files = X.files || []).push(new File([u], name, { type: mime })); return X.files.length; };
+  const ready = b => b && !b.disabled && b.getAttribute('aria-disabled') !== 'true';
+  /** Writes into the message box. Editors take what was typed a moment later: only then it is known whether it worked. */
+  async function fill(c, text) {
+    c.focus();
+    if (/^(TEXTAREA|INPUT)$/.test(c.tagName)) { Object.getOwnPropertyDescriptor(c.tagName === 'INPUT' ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype, 'value').set.call(c, text); c.dispatchEvent(new Event('input', { bubbles: true })); return; }
+    if (!text) return;
+    const there = () => until(() => line(c.innerText), 700);
+    const paste = () => { const dt = new DataTransfer(); dt.setData('text/plain', text); c.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); };
+    const type = () => { document.execCommand('selectAll', false, null); document.execCommand('insertText', false, text); };
+    // these two lose the line breaks of typed text
+    const l = c.hasAttribute('data-lexical-editor') || c.classList.contains('ProseMirror') ? [paste, type] : [type, paste];
+    for (const f of l) { f(); if (await there()) return; }
+    c.innerText = text; c.dispatchEvent(new InputEvent('input', { bubbles: true, data: text, inputType: 'insertText' })); await sleep(80);
+  }
+  // the menu beside the message box: its tools are offered in the app too
+  const plusBtn = () => X.gem ? $('button[aria-controls="upload-file-menu"], uploader button, [data-test-id="upload-menu-button"], button[aria-label*="pload"], button[aria-label*="Add files"]') : $('[data-testid="composer-plus-btn"], button[aria-label="Add files and more"]');
+  const items = () => $$('[role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], .cdk-overlay-container [role="menu"] button, upload-card button, toolbox-drawer-item button').filter((e, i, l) => e.getClientRects().length && !l.some(o => o !== e && e.contains(o)));
+  const name = e => String(e.getAttribute('aria-label') || e.innerText || '').split('\n').map(line).filter(s => s && !/^[a-z0-9_]+$/.test(s))[0] || '';
+  const off = e => e.disabled || e.getAttribute('aria-disabled') === 'true' || e.hasAttribute('data-disabled');
+  function shut(b) { const d = $('.cdk-overlay-backdrop'); if (d) d.click(); else if (items().length) { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 27, bubbles: true })); if (items().length) click(b); } }
+  F.tools = async () => {
+    const b = plusBtn(); if (!b) return []; click(b); await until(() => items().length, 2500); await sleep(200);
+    const l = items().filter(e => !off(e)).map(name).filter(n => n && !/upload|file|drive|photo|sign in|recent|more/i.test(n)); shut(b); return l.filter((n, i) => l.indexOf(n) === i);
+  };
+  F.tool = async a => { const b = plusBtn(); if (!b) throw new Error('no menu'); click(b); const it = await until(() => items().find(e => name(e) === a.name), 2500); if (!it) { shut(b); throw new Error('no menu'); } click(it); await sleep(400); };
+  // Gemini opens the phone's file picker by itself: the files are put into its answer
+  async function give(dt, pics) {
+    let taken = false; const P = HTMLInputElement.prototype, was = P.click, show = P.showPicker;
+    const put = function () { if (this.type !== 'file') return was.call(this); this.files = dt.files; taken = true; this.dispatchEvent(new Event('input', { bubbles: true })); this.dispatchEvent(new Event('change', { bubbles: true })); };
+    P.click = put; P.showPicker = put;
+    try {
+      const hid = $(pics ? '[data-test-id="hidden-local-image-upload-button"]' : '[data-test-id="hidden-local-file-upload-button"]') || $('[data-test-id="hidden-local-file-upload-button"]');
+      if (hid) { click(hid); if (await until(() => taken, 1500)) return true; }
+      const plus = plusBtn(); if (!plus) return false;
+      click(plus);
+      const item = await until(() => $('[data-test-id="local-images-files-uploader-button"], [data-test-id="uploader-images-files-button-advanced"] button') || $$('[role="menuitem"], [role="menu"] button').find(e => /upload|file|photo/i.test(e.innerText) && !/drive|sign in/i.test(e.innerText)), 2500);
+      if (!item || item.disabled || item.getAttribute('aria-disabled') === 'true') { shut(plus); return false; } click(item); return !!await until(() => taken, 2500);
+    } finally { P.click = was; P.showPicker = show; }
+  }
+  F.fill = async a => { await fill(composer(), a.text); await sleep(200); return composer().innerText; };
+  F.send = async a => {
+    const c = composer(); if (!c) throw new Error('no box');
+    const files = X.files || []; X.files = [];
+    if (files.length) {
+      const dt = new DataTransfer(); files.forEach(f => dt.items.add(f));
+      const pics = files.every(f => f.type.startsWith('image/'));
+      if (X.gem) { if (!await give(dt, pics)) { c.focus(); c.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+        if (!await until(() => $('uploader-file-preview, uploader-file-preview-container *, [data-test-id*="file-preview"], [data-test-id*="attachment"], [data-testid*="attachment"]'), 4000)) throw new Error('file not taken'); } }
+      else {
+      const inp = (pics && $('#octane-mobile-composer-photos-input')) || $('#upload-files, #octane-mobile-composer-files-input') || $$('input[type="file"]').find(i => !i.accept || pics) || $('input[type="file"]');
+      if (inp) { inp.files = dt.files; inp.dispatchEvent(new Event('input', { bubbles: true })); inp.dispatchEvent(new Event('change', { bubbles: true })); }
+      else { c.focus(); c.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); }
+      }
+      await sleep(1500);
+    }
+    await fill(c, a.text);
+    const was = turns().length;
+    // files go up first: the button waits for them
+    const b = await until(() => { const s = sendBtn(); return ready(s) && !stopBtn() ? s : null; }, files.length ? 90000 : 6000);
+    if (b) click(b); else if (files.length) throw new Error(note() || 'file not taken');
+    if (!await until(() => stopBtn() || turns().length > was, b ? 9000 : 300)) { c.focus(); ['keydown', 'keypress', 'keyup'].forEach(t => c.dispatchEvent(new KeyboardEvent(t, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }))); if (!await until(() => stopBtn() || turns().length > was, 9000)) throw new Error(note() || 'not sent'); }
+    return true;
+  };
+  X.stop = () => { const b = stopBtn(); if (b) click(b.closest('button') || b); return !!b; };
+  X.older = () => { const t = turns()[0]; if (!t) return false; t.scrollIntoView(); let n = t; while ((n = n.parentElement)) if (n.scrollHeight > n.clientHeight + 40 && /auto|scroll/.test(getComputedStyle(n).overflowY)) { n.scrollTop = 0; break; } return true; };
+
+  // rename and delete
+  F.rename = async a => { if (!X.gem) return api('/conversation/' + a.id, 'PATCH', { title: a.title }); await menu(a.id, '[data-test-id="rename-button"]'); const i = await until(() => $('.cdk-overlay-container input, .cdk-overlay-container textarea'), 3000); if (!i) throw new Error('no menu');
+    Object.getOwnPropertyDescriptor(i.tagName === 'INPUT' ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype, 'value').set.call(i, a.title); i.dispatchEvent(new Event('input', { bubbles: true })); await sleep(200); await yes(); };
+  F.remove = async a => { if (!X.gem) return api('/conversation/' + a.id, 'PATCH', { is_visible: false }); await menu(a.id, '[data-test-id="delete-button"]'); await yes(); };
+  async function menu(id, item) {
+    const r = side().find(s => s.id === id); if (!r) throw new Error('not in the list'); r.el.scrollIntoView();
+    const box = r.el.closest('.conversation-items-container, .conversation-container') || r.el.parentElement; const b = $('[data-test-id="actions-menu-button"], button[aria-haspopup]', box) || $('button', box); if (!b) throw new Error('no menu'); click(b);
+    const o = await until(() => $('.cdk-overlay-container ' + item), 3000); if (!o) throw new Error('no menu'); click(o); await sleep(400);
+  }
+  async function yes() { const b = await until(() => $('.cdk-overlay-container [data-test-id="confirm-button"], .cdk-overlay-container mat-dialog-actions button:last-of-type'), 4000); if (!b) throw new Error('no menu'); click(b); await sleep(700); }
+  return X;
+})();

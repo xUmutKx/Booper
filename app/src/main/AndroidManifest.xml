@@ -4,6 +4,7 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION"/>
@@ -48,7 +49,7 @@
             android:screenOrientation="fullUser" android:resizeableActivity="true" android:launchMode="singleTask"/>
         <activity android:name=".ui.QuickReplyActivity" android:exported="false" android:theme="@style/Theme.Booper.Quick"
             android:windowSoftInputMode="adjustResize" android:excludeFromRecents="true" android:taskAffinity="app.booper.quick" android:launchMode="singleTop"/>
-        <activity android:name=".ui.CallActivity" android:exported="false" android:theme="@style/Theme.Booper" android:launchMode="singleTask" android:excludeFromRecents="true"
+        <activity android:name=".ui.CallActivity" android:exported="false" android:theme="@style/Theme.Booper" android:launchMode="singleTask" android:supportsPictureInPicture="true" android:resizeableActivity="true"
             android:taskAffinity="app.booper.call" android:screenOrientation="portrait" android:showWhenLocked="true" android:turnScreenOn="true"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode|density"/>
         <activity android:name=".ui.BubbleActivity" android:exported="false" android:theme="@style/Theme.Booper"
@@ -131,6 +132,7 @@
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_chats"/>
         </receiver>
+        <service android:name=".service.MailJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE"/>
         <receiver android:name=".service.BootReceiver" android:exported="true">
             <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/><action android:name="android.intent.action.MY_PACKAGE_REPLACED"/></intent-filter>
         </receiver>

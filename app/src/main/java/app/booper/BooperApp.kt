@@ -25,6 +25,7 @@ class BooperApp : Application(), coil.ImageLoaderFactory {
         Thread { app.booper.engine.Contacts.load(this) }.start()
         app.booper.engine.Native.init(this)
         Engine.startAll()
+        app.booper.service.MailJob.plan(this)
         // keep-media policy: delete cached media older than N days
         Prefs.v.keepMediaDays.takeIf { it > 0 }?.let { d ->
             Thread { val cut = System.currentTimeMillis() - d * 86_400_000L; Engine.mediaDir().listFiles()?.filter { it.lastModified() < cut }?.forEach { it.delete() } }.start()

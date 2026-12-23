@@ -30,7 +30,7 @@ import java.nio.ByteOrder
  * The camera during a call. Its picture is turned upright on the graphics chip, then goes to the small preview and to the
  * H.264 encoder of the phone; [out] gets every coded frame and the milliseconds since the one before.
  */
-class CallCam(private val c: Context, private var front: Boolean, private val out: (ByteArray, Int) -> Unit) {
+class CallCam(private val c: Context, private var front: Boolean, private var plan: Voip.Plan, private val out: (ByteArray, Int) -> Unit) {
     private val t = HandlerThread("call-cam").apply { start() }
     private val h = Handler(t.looper)
     private var dev: CameraDevice? = null
@@ -58,10 +58,35 @@ class CallCam(private val c: Context, private var front: Boolean, private val ou
     private fun run(f: () -> Unit) { h.post { if (!done) runCatching(f).onFailure { android.util.Log.w("Booper", "camera", it) } } }
 
     fun start() = run { encoder(); graphics(); open() }
-    fun flip() = run { front = !front; open() }
+    fun flip() = run { front = !front; if (!resting) open() }
     fun whole() = run { enc?.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0) }) }
     /** Where the user sees themselves; null when that view is gone. */
     fun preview(s: Surface?) = run { preview = s; eye() }
+    /** The size, sharpness and pace of what is sent. */
+    fun plan(p: Voip.Plan) = run {
+        val old = plan; if (p == old) return@run
+        plan = p
+        if (p.w != old.w) resize() else if (p.bits != old.bits) enc?.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, p.bits) })
+    }
+    /** While nobody sees the call screen the camera is closed, everything else stays ready. */
+    fun rest(on: Boolean) = run {
+        if (on == resting) return@run
+        resting = on
+        if (on) { turn++; runCatching { ses?.close() }; runCatching { dev?.close() }; ses = null; dev = null } else open()
+    }
+    private var resting = false
+    /** The encoder cannot change its size: a new one takes over, then the old one goes. */
+    private fun resize() {
+        val e = enc; val s = encIn; val on = toEnc
+        if (e == null || dpy == EGL14.EGL_NO_DISPLAY) return
+        encoder()
+        toEnc = EGL14.eglCreateWindowSurface(dpy, cfg, encIn, intArrayOf(EGL14.EGL_NONE), 0)
+        EGL14.eglMakeCurrent(dpy, toEnc, toEnc, gl)
+        if (on != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(dpy, on)
+        runCatching { e.stop() }; runCatching { e.release() }; runCatching { s?.release() }
+        tex?.setDefaultBufferSize(plan.h, plan.w)
+        if (!resting) open()
+    }
     fun stop() {
         h.post {
             done = true
@@ -81,9 +106,9 @@ class CallCam(private val c: Context, private var front: Boolean, private val ou
     }
 
     private fun encoder() {
-        fun form(plain: Boolean) = MediaFormat.createVideoFormat("video/avc", W, H).apply {
+        fun form(plain: Boolean) = MediaFormat.createVideoFormat("video/avc", plan.w, plan.h).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-            setInteger(MediaFormat.KEY_BIT_RATE, 700_000); setInteger(MediaFormat.KEY_FRAME_RATE, 20); setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 3)
+            setInteger(MediaFormat.KEY_BIT_RATE, plan.bits); setInteger(MediaFormat.KEY_FRAME_RATE, plan.fps); setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 3)
             if (!plain) {
                 setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline); setInteger(MediaFormat.KEY_LEVEL, MediaCodecInfo.CodecProfileLevel.AVCLevel31)
                 setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)
@@ -96,7 +121,7 @@ class CallCam(private val c: Context, private var front: Boolean, private val ou
                 override fun onError(codec: MediaCodec, e: MediaCodec.CodecException) { android.util.Log.w("Booper", "encoder", e) }
                 override fun onOutputFormatChanged(codec: MediaCodec, format: MediaFormat) {}
                 override fun onOutputBufferAvailable(codec: MediaCodec, index: Int, info: MediaCodec.BufferInfo) {
-                    if (done) return
+                    if (done || codec !== enc) return
                     runCatching {
                         val b = codec.getOutputBuffer(index)
                         val a = ByteArray(info.size)
@@ -138,7 +163,7 @@ class CallCam(private val c: Context, private var front: Boolean, private val ou
         GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
         GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
         GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
-        tex = SurfaceTexture(id).apply { setDefaultBufferSize(H, W); setOnFrameAvailableListener({ frame() }, h) }
+        tex = SurfaceTexture(id).apply { setDefaultBufferSize(plan.h, plan.w); setOnFrameAvailableListener({ frame() }, h) }
         eye()
     }
 
@@ -174,7 +199,7 @@ class CallCam(private val c: Context, private var front: Boolean, private val ou
             x.updateTexImage(); x.getTransformMatrix(mat)
             // the picture of the front camera arrives like in a mirror: good for oneself, wrong for the others
             val at = System.nanoTime()
-            if (at - lastIn >= 45_000_000L && draw(toEnc, front)) { lastIn = at; EGLExt.eglPresentationTimeANDROID(dpy, toEnc, at); EGL14.eglSwapBuffers(dpy, toEnc) }
+            if (at - lastIn >= 1_000_000_000L / plan.fps - 5_000_000L && draw(toEnc, front)) { lastIn = at; EGLExt.eglPresentationTimeANDROID(dpy, toEnc, at); EGL14.eglSwapBuffers(dpy, toEnc) }
             if (toEye != EGL14.EGL_NO_SURFACE && draw(toEye, false)) EGL14.eglSwapBuffers(dpy, toEye)
         }.onFailure { android.util.Log.w("Booper", "camera frame", it) }
     }
@@ -208,8 +233,6 @@ class CallCam(private val c: Context, private var front: Boolean, private val ou
             override fun onError(d: CameraDevice, e: Int) { android.util.Log.w("Booper", "camera error $e"); d.close() }
         }, h)
     }
-
-    private companion object { const val W = 480; const val H = 640 }
 }
 
 /** The pictures of the other side: decoded onto [on] until the call ends or [stop]. */
@@ -238,7 +261,7 @@ class CallEye(private val acc: String, private val id: String, private val on: S
                 val d = dec ?: continue
                 while (true) {
                     val o = d.dequeueOutputBuffer(info, 0)
-                    if (o >= 0) d.releaseOutputBuffer(o, shown)
+                    if (o >= 0) d.releaseOutputBuffer(o, shown && Voip.onScreen)
                     else if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                         val m = d.outputFormat
                         val w = if (m.containsKey("crop-right")) m.getInteger("crop-right") - m.getInteger("crop-left") + 1 else m.getInteger(MediaFormat.KEY_WIDTH)

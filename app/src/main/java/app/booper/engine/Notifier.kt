@@ -559,7 +559,7 @@ object Notifier {
         if (src.isNullOrBlank()) return null
         synchronized(avatarCache) { avatarCache[src] }?.let { return it }
         val bmp = runCatching {
-            val f = Engine.mediaFile(src)
+            val f = Engine.mediaFile(src)?.let { if (src.startsWith("av:") && Engine.isClip(it)) Engine.still(it) else it }
             val raw = if (f != null) android.graphics.BitmapFactory.decodeFile(f.absolutePath)
             else if (src.startsWith("http")) (java.net.URL(src).openConnection().apply { connectTimeout = 4000; readTimeout = 4000 }).getInputStream().use { android.graphics.BitmapFactory.decodeStream(it) }
             else if (src.startsWith("data:")) android.util.Base64.decode(src.substringAfter(','), android.util.Base64.DEFAULT).let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) }

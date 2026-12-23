@@ -70,6 +70,11 @@ Multiple accounts per network are supported (each account is fully isolated: own
 - Unified inbox across all accounts, sorted by real message time
 - Favorites row (pinned chats as big avatars), network badges, mute/lock icons, unread pills, group sender dots
 - **Swipe actions**: pull a chat to the right (default Pin), a favorite up (Call) or down (Locked chats); with the Inbox/Archive swipe off a chat has an action on both sides. Choices: archive, mute, pin, read/unread, call, video call, chat info, low priority, snooze, none
+- **Calls in Booper (WhatsApp)**: small window, data saver (mini / maximum: the video loads after a tap), picture quality by itself or fixed, technical panel, running call in the notification
+- **Claude, ChatGPT and Gemini with an account**: one tap from Spaces; old chats, new and temporary or incognito chats, projects, gems and notebooks, several accounts; their own look or bubbles like any chat
+- **Held sideways**: the list and up to three panels side by side; hold an icon and drop it between or on the panels
+- **Local groups**: people from different networks in one conversation that exists only on the phone
+- **Mail without a permanent connection**: Android wakes Booper every 15 minutes to 3 hours
 - **Calls**: WhatsApp and Telegram calls start at once in their own app when the number is in the contacts
 - **Per chat**: bubble colors, background color or picture, private note, several photos per person, statistics; bookmarks of all networks in one list
 - **Before sending**: draw and write on a photo, trim and shrink a video, trim a voice message, hide faces or plates in a photo; forward to several chats on several networks; folders above the inbox; a button to the messages that mention you; two chats on the screen at once; changed profile pictures come by themselves; **car mode** reads messages out and takes spoken answers; chat as PDF; "on this day"; reminders of people not written with for long; own language per chat; continue where a chat was left

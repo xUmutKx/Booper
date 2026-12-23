@@ -58,7 +58,7 @@ fun claudeStep(id: String, name: String, i: JSONObject): ClaudeStep {
 }
 
 /** One open conversation: a chat, a Code session or Duet. */
-class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String = "") {
+class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String = "", val temp: Boolean = false) {
     var id by mutableStateOf(id0); private set
     @Volatile var org = org0
     var title by mutableStateOf("")
@@ -161,7 +161,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
             var shown = false
             try {
                 app.start(); if (org.isEmpty()) org = app.org
-                val fresh = id.isEmpty(); if (fresh) { id = app.newChat(); org = app.org }
+                val fresh = id.isEmpty(); if (fresh) { id = app.newChat(temp); org = app.org }
                 val att = JSONArray(); val up = JSONArray()
                 files.forEach { f -> if (isText(f)) att.put(JSONObject().put("file_name", f.name).put("file_type", f.mime).put("file_size", f.bytes.size).put("extracted_content", String(f.bytes))) else up.put(app.upload(id, org, f)) }
                 val b = JSONObject().put("prompt", text).put("parent_message_uuid", leaf.ifEmpty { ClaudeApp.ROOT }).put("timezone", app.zone()).put("rendering_mode", "messages").put("attachments", att).put("files", up)
@@ -195,8 +195,8 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
                 }
                 draw(true)
                 throwLater?.let { throwLater = null; throw ClaudeApp.Failed(0, it) }
-                if (fresh) runCatching { app.ask("POST", "/api/organizations/$org/chat_conversations/$id/title", JSONObject().put("message_content", text).put("recent_titles", JSONArray()), org).str("title").let { if (it.isNotBlank()) title = it } }
-                runCatching { app.loadChats() }
+                if (fresh && !temp) runCatching { app.ask("POST", "/api/organizations/$org/chat_conversations/$id/title", JSONObject().put("message_content", text).put("recent_titles", JSONArray()), org).str("title").let { if (it.isNotBlank()) title = it } }
+                if (!temp) runCatching { app.loadChats() }
             } catch (e: CancellationException) { throw e } catch (e: Throwable) {
                 fail(e); if (!shown) items = items.map { if (it.id == mine.id) mine.copy(waiting = false, failed = true) else it }
             } finally { working = false; doing = "" }

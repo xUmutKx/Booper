@@ -1,0 +1,410 @@
+package app.booper.ui
+
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material3.MaterialTheme
+import app.booper.data.Prefs
+import app.booper.data.Account
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.ArrowDownward
+import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.AutoStories
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.OpenInBrowser
+import androidx.compose.material.icons.outlined.PersonAdd
+import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Stop
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.booper.data.Network
+import app.booper.data.Store
+import app.booper.engine.AiPlace
+import app.booper.engine.AiRow
+import app.booper.engine.AiTalk
+import app.booper.engine.AiTurn
+import app.booper.engine.ClaudeFile
+import app.booper.engine.Engine
+import app.booper.engine.PageAi
+import app.booper.service.SyncService
+import coil.compose.AsyncImage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private val Card = Color(0xFF0C0C0C)
+private val Line = Color(0xFF232323)
+private val Dim = Color(0xFF9A9A9E)
+private val Bad = Color(0xFFFFB4B4)
+
+/** The three assistants that have a screen of their own with an account. */
+val aiSites = listOf(Network.CLAUDE_WEB, Network.CHATGPT_WEB, Network.GEMINI_WEB)
+fun aiName(n: Network) = n.title.substringBefore(" ·")
+private fun aiPrefs() = Engine.appContext().getSharedPreferences("booper", 0)
+fun aiScreen(n: Network, accId: String): Screen = if (n == Network.CLAUDE_WEB) Screen.Claude(accId) else Screen.Ai(accId)
+fun aiHome(n: Network, accId: String): Screen { aiPrefs().edit().putString("aiLast_${n.id}", accId).apply(); return aiScreen(n, accId) }
+fun aiAccount(n: Network, l0: List<Account>): Account? { val l = l0.filter { it.network == n && it.enabled }; return l.firstOrNull { it.id == aiPrefs().getString("aiLast_${n.id}", "") } ?: l.firstOrNull { it.loggedIn } ?: l.firstOrNull() }
+
+/** How one side of a conversation looks: Booper's own quiet look, or the bubbles of all other chats when that is chosen. */
+internal class AiLook(val bubbles: Boolean, val back: Color, val ink: Color, val shape: androidx.compose.ui.graphics.Shape)
+@Composable
+internal fun aiLook(me: Boolean): AiLook {
+    val s by Prefs.s.collectAsState()
+    return if (s.aiBubbles) AiLook(true, (if (me) s.bubbleOut else s.bubbleIn).color(), (if (me) s.bubbleOutText else s.bubbleInText).color(), RoundedCornerShape(s.bubbleRadius.dp))
+    else AiLook(false, if (me) Color(0xFF1B1B1B) else Color.Transparent, Color.White, RoundedCornerShape(22.dp))
+}
+/** The words around the bubbles are white: a light background would swallow them. */
+@Composable
+internal fun aiBack(): Color { val s by Prefs.s.collectAsState(); return if (!s.aiBubbles) Color.Black else (if (s.chatWallpaper != 0L) s.chatWallpaper.color() else MaterialTheme.colorScheme.background).let { if (it.luminance() < 0.3f) it else Color.Black } }
+@Composable
+internal fun AiAnswer(text: String) {
+    val look = aiLook(false)
+    if (look.bubbles) Box(Modifier.fillMaxWidth(0.94f).clip(look.shape).background(look.back).padding(horizontal = 14.dp, vertical = 10.dp)) { MarkdownText(text, color = look.ink) } else MarkdownText(text)
+}
+
+/** One tap: the account used last, or the sign-in when there is none yet. */
+fun openAi(n: Network, ctx: android.content.Context) {
+    val a = aiAccount(n, Store.accounts.value)
+    if (a == null) addAi(n, ctx) else if (!a.loggedIn) Nav.push(Screen.Login(a.id)) else Nav.push(aiHome(n, a.id))
+}
+fun addAi(n: Network, ctx: android.content.Context) {
+    if (!Engine.multiProfile && Store.accounts.value.any { it.network == n }) { Toast.makeText(ctx, L("This phone's WebView can not keep two accounts of one network apart. Update Android System WebView."), Toast.LENGTH_LONG).show(); return }
+    val a = Store.addAccount(n); Engine.ensure(a); SyncService.start(ctx)
+    Nav.push(Screen.Login(a.id, fresh = true))
+}
+
+@Composable
+private fun Round(icon: ImageVector, name: String, on: Boolean = false, onClick: () -> Unit) =
+    Box(Modifier.size(44.dp).clip(CircleShape).background(if (on) Color.White else Card).border(1.dp, Line, CircleShape).clickable(onClick = onClick), contentAlignment = Alignment.Center) { Icon(icon, name, Modifier.size(22.dp), tint = if (on) Color.Black else Color.White) }
+
+@Composable private fun Head(t: String) = Text(t, Modifier.padding(start = 14.dp, top = 16.dp, bottom = 4.dp), color = Dim, fontSize = 13.5.sp)
+
+@Composable
+private fun Trouble(t: String, retry: () -> Unit, web: () -> Unit) = Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFF1A0D0D)).padding(start = 14.dp, top = 6.dp, bottom = 6.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Text(t, Modifier.weight(1f), color = Bad, fontSize = 13.5.sp, maxLines = 5, overflow = TextOverflow.Ellipsis)
+    TextButton(retry) { Text(L("Try again"), color = Color.White) }; TextButton(web) { Text("Web", color = Color.White) }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun Below(onDismiss: () -> Unit, content: @Composable () -> Unit) = ModalBottomSheet(onDismiss, containerColor = Color(0xFF050505), contentColor = Color.White, sheetState = rememberModalBottomSheetState(true)) {
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 16.dp)) { content() }
+}
+
+@Composable
+private fun Entry(icon: ImageVector, t: String, onClick: () -> Unit) = Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+    Icon(icon, null, Modifier.size(22.dp), tint = Color.White); Spacer(Modifier.width(16.dp)); Text(t, color = Color.White, fontSize = 16.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+}
+
+/** Old chats, projects, gems and notebooks of a ChatGPT or Gemini account. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun AiHome(accId: String) {
+    val accounts by Store.accounts.collectAsState()
+    val acc = accounts.firstOrNull { it.id == accId }
+    if (acc == null) { LaunchedEffect(Unit) { Nav.pop() }; return }
+    val app = remember(accId) { PageAi.of(accId) }
+    val ctx = LocalContext.current
+    var find by rememberSaveable { mutableStateOf<String?>(null) }
+    var hits by remember { mutableStateOf<List<AiRow>?>(null) }
+    var switch by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf<AiRow?>(null) }
+    var project by remember { mutableStateOf<AiPlace?>(null) }
+    LaunchedEffect(accId, acc.loggedIn) { while (acc.loggedIn) { app.run { app.load() }.join(); delay(90_000) } }
+    LaunchedEffect(find) { val f = find.orEmpty().trim(); hits = null; if (f.length >= 2) { delay(450); hits = runCatching { app.find(f) }.getOrNull() } }
+    BackHandler(find != null) { find = null }
+    fun open(r: AiRow) = Nav.push(Screen.AiTalk(accId, r.id, r.title))
+    Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding().imePadding()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Round(Icons.AutoMirrored.Outlined.ArrowBack, L("Back")) { Nav.pop() }
+            Spacer(Modifier.weight(1f))
+            Round(Icons.Outlined.Search, L("Search"), find != null) { find = if (find == null) "" else null }
+            Round(Icons.Outlined.VisibilityOff, L("Temporary chat")) { Nav.push(Screen.AiTalk(accId, "", "", temp = true)) }
+            Round(Icons.Outlined.OpenInBrowser, L("Open as a web page")) { Nav.push(Screen.Web(accId)) }
+        }
+        find?.let { f -> OutlinedTextField(f, { find = it }, Modifier.fillMaxWidth().padding(horizontal = 14.dp), singleLine = true, placeholder = { Text(L("Search")) }, shape = RoundedCornerShape(24.dp)) }
+            ?: Row(Modifier.padding(horizontal = 12.dp).clip(RoundedCornerShape(16.dp)).clickable { switch = true }.padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f, false)) {
+                    Text(app.name, color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+                    val who = acc.name.substringAfter("· ", "").takeIf { it.isNotBlank() && it != "account" } ?: acc.name
+                    Text(who, color = Dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Icon(Icons.Outlined.ExpandMore, L("Accounts"), Modifier.padding(start = 8.dp).size(24.dp), tint = Dim)
+            }
+        if (!acc.loggedIn) Trouble(L("Login required"), { Engine.reload(accId) }) { Nav.push(Screen.Login(accId)) }
+        else if (app.problem.isNotBlank()) Trouble(app.problem, { app.run { app.load() } }) { Nav.push(Screen.Web(accId)) }
+        val list = rememberLazyListState()
+        val q = find.orEmpty().trim()
+        val rows = if (q.isEmpty()) app.rows else (app.rows.filter { it.title.contains(q, true) } + hits.orEmpty()).distinctBy { it.id }
+        val end by remember { derivedStateOf { (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= list.layoutInfo.totalItemsCount - 4 } }
+        LaunchedEffect(end, app.rows.size, app.more) { if (end && app.more && q.isEmpty() && !app.busy) app.run { app.next() } }
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {
+            if (q.isEmpty()) {
+                item { Entry(Icons.Outlined.Edit, L("New chat")) { Nav.push(Screen.AiTalk(accId, "", "")) } }
+                items(app.places.filter { it.kind == "page" }, key = { "w" + it.path }) { p -> Entry(if ("image" in p.path || "video" in p.path) Icons.Outlined.Image else Icons.Outlined.AutoAwesome, p.title) { Engine.openPage(accId, p.path); Nav.push(Screen.Web(accId, p.title)) } }
+                listOf(Triple("project", L("Projects"), Icons.Outlined.Folder), Triple("notebook", L("Notebooks"), Icons.Outlined.AutoStories), Triple("gem", "Gems", Icons.Outlined.AutoAwesome)).forEach { (k, n, i) ->
+                    val l = app.places.filter { it.kind == k }
+                    if (l.isNotEmpty()) { item { Head(n) }; items(l, key = { "p" + it.path }) { p -> Entry(i, p.title) { if (k == "project") project = p else Nav.push(Screen.AiTalk(accId, "", p.title, p.path)) } } }
+                }
+                if (rows.isNotEmpty()) item { Head(L("Chats")) }
+            }
+            items(rows, key = { it.id }) { r ->
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).combinedClickable(onLongClick = { menu = r }) { open(r) }.padding(horizontal = 14.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(r.title.ifBlank { L("New chat") }, Modifier.weight(1f), color = Color.White, fontSize = 16.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (r.star) Icon(Icons.Outlined.PushPin, null, Modifier.padding(start = 8.dp).size(16.dp), tint = Dim)
+                    if (r.at > 0) Text(day(r.at), Modifier.padding(start = 10.dp), color = Dim, fontSize = 12.sp)
+                }
+            }
+            if (rows.isEmpty() || app.busy) item { Box(Modifier.fillMaxWidth().padding(if (rows.isEmpty()) 48.dp else 14.dp), contentAlignment = Alignment.Center) {
+                if (app.busy || (q.length >= 2 && hits == null && acc.loggedIn)) CircularProgressIndicator(Modifier.size(24.dp), color = Color.White, strokeWidth = 2.dp) else if (app.problem.isBlank()) Text(L("Nothing here yet"), color = Dim)
+            } }
+        }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp).clip(RoundedCornerShape(30.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(30.dp)).clickable { Nav.push(Screen.AiTalk(accId, "", "")) }.padding(horizontal = 18.dp, vertical = 15.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.Add, null, tint = Color.White); Spacer(Modifier.width(12.dp)); Text(L("Ask %s").format(app.name), color = Dim, fontSize = 16.sp)
+        }
+    }
+    if (switch) AiAccounts(acc.network, accId) { switch = false }
+    menu?.let { r -> RowSheet(app, r) { menu = null } }
+    project?.let { p ->
+        var l by remember(p) { mutableStateOf<List<AiRow>?>(null) }
+        LaunchedEffect(p) { l = runCatching { app.inside(p) }.getOrDefault(emptyList()) }
+        Below({ project = null }) {
+            Text(p.title, Modifier.padding(horizontal = 24.dp, vertical = 6.dp), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            MenuRow(Icons.Outlined.Edit, L("New chat")) { project = null; Nav.push(Screen.AiTalk(accId, "", p.title, p.path)) }
+            if (l == null) Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp) }
+            l?.forEach { r -> MenuRow(Icons.Outlined.Description, r.title.ifBlank { L("New chat") }) { project = null; open(r) } }
+        }
+    }
+}
+
+/** The accounts of one assistant: change, add, sign in again; and how its conversations look. */
+@Composable
+internal fun AiAccounts(n: Network, accId: String, done: () -> Unit) {
+    val accounts by Store.accounts.collectAsState(); val s by Prefs.s.collectAsState(); val ctx = LocalContext.current
+    Below(done) {
+        accounts.filter { it.network == n }.forEach { a ->
+            MenuRow(if (a.id == accId) Icons.Outlined.Check else Icons.Outlined.AutoAwesome, a.name, sub = if (a.loggedIn) L("Connected") else L("Login required"), selected = a.id == accId) { done(); if (a.id != accId) Nav.replace(aiHome(n, a.id)) }
+        }
+        MenuRow(Icons.Outlined.PersonAdd, L("Add another account")) { done(); addAi(n, ctx) }
+        SwitchRow(Icons.Outlined.ChatBubbleOutline, L("Look like a normal chat"), L("Bubbles in your colors instead of its own look"), s.aiBubbles) { v -> Prefs.update { it.copy(aiBubbles = v) } }
+        MenuRow(Icons.Outlined.OpenInBrowser, L("Login / connection")) { done(); Nav.push(Screen.Login(accId)) }
+        MenuRow(Icons.Outlined.Refresh, L("Reconnect")) { done(); Engine.reload(accId) }
+    }
+}
+
+private fun day(t: Long): String {
+    val now = java.util.Calendar.getInstance(); val c = java.util.Calendar.getInstance().apply { timeInMillis = t }
+    val same = now.get(java.util.Calendar.YEAR) == c.get(java.util.Calendar.YEAR)
+    return java.text.SimpleDateFormat(if (same && now.get(java.util.Calendar.DAY_OF_YEAR) == c.get(java.util.Calendar.DAY_OF_YEAR)) "HH:mm" else if (same) "d MMM" else "dd.MM.yy", java.util.Locale.getDefault()).format(java.util.Date(t))
+}
+
+@Composable
+private fun RowSheet(app: PageAi, r: AiRow, done: () -> Unit) {
+    var edit by remember { mutableStateOf(false) }; var sure by remember { mutableStateOf(false) }; var t by remember { mutableStateOf(r.title) }
+    val clip = LocalClipboardManager.current; val ctx = LocalContext.current
+    if (edit) AlertDialog(done, containerColor = Color.Black, title = { Text(L("Rename")) }, text = { OutlinedTextField(t, { t = it }, singleLine = true) },
+        confirmButton = { TextButton({ app.run { app.rename(r, t.trim()) }; done() }, enabled = t.isNotBlank()) { Text(L("Save")) } }, dismissButton = { TextButton(done) { Text(L("Cancel")) } })
+    else if (sure) AlertDialog(done, containerColor = Color.Black, title = { Text(L("Delete this conversation?")) }, text = { Text(L("It is deleted from your %s account too.").format(app.name)) },
+        confirmButton = { TextButton({ app.run { app.delete(r) }; done() }) { Text(L("Delete")) } }, dismissButton = { TextButton(done) { Text(L("Cancel")) } })
+    else Below(done) {
+        MenuRow(Icons.Outlined.Edit, L("Rename")) { edit = true }
+        MenuRow(Icons.Outlined.Link, L("Copy link")) { clip.setText(AnnotatedString(app.link(r.id))); Toast.makeText(ctx, L("Copied"), Toast.LENGTH_SHORT).show(); done() }
+        MenuRow(Icons.Outlined.Delete, L("Delete")) { sure = true }
+    }
+}
+
+/** One conversation with ChatGPT or Gemini. */
+@Composable
+fun AiTalkScreen(accId: String, id: String, title: String, path: String = "", temp: Boolean = false, chatKey: String = "", no: Long = 0) {
+    val app = remember(accId) { PageAi.of(accId) }
+    val t = remember(accId, id, path, temp, no) { app.talk(id, title, path, temp, no) }
+    val ctx = LocalContext.current; val scope = rememberCoroutineScope()
+    DisposableEffect(t) { t.open(); if (chatKey.isNotEmpty()) Engine.seen(chatKey); onDispose { t.close() } }
+    var text by rememberSaveable(id, path, no) { mutableStateOf("") }
+    val files = remember { mutableStateListOf<ClaudeFile>() }
+    var sheet by remember { mutableStateOf("") }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { l -> scope.launch(Dispatchers.IO) { l.take(10).forEach { u -> val f = readFile(ctx, u); withContext(Dispatchers.Main) { if (f != null) files += f else Toast.makeText(ctx, L("Could not read the file"), Toast.LENGTH_SHORT).show() } } } }
+    val list = rememberLazyListState()
+    Column(Modifier.fillMaxSize().background(aiBack()).statusBarsPadding().navigationBarsPadding().imePadding()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Round(Icons.AutoMirrored.Outlined.ArrowBack, L("Back")) { Nav.pop() }
+            Column(Modifier.weight(1f).padding(start = 4.dp)) {
+                Text(if (temp) L("Temporary chat") else t.title.ifBlank { if (t.fresh) L("New chat") else app.name }, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(if (temp) L("Not kept, gone when you leave") else app.name, color = Dim, fontSize = 12.sp, maxLines = 1)
+            }
+            if (!t.fresh) Round(Icons.Outlined.Edit, L("New chat")) { Nav.replace(Screen.AiTalk(accId, "", "", temp = false)) }
+            if (t.id.isNotEmpty() && !temp) Round(Icons.Outlined.MoreVert, L("Info")) { sheet = "row" }
+        }
+        if (t.problem.isNotBlank()) Trouble(t.problem, { t.retryOpen() }) { Nav.push(Screen.Web(accId)) }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            val shown = t.items
+            LazyColumn(Modifier.fillMaxSize(), state = list, reverseLayout = true, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                if (t.working && shown.lastOrNull()?.let { it.me || (it.text.isBlank() && it.images.isEmpty()) } != false) item(key = "doing") { Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp); Spacer(Modifier.width(12.dp)); Text(L("Thinking…"), color = Dim, fontSize = 14.5.sp) } }
+                items(shown.indices.reversed().toList(), key = { it }) { i -> shown.getOrNull(i)?.let { TurnView(t, it) } }
+                if (app.gem && t.id.isNotEmpty() && shown.size >= 8) item(key = "older") { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { TextButton({ t.older() }, enabled = !t.loading && !t.working) { Text(L("Earlier messages"), color = Dim) } } }
+                if (shown.isEmpty()) item(key = "none") { Box(Modifier.fillMaxWidth().padding(vertical = 70.dp), contentAlignment = Alignment.Center) {
+                    if (t.loading) CircularProgressIndicator(Modifier.size(26.dp), color = Color.White, strokeWidth = 2.dp) else if (t.problem.isBlank()) Text(if (temp) L("This chat stays out of your history") else L("What can I help with?"), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Medium)
+                } }
+            }
+            val away by remember { derivedStateOf { list.firstVisibleItemIndex > 1 } }
+            if (away) Box(Modifier.align(Alignment.BottomCenter).padding(8.dp)) { Round(Icons.Outlined.ArrowDownward, L("To the end")) { scope.launch { list.animateScrollToItem(0) } } }
+        }
+        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).clip(RoundedCornerShape(28.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(28.dp)).padding(8.dp)) {
+            if (files.isNotEmpty() || t.tool.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (t.tool.isNotEmpty()) Chip(t.tool) { t.tool = "" }
+                files.toList().forEach { f -> Chip(f.name) { files.remove(f) } }
+            }
+            BasicTextField(text, { text = it }, Modifier.fillMaxWidth().heightIn(min = 26.dp, max = 190.dp).padding(horizontal = 12.dp, vertical = 8.dp), textStyle = TextStyle(color = Color.White, fontSize = 16.5.sp, lineHeight = 22.sp), cursorBrush = SolidColor(Color.White),
+                decorationBox = { inner -> Box { if (text.isEmpty()) Text(L("Ask %s").format(app.name), color = Dim, fontSize = 16.5.sp); inner() } })
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Round(Icons.Outlined.Add, L("Attach")) { sheet = "plus" }
+                val on = app.models.firstOrNull { it.id == t.model } ?: app.models.firstOrNull { it.on }
+                Row(Modifier.weight(1f, false).height(44.dp).clip(CircleShape).background(Color(0xFF161616)).clickable { sheet = "model" }.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.Tune, null, Modifier.size(17.dp), tint = Dim); Spacer(Modifier.width(8.dp)); Text(on?.name ?: L("Model"), color = Color.White, fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Spacer(Modifier.weight(0.01f))
+                val can = (text.isNotBlank() || files.isNotEmpty()) && !t.working && !t.loading
+                if (t.working) Round(Icons.Outlined.Stop, L("Stop"), true) { t.stop() }
+                else Box(Modifier.size(44.dp).clip(CircleShape).background(if (can) Color.White else Color(0xFF1E1E1E)).clickable(enabled = can) {
+                    if (t.send(text.trim(), files.toList())) { text = ""; files.clear(); scope.launch { list.scrollToItem(0) } }
+                }, contentAlignment = Alignment.Center) { Icon(Icons.Outlined.ArrowUpward, L("Send"), tint = if (can) Color.Black else Dim) }
+            }
+        }
+    }
+    when (sheet) {
+        "plus" -> Below({ sheet = "" }) {
+            MenuRow(Icons.Outlined.Image, L("Photos")) { sheet = ""; pick.launch("image/*") }
+            MenuRow(Icons.Outlined.Description, L("File")) { sheet = ""; pick.launch("*/*") }
+            app.tools.forEach { n -> MenuRow(Icons.Outlined.AutoAwesome, n) { sheet = ""; t.tool = n } }
+        }
+        "model" -> Below({ sheet = "" }) {
+            Text(L("Model"), Modifier.padding(horizontal = 24.dp, vertical = 6.dp), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            if (app.models.isEmpty()) Text(L("The page has not named its models yet"), Modifier.padding(24.dp), color = Dim)
+            app.models.forEach { m -> val on = m.id == t.model || (t.model.isEmpty() && m.on)
+                Row(Modifier.fillMaxWidth().clickable { if (!t.working) t.useModel(m); sheet = "" }.padding(horizontal = 24.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) { Text(m.name, fontSize = 16.sp); if (m.about.isNotBlank()) Text(m.about, color = Dim, fontSize = 13.sp) }
+                    if (on) Icon(Icons.Outlined.Check, null, tint = Color.White)
+                } }
+        }
+        "row" -> RowSheet(app, AiRow(t.id, t.title, 0, false)) { sheet = "" }
+    }
+}
+
+@Composable
+private fun Chip(t: String, onClick: () -> Unit) = Row(Modifier.clip(CircleShape).background(Color(0xFF1E1E1E)).clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Text(t, Modifier.widthIn(max = 180.dp), color = Color.White, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis); Spacer(Modifier.width(6.dp)); Icon(Icons.Outlined.Close, L("Remove"), Modifier.size(15.dp), tint = Dim)
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun TurnView(t: AiTalk, x: AiTurn) {
+    val clip = LocalClipboardManager.current; val ctx = LocalContext.current
+    val v by Engine.mediaVersion.collectAsState()
+    fun copy(s: String) { clip.setText(AnnotatedString(s)); Toast.makeText(ctx, L("Copied"), Toast.LENGTH_SHORT).show() }
+    @Composable fun pictures(most: androidx.compose.ui.unit.Dp) = x.images.forEachIndexed { i, s ->
+        val f = if (v >= 0) Engine.mediaFile(s) else null
+        if (f != null || s.startsWith("http")) AsyncImage(f ?: s, null, Modifier.padding(vertical = 4.dp).widthIn(max = most).heightIn(max = 420.dp).clip(RoundedCornerShape(16.dp)).clickable { Nav.push(Screen.Gallery(x.images.map { GalleryItem(it, false) }, i)) }, contentScale = ContentScale.Fit)
+    }
+    if (x.me) Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+        pictures(220.dp)
+        val look = aiLook(true)
+        Column(Modifier.widthIn(max = 320.dp).clip(look.shape).background(look.back).combinedClickable(onLongClick = { copy(x.text) }) { }.graphicsLayer { alpha = if (x.waiting) 0.6f else 1f }.padding(horizontal = 16.dp, vertical = 11.dp)) {
+            x.files.forEach { f -> Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Outlined.Description, null, Modifier.size(15.dp), tint = Dim); Spacer(Modifier.width(6.dp)); Text(f, color = Dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) } }
+            var all by remember(x.id) { mutableStateOf(false) }
+            if (x.text.isNotBlank()) Text(x.text, color = look.ink, fontSize = 16.sp, lineHeight = 22.sp, maxLines = if (all) Int.MAX_VALUE else 14, overflow = TextOverflow.Ellipsis)
+            if (!all && (x.text.length > 700 || x.text.count { it == '\n' } > 13)) Text(L("Show more"), Modifier.clickable { all = true }.padding(top = 6.dp), color = Dim, fontSize = 14.sp)
+        }
+        if (x.failed) Row(verticalAlignment = Alignment.CenterVertically) { Text(L("Not sent"), color = Bad, fontSize = 13.sp); if (x.files.isEmpty()) TextButton({ t.again(x) }) { Text(L("Try again"), color = Color.White) } }
+    } else Column(Modifier.fillMaxWidth()) {
+        if (x.text.isNotBlank()) { AiAnswer(x.text) }
+        pictures(420.dp)
+        if (!x.live && x.text.isNotBlank()) Icon(Icons.Outlined.ContentCopy, L("Copy"), Modifier.padding(top = 4.dp).size(34.dp).clip(CircleShape).clickable { copy(x.text) }.padding(9.dp), tint = Color(0xFF6E6E72))
+    }
+}

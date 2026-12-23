@@ -72,7 +72,7 @@ object Nav {
     /** The back stack of the window being used: bubbles and quick reply have their own, so they never move the app. */
     var host by mutableStateOf(mainStack)
     val stack get() = host
-    val inBubble get() = host !== mainStack
+    val inBubble get() = host !== mainStack && !Panes.owns(host)
     val top get() = stack.last()
     /** Two panes are showing: the list stays on the left, everything else opens on the right. */
     var wide = false
@@ -130,7 +130,8 @@ object Nav {
 }
 
 class MainActivity : FragmentActivity() {
-    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean { Nav.host = Nav.mainStack; return super.dispatchTouchEvent(ev) }
+    // held sideways, the column that is touched says so itself
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean { if (!Nav.wide || !Panes.owns(Nav.host)) Nav.host = Nav.mainStack; return super.dispatchTouchEvent(ev) }
 
     override fun onResume() {
         super.onResume()
@@ -165,6 +166,7 @@ class MainActivity : FragmentActivity() {
         Nav.activity = this
         // opened anew (not brought back by the system): start in the inbox, not where it was left
         if (savedInstanceState == null) {
+            Panes.lanes.toList().forEach { Panes.close(it) }
             Nav.host = Nav.mainStack; Nav.home()
             Ui.space = "inbox"; Ui.filter = "all"; Ui.searching = false; Ui.query = ""; Ui.selected.clear()
             Ui.sheetFor = null; Ui.newChat = false
@@ -294,8 +296,9 @@ fun Root(stack: androidx.compose.runtime.snapshots.SnapshotStateList<Screen> = N
     else androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
         // a tablet (or a big phone) held sideways: the list on the left, the chat on the right
         val wide = maxWidth >= 600.dp && maxWidth > maxHeight
-        SideEffect { Nav.wide = wide }
-        if (wide) TwoPanes(stack, maxWidth) else OnePane(stack, forward, null)
+        val columns = (maxWidth.value / 250).toInt().coerceIn(2, 4)
+        SideEffect { Nav.wide = wide; Panes.on = wide; Panes.columns = columns; if (!wide && Panes.owns(Nav.host)) Nav.host = Nav.mainStack }
+        if (wide) PaneRow(maxWidth) else OnePane(stack, forward, null)
     }
     if (base != null) return
     ProblemReportDialog()
@@ -413,56 +416,24 @@ private fun OnePane(stack: androidx.compose.runtime.snapshots.SnapshotStateList<
     }
 }
 
-/** Pictures, videos, maps and two chats at once cover both panes. */
-private fun covers(s: Screen) = s is Screen.MediaView || s is Screen.Gallery || s is Screen.Video || s is Screen.PhotoStack || s is Screen.Place || s is Screen.Split
-
-/** The inbox beside whatever is open, with a bar between them that can be dragged. */
 @Composable
-private fun TwoPanes(stack: androidx.compose.runtime.snapshots.SnapshotStateList<Screen>, width: androidx.compose.ui.unit.Dp) {
-    val sp = remember { Engine.appContext().getSharedPreferences("booper", 0) }
-    var part by remember { mutableStateOf(sp.getFloat("paneSplit", 0.38f)) }
-    val px = with(LocalDensity.current) { width.toPx() }
-    // both panes stay readable
-    val least = (280f / width.value).coerceAtMost(0.45f)
-    fun side(list: Boolean) = Modifier.pointerInput(list) {
-        awaitPointerEventScope { while (true) { val e = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial); if (e.type == androidx.compose.ui.input.pointer.PointerEventType.Press) Nav.fromList = list } }
-    }
-    androidx.compose.foundation.layout.Row(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
-        .windowInsetsPadding(WindowInsets.safeDrawing.only(androidx.compose.foundation.layout.WindowInsetsSides.Horizontal))) {
-        Box(Modifier.weight(part.coerceIn(least, 1f - least)).fillMaxHeight().clipToBounds().then(side(true))) { InboxScreen() }
-        Box(Modifier.width(14.dp).fillMaxHeight().draggable(
-            androidx.compose.foundation.gestures.rememberDraggableState { d -> part = (part.coerceIn(least, 1f - least) + d / px).coerceIn(least, 1f - least) },
-            androidx.compose.foundation.gestures.Orientation.Horizontal, onDragStopped = { sp.edit().putFloat("paneSplit", part).apply() }), contentAlignment = Alignment.Center) {
-            Box(Modifier.width(1.dp).fillMaxHeight().background(MaterialTheme.colorScheme.outlineVariant))
-            Box(Modifier.size(5.dp, 44.dp).clip(androidx.compose.foundation.shape.CircleShape).background(MaterialTheme.colorScheme.onSurfaceVariant))
-        }
-        Box(Modifier.weight(1f - part.coerceIn(least, 1f - least)).fillMaxHeight().clipToBounds().then(side(false))) {
-            AnimatedContent(stack.last { !covers(it) }, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "pane") { s ->
-                if (s == Screen.Inbox) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(L("Choose a chat on the left"), color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                else ScreenOf(s)
-            }
-        }
-    }
-    val top = stack.last()
-    if (covers(top)) androidx.compose.runtime.key(top) {
-        BackHandler { Nav.host = stack; Nav.pop() }
-        // nothing below may be touched through it
-        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).pointerInput(Unit) {}) { ScreenOf(top) }
-    }
-}
-
-@Composable
-private fun ScreenOf(s: Screen) {
+internal fun ScreenOf(s: Screen) {
         when (s) {
         Screen.Inbox -> InboxScreen()
         Screen.Spaces -> SpacesScreen()
         is Screen.Discord -> DiscordScreen(s.accId)
         is Screen.Claude -> ClaudeHome(s.accId)
-        is Screen.ClaudeTalk -> ClaudeTalkScreen(s.accId, s.kind, s.id, s.org)
+        is Screen.ClaudeTalk -> ClaudeTalkScreen(s.accId, s.kind, s.id, s.org, temp = s.temp, no = s.no)
+        is Screen.Ai -> AiHome(s.accId)
+        is Screen.AiTalk -> AiTalkScreen(s.accId, s.id, s.title, s.path, s.temp, no = s.no)
+        is Screen.LocalGroup -> LocalGroupScreen(s.id)
+        is Screen.LocalGroupEdit -> LocalGroupEdit(s.id)
         is Screen.Chat -> {
             val acc = s.key.substringBefore('|')
             val claude = if (Store.account(acc)?.network == app.booper.data.Network.CLAUDE_WEB) claudePath(s.key.substringAfter('|')) else null
-            if (claude != null) ClaudeTalkScreen(acc, claude.first, claude.second, "", s.key) else ChatScreen(s.key)
+            val ai = if (app.booper.engine.PageAi.has(Store.account(acc)?.network)) app.booper.engine.PageAi.path(s.key.substringAfter('|')) else null
+            if (claude != null) ClaudeTalkScreen(acc, claude.first, claude.second, "", s.key)
+            else if (ai != null) AiTalkScreen(acc, ai, Store.chat(s.key)?.title.orEmpty(), chatKey = s.key) else ChatScreen(s.key)
         }
         is Screen.Split -> SplitScreen(s.a, s.b)
         is Screen.ChatInfo -> ChatInfoScreen(s.key)

@@ -63,7 +63,7 @@ fun ChatPicker(title: String, action: String, start: Set<String> = emptySet(), w
         val live = Store.accounts.value.filter { it.enabled }.map { it.id }.toSet(); val seen = HashSet<String>()
         Store.chats.value.filterKeys { it in live }.values.flatten().filter { !isStoryChat(it.id) && !Store.meta(it.key).hidden && it.key !in without }
             // for sending on: only people and groups one can write to, nothing that was put away and no AI chats
-            .filter { c -> !sending || !c.readOnly && Store.meta(c.key).let { !it.lowPriority && !it.archived } && Store.account(c.accountId)?.network?.let { n -> n.kind != app.booper.data.Kind.AI && n != Network.CLAUDE_WEB && n != Network.CHATGPT_WEB } == true }
+            .filter { c -> !sending || !c.readOnly && Store.meta(c.key).let { !it.lowPriority && !it.archived } && Store.account(c.accountId)?.network?.let { n -> n.kind != app.booper.data.Kind.AI && n !in aiSites } == true }
             .map { c -> c to maxOf(if (c.order > 1_000_000_000_000L) c.order else if (c.time.isBlank()) 0L else timeRank(c.time, c.order), Store.messages.value[c.key]?.lastOrNull()?.ts ?: 0L) }
             .sortedWith(compareByDescending<Pair<app.booper.data.Chat, Long>> { it.first.key in start }.thenByDescending { it.second }).map { it.first }
             // a merged person is one row

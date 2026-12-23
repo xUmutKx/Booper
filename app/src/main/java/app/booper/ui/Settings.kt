@@ -1,5 +1,6 @@
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.VerticalSplit
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.AlternateEmail
@@ -610,6 +611,11 @@ fun WebScreen(accId: String, title: String = "") {
     val loggedIn = accounts.firstOrNull { it.id == accId }?.loggedIn == true
     DisposableEffect(accId) { onDispose { Engine.detach(accId); if (acc.network.native) Engine.stop(accId) } }
     // logged in on the touch login page: switch to the desktop client right away (inbox/DMs only exist there)
+    // an assistant opens by itself as soon as the sign-in is through
+    val before = remember(accId) { loggedIn }
+    LaunchedEffect(loggedIn) { if (loggedIn && !before && title.isBlank() && acc.network in aiSites) { kotlinx.coroutines.delay(1200); if (Nav.stack.lastOrNull().let { it == Screen.Login(accId, true) || it == Screen.Login(accId) || it == Screen.Web(accId) }) Nav.replace(aiHome(acc.network, accId)) } }
+    var refused by remember(accId) { mutableStateOf(false) }
+    if (!loggedIn && acc.network in aiSites) LaunchedEffect(accId) { while (true) { kotlinx.coroutines.delay(1000); val u = Engine.session(accId)?.web?.url.orEmpty(); refused = "accounts.google.com" in u && ("/rejected" in u || "disallowed_useragent" in u) } }
     LaunchedEffect(loggedIn) { if (loggedIn && Engine.isMobile(accId)) { kotlinx.coroutines.delay(1500); Engine.toggleMobile(accId) } }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -621,8 +627,13 @@ fun WebScreen(accId: String, title: String = "") {
             }
             IconButton({ Engine.reload(accId) }) { Icon(Icons.Outlined.Refresh, null) }
         }
-        if (loggedIn && title.isBlank()) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFF16C47F)).clickable { Nav.home() }.padding(14.dp)) {
-            Text(L("Connected — tap to go to your inbox"), color = Color.Black, fontWeight = FontWeight.SemiBold)
+        if (loggedIn && title.isBlank()) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFF16C47F)).clickable { if (acc.network in aiSites) Nav.replace(aiHome(acc.network, accId)) else Nav.home() }.padding(14.dp)) {
+            Text(if (acc.network in aiSites) L("Connected") else L("Connected — tap to go to your inbox"), color = Color.Black, fontWeight = FontWeight.SemiBold)
+        }
+        if (refused && acc.network != Network.GEMINI_WEB) Hint(L("Google does not allow this sign-in inside other apps. Go back and sign in with your e-mail address instead."))
+        if (!loggedIn && acc.network == Network.GEMINI_WEB) {
+            if (refused) Hint(L("Google refused this sign-in. If the account is signed in under Mail in Booper, use that one."))
+            OutlinedButton({ if (Engine.borrowGoogle(accId)) Engine.openPage(accId, "/app?hl=en") else Toast.makeText(ctx, L("No Google account is signed in under Mail on Gmail's own page"), Toast.LENGTH_LONG).show() }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) { Text(L("Use the Google account from Mail")) }
         }
         AndroidView({ c -> FrameLayout(c).also { it.setBackgroundColor(android.graphics.Color.BLACK); Engine.attach(accId, it, ctx) } }, Modifier.fillMaxSize().background(Color.Black))
     }
@@ -701,6 +712,7 @@ fun AppearanceScreen() {
                 BSlider(s.fontScale, { v -> set { it.copy(fontScale = v) } }, 0.8f..1.3f)
             }
         }
+        item { SwitchRow(Icons.Outlined.AutoAwesome, L("AI chats look like normal chats"), L("Claude, ChatGPT and Gemini with bubbles in your colors instead of their own look"), s.aiBubbles) { v -> set { it.copy(aiBubbles = v) } } }
         item { SwitchRow(Icons.Outlined.ChatBubbleOutline, L("Bubble tails"), null, s.bubbleTails) { v -> set { it.copy(bubbleTails = v) } } }
         item { PreviewBubbles(s) }
     }
@@ -726,7 +738,9 @@ fun CustomizeScreen() {
                 val hidden = s.infoHidden.split(',').filter { it.isNotBlank() }.toSet()
                 listOf("note" to "Private note", "stats" to "Chat statistics", "bookmarks" to "Bookmarks", "online" to "Tell me when online", "lang" to "Language of this chat",
                     "sysnotif" to "System notification settings", "remind" to "Remind me", "labels" to "Labels",
-                    "vault" to "Move to hidden vault", "pdf" to "Export as PDF").forEach { (id, name) ->
+                    "vault" to "Move to hidden vault", "pdf" to "Export as PDF", "beside" to "Open beside another chat", "search" to "Search & Media", "icon" to "Group icon", "media" to "Media visibility",
+                    "mute" to "Mute", "mentions" to "Only when I am mentioned", "sound" to "Sound and vibration", "look" to "Look of this chat", "bubble" to "Bubble", "merge" to "Merge with…", "unmerge" to "Unmerge",
+                    "invite" to "Invite link", "leave" to "Leave group / channel", "obscure" to "Obscure Messages", "lock" to "Chat lock", "export" to "Export chat", "streak" to "Keep the TikTok streak").forEach { (id, name) ->
                     fun flip() = set { it.copy(infoHidden = (if (id in hidden) hidden - id else hidden + id).joinToString(",")) }
                     Row(Modifier.fillMaxWidth().clickable { flip() }.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(L(name), Modifier.weight(1f), fontSize = 16.sp)
@@ -748,7 +762,7 @@ fun CustomizeScreen() {
         item { MenuRow(Icons.Outlined.Swipe, L("Favorite pulled down"), sub = actionLabel(s.favDown)) { swipe = "fd" } }
         item { Header(L("Inbox")) }
         item { MenuRow(Icons.Outlined.MoreHoriz, L("Long-press menu"), sub = L("Which actions appear when a chat is held")) { menuPick = true } }
-        item { MenuRow(Icons.Outlined.MoreHoriz, L("Chat info rows"), sub = L("Which options the info page of a chat shows")) { infoPick = true } }
+        item { MenuRow(Icons.Outlined.MoreHoriz, L("Chat info rows"), sub = L("Holding a row on that page hides it too")) { infoPick = true } }
         item { SwitchRow(Icons.Outlined.VerticalSplit, L("Open beside another chat"), L("Adds it to chat info: two chats on the screen at once"), s.secondChat) { v -> set { it.copy(secondChat = v) } } }
         item { SwitchRow(Icons.Outlined.FavoriteBorder, L("Favorites row"), L("Pinned chats as big avatars on top"), s.showFavorites) { v -> set { it.copy(showFavorites = v) } } }
         if (s.showFavorites) item { SwitchRow(Icons.Outlined.ViewAgenda, L("Favorites in one row"), L("Off: two rows when there are more than 4"), s.favRows == 1) { v -> set { it.copy(favRows = if (v) 1 else 0) } } }
@@ -908,7 +922,7 @@ fun NotificationsScreen() {
         item { SwitchRow(Icons.Outlined.Reply, L("Quick reply popup"), L("Tapping a notification opens a floating reply window"), s.quickReply) { v -> set { it.copy(quickReply = v) } } }
         item { SwitchRow(Icons.Outlined.Keyboard, L("Inline reply in notification"), L("Off: Reply opens Booper's black reply window"), s.inlineReply) { v -> set { it.copy(inlineReply = v) } } }
         item { SwitchRow(Icons.Outlined.Sync, L("Background connection"), L("Keeps networks connected without Google services"), s.backgroundSync) { v ->
-            set { it.copy(backgroundSync = v) }; if (v) SyncService.start(ctx) else SyncService.stop(ctx) } }
+            set { it.copy(backgroundSync = v) }; if (v) SyncService.start(ctx) else SyncService.stop(ctx); app.booper.service.MailJob.plan(ctx) } }
         item { SwitchRow(Icons.Outlined.BatterySaver, L("Save battery in the background"), L("Networks that run as web pages (TikTok, Reddit…) are looked at every 3 minutes, Instagram every 90 seconds. Others arrive at once."), s.webSaver) { v ->
             set { it.copy(webSaver = v) }; if (!v) app.booper.engine.Engine.wakeWeb() } }
         item {
@@ -932,7 +946,12 @@ fun NotificationsScreen() {
         item { MenuRow(Icons.Outlined.MusicNote, L("Notification sound"), sub = Notifier.soundLabel(sound)) { soundDlg = true } }
         item {
             var on by remember { mutableStateOf(app.booper.engine.MailWatch.enabled) }
-            SwitchRow(Icons.Outlined.Mail, L("New mail"), L("Checked every few minutes. Works with an app password or Gmail's own page."), on) { v -> on = v; app.booper.engine.MailWatch.enabled = v }
+            SwitchRow(Icons.Outlined.Mail, L("New mail"), L("For this alone Booper need not stay connected: Android wakes it at the pause chosen below. Works with an app password or Gmail's own page."), on) { v -> on = v; app.booper.engine.MailWatch.enabled = v; app.booper.service.MailJob.plan(ctx) }
+            var every by remember { mutableStateOf(app.booper.engine.MailWatch.minutes) }
+            var pick by remember { mutableStateOf(false) }
+            fun label(n: Int) = if (n == 0) L("While the chats are connected: every 3 minutes") else L("Every %d minutes").format(n)
+            if (on) MenuRow(Icons.Outlined.Mail, L("How often mail is looked for"), sub = label(every)) { pick = true }
+            if (pick) LanguageDialog(L("How often mail is looked for"), listOf(0, 15, 30, 60, 180).map { "$it" to label(it) }, "$every", { pick = false }) { v -> every = v.toInt(); app.booper.engine.MailWatch.minutes = every; app.booper.service.MailJob.plan(ctx); pick = false }
         }
         item { MenuRow(Icons.Outlined.Key, L("Notification keywords"), sub = s.keywords.ifBlank { L("None") }) { kw = true } }
         item {
