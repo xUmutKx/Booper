@@ -1483,7 +1483,7 @@ private fun groupPeople(o: org.json.JSONObject): List<GroupPerson> {
 }
 
 @Composable
-fun ChatInfoScreen(key: String) {
+fun ChatInfoScreen(key: String, from: Screen.Person? = null) {
     if (Store.account(key.substringBefore('|'))?.network?.kind == Kind.AI) { AiInfoScreen(key); return }
     val c = Store.chat(key)
     val acc = Store.account(key.substringBefore('|'))
@@ -1608,11 +1608,20 @@ fun ChatInfoScreen(key: String) {
         item {
             Box {
                 val avs = if (mv >= 0) c?.avatarSrc() else null
+                // the small picture is there at once; the sharp one is asked for and lies itself over it
+                var large by remember(key) { mutableStateOf<String?>(null) }
+                LaunchedEffect(key) {
+                    if (c?.group != true && (acc?.network == Network.WHATSAPP || acc?.network == Network.TELEGRAM) && Engine.avatarOverride(key) == null)
+                        large = withContext(Dispatchers.IO) { runCatching { org.json.JSONObject(Native.personCard(acc.id, from?.group.orEmpty(), from?.msg.orEmpty(), from?.id?.ifBlank { null } ?: key.substringAfter('|'), c?.title.orEmpty())).optString("pic") }.getOrNull() }?.takeIf { it.isNotBlank() }
+                }
                 Box(Modifier.clip(CircleShape).clickable {
                     // all photos: the ones chosen here, then the network's own
-                    val l = (Engine.photos(key) + listOfNotNull(c?.avatar)).distinct().map { GalleryItem(it, Engine.mediaFile(it)?.let { x -> Engine.isClip(x) } == true) }
+                    val l = (Engine.photos(key) + listOfNotNull(large ?: c?.avatar)).distinct().map { GalleryItem(it, Engine.mediaFile(it)?.let { x -> Engine.isClip(x) } == true) }
                     if (l.isNotEmpty()) Nav.push(Screen.Gallery(l, 0)) else dlg = if (c?.group == true) "icon" else "face"
-                }) { if (c?.group == true && avs == null) GroupHead(c.key, 88.dp) else Avatar(avs, c?.name() ?: "", 88.dp, badge = false) }
+                }) {
+                    if (c?.group == true && avs == null) GroupHead(c.key, 88.dp) else Avatar(avs, c?.name() ?: "", 88.dp, badge = false)
+                    large?.let { l -> (if (l.startsWith("http")) l else Engine.mediaFile(l))?.let { coil.compose.AsyncImage(it, null, Modifier.size(88.dp).clip(CircleShape), contentScale = androidx.compose.ui.layout.ContentScale.Crop) } }
+                }
                 if (c?.group != true) OnlineDot(Store.linked(key), 20.dp, Modifier.align(Alignment.TopEnd))
                 Box(Modifier.align(Alignment.BottomEnd).offset(x = 4.dp, y = 4.dp).size(30.dp).clip(CircleShape).background(Color.White)
                     .clickable { dlg = "photos" }, contentAlignment = Alignment.Center) {
@@ -1627,29 +1636,42 @@ fun ChatInfoScreen(key: String) {
             val digits = c?.id?.substringBefore("@").orEmpty()
             val sub = listOfNotNull(if (acc?.network == Network.WHATSAPP && digits.isNotEmpty() && digits.all(Char::isDigit) && c?.group != true) "+$digits" else null,
                 acc?.network?.title, acc?.name).joinToString(" · ")
-            Text(sub, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+            val subClip = LocalClipboardManager.current
+            Text(sub, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp).clickable(enabled = sub.startsWith("+")) {
+                subClip.setText(androidx.compose.ui.text.AnnotatedString(sub.substringBefore(" · "))); Toast.makeText(ctx, L("Copied"), Toast.LENGTH_SHORT).show() })
             if (c?.group != true) seenText(Store.linked(key))?.let { Text(it, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp)) }
-            Row(Modifier.padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(30.dp)) {
-                Column(Modifier.clickable { callDlg2 = true }, horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp)) {
+                if (from != null) Column(Modifier.weight(1f).clickable { Nav.openChat(key) }, horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Outlined.Mail, null, Modifier.size(24.dp)); Spacer(Modifier.height(8.dp)); Text(L("Message"), fontSize = 13.sp)
+                }
+                Column(Modifier.weight(1f).clickable { callDlg2 = true }, horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(Icons.Outlined.Call, null, Modifier.size(24.dp)); Spacer(Modifier.height(8.dp)); Text(L("Call"), fontSize = 13.sp)
                 }
-                Column(Modifier.clickable { dlg = "info" }, horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(Modifier.weight(1f).clickable { dlg = "info" }, horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(Icons.Outlined.AccountCircle, null, Modifier.size(24.dp)); Spacer(Modifier.height(8.dp)); Text(L("Info"), fontSize = 13.sp)
                 }
-                if ("search" !in off) Column(Modifier.onHold { hideInfo("search") }.clickable { Nav.push(Screen.ChatMedia(key)) }, horizontalAlignment = Alignment.CenterHorizontally) {
+                if ("search" !in off) Column(Modifier.weight(1f).onHold { hideInfo("search") }.clickable { Nav.push(Screen.ChatMedia(key)) }, horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(Icons.Outlined.Search, null, Modifier.size(24.dp)); Spacer(Modifier.height(8.dp)); Text(L("Search"), fontSize = 13.sp)
                 }
-                if (groupOk && "invite" !in off) Column(Modifier.clickable { gRun("invite") { gLink = it } }, horizontalAlignment = Alignment.CenterHorizontally) {
+                if (groupOk && "invite" !in off) Column(Modifier.weight(1f).clickable { gRun("invite") { gLink = it } }, horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(Icons.Outlined.Link, null, Modifier.size(24.dp)); Spacer(Modifier.height(8.dp)); Text(L("Invite link"), fontSize = 13.sp)
                 }
                 // saved or not, the system editor lets you add the number as a new contact or to an existing one
                 if (chatPhone(c) != null) {
                     val cx = LocalContext.current
-                    Column(Modifier.clickable { c?.let { addToContacts(cx, it) } }, horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(Modifier.weight(1f).clickable { c?.let { addToContacts(cx, it) } }, horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(Icons.Outlined.PersonAdd, null, Modifier.size(24.dp)); Spacer(Modifier.height(8.dp)); Text(L("Save contact"), fontSize = 13.sp)
                     }
                 }
             }
+        }
+        if (from != null && from.iAmAdmin && from.id.isNotBlank()) {
+            fun member(action: String) = scope.launch {
+                withContext(Dispatchers.IO) { runCatching { Native.groupAction(from.group, action, from.id) } }
+                    .onSuccess { Nav.pop() }.onFailure { Toast.makeText(ctx, L("Failed") + ": " + (it.message ?: ""), Toast.LENGTH_LONG).show() }
+            }
+            item { MenuRow(Icons.Outlined.Shield, if (from.admin) L("Dismiss as admin") else L("Make group admin")) { member(if (from.admin) "demote" else "promote") } }
+            item { MenuRow(Icons.Outlined.PersonRemove, L("Remove from group")) { member("remove") } }
         }
         if (groupOk) {
             if (gPeople.isNotEmpty()) item {

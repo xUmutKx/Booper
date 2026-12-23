@@ -437,7 +437,7 @@ internal fun ScreenOf(s: Screen) {
             else if (ai != null) AiTalkScreen(acc, ai, Store.chat(s.key)?.title.orEmpty(), chatKey = s.key) else ChatScreen(s.key)
         }
         is Screen.Split -> SplitScreen(s.a, s.b)
-        is Screen.ChatInfo -> ChatInfoScreen(s.key)
+        is Screen.ChatInfo -> ChatInfoScreen(s.key, s.from)
         is Screen.MediaView -> GalleryScreen(listOf(GalleryItem(s.src, false)), 0)
         is Screen.Gallery -> GalleryScreen(s.items, s.start)
         is Screen.TextFile -> TextFileScreen(s.path, s.name)

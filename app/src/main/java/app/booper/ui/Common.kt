@@ -75,7 +75,8 @@ sealed class Screen {
     data class LocalGroup(val id: String) : Screen()
     data class LocalGroupEdit(val id: String) : Screen()
     data class Chat(val key: String) : Screen()
-    data class ChatInfo(val key: String) : Screen()
+    /** [from]: set when a person was tapped somewhere, for the group they were tapped in. */
+    data class ChatInfo(val key: String, val from: Person? = null) : Screen()
     data class MediaView(val src: String) : Screen()
     data class Web(val accId: String, val title: String = "") : Screen()
     data class Login(val accId: String, val fresh: Boolean = false) : Screen()

@@ -223,6 +223,8 @@ fun filterChats(space: String, all: List<Chat>, meta: Map<String, ChatMeta>, now
     fun m(c: Chat) = meta[c.key] ?: ChatMeta()
     return all.asSequence().filter { c ->
         val x = m(c); val snoozed = x.snoozeUntil > now
+        // opened only for its info page, nothing written yet
+        if (c.order < 0 && c.preview.isBlank() && !x.pinned && q.isBlank()) return@filter false
         if (c.preview.isBlank() && (c.time.isBlank() || c.time.startsWith("01.01.1970")) && c.title.removePrefix("+").let { t -> t.length >= 5 && t.all { it.isDigit() } } && !x.pinned && space == "inbox" && q.isBlank()) return@filter false
         if (isStoryChat(c.id)) return@filter false
         val searching = q.isNotBlank()

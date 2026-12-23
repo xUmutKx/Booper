@@ -78,6 +78,7 @@ import app.booper.engine.Contacts
 import app.booper.engine.Engine
 import app.booper.engine.Native
 import coil.compose.AsyncImage
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -220,15 +221,38 @@ private fun Empty(text: String = L("Nothing here")) {
     Text(text, Modifier.fillMaxWidth().padding(40.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
 }
 
-/** Tapping a name or picture: the person's info page, or a small profile when there is no chat with them yet. */
+/** Tapping a name or picture opens the person's full info page, also when there is no chat with them yet. */
 fun openPerson(accId: String, name: String, id: String = "", phone: String = "", group: String = "", admin: Boolean = false, iAmAdmin: Boolean = false, msg: String = "") {
-    val digits = (phone.ifBlank { name.takeIf { n -> n.none { it.isLetter() } }.orEmpty() }).filter { it.isDigit() }
-    val chat = Store.chats.value[accId].orEmpty().firstOrNull { c ->
-        !c.group && !Store.meta(c.key).hidden && (c.id == id || (digits.length >= 10 && c.id.substringBefore('@').endsWith(digits.takeLast(10))) || Contacts.name(c.title) == Contacts.name(name))
+    var digits = (phone.ifBlank { name.takeIf { n -> n.none { it.isLetter() } }.orEmpty() }).filter { it.isDigit() }
+    fun find(cid: String) = Store.chats.value[accId].orEmpty().firstOrNull { c ->
+        !c.group && (c.id == cid || (digits.length >= 10 && c.id.substringBefore('@').endsWith(digits.takeLast(10))) || Contacts.name(c.title) == Contacts.name(name))
     }
-    // somebody tapped inside a group gets the profile first: picture, number and a way to write to them
-    if (chat != null && !iAmAdmin && group.isEmpty()) Nav.push(Screen.ChatInfo(chat.key))
-    else Nav.push(Screen.Person(accId, name, id, digits, group, admin, iAmAdmin, chat?.key.orEmpty(), msg))
+    fun open(cid: String) {
+        var chat = find(cid)
+        val person = Screen.Person(accId, name, cid, digits, group, admin, iAmAdmin, chat?.key.orEmpty(), msg)
+        // a hidden or locked chat does not give itself away here, and without an id there is nothing to open
+        if (chat != null && Store.meta(chat.key).let { it.hidden || it.locked }) { Nav.push(person.copy(chatKey = "")); return }
+        if (chat == null) {
+            if (cid.isBlank()) { Nav.push(person); return }
+            // kept out of the inbox (order below zero) until something is written there
+            Store.addChat(Chat(accId, cid, name, "", "", 0, null, false, false, -1L))
+            chat = Store.chat("$accId|$cid")
+        }
+        Nav.push(Screen.ChatInfo(chat?.key ?: "$accId|$cid", person))
+    }
+    val network = Store.account(accId)?.network
+    if (find(id) != null) { open(id); return }
+    CoroutineScope(Dispatchers.Main).launch {
+        var cid = id
+        if (network == Network.WHATSAPP || network == Network.TELEGRAM) withContext(Dispatchers.IO) {
+            if (cid.isBlank() || digits.isBlank()) runCatching { org.json.JSONObject(Native.personCard(accId, group, msg, id, name)) }.getOrNull()?.let { o ->
+                if (cid.isBlank()) cid = o.optString("id")
+                if (digits.isBlank()) digits = o.optString("phone").filter { it.isDigit() }
+            }
+            if (network == Network.WHATSAPP && digits.isBlank() && cid.isNotBlank()) digits = runCatching { Native.lidPhone(accId, cid) }.getOrDefault("").filter { it.isDigit() }
+        }
+        open(if (network == Network.WHATSAPP && digits.length >= 10) "$digits@s.whatsapp.net" else cid)
+    }
 }
 
 @Composable
