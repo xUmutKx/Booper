@@ -430,7 +430,7 @@ object Engine {
                 val eff = if (li) true else if (acc.loggedIn && (offCount[accId] ?: 0) < 4) true else false
                 if (eff != acc.loggedIn) Store.updateAccount(acc.copy(loggedIn = eff))
                 if (eff || !li) Store.setStatus(accId, if (eff) L("Connected") else L(o.optString("text", "Login required")))
-                o.optString("self").takeIf { it.isNotBlank() && it != acc.name && li }?.let { Store.updateAccount(Store.account(accId)!!.copy(name = it)) }
+                o.optString("self").takeIf { it.any(Char::isLetterOrDigit) && it != acc.name && li && !acc.custom }?.let { Store.updateAccount(Store.account(accId)!!.copy(name = it)) }
             }
             "diag" -> android.util.Log.d("Booper", "adapter diag $accId: ${json.take(400)}")
             // some editors only listen to a real key press

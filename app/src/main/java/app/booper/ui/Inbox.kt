@@ -1028,8 +1028,6 @@ fun SpacesScreen() {
             }
             item { MenuRow(Icons.Outlined.Inbox, L("Inbox"), selected = Ui.space == "inbox", trailing = { Count(unread { meta[it.key]?.archived != true && meta[it.key]?.lowPriority != true }) }) { go("inbox") } }
             item { MenuRow(Icons.Outlined.Archive, L("Archive"), selected = Ui.space == "archive") { go("archive") } }
-            item { MenuRow(Icons.Outlined.AutoStories, L("Stories")) { Nav.replace(Screen.Stories) } }
-            item { MenuRow(Icons.Outlined.Bookmark, L("Bookmarks")) { Nav.replace(Screen.Starred("")) } }
             item { MenuRow(Icons.Outlined.History, L("On this day")) { Nav.replace(Screen.Past) } }
             item { MenuRow(Icons.Outlined.DirectionsCar, L("Car mode")) { Nav.replace(Screen.Car) } }
             item { MenuRow(Icons.Outlined.AddBox, L("Create Label")) { Ui.labelDialog = true; Nav.pop() } }

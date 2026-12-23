@@ -66,11 +66,17 @@ fun splitText(text: String, limit: Int): List<String> {
 
 data class Account(val id: String, val network: Network, val name: String, val enabled: Boolean = true, val loggedIn: Boolean = false,
                    /** AI: api key / model; Telegram: api id+hash shown in settings */
-                   val key: String = "", val model: String = "") {
-    fun toJson() = JSONObject().put("id", id).put("net", network.id).put("name", name).put("en", enabled).put("li", loggedIn).put("k", key).put("mo", model)
+                   val key: String = "", val model: String = "",
+                   /** The name was typed by the user: the network's own does not replace it. */
+                   val custom: Boolean = false) {
+    fun toJson() = JSONObject().put("id", id).put("net", network.id).put("name", name).put("en", enabled).put("li", loggedIn).put("k", key).put("mo", model).put("cu", custom)
     companion object {
-        fun from(o: JSONObject) = Account(o.getString("id"), Network.of(o.getString("net")), o.optString("name"), o.optBoolean("en", true), o.optBoolean("li"),
-            o.optString("k"), o.optString("mo"))
+        fun from(o: JSONObject): Account {
+            val net = Network.of(o.getString("net"))
+            // a profile name that is only a dash or an emoji says nothing: the network's name is shown instead
+            val name = o.optString("name").takeIf { o.optBoolean("cu") || it.any(Char::isLetterOrDigit) } ?: net.title
+            return Account(o.getString("id"), net, name, o.optBoolean("en", true), o.optBoolean("li"), o.optString("k"), o.optString("mo"), o.optBoolean("cu"))
+        }
     }
 }
 

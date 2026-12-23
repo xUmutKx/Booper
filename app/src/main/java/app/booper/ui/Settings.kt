@@ -47,6 +47,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Mail
 import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material.icons.outlined.ClosedCaption
@@ -279,6 +280,15 @@ fun AccountsScreen() {
         if (u != null && id != null) ctx.contentResolver.openInputStream(u)?.use { Engine.setAvatarOverride("acc|$id", it.readBytes()) }
     }
     var showMore by remember { mutableStateOf(false) }
+    var rename by remember { mutableStateOf<String?>(null) }
+    rename?.let { id ->
+        val a = accounts.firstOrNull { it.id == id }
+        var typed by remember(id) { mutableStateOf(a?.name.orEmpty()) }
+        AlertDialog(onDismissRequest = { rename = null }, title = { Text(L("Rename")) },
+            text = { OutlinedTextField(typed, { typed = it }, singleLine = true) },
+            confirmButton = { TextButton({ val n = typed.trim(); if (a != null && n.isNotEmpty()) Store.updateAccount(a.copy(name = n, custom = true)); rename = null }) { Text(L("Save")) } },
+            dismissButton = { TextButton({ rename = null }) { Text(L("Cancel")) } })
+    }
     val isMain = { a: app.booper.data.Account -> a.network.kind == Kind.NATIVE || a.network == Network.TIKTOK }
     val extra = accounts.count { !isMain(it) }
     SubPage(L("Accounts"), actions = { IconButton({ add = true }) { Icon(Icons.Outlined.PersonAdd, null) } }) {
@@ -292,7 +302,7 @@ fun AccountsScreen() {
             Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp).clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 12.dp, vertical = 6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     NetTile(a.network, 32.dp, a.id); Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
+                    Column(Modifier.weight(1f).clickable { rename = a.id }) {
                         Text(a.name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                         Text(status[a.id] ?: if (a.loggedIn) L("Connected") else L("Login required"), fontSize = 12.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -305,6 +315,7 @@ fun AccountsScreen() {
                     TipButton(if (a.loggedIn) Icons.Outlined.Link else Icons.Outlined.Login, L("Connection")) { Nav.push(Screen.Login(a.id)) }
                     TipButton(Icons.Outlined.Refresh, L("Reconnect")) { if (a.network.native) Native.connect(a.id) else Engine.reload(a.id) }
                     TipButton(Icons.Outlined.Logout, L("Log out")) { Engine.logout(a.id); Store.updateAccount(a.copy(loggedIn = false)) }
+                    TipButton(Icons.Outlined.Edit, L("Rename")) { rename = a.id }
                     TipButton(Icons.Outlined.Image, L("Change icon")) { iconFor = a.id; pickIcon.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
                     if (Engine.avatarOverride("acc|${a.id}") != null) TipButton(Icons.Outlined.RestartAlt, L("Reset icon")) { Engine.setAvatarOverride("acc|${a.id}", null) }
                     TipButton(Icons.Outlined.Delete, L("Remove"), Color(0xFFFF5A5A)) { confirm = a.id }

@@ -529,7 +529,8 @@ fun FeedScreen() {
         androidx.compose.material3.pulltorefresh.PullToRefreshBox(refreshing, { refreshing = true; scope.launch { load(true) } }, Modifier.weight(1f)) {
         LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = WindowInsets.navigationBars.asPaddingValues()) {
             // stories belong to Instagram and WhatsApp, so they step aside on the Reddit filters
-            if ((src == "all" || src == "ig") && query.isBlank()) item(key = "stories") { StoriesRow() }
+            // Instagram and WhatsApp stories; without an Instagram account the WhatsApp ones are still there
+            if ((src != "rd" || ig == null) && !nsfwOnly && query.isBlank()) item(key = "stories") { StoriesRow() }
             itemsIndexed(shown, key = { _, p -> p.id }) { _, p ->
                 PostCard(p, covered(p), { revealed.add(p.id) }, { sub -> goTo(sub) }) { url ->
                     // swiping in the viewer goes on through every photo and video of the posts below

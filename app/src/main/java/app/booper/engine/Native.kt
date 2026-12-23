@@ -513,7 +513,7 @@ object Native : Listener {
             "state" -> {
                 val li = o.optBoolean("loggedIn")
                 val self = o.optString("self")
-                Store.updateAccount(account.copy(loggedIn = li, name = if (li && self.isNotBlank() && account.name.startsWith(account.network.title)) self else account.name))
+                Store.updateAccount(account.copy(loggedIn = li, name = if (li && !account.custom && self.any(Char::isLetterOrDigit) && account.name.startsWith(account.network.title)) self else account.name))
                 Store.setStatus(acc, L(o.optString("text")))
                 if (li) { setLogin(acc, LoginEvent("done")); watch(acc) }
                 else { watching.remove(acc); presence.keys.filter { it.startsWith("$acc|") }.forEach { presence.remove(it) } }
