@@ -16,46 +16,52 @@ No Booper server, no Booper account, no Google Play Services. Inspired by Beeper
 
 ---
 
-<p align="center"><img src="docs/messaging.png" alt="One inbox for every network" width="900"></p>
+<p align="center"><img src="docs/chats.png" alt="One inbox" width="100%"></p>
 
 - Unified inbox with favourites, spaces, labels, archive, low priority, locked chats and local groups across networks
 - Swipe actions, long-press menu, snooze, reminders, send later, folders
-- Voice messages, video, documents, polls, live location, view once, link previews
 - Sent, delivered and read times; deleted and edited messages can be kept
 - Draw on photos, hide faces or plates, trim video and voice before sending
-- Share menu: your recent chats as direct targets, and a "Booper AI" entry for the assistants
-- Panels side by side when the phone is held sideways or on a tablet
 
-<p align="center"><img src="docs/calls.png" alt="Notifications and calls" width="900"></p>
+<p align="center"><img src="docs/notify.png" alt="Notifications, bubbles and share menu" width="100%"></p>
 
-- Conversation notifications with inline reply and mark read, bubbles, quick reply popup
-- WhatsApp voice and video calls inside Booper, with a small window and a data saver
+- Conversation notifications with two quick reactions and reply, bubbles, quick reply popup
+- Share menu: recent chats as direct targets, and a "Booper AI" entry for the assistants
 - Keywords, car mode that reads messages out, home screen widget
 
-<p align="center"><img src="docs/social.png" alt="Social feeds" width="900"></p>
+<p align="center"><img src="docs/calls.png" alt="WhatsApp calls" width="100%"></p>
 
-- Instagram posts, stories, Instants and Notes; profiles, highlights, followers and following
-- Saving Instants and stories, answering them, liking and commenting on posts
-- WhatsApp statuses next to Instagram stories on one line
-- Reddit and Lemmy with comments, Discord servers, GitHub
-- TikTok videos as an extra page, off until switched on
+- WhatsApp voice and video calls inside Booper, with a small window and a data saver
 
-<p align="center"><img src="docs/ai.png" alt="Claude, ChatGPT and Gemini" width="900"></p>
+<p align="center"><img src="docs/location.png" alt="Live location, polls and view once" width="100%"></p>
 
-- All AI chats on one screen
-- Claude chats, Code sessions, Duet rooms and Projects; usage meters and saved limit reset
-- ChatGPT and Gemini chats with projects, gems and notebooks
-- A notification when an answer is ready
+<p align="center"><img src="docs/stories.png" alt="Stories and Instants" width="100%"></p>
 
-<p align="center"><img src="docs/mail.png" alt="Mail" width="900"></p>
+- Instagram stories and WhatsApp statuses on one line, Notes on the faces
+- Instants: see, save and post them; answer, like and save stories
+
+<p align="center"><img src="docs/feeds.png" alt="Instagram and Reddit feeds" width="100%"></p>
+
+- Instagram posts with likes and comments; Reddit and Lemmy with threaded comments
+- Discord servers, GitHub, and TikTok videos as an extra page that is off until switched on
+
+<p align="center"><img src="docs/profiles.png" alt="Profiles and groups" width="100%"></p>
+
+<p align="center"><img src="docs/ai.png" alt="Claude, ChatGPT and Gemini" width="100%"></p>
+
+- All AI chats on one screen; Claude chats, Code sessions, Duet rooms and Projects, usage meters
+- ChatGPT and Gemini chats with projects, gems and notebooks; a notification when an answer is ready
+
+<p align="center"><img src="docs/mail.png" alt="Mail" width="100%"></p>
 
 - IMAP with an app password (the fastest way, for Gmail too) or a Google web sign-in
 - All accounts in one list, black mail pages, search, attachments, notifications
 
-<p align="center"><img src="docs/privacy.png" alt="Privacy" width="900"></p>
+<p align="center"><img src="docs/wide.png" alt="Panels side by side" width="100%"></p>
 
-- App lock and chat lock, hidden vault with a decoy PIN
-- Incognito (no read receipts), blur messages, block screenshots, obscured chats
+<p align="center"><img src="docs/privacy.png" alt="Privacy" width="100%"></p>
+
+- App lock and chat lock, hidden vault with a decoy PIN, incognito, blur, block screenshots
 - Tracking parameters removed from links, known analytics requests blocked in web sessions
 - Photo location removed before sending, weekly encrypted backup
 
