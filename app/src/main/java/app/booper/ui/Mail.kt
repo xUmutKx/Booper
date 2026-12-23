@@ -1,6 +1,12 @@
 package app.booper.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.outlined.AllInbox
+import androidx.compose.material.icons.outlined.AttachFile
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -87,6 +93,10 @@ import app.booper.engine.MailHead
 import app.booper.engine.MailSmtp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 /** Direct IMAP/SMTP mail (Gmail with an app password, or any provider). Nothing goes through a server of ours. */
@@ -107,23 +117,45 @@ object MailStore {
     data class Account(val user: String, val pass: String, val imap: String, val smtp: String) {
         /** The account's place on Gmail's own page when it uses the ordinary Google sign-in, else -1. */
         val page: Int get() = if (imap.startsWith("gmail:")) imap.substringAfter(':').toIntOrNull() ?: 0 else -1
-        fun open(): app.booper.engine.MailBox = if (page >= 0) app.booper.engine.GmailPage(page) else ImapSession(imap, user, pass)
+        fun open(): app.booper.engine.MailBox = if (page >= 0) app.booper.engine.GmailPage(page, user) else ImapSession(imap, user, pass)
         /** Blocks; not on the main thread. */
         fun send(to: String, cc: String, subject: String, body: String, replyId: String) {
             if (page >= 0) app.booper.engine.GmailPage(page).send(to, cc, subject, body) else MailSmtp.send(smtp, user, pass, to, cc, subject, body, replyId)
         }
     }
-    /** Google accounts signed in on the mail page become accounts of the app; true when there is one. */
-    suspend fun adopt(): Boolean {
+    /** All inboxes in one list. */
+    var all: Boolean get() = sp().getBoolean("mailAll", false); set(v) { sp().edit().putBoolean("mailAll", v).apply() }
+    /** Mail services used through their own page. */
+    var webs: List<String> get() = sp().getString("mailWebs", "").orEmpty().split('\n').filter { it.isNotBlank() }; set(v) { sp().edit().putString("mailWebs", v.distinct().joinToString("\n")).apply() }
+    /** Senders whose pictures are always loaded. */
+    fun picsFrom(addr: String) = addr.lowercase() in sp().getStringSet("mailPics", emptySet()).orEmpty()
+    fun allowPics(addr: String) = sp().edit().putStringSet("mailPics", sp().getStringSet("mailPics", emptySet()).orEmpty() + addr.lowercase()).apply()
+
+    /** Google accounts taken out of the app; Google itself still has them signed in as long as another one is used. */
+    private var left: Set<String> get() = sp().getStringSet("mailLeft", emptySet()).orEmpty(); set(v) { sp().edit().putStringSet("mailLeft", v).apply() }
+    /**
+     * Google accounts signed in on the mail page become accounts of the app; true when there is one. [asked]: the user is just
+     * adding one, so the new one is opened, and one that was taken out may come back.
+     */
+    suspend fun adopt(asked: Boolean): Boolean {
         val found = app.booper.engine.GmailPage.accounts()
         if (found.isEmpty()) return false
-        val old = accounts().map { it.user.lowercase() }.toSet()
-        val fresh = found.filter { it.second.lowercase() !in old }
         // known ones may have moved to another place
-        keep(accounts().map { a -> found.firstOrNull { a.page >= 0 && it.second.equals(a.user, true) }?.let { a.copy(imap = "gmail:${it.first}") } ?: a })
-        account(user)?.let { if (it.imap != imap) use(it) }
-        fresh.reversed().forEach { add(Account(it.second, "", "gmail:${it.first}", "gmail")) }
+        found.forEach { placed(it.second, it.first) }
+        val old = accounts().map { it.user.lowercase() }.toSet()
+        val new = found.filter { it.second.lowercase() !in old }
+        val fresh = new.filter { it.second.lowercase() !in left }.ifEmpty { if (asked) new else emptyList() }.map { Account(it.second, "", "gmail:${it.first}", "gmail") }
+        if (fresh.isEmpty()) return true
+        left = left - fresh.map { it.user.lowercase() }.toSet()
+        keep(accounts() + fresh)
+        if (asked || user.isBlank()) { web = ""; keepWeb = false; all = false; use(fresh.first()) }
         return true
+    }
+    /** Where Google keeps this account now. */
+    fun placed(name: String, n: Int) {
+        val a = account(name)?.takeIf { it.page >= 0 && it.page != n } ?: return
+        keep(accounts().map { if (it.user.equals(a.user, true)) it.copy(imap = "gmail:$n") else it })
+        if (a.user.equals(user, true)) imap = "gmail:$n"
     }
     /** Every signed-in address; the one in use is also kept in [user], [pass], [imap] and [smtp]. */
     fun accounts(): List<Account> {
@@ -132,31 +164,61 @@ object MailStore {
         }.orEmpty()
         return if (configured && saved.none { it.user.equals(user, true) }) listOf(Account(user, pass, imap, smtp)) + saved else saved
     }
-    private fun keep(l: List<Account>) = sp().edit().putString("mailAccounts", org.json.JSONArray().also { a ->
+    /** Goes up when an account comes or goes, so the screens follow. */
+    var version by androidx.compose.runtime.mutableIntStateOf(0)
+    private fun keep(l: List<Account>) { store(l); version++ }
+    private fun store(l: List<Account>) = sp().edit().putString("mailAccounts", org.json.JSONArray().also { a ->
         l.forEach { a.put(org.json.JSONObject().put("u", it.user).put("p", app.booper.engine.Safe.lock(it.pass)).put("i", it.imap).put("s", it.smtp)) }
     }.toString()).apply()
     fun account(name: String): Account? = accounts().firstOrNull { it.user.equals(name, true) }
-    private fun use(a: Account?) { user = a?.user.orEmpty(); pass = a?.pass.orEmpty(); if (a != null) { imap = a.imap; smtp = a.smtp }; reset() }
+    private fun use(a: Account?) { user = a?.user.orEmpty(); pass = a?.pass.orEmpty(); if (a != null) { imap = a.imap; smtp = a.smtp } }
     fun select(name: String) { val a = account(name) ?: return; if (!a.user.equals(user, true)) { keep(accounts()); use(a) } }
     fun add(a: Account) { keep(accounts().filterNot { it.user.equals(a.user, true) } + a); web = ""; keepWeb = false; use(a) }
-    fun signOut() { val rest = accounts().filterNot { it.user.equals(user, true) }; val google = imap.startsWith("gmail:"); keep(rest); use(rest.firstOrNull())
+    fun signOut(name: String) {
+        val a = account(name) ?: return
+        val rest = accounts().filterNot { it.user.equals(a.user, true) }
+        keep(rest)
+        if (a.user.equals(user, true)) use(rest.firstOrNull())
+        if (rest.size < 2) all = false
+        if (a.page >= 0) left = left + a.user.lowercase()
+        MailBoxes.scope.launch { slots.remove(a.user.lowercase())?.let { s -> s.lock.withLock { s.box?.close(); s.box = null } } }
+        MailBoxes.drop(a.user)
         // the Google session is shared by its accounts and goes with the last one
-        if (google && rest.none { it.page >= 0 }) android.os.Handler(android.os.Looper.getMainLooper()).post { runCatching { Engine.cookies(MAIL_PROFILE).removeAllCookies(null) } } }
+        if (a.page >= 0 && rest.none { it.page >= 0 }) android.os.Handler(android.os.Looper.getMainLooper()).post { runCatching { Engine.cookies(MAIL_PROFILE).removeAllCookies(null) } }
+    }
     /** Signs in once to see that the address and password work, then keeps them. */
     suspend fun tryAdd(a: Account) = withContext(Dispatchers.IO) {
         val s = ImapSession(a.imap, a.user, a.pass)
         try { s.connect() } finally { s.close() }
         add(a)
     }
-    private var session: app.booper.engine.MailBox? = null
-    fun session(): app.booper.engine.MailBox = session ?: Account(user, pass, imap, smtp).open().also { session = it }
-    fun reset() { session?.close(); session = null }
-    /** Runs [f] on the shared connection, reconnecting once if it went stale. */
-    suspend fun <T> run(f: (app.booper.engine.MailBox) -> T): T = withContext(Dispatchers.IO) {
-        val s = session()
-        try { f(s) } catch (e: Exception) { runCatching { s.connect(); f(s) }.getOrElse { throw it } }
+    /** The open connection of one account; one thing at a time goes over it. */
+    private class Slot { val lock = Mutex(); var box: app.booper.engine.MailBox? = null; @Volatile var used = 0L }
+    private val slots = java.util.concurrent.ConcurrentHashMap<String, Slot>()
+    /** A Gmail page is a whole web page and takes memory: no more than two at once, however many accounts there are. */
+    private val gmailRoom = Semaphore(2)
+
+    /** Runs [f] on the connection of [who], which is opened when needed, and once more when it went stale. */
+    suspend fun <T> run(who: String, f: (app.booper.engine.MailBox) -> T): T = withContext(Dispatchers.IO) {
+        val a = account(who) ?: throw java.io.IOException(L("Sign in again"))
+        val slot = slots.getOrPut(a.user.lowercase()) { Slot() }
+        suspend fun go(): T = slot.lock.withLock {
+            if (a.page >= 0 && slot.box == null) slots.values.filter { it !== slot && it.box is app.booper.engine.GmailPage }.sortedByDescending { it.used }.drop(1).forEach { shut(it) }
+            try {
+                val old = slot.box
+                val s = old ?: a.open().also { n -> try { n.connect() } catch (e: Exception) { n.close(); throw e }; slot.box = n }
+                try { f(s) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+                    if (old == null) throw e // it was just opened: opening it again changes nothing
+                    if (s !is app.booper.engine.GmailPage || e.message == L("Gmail did not answer")) s.close()
+                    s.connect(); f(s)
+                }
+            } finally { slot.used = System.currentTimeMillis() }
+        }
+        try { if (a.page >= 0) gmailRoom.withPermit { go() } else go() }
+        // nobody used it for a while: closed
+        finally { MailBoxes.scope.launch { kotlinx.coroutines.delay(5 * 60_000L); if (System.currentTimeMillis() - slot.used >= 5 * 60_000L - 500) shut(slot) } }
     }
-    suspend fun <T> first(f: (app.booper.engine.MailBox) -> T): T = withContext(Dispatchers.IO) { val s = session(); s.connect(); f(s) }
+    private fun shut(s: Slot) { if (s.lock.tryLock()) try { s.box?.close(); s.box = null } finally { s.lock.unlock() } }
 }
 
 private fun folderIcon(f: MailFolder): ImageVector = when (f.use) {
@@ -182,88 +244,141 @@ private fun Letter(name: String, size: Int, onClick: (() -> Unit)? = null) {
     }
 }
 
+private val edge = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF333333))
+
+private var googleLooked = false
+
 @Composable
 fun MailScreen() {
     var web by remember { mutableStateOf(MailStore.web) }
     var user by remember { mutableStateOf(if (MailStore.configured) MailStore.user else "") }
     var adding by remember { mutableStateOf(false) }
     fun refresh() { web = MailStore.web; user = if (MailStore.configured) MailStore.user else ""; adding = false }
+    fun openWeb(u: String) { MailStore.web = u; MailStore.keepWeb = true; MailStore.webs += u; refresh() }
     // a Google page that was open before gives way to the app's own screens, unless the page was chosen on purpose
-    if (web.isNotBlank() && !adding && (MailStore.keepWeb || "google" !in web)) { WebMailScreen(web) { MailStore.web = ""; MailStore.keepWeb = false; refresh() }; return }
+    if (web.isNotBlank() && !adding && (MailStore.keepWeb || "google" !in web)) { Amoled { androidx.compose.runtime.key(web) { WebMailScreen(web, ::openWeb) { MailStore.web = ""; MailStore.keepWeb = false; refresh() } } }; return }
     // a Google sign-in made earlier on the mail page is enough: nothing to set up
     var looking by remember { mutableStateOf(user.isBlank()) }
-    LaunchedEffect(Unit) { if (looking) { runCatching { MailStore.adopt() }; looking = false; refresh() } }
+    LaunchedEffect(Unit) {
+        // the other Google accounts of the same sign-in are found once a start, without anybody waiting
+        if (looking || (!googleLooked && MailStore.accounts().any { it.page >= 0 })) { runCatching { MailStore.adopt(false) }; googleLooked = true; if (looking) { looking = false; refresh() } }
+    }
     Amoled {
-        if (looking) Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp) }
+        if (looking) Tabbed("mail") { Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp) } }
         else if (user.isBlank() || adding) {
             androidx.activity.compose.BackHandler(adding) { adding = false }
-            MailSetup({ MailStore.web = it; MailStore.keepWeb = true; refresh() }) { refresh() }
-        } else androidx.compose.runtime.key(user) { MailInbox({ adding = true }) { refresh() } }
+            Tabbed("mail") { MailSetup({ adding = false }, ::openWeb) { refresh() } }
+        } else Tabbed("mail") { MailInbox(user, { adding = true }, ::openWeb) { refresh() } }
     }
 }
 
+private class MailRow(val acc: String, val folder: String, val h: MailHead)
+
 @OptIn(ExperimentalFoundationApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-private fun MailInbox(add: () -> Unit, changed: () -> Unit) {
+private fun MailInbox(user: String, add: () -> Unit, openWeb: (String) -> Unit, changed: () -> Unit) {
     val scope = rememberCoroutineScope()
-    var folders by remember { mutableStateOf(listOf<MailFolder>()) }
-    var counts by remember { mutableStateOf(mapOf<String, Int>()) }
-    var folder by remember { mutableStateOf("INBOX") }
-    val heads = remember { mutableStateListOf<MailHead>() }
-    var low by remember { mutableStateOf(0) }
-    var loading by remember { mutableStateOf(false) }
-    var err by remember { mutableStateOf("") }
-    var more by remember { mutableStateOf(true) }
+    val people = remember(user, MailStore.version) { MailStore.accounts() }
+    var all by remember { mutableStateOf(MailStore.all && people.size > 1) }
+    if (all && people.size < 2) all = false
+    var folders by remember(user) { mutableStateOf(MailBoxes.folders(user)) }
+    var counts by remember(user) { mutableStateOf(mapOf<String, Int>()) }
+    val folder = if (all) "INBOX" else MailBoxes.folder
     var editBar by remember { mutableStateOf(false) }
     var barKeys by remember { mutableStateOf(MailStore.bar) }
     var accounts by remember { mutableStateOf(false) }
     var searching by remember { mutableStateOf(false) }
     var typed by remember { mutableStateOf("") }
     var query by remember { mutableStateOf("") }
+    var hits by remember { mutableStateOf<List<MailRow>?>(null) }
+    var hitErr by remember { mutableStateOf("") }
+    var pulling by remember { mutableStateOf(false) }
     val drawer = androidx.compose.material3.rememberDrawerState(androidx.compose.material3.DrawerValue.Closed)
-    var turn by remember { mutableStateOf(0) }
+    val state = MailBoxes.state
+    fun top() { state.requestScrollToItem(0) }
+    fun show(acc: String?, f: String = "INBOX") {
+        searching = false; typed = ""; query = ""
+        all = acc == null; MailStore.all = acc == null; MailBoxes.folder = f; top()
+        if (acc != null && !acc.equals(user, true)) { MailStore.select(acc); changed() }
+    }
 
-    suspend fun load(reset: Boolean) {
-        if (loading && !reset) return
-        val mine = ++turn
-        loading = true; err = ""
-        val f = folder; val q = query
-        runCatching { MailStore.run { if (q.isBlank()) it.page(f, if (reset) 0 else low) else it.search(f, q) to 1 } }.onSuccess { (l, lo) ->
-            // another folder or search was asked for meanwhile
-            if (mine != turn) return
-            if (reset) heads.clear()
-            heads.addAll(l.filter { n -> heads.none { it.uid == n.uid } }); low = lo; more = lo > 1
-        }.onFailure { if (mine == turn) err = it.message ?: "Error" }
-        if (mine == turn) loading = false
-    }
-    LaunchedEffect(Unit) {
-        runCatching { MailStore.first { it.folders() } }.onSuccess { folders = it }.onFailure { err = it.message ?: "Error" }
-    }
-    LaunchedEffect(folder, query) { heads.clear(); load(true) }
-    LaunchedEffect(drawer.isOpen) {
-        if (!drawer.isOpen) return@LaunchedEffect
-        folders.filter { it.use in setOf("Inbox", "Drafts", "Junk", "Trash", "Important") }.forEach { f ->
-            runCatching { MailStore.run { it.unseenCount(f.raw) } }.onSuccess { counts = counts + (f.raw to it) }
+    val boxes = remember(all, user, folder, people) { if (all) people.map { MailBoxes.of(it.user, "INBOX") } else listOf(MailBoxes.of(user, folder)) }
+    // what is known is there at once; the servers are asked behind it, and again now and then
+    LaunchedEffect(boxes) {
+        while (true) {
+            boxes.forEach { b -> launch { MailBoxes.refresh(b) } }
+            kotlinx.coroutines.delay(3 * 60_000L)
         }
     }
-    val state = rememberLazyListState()
-    LaunchedEffect(state, heads.size) { snapshotFlow { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }.collect { if (more && !loading && heads.isNotEmpty() && query.isBlank() && it >= heads.size - 3) load(false) } }
+    LaunchedEffect(user) {
+        if (folders.isEmpty() || MailBoxes.foldersOld(user)) runCatching { MailBoxes.readFolders(user) }.onSuccess { if (it.isNotEmpty()) folders = it }
+    }
+    LaunchedEffect(query, all, user) {
+        hits = null; hitErr = ""
+        if (query.isBlank()) return@LaunchedEffect
+        val got = java.util.Collections.synchronizedList(ArrayList<MailRow>())
+        kotlinx.coroutines.coroutineScope { boxes.forEach { b -> launch {
+            runCatching { MailStore.run(b.acc) { it.search(b.folder, query) } }.onSuccess { l -> got += l.map { MailRow(b.acc, b.folder, it) }; hits = got.toList().distinctBy { it.acc + it.h.uid }.sortedByDescending { it.h.date } }
+                .onFailure { hitErr = it.message ?: "Error" }
+        } } }
+        if (hits == null) hits = emptyList()
+    }
+    LaunchedEffect(drawer.isOpen) {
+        if (!drawer.isOpen || all) return@LaunchedEffect
+        folders.filter { it.use in setOf("Inbox", "Drafts", "Junk", "Trash", "Important") }.forEach { f ->
+            runCatching { MailStore.run(user) { it.unseenCount(f.raw) } }.onSuccess { counts = counts + (f.raw to it) }
+        }
+    }
+    // several inboxes in one: shown only as far back as every one of them is loaded, so nothing slips in between later
+    fun cut() = if (boxes.size < 2) 0L else boxes.filter { it.more.value && it.heads.value.isNotEmpty() }.maxOfOrNull { it.oldest() } ?: 0L
+    val listed by remember(boxes) { androidx.compose.runtime.derivedStateOf {
+        val from = cut()
+        boxes.flatMap { b -> b.heads.value.filter { from == 0L || it.date >= from || it.date == 0L }.map { MailRow(b.acc, b.folder, it) } }.sortedByDescending { it.h.date }
+    } }
+    val rows = if (query.isNotBlank()) hits.orEmpty() else listed
+    val busy = if (query.isNotBlank()) hits == null else boxes.any { it.busy.value }
+    LaunchedEffect(state, boxes, query) {
+        if (query.isNotBlank()) return@LaunchedEffect
+        snapshotFlow { (state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= state.layoutInfo.totalItemsCount - 10 && listed.isNotEmpty() }.collect { near ->
+            if (!near) return@collect
+            val had = listed.size
+            for (i in 0 until 5) {
+                val c = cut()
+                val go = boxes.filter { it.more.value && it.err.value.isBlank() && (boxes.size < 2 || it.heads.value.isEmpty() || it.oldest() >= c) }
+                if (go.isEmpty() || listed.size > had + 10) break
+                kotlinx.coroutines.coroutineScope { go.forEach { launch { MailBoxes.next(it) } } }
+                kotlinx.coroutines.delay(300)
+            }
+        }
+    }
+    // new mail at the top is seen at once by who is at the top; without this the list would stay on the mail it was on
+    val newest = rows.firstOrNull()?.let { it.acc + it.h.uid }
+    remember(newest) { androidx.compose.runtime.snapshots.Snapshot.withoutReadObservation { if (state.firstVisibleItemIndex == 0) state.requestScrollToItem(0) } }
     val cur = folders.firstOrNull { it.raw == folder }
     androidx.activity.compose.BackHandler(searching) { searching = false; typed = ""; query = "" }
     androidx.activity.compose.BackHandler(drawer.isOpen) { scope.launch { drawer.close() } }
     val grey = Color(0xFF9E9E9E)
+    val pick = Color(0xFF1C1C1C)
 
     androidx.compose.material3.ModalNavigationDrawer(drawerState = drawer, drawerContent = {
-        androidx.compose.material3.ModalDrawerSheet(Modifier.width(300.dp), drawerContainerColor = Color(0xFF111111), drawerContentColor = Color.White) {
+        androidx.compose.material3.ModalDrawerSheet(Modifier.width(300.dp), drawerShape = androidx.compose.ui.graphics.RectangleShape, drawerContainerColor = Color.Black, drawerContentColor = Color.White, drawerTonalElevation = 0.dp) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(end = 12.dp, bottom = 16.dp)) {
-                Text("Mail", Modifier.padding(20.dp), fontSize = 22.sp)
-                folders.sortedBy { f -> listOf("Inbox", "Flagged", "Important", "Sent", "Drafts", "All", "Junk", "Trash").indexOf(f.use).let { if (it < 0) 99 else it } }.forEach { f ->
-                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp)).background(if (f.raw == folder) Color(0xFF262626) else Color.Transparent)
-                        .clickable { folder = f.raw; scope.launch { drawer.close() } }.padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(folderIcon(f), null)
-                        Text(folderTitle(f), Modifier.weight(1f).padding(start = 20.dp), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        counts[f.raw]?.takeIf { it > 0 }?.let { Text(if (it > 99) "99+" else "$it", fontSize = 13.sp) }
+                Text(L("Mail"), Modifier.padding(20.dp), fontSize = 22.sp)
+                @Composable fun entry(on: Boolean, icon: @Composable () -> Unit, name: String, count: Int, click: () -> Unit) =
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp)).background(if (on) pick else Color.Transparent)
+                        .clickable { click(); scope.launch { drawer.close() } }.padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(26.dp), contentAlignment = Alignment.Center) { icon() }
+                        Text(name, Modifier.weight(1f).padding(start = 18.dp), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (count > 0) Text(if (count > 99) "99+" else "$count", fontSize = 13.sp)
                     }
+                if (people.size > 1) {
+                    entry(all, { Icon(Icons.Outlined.AllInbox, null) }, L("All inboxes"), 0) { show(null) }
+                    people.forEach { a -> entry(!all && a.user.equals(user, true) && folder == "INBOX", { Letter(a.user, 26) }, a.user, 0) { show(a.user) } }
+                    androidx.compose.material3.HorizontalDivider(Modifier.padding(vertical = 8.dp), color = Color(0xFF2A2A2A))
+                    Text(user, Modifier.padding(horizontal = 20.dp, vertical = 6.dp), fontSize = 13.sp, color = grey, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                folders.sortedBy { f -> listOf("Inbox", "Flagged", "Important", "Sent", "Drafts", "All", "Junk", "Trash").indexOf(f.use).let { if (it < 0) 99 else it } }.forEach { f ->
+                    entry(!all && f.raw == folder, { Icon(folderIcon(f), null) }, folderTitle(f), counts[f.raw] ?: 0) { show(user, f.raw) }
                 }
                 Row(Modifier.fillMaxWidth().clickable { editBar = true }.padding(horizontal = 20.dp, vertical = 14.dp)) { Icon(Icons.Outlined.Tune, null); Text(L("Edit bottom panel"), Modifier.padding(start = 20.dp), fontSize = 16.sp) }
             }
@@ -282,19 +397,44 @@ private fun MailInbox(add: () -> Unit, changed: () -> Unit) {
                     } else {
                         IconButton({ scope.launch { drawer.open() } }) { Icon(Icons.Outlined.Menu, null) }
                         Text(L("Search in mail"), Modifier.weight(1f).clickable { searching = true }.padding(vertical = 10.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center, fontSize = 18.sp)
-                        Box(Modifier.padding(end = 6.dp)) { Letter(MailStore.user, 38) { accounts = true } }
+                        Box(Modifier.padding(end = 6.dp)) { Letter(user, 38) { accounts = true } }
                     }
                 }
-                Text(cur?.let { folderTitle(it) } ?: L("Inbox"), Modifier.padding(start = 18.dp, top = 8.dp, bottom = 4.dp), fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                if (err.isNotBlank()) Text(err, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
-                androidx.compose.material3.pulltorefresh.PullToRefreshBox(false, { scope.launch { load(true) } }, Modifier.weight(1f)) {
+                // every account is one tap away
+                val webs = MailStore.webs
+                if (people.size + webs.size > 1) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    @Composable fun chip(on: Boolean, name: String, unread: Int, icon: @Composable () -> Unit, click: () -> Unit) =
+                        Row(Modifier.clip(CircleShape).background(if (on) Color.White else Color.Black).then(if (on) Modifier else Modifier.border(edge, CircleShape)).clickable(onClick = click).padding(start = 5.dp, end = 14.dp, top = 5.dp, bottom = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides if (on) Color.Black else Color.White) {
+                                Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) { icon() }
+                                Text(name, Modifier.padding(start = 8.dp).widthIn(max = 150.dp), fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (unread > 0) Text(if (unread > 99) "99+" else "$unread", Modifier.padding(start = 6.dp), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    fun unread(a: MailStore.Account) = MailBoxes.of(a.user, "INBOX").heads.value.count { it.unread }
+                    if (people.size > 1) chip(all, L("All inboxes"), people.sumOf { unread(it) }, { Icon(Icons.Outlined.AllInbox, null, Modifier.size(20.dp)) }) { show(null) }
+                    people.forEach { a -> chip(!all && a.user.equals(user, true), a.user.substringBefore('@'), unread(a), { Letter(a.user, 28) }) { show(a.user) } }
+                    webs.forEach { u -> chip(false, webMails.firstOrNull { it.second == u }?.first ?: u, 0, { Icon(Icons.Outlined.Language, null, Modifier.size(20.dp)) }) { openWeb(u) } }
+                }
+                Row(Modifier.padding(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (all) L("All inboxes") else cur?.let { folderTitle(it) } ?: L("Inbox"), Modifier.weight(1f), fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                    if (busy && rows.isNotEmpty()) Text(L("Updating…"), fontSize = 12.sp, color = grey)
+                }
+                (if (query.isNotBlank()) listOf("" to hitErr) else boxes.map { it.acc to it.err.value }).filter { it.second.isNotBlank() }.forEach { (acc, e) ->
+                    Text((if (boxes.size > 1 && acc.isNotBlank() && acc !in e) "$acc: " else "") + e, Modifier.padding(horizontal = 18.dp, vertical = 6.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
+                }
+                androidx.compose.material3.pulltorefresh.PullToRefreshBox(pulling, {
+                    pulling = true
+                    scope.launch { try { kotlinx.coroutines.coroutineScope { boxes.forEach { b -> launch { MailBoxes.refresh(b, true) } } } } finally { pulling = false } }
+                }, Modifier.weight(1f)) {
                     LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 90.dp)) {
-                        itemsIndexed(heads, key = { _, h -> folder + h.uid }) { _, h ->
+                        itemsIndexed(rows, key = { _, m -> m.acc + "\n" + m.folder + "\n" + m.h.uid }) { _, m ->
+                            val h = m.h
                             val strong = if (h.unread) FontWeight.Bold else FontWeight.Normal
                             val ink = if (h.unread) Color.White else grey
                             Row(Modifier.fillMaxWidth().clickable {
-                                if (h.unread) { val i = heads.indexOfFirst { it.uid == h.uid }; if (i >= 0) heads[i] = h.copy(unread = false) }
-                                Nav.push(Screen.MailView(folder, h.uid, h.from, h.subject, h.date))
+                                if (h.unread) MailBoxes.opened(m.acc, m.folder, h.uid)
+                                Nav.push(Screen.MailView(m.folder, h.uid, h.from, h.subject, h.date, m.acc))
                             }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.Top) {
                                 Box(Modifier.padding(top = 4.dp)) { Letter(h.from, 42) }
                                 Column(Modifier.weight(1f).padding(start = 14.dp)) {
@@ -307,52 +447,61 @@ private fun MailInbox(add: () -> Unit, changed: () -> Unit) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Text(h.snippet, Modifier.weight(1f), color = grey, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         Icon(if (h.starred) Icons.Outlined.Star else Icons.Outlined.StarBorder, null, Modifier.padding(start = 8.dp).size(24.dp).clickable {
-                                            val i = heads.indexOfFirst { it.uid == h.uid }; if (i >= 0) heads[i] = h.copy(starred = !h.starred)
-                                            scope.launch { runCatching { MailStore.run { it.flag(folder, h.uid, "Flagged", !h.starred) } } }
+                                            MailBoxes.edit(m.acc, m.folder, h.uid) { it.copy(starred = !h.starred) }
+                                            MailBoxes.act(m.acc, m.folder, h.uid) { it.flag(m.folder, h.uid, "Flagged", !h.starred) }
                                         }, tint = if (h.starred) Color(0xFFFFC107) else grey)
                                     }
+                                    // whose inbox it came to
+                                    if (all) Text(m.acc, fontSize = 12.sp, color = Color(mailColors[(m.acc.firstOrNull()?.code ?: 0) % mailColors.size]), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }
-                        if (loading) item { Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.dp) } }
-                        if (!loading && heads.isEmpty() && err.isBlank()) item { Text(L("Nothing here"), Modifier.fillMaxWidth().padding(40.dp), color = grey) }
+                        // a wheel only while there is nothing to look at, or at the very end
+                        if (busy && !pulling) item { Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.dp, color = Color.White) } }
+                        if (!busy && rows.isEmpty() && boxes.all { it.err.value.isBlank() }) item { Text(L("Nothing here"), Modifier.fillMaxWidth().padding(40.dp), color = grey) }
                     }
                 }
                 // pinned folders: a bar only once there is more than the inbox to switch between
-                val pinned = barKeys.mapNotNull { k -> folders.firstOrNull { it.raw == k } }
-                if (pinned.size > 1) Row(Modifier.fillMaxWidth().background(Color(0xFF111111)).navigationBarsPadding().horizontalScroll(rememberScrollState()).padding(8.dp),
+                val pinned = if (all) emptyList() else barKeys.mapNotNull { k -> folders.firstOrNull { it.raw == k } }
+                if (pinned.size > 1) Row(Modifier.fillMaxWidth().background(Color.Black).horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     pinned.forEach { f ->
-                        Row(Modifier.clip(RoundedCornerShape(18.dp)).background(if (folder == f.raw) Color.Black else Color.Transparent)
-                            .combinedClickable(onClick = { folder = f.raw }, onLongClick = { editBar = true }).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.clip(RoundedCornerShape(18.dp)).background(if (folder == f.raw) pick else Color.Transparent)
+                            .combinedClickable(onClick = { show(user, f.raw) }, onLongClick = { editBar = true }).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(folderIcon(f), null, Modifier.size(22.dp))
                             if (folder == f.raw) Text(folderTitle(f), Modifier.padding(start = 8.dp), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
             }
-            val lift = if (barKeys.size > 1) 76.dp else 20.dp
-            Row(Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 16.dp, bottom = lift).clip(RoundedCornerShape(18.dp)).background(Color(0xFF1C1C1C))
-                .clickable { Nav.push(Screen.MailCompose("", "", "", "")) }.padding(horizontal = 20.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.Edit, null); Text(L("Compose"), Modifier.padding(start = 10.dp), fontSize = 16.sp)
+            val lift = if (!all && barKeys.size > 1) 66.dp else 14.dp
+            Row(Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = lift).clip(RoundedCornerShape(18.dp)).background(Color.White)
+                .clickable { Nav.push(Screen.MailCompose("", "", "", "")) }.padding(horizontal = 20.dp, vertical = 15.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.Edit, null, tint = Color.Black); Text(L("Compose"), Modifier.padding(start = 10.dp), fontSize = 16.sp, color = Color.Black)
             }
         }
     }
+    var leave by remember { mutableStateOf<String?>(null) }
     if (accounts) androidx.compose.material3.ModalBottomSheet({ accounts = false }, containerColor = Color.Black, contentColor = Color.White) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(MailStore.user, fontSize = 16.sp)
-            Box(Modifier.padding(16.dp)) { Letter(MailStore.user, 76) }
-            MailStore.accounts().filterNot { it.user.equals(MailStore.user, true) }.forEach { a ->
-                Row(Modifier.fillMaxWidth().clickable { accounts = false; MailStore.select(a.user); changed() }.padding(horizontal = 24.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Letter(a.user, 32); Text(a.user, Modifier.padding(start = 18.dp), fontSize = 16.sp)
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 12.dp)) {
+            if (people.size > 1) Row(Modifier.fillMaxWidth().clickable { accounts = false; show(null) }.padding(horizontal = 24.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) { Icon(Icons.Outlined.AllInbox, null) }; Text(L("All inboxes"), Modifier.weight(1f).padding(start = 16.dp), fontSize = 16.sp); if (all) Icon(Icons.Outlined.Check, null)
+            }
+            people.forEach { a ->
+                Row(Modifier.fillMaxWidth().clickable { accounts = false; show(a.user) }.padding(start = 24.dp, end = 10.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Letter(a.user, 38); Text(a.user, Modifier.weight(1f).padding(start = 16.dp), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (!all && a.user.equals(user, true)) Icon(Icons.Outlined.Check, null)
+                    IconButton({ leave = a.user }) { Icon(Icons.AutoMirrored.Outlined.Logout, L("Sign out"), tint = grey) }
                 }
             }
-            Row(Modifier.fillMaxWidth().clickable { accounts = false; add() }.padding(horizontal = 24.dp, vertical = 14.dp)) { Icon(Icons.Outlined.Add, null); Text(L("Add another account"), Modifier.padding(start = 26.dp), fontSize = 16.sp) }
-            Row(Modifier.fillMaxWidth().clickable { accounts = false; MailStore.signOut(); changed() }.padding(horizontal = 24.dp, vertical = 14.dp)) { Icon(Icons.AutoMirrored.Outlined.Logout, null); Text(L("Sign out"), Modifier.padding(start = 26.dp), fontSize = 16.sp) }
-            Row(Modifier.fillMaxWidth().clickable { accounts = false; Nav.pop() }.padding(horizontal = 24.dp, vertical = 14.dp)) { Icon(Icons.Outlined.Close, null); Text(L("Close mail"), Modifier.padding(start = 26.dp), fontSize = 16.sp) }
+            Row(Modifier.fillMaxWidth().clickable { accounts = false; add() }.padding(horizontal = 24.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) { Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Add, null) }; Text(L("Add another account"), Modifier.padding(start = 16.dp), fontSize = 16.sp) }
         }
     }
-    if (editBar) AlertDialog(onDismissRequest = { editBar = false }, title = { Text(L("Edit bottom panel")) },
+    leave?.let { a ->
+        AlertDialog(onDismissRequest = { leave = null }, containerColor = Color.Black, title = { Text(L("Sign out")) }, text = { Text(a) },
+            confirmButton = { TextButton({ leave = null; accounts = false; MailStore.signOut(a); MailBoxes.folder = "INBOX"; changed() }) { Text(L("Sign out")) } }, dismissButton = { TextButton({ leave = null }) { Text(L("Cancel")) } })
+    }
+    if (editBar) AlertDialog(onDismissRequest = { editBar = false }, containerColor = Color.Black, title = { Text(L("Edit bottom panel")) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(L("Pick the folders and labels shown in the bottom bar."), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -379,6 +528,7 @@ private fun GmailConnect(close: () -> Unit, done: () -> Unit) {
     LaunchedEffect(web) {
         val w = web ?: return@LaunchedEffect
         val known = MailStore.accounts().map { it.user.lowercase() }.toSet()
+        var looked = 0
         while (true) {
             kotlinx.coroutines.delay(700)
             val u = android.net.Uri.parse(w.url.orEmpty())
@@ -386,11 +536,9 @@ private fun GmailConnect(close: () -> Unit, done: () -> Unit) {
             if (u.host != "mail.google.com") { landed = false; continue }
             landed = true
             Engine.cookies(MAIL_PROFILE).flush()
-            if (runCatching { MailStore.adopt() }.getOrDefault(false)) {
-                // the account just added is the one to look at
-                MailStore.accounts().firstOrNull { it.user.lowercase() !in known }?.let { MailStore.select(it.user) }
-                done(); break
-            }
+            val any = runCatching { MailStore.adopt(true) }.getOrDefault(false)
+            // the account just added may take a moment to show up; signing in to one that is here already is fine too
+            if (any && (MailStore.accounts().any { it.user.lowercase() !in known } || ++looked >= 3)) { done(); break }
             kotlinx.coroutines.delay(1500)
         }
     }
@@ -416,7 +564,7 @@ private fun GmailConnect(close: () -> Unit, done: () -> Unit) {
 }
 
 @Composable
-private fun MailSetup(openWeb: (String) -> Unit, done: () -> Unit) {
+private fun MailSetup(back: () -> Unit, openWeb: (String) -> Unit, done: () -> Unit) {
     var gmail by remember { mutableStateOf(false) }
     if (gmail) { GmailConnect({ gmail = false }, done); return }
     var user by remember { mutableStateOf("") }
@@ -436,7 +584,7 @@ private fun MailSetup(openWeb: (String) -> Unit, done: () -> Unit) {
         imap = r.first; smtp = r.second
     }
     Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().imePadding().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(20.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) { IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null) }; Text(L("Mail"), fontSize = 22.sp, fontWeight = FontWeight.Medium) }
+        Row(verticalAlignment = Alignment.CenterVertically) { if (MailStore.configured) IconButton(back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null) }; Text(L("Mail"), fontSize = 22.sp, fontWeight = FontWeight.Medium) }
         Box(Modifier.padding(top = 16.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color.White).clickable { gmail = true }.padding(16.dp), contentAlignment = Alignment.Center) {
             Text(L("Connect Gmail"), color = Color.Black, fontWeight = FontWeight.SemiBold)
         }
@@ -460,64 +608,147 @@ private fun MailSetup(openWeb: (String) -> Unit, done: () -> Unit) {
     }
 }
 
+private val mailLink = Regex("""https?://[^\s<>"']+|[\w.+-]+@[\w-]+(?:\.[\w-]+)+""")
+private fun escaped(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+/** A mail that is dark by its own design keeps its colours. */
+private fun ownDark(html: String): Boolean {
+    val c = Regex("""(?is)<body\b[^>]*?(?:bgcolor\s*=\s*["']?|background(?:-color)?\s*:\s*)#([0-9a-f]{6}|[0-9a-f]{3})\b""").find(html)?.groupValues?.get(1) ?: return false
+    val x = (if (c.length == 3) c.map { "$it$it" }.joinToString("") else c).toInt(16)
+    return ((x shr 16) * 299 + (x shr 8 and 255) * 587 + (x and 255) * 114) / 1000 < 90
+}
+
+/**
+ * The page a mail is shown on. Light mails are turned black while their pictures keep their colours, and what some mails do to
+ * their own page (a fixed height, a hidden overflow) is taken back, because it stops the scrolling.
+ */
+internal fun mailPage(b: MailBody): String {
+    val text = b.html.isBlank()
+    // the mail's own dark version would be turned light again
+    val body = if (text) "<div style='white-space:pre-wrap'>" + buildString {
+        var at = 0
+        mailLink.findAll(b.text).forEach { m -> append(escaped(b.text.substring(at, m.range.first))); val u = m.value.trimEnd('.', ',', ')', ';'); append("<a href=\"" + escaped(if ("://" in u) u else "mailto:$u").replace("\"", "%22") + "\">" + escaped(u) + "</a>" + escaped(m.value.substring(u.length))); at = m.range.last + 1 }
+        append(escaped(b.text.substring(at)))
+    } + "</div>" else b.html.replace("prefers-color-scheme", "x-color-scheme", true)
+    val turn = "filter:invert(1) hue-rotate(180deg)"
+    val dark = if (!text && ownDark(b.html)) "html{background:#000}" else "html{background:#fff!important;$turn}img,video,[background],[style*=\"background-image\"],[style*=\"url(\"]{$turn}" +
+        "[background] img,[style*=\"background-image\"] img,[style*=\"url(\"] img{filter:none}"
+    return "<!DOCTYPE html><meta name='viewport' content='width=device-width,initial-scale=1'><style>$dark" +
+        "html,body{height:auto!important;min-height:0!important;max-height:none!important;overflow:visible!important;position:static!important}" +
+        "body{margin:0!important;padding:10px 14px 28px!important;color:#111;font-family:sans-serif;font-size:16px;line-height:1.45;overflow-wrap:anywhere}" +
+        "img{max-width:100%!important;height:auto!important}pre{white-space:pre-wrap}a{color:#0b57d0}</style>" + body
+}
+
 @Composable
-fun MailViewScreen(folder: String, uid: Long, from: String, subject: String, date: Long) {
+fun MailViewScreen(acc: String, folder: String, uid: Long, from: String, subject: String, date: Long) {
     val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
     var body by remember { mutableStateOf<MailBody?>(null) }
     var err by remember { mutableStateOf("") }
     var pics by remember { mutableStateOf(false) }
+    var getting by remember { mutableStateOf("") }
+    // the head makes room while a long mail is read
+    var slim by remember { mutableStateOf(false) }
     LaunchedEffect(uid) {
-        runCatching { MailStore.run { s -> val b = s.body(folder, uid); s.flag(folder, uid, "Seen", true); b } }.onSuccess { body = it; if (folder == "INBOX") app.booper.engine.Notifier.mailGone("i${MailStore.user}:$uid") }.onFailure { err = it.message ?: "Error" }
+        fun seen() {
+            if (folder == "INBOX") app.booper.engine.Notifier.mailGone("i$acc:$uid")
+            if (!MailBoxes.wasUnread(acc, folder, uid)) return // nothing to tell the server
+            MailBoxes.edit(acc, folder, uid) { it.copy(unread = false) }
+            MailBoxes.act(acc, folder, uid) { it.flag(folder, uid, "Seen", true) }
+        }
+        fun put(b: MailBody) { pics = MailStore.picsFrom(app.booper.engine.splitAddr(b.replyTo).second); body = b }
+        val old = MailBoxes.kept(acc, folder, uid)
+        if (old != null) { put(old); seen() }
+        else runCatching { MailBoxes.body(acc, folder, uid) }.onSuccess { put(it); seen() }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; err = it.message ?: "Error" }
     }
-    fun act(f: (app.booper.engine.MailBox) -> Unit) { scope.launch { runCatching { MailStore.run(f) }; Nav.pop() } }
+    // it is gone from the list at once, the server follows
+    fun act(f: (app.booper.engine.MailBox) -> Unit) { MailBoxes.edit(acc, folder, uid) { null }; MailBoxes.act(acc, folder, uid, f); Nav.pop() }
     Amoled {
     Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null) }
-            Spacer(Modifier.weight(1f))
+            Text(if (slim) subject else "", Modifier.weight(1f), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             IconButton({ act { it.move(folder, uid, null) } }) { Icon(Icons.Outlined.Archive, null) }
             IconButton({ act { s -> val t = s.folders().firstOrNull { it.use == "Trash" }?.raw; s.move(folder, uid, t) } }) { Icon(Icons.Outlined.Delete, null) }
-            IconButton({ act { it.flag(folder, uid, "Seen", false) } }) { Icon(Icons.Outlined.MarkEmailUnread, null) }
-        }
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
-            Text(subject, fontSize = 22.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(bottom = 10.dp))
-            Text(from, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-            body?.let { Text(app.booper.engine.splitAddr(it.replyTo).second + " · " + mailTime(date), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 10.dp)) }
-            if (err.isNotBlank()) Text(err, color = MaterialTheme.colorScheme.error)
-            if (body == null && err.isBlank()) Text("…", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            body?.let { b ->
-                if (b.html.isNotBlank()) {
-                    Text(if (pics) L("Hide pictures") else L("Show pictures"), color = MaterialTheme.colorScheme.primary, modifier = Modifier.clickable { pics = !pics }.padding(vertical = 6.dp))
-                    val css = "<style>body{background:#000;color:#e6e6e6;font-family:sans-serif;font-size:15px;word-wrap:break-word}a{color:#8ab4f8}img{max-width:100%;height:auto}table{max-width:100%}</style><meta name='viewport' content='width=device-width,initial-scale=1'>"
-                    AndroidView(factory = { c -> android.webkit.WebView(c).apply {
-                        setBackgroundColor(android.graphics.Color.BLACK)
-                        settings.javaScriptEnabled = false
-                        webViewClient = object : android.webkit.WebViewClient() {
-                            override fun shouldOverrideUrlLoading(v: android.webkit.WebView, r: android.webkit.WebResourceRequest): Boolean {
-                                runCatching { c.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, r.url)) }; return true
-                            }
-                        }
-                    } }, update = { w -> w.settings.blockNetworkImage = !pics; w.loadDataWithBaseURL(null, css + b.html, "text/html", "utf-8", null) }, modifier = Modifier.fillMaxWidth().height(520.dp))
-                } else Text(linkifyMail(b.text), fontSize = 15.sp)
-                b.attachments.forEach { Text(L("Attachment") + ": $it", Modifier.padding(top = 8.dp), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            }
+            IconButton({ MailBoxes.edit(acc, folder, uid) { it.copy(unread = true) }; MailBoxes.act(acc, folder, uid) { it.flag(folder, uid, "Seen", false) }; Nav.pop() }) { Icon(Icons.Outlined.MarkEmailUnread, null) }
         }
         val b = body
+        androidx.compose.animation.AnimatedVisibility(!slim) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                Text(subject, fontSize = 21.sp, fontWeight = FontWeight.Medium, maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(bottom = 8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Letter(from, 38)
+                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                        Text(from, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text((b?.let { app.booper.engine.splitAddr(it.replyTo).second + " · " } ?: "") + mailTime(date), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (MailStore.accounts().size > 1) Text("→ $acc", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                if (b != null && !pics && Regex("(?i)(src|background)\\s*=\\s*[\"']?https?:|url\\([\"']?https?:").containsMatchIn(b.html)) Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    Text(L("Show pictures"), Modifier.clickable { pics = true }.padding(end = 20.dp, top = 8.dp, bottom = 6.dp), fontSize = 14.sp, color = MaterialTheme.colorScheme.primary)
+                    Text(L("Always from this sender"), Modifier.clickable { MailStore.allowPics(app.booper.engine.splitAddr(b.replyTo).second); pics = true }.padding(top = 8.dp, bottom = 6.dp), fontSize = 14.sp, color = MaterialTheme.colorScheme.primary)
+                }
+                if (b != null && b.attachments.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    b.attachments.forEach { name ->
+                        Row(Modifier.clip(RoundedCornerShape(14.dp)).border(edge, RoundedCornerShape(14.dp)).clickable(enabled = getting.isBlank()) {
+                            getting = name
+                            scope.launch {
+                                runCatching {
+                                    val files = (b.files.ifEmpty { MailBoxes.body(acc, folder, uid).files })
+                                    val f = files.firstOrNull { it.name == name } ?: error(L("The file could not be fetched"))
+                                    withContext(Dispatchers.IO) { MailBoxes.attachment(name).apply { writeBytes(f.bytes) } }
+                                }.onSuccess { openFile(ctx, it, name) }.onFailure { android.widget.Toast.makeText(ctx, it.message, android.widget.Toast.LENGTH_LONG).show() }
+                                getting = ""
+                            }
+                        }.padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Outlined.AttachFile, null, Modifier.size(18.dp)); Text(if (getting == name) "…" else name, Modifier.padding(start = 6.dp).widthIn(max = 220.dp), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+        }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            if (err.isNotBlank()) Text(err, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
+            else if (b == null) androidx.compose.material3.CircularProgressIndicator(Modifier.align(Alignment.Center).size(28.dp), strokeWidth = 2.dp, color = Color.White)
+            else {
+                val page = remember(b) { mailPage(b) }
+                // the page scrolls by itself, however long it is; wide ones are fitted and can be zoomed
+                AndroidView(factory = { c -> android.webkit.WebView(c).apply {
+                    layoutParams = android.view.ViewGroup.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
+                    setBackgroundColor(android.graphics.Color.BLACK)
+                    settings.apply {
+                        javaScriptEnabled = false; allowFileAccess = false; allowContentAccess = false
+                        useWideViewPort = true; loadWithOverviewMode = true; setSupportZoom(true); builtInZoomControls = true; displayZoomControls = false
+                    }
+                    webViewClient = object : android.webkit.WebViewClient() {
+                        override fun shouldOverrideUrlLoading(v: android.webkit.WebView, r: android.webkit.WebResourceRequest): Boolean {
+                            runCatching { c.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, r.url)) }; return true
+                        }
+                    }
+                    setOnScrollChangeListener { v, _, y, _, _ ->
+                        // only when enough is left to scroll without the head, or it would come and go
+                        @Suppress("DEPRECATION") val room = ((v as android.webkit.WebView).contentHeight * v.scale).toInt() - v.height
+                        if (y > 80 && room > v.height) slim = true else if (y <= 0) slim = false
+                    }
+                } }, update = { w ->
+                    val want = page to pics
+                    if (w.tag != want) { w.tag = want; w.settings.blockNetworkImage = !pics; w.settings.blockNetworkLoads = !pics; w.loadDataWithBaseURL(null, page, "text/html", "utf-8", null) }
+                }, onRelease = { it.destroy() }, modifier = Modifier.fillMaxSize())
+            }
+        }
         Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             fun quote() = "\n\n> " + (b?.text?.replace("\n", "\n> ").orEmpty())
             val re = if (subject.startsWith("Re:", true)) subject else "Re: $subject"
-            MailPill(L("Reply")) { Nav.push(Screen.MailCompose(app.booper.engine.splitAddr(b?.replyTo ?: "").second, "", re, quote(), b?.messageId.orEmpty())) }
+            MailPill(L("Reply")) { Nav.push(Screen.MailCompose(app.booper.engine.splitAddr(b?.replyTo ?: "").second, "", re, quote(), b?.messageId.orEmpty(), acc)) }
             MailPill(L("Reply all")) {
-                val all = listOf(b?.replyTo.orEmpty(), b?.to.orEmpty()).joinToString(",").split(',').map { app.booper.engine.splitAddr(it).second }.filter { it.contains("@") && !it.equals(MailStore.user, true) }.distinct().joinToString(", ")
-                Nav.push(Screen.MailCompose(all, "", re, quote(), b?.messageId.orEmpty()))
+                val all = listOf(b?.replyTo.orEmpty(), b?.to.orEmpty()).joinToString(",").split(',').map { app.booper.engine.splitAddr(it).second }.filter { it.contains("@") && !it.equals(acc, true) }.distinct().joinToString(", ")
+                Nav.push(Screen.MailCompose(all, "", re, quote(), b?.messageId.orEmpty(), acc))
             }
-            MailPill(L("Forward")) { Nav.push(Screen.MailCompose("", "", if (subject.startsWith("Fwd:", true)) subject else "Fwd: $subject", "\n\n---------- Forwarded ----------\n" + from + "\n\n" + (b?.text.orEmpty()))) }
+            MailPill(L("Forward")) { Nav.push(Screen.MailCompose("", "", if (subject.startsWith("Fwd:", true)) subject else "Fwd: $subject", "\n\n---------- Forwarded ----------\n" + from + "\n\n" + (b?.text.orEmpty()), "", acc)) }
         }
     }
     }
 }
-
-private fun linkifyMail(t: String) = androidx.compose.ui.text.buildAnnotatedString { append(t) }
 
 @Composable
 private fun MailPill(label: String, onClick: () -> Unit) {
@@ -525,7 +756,9 @@ private fun MailPill(label: String, onClick: () -> Unit) {
 }
 
 @Composable
-fun MailComposeScreen(to0: String, cc0: String, subject0: String, body0: String, replyId: String = "") {
+fun MailComposeScreen(to0: String, cc0: String, subject0: String, body0: String, replyId: String = "", acc0: String = "") {
+    var acc by remember { mutableStateOf(acc0.ifBlank { MailStore.user }) }
+    var pickAcc by remember { mutableStateOf(false) }
     var to by remember { mutableStateOf(to0) }
     var subject by remember { mutableStateOf(subject0) }
     var body by remember { mutableStateOf(body0) }
@@ -541,7 +774,7 @@ fun MailComposeScreen(to0: String, cc0: String, subject0: String, body0: String,
                 if (busy || !to.contains("@")) return@IconButton
                 busy = true; err = ""
                 scope.launch {
-                    runCatching { withContext(Dispatchers.IO) { MailStore.Account(MailStore.user, MailStore.pass, MailStore.imap, MailStore.smtp).send(to.trim(), cc0, subject, body, replyId) } }
+                    runCatching { withContext(Dispatchers.IO) { (MailStore.account(acc) ?: error(L("Sign in again"))).send(to.trim(), cc0, subject, body, replyId) } }
                         .onSuccess { android.widget.Toast.makeText(ctx, L("Sent"), android.widget.Toast.LENGTH_SHORT).show(); Nav.pop() }
                         .onFailure { err = it.message ?: "Error" }
                     busy = false
@@ -549,6 +782,14 @@ fun MailComposeScreen(to0: String, cc0: String, subject0: String, body0: String,
             }) { Icon(Icons.AutoMirrored.Outlined.Send, null) }
         }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+            Box {
+                Row(Modifier.fillMaxWidth().clickable(enabled = MailStore.accounts().size > 1) { pickAcc = true }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(L("From"), Modifier.padding(end = 14.dp), color = MaterialTheme.colorScheme.onSurfaceVariant); Letter(acc, 26); Text(acc, Modifier.padding(start = 10.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                androidx.compose.material3.DropdownMenu(pickAcc, { pickAcc = false }, containerColor = Color.Black, border = edge) {
+                    MailStore.accounts().forEach { a -> androidx.compose.material3.DropdownMenuItem({ Text(a.user) }, { acc = a.user; pickAcc = false }, leadingIcon = { Letter(a.user, 26) }) }
+                }
+            }
             OutlinedTextField(to, { to = it }, label = { Text(L("To")) }, singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
             OutlinedTextField(subject, { subject = it }, label = { Text(L("Subject")) }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
             OutlinedTextField(body, { body = it }, label = { Text(L("Message")) }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp).height(360.dp))

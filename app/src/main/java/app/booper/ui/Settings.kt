@@ -25,6 +25,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.OpenInFull
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -282,6 +286,7 @@ fun AccountsScreen() {
         if (u != null && id != null) ctx.contentResolver.openInputStream(u)?.use { Engine.setAvatarOverride("acc|$id", it.readBytes()) }
     }
     var showMore by remember { mutableStateOf(false) }
+    var lemmy by remember { mutableStateOf(false) }
     var rename by remember { mutableStateOf<String?>(null) }
     rename?.let { id ->
         val a = accounts.firstOrNull { it.id == id }
@@ -326,6 +331,15 @@ fun AccountsScreen() {
         }
         cards(accounts.filterNot(isMain).filter { showMore })
         cards(accounts.filter(isMain))
+        items(Lemmy.accounts, key = { "lemmy" + it.user }) { a ->
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp).clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceVariant).clickable { lemmy = true }.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).background(Color.Black), contentAlignment = Alignment.Center) { Icon(androidx.compose.ui.res.painterResource(app.booper.R.drawable.ic_net_lemmy), null, Modifier.size(24.dp), tint = Color.White) }
+                Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                    Text(a.user, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    Text(if (a.stale) L("Sign in again") else if (a.user == Lemmy.user) L("Shown in Social") else L("Connected"), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
         item { MenuRow(Icons.Outlined.PersonAdd, L("Add account")) { add = true } }
         item {
             MenuRow(Icons.Outlined.BatteryAlert, L("Disable battery optimisation"), sub = L("Recommended to stay connected in the background")) {
@@ -333,7 +347,6 @@ fun AccountsScreen() {
             }
         }
     }
-    var lemmy by remember { mutableStateOf(false) }
     if (lemmy) LemmyDialog { lemmy = false; add = false }
     if (add) AlertDialog(onDismissRequest = { add = false }, confirmButton = { TextButton({ add = false }) { Text(L("Close")) } }, title = { Text(L("Choose network")) }, text = {
         var more by remember { mutableStateOf(false) }
@@ -353,7 +366,7 @@ fun AccountsScreen() {
             items(main) { n -> NetRow(n) }
             item {
                 Row(Modifier.fillMaxWidth().clickable { lemmy = true }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Outlined.Forum, null, Modifier.size(26.dp)); Spacer(Modifier.width(14.dp)); Text("Lemmy", fontSize = 17.sp)
+                    Icon(androidx.compose.ui.res.painterResource(app.booper.R.drawable.ic_net_lemmy), null, Modifier.size(26.dp)); Spacer(Modifier.width(14.dp)); Text("Lemmy", fontSize = 17.sp)
                 }
             }
             item {
@@ -1027,6 +1040,14 @@ private fun sameFiles(l: List<java.io.File>): Map<java.io.File, java.io.File> {
     return out
 }
 
+/** Kept outside the screen: looking at a picture and coming back loses neither the place nor what was ticked. */
+private object StorageUi {
+    var browse by mutableStateOf<String?>(null)
+    var sel by mutableStateOf(setOf<String>())
+    var sort by mutableStateOf("new")
+    var cats by mutableStateOf<List<Cat>>(emptyList())
+}
+
 private data class Cat(val name: String, val color: Color, val bytes: Long, val files: List<java.io.File>)
 
 @Composable
@@ -1035,10 +1056,17 @@ fun StorageScreen() {
     val st by Prefs.s.collectAsState()
     val ctx = LocalContext.current
     var tick by remember { mutableLongStateOf(0L) }
-    var cats by remember { mutableStateOf<List<Cat>>(emptyList()) }
+    var cats by StorageUi::cats
+    var caches by remember { mutableStateOf<List<Pair<String, Long>>>(emptyList()) }
+    val scope = rememberCoroutineScope()
+    var working by remember { mutableStateOf(false) }
     var other by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
-    var confirm by remember { mutableStateOf<Cat?>(null) }
-    var browse by remember { mutableStateOf<String?>(null) }
+    // which kinds of media and which caches are ticked
+    var tick1 by remember { mutableStateOf(setOf<String>()) }
+    var tick2 by remember { mutableStateOf<Set<String>?>(null) }
+    var askMedia by remember { mutableStateOf(false) }
+    var askMessages by remember { mutableStateOf(false) }
+    var browse by StorageUi::browse
     var big by remember { mutableStateOf<List<java.io.File>>(emptyList()) }
     // copies of a picture that is kept once
     var twins by remember { mutableStateOf<Map<java.io.File, java.io.File>?>(null) }
@@ -1060,6 +1088,7 @@ fun StorageScreen() {
                 Cat(L("Voice messages"), Color(0xFF16C47F), voice.sumOf { it.length() }, voice),
                 Cat(L("Files"), Color(0xFFFF7A1A), files.sumOf { it.length() }, files)
             )
+            caches = Engine.cacheParts().map { (n, l) -> n to l.sumOf { Engine.dirSize(it) } }
             other = mapOf(
                 "apk" to runCatching { java.io.File(ctx.applicationInfo.sourceDir).length() }.getOrDefault(0),
                 "core" to Engine.dirSize(java.io.File(ctx.filesDir, "core")),
@@ -1070,10 +1099,10 @@ fun StorageScreen() {
             twins = sameFiles(everything.filter { f -> listOf(".jpg", ".jpeg", ".png", ".webp", ".gif", ".mp4").any { f.name.endsWith(it) } && !f.name.contains(".thumb") && !Engine.isPreview("bm:" + f.name) })
         }
     }
-    if (browse == "big") { MediaBrowser(L("Big videos"), big, { browse = null; tick++ }, bySize = true); return }
+    if (browse == "big") { MediaBrowser(L("Big videos"), big, { browse = null; tick++ }); return }
     if (browse == "twins") {
         val t = twins.orEmpty()
-        MediaBrowser(L("Duplicates"), t.keys.toList(), { browse = null; tick++ }, bySize = true, all = true) { f ->
+        MediaBrowser(L("Duplicates"), t.keys.toList(), { browse = null; tick++ }) { f ->
             // the copy gives its space back but still shows in its chat: it points to the one that is kept
             val keep = t[f]
             if (f.delete() && keep != null) runCatching { android.system.Os.symlink(keep.absolutePath, f.absolutePath) }
@@ -1082,47 +1111,77 @@ fun StorageScreen() {
     }
     browse?.let { nm -> cats.firstOrNull { it.name == nm }?.let { c -> MediaBrowser(c.name, c.files, { browse = null; tick++ }) ; return } }
     val mediaTotal = cats.sumOf { it.bytes }
-    val total = mediaTotal + (other["core"] ?: 0) + (other["web"] ?: 0) + (other["db"] ?: 0)
+    val cacheTotal = caches.sumOf { it.second }
+    val own = (other["core"] ?: 0L) + (other["web"] ?: 0L) + (other["db"] ?: 0L)
+    val total = mediaTotal + cacheTotal + own
+    val cacheColor = Color(0xFF8A8A8E); val ownColor = Color(0xFF9B4DFF)
+    @Composable fun tickRow(on: Boolean, color: Color, name: String, sub: String, enabled: Boolean, flip: () -> Unit, end: @Composable () -> Unit = {}) =
+        Row(Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = flip).padding(start = 6.dp, end = 10.dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            androidx.compose.material3.Checkbox(on, { flip() }, enabled = enabled, colors = androidx.compose.material3.CheckboxDefaults.colors(checkedColor = Color.White, checkmarkColor = Color.Black))
+            Box(Modifier.size(10.dp).clip(CircleShape).background(color)); Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) { Text(name, fontSize = 16.sp); Text(sub, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            end()
+        }
+    @Composable fun card(title: String, about: String, content: @Composable () -> Unit) =
+        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 7.dp).clip(RoundedCornerShape(24.dp)).background(Color.Black).border(1.dp, Color(0xFF2E2E30), RoundedCornerShape(24.dp)).padding(vertical = 14.dp)) {
+            Text(title, Modifier.padding(horizontal = 20.dp), fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+            Text(about, Modifier.padding(start = 20.dp, end = 20.dp, top = 2.dp, bottom = 8.dp), fontSize = 13.sp, lineHeight = 17.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            content()
+        }
+    @Composable fun act(text: String, on: Boolean, click: () -> Unit) =
+        Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp).clip(RoundedCornerShape(16.dp)).background(if (on) Color.White else Color(0xFF1C1C1E)).clickable(enabled = on, onClick = click).padding(14.dp), contentAlignment = Alignment.Center) {
+            Text(text, color = if (on) Color.Black else Color.Gray, fontWeight = FontWeight.SemiBold)
+        }
     SubPage(L("Storage"), actions = { IconButton({ tick++ }) { Icon(Icons.Outlined.Refresh, null) } }) {
         item {
-            Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(Modifier.size(190.dp), contentAlignment = Alignment.Center) {
-                    androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
-                        val parts = cats.map { it.bytes to it.color } + listOf((other["core"] ?: 0L) + (other["db"] ?: 0L) to Color(0xFF9B4DFF), (other["web"] ?: 0L) to Color(0xFF8A8A8E))
-                        val sum = parts.sumOf { it.first }.coerceAtLeast(1L)
-                        var start = -90f
-                        val stroke = androidx.compose.ui.graphics.drawscope.Stroke(width = 22.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Butt)
-                        if (parts.all { it.first == 0L }) drawArc(Color(0xFF1C1C1E), 0f, 360f, false, style = stroke)
-                        parts.forEach { (b, c) -> val sweep = 360f * b / sum; if (sweep > 0.5f) drawArc(c, start, sweep - 1.5f, false, style = stroke); start += sweep }
-                    }
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(bytes(total), fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                        Text(L("used by Booper"), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+            Column(Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 12.dp)) {
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(bytes(total), fontSize = 32.sp, fontWeight = FontWeight.Bold)
+                    Text(L("used by Booper"), Modifier.padding(start = 10.dp, bottom = 5.dp), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                // one bar: media by kind, the cache, and what is really needed
+                Row(Modifier.fillMaxWidth().padding(top = 10.dp).height(14.dp).clip(CircleShape).background(Color(0xFF1C1C1E)), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    (cats.map { it.bytes to it.color } + listOf(cacheTotal to cacheColor, own to ownColor)).filter { it.first > total / 200 && it.first > 0 }.forEach { (b, c) -> Box(Modifier.weight(b.toFloat()).fillMaxHeight().background(c)) }
+                }
+                Row(Modifier.padding(top = 8.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    listOf(L("Media") to mediaTotal, L("Cache") to cacheTotal, L("Messages & sessions") to own).forEach { (n, b) -> Text("$n ${bytes(b)}", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
             }
         }
-        items(cats, key = { it.name }) { c ->
-            Row(Modifier.fillMaxWidth().clickable(enabled = c.files.isNotEmpty()) { browse = c.name }.padding(horizontal = 28.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(12.dp).clip(CircleShape).background(c.color)); Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f)) { Text(c.name, fontSize = 16.sp); Text("${c.files.size} · ${bytes(c.bytes)}", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                if (c.bytes > 0) TextButton({ confirm = c }) { Text(L("Clear")) }
+        item {
+            card(L("Media"), L("Photos, videos and voice messages of your chats. Tick whole kinds, or open one to choose single files.")) {
+                cats.forEach { c ->
+                    tickRow(c.name in tick1, c.color, c.name, "${c.files.size} · ${bytes(c.bytes)}", c.files.isNotEmpty(), { tick1 = if (c.name in tick1) tick1 - c.name else tick1 + c.name }) {
+                        if (c.files.isNotEmpty()) TextButton({ StorageUi.sel = emptySet(); StorageUi.sort = "new"; browse = c.name }) { Text(L("Choose")) }
+                    }
+                }
+                val b = cats.filter { it.name in tick1 }.sumOf { it.bytes }
+                act(if (working) L("Working…") else if (tick1.isEmpty()) L("Delete selected") else L("Delete selected") + " · " + bytes(b), tick1.isNotEmpty() && !working) { askMedia = true }
             }
         }
         item {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(12.dp).clip(CircleShape).background(Color(0xFF9B4DFF))); Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f)) { Text(L("Messages & sessions"), fontSize = 16.sp); Text(bytes((other["core"] ?: 0) + (other["db"] ?: 0)), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                TextButton({ Store.clearCache(); tick++ }) { Text(L("Clear")) }
+            card(L("Cache"), L("Only what can be loaded again. Your chats, media and sign-ins stay.")) {
+                // everything is ticked until something is taken out
+                val on = tick2 ?: caches.map { it.first }.toSet()
+                caches.forEach { (n, b) -> tickRow(n in on, cacheColor, L(n), bytes(b), true, { tick2 = if (n in on) on - n else on + n }) }
+                val b = caches.filter { it.first in on }.sumOf { it.second }
+                act(if (working) L("Working…") else L("Clear cache") + " · " + bytes(b), on.isNotEmpty() && b > 0 && !working) {
+                    working = true
+                    scope.launch { try { Engine.clearCache(on) } finally { working = false; tick++ } }
+                }
             }
         }
         item {
-            Button({ cats.forEach { c -> c.files.forEach { it.delete() } }; Engine.mediaVersion.value++; tick++ },
-                Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp)) { Text(L("Clear all media") + " (" + bytes(mediaTotal) + ")") }
+            card(L("Messages & sessions"), L("The chats on this phone and your sign-ins.")) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(bytes(own), Modifier.weight(1f), fontSize = 16.sp)
+                    TextButton({ askMessages = true }) { Text(L("Delete saved messages"), color = MaterialTheme.colorScheme.error) }
+                }
+            }
         }
         item { Header(L("Clean up")) }
-        item { MenuRow(Icons.Outlined.Videocam, L("Big videos"), sub = if (big.isEmpty()) L("None") else "${big.size} · ${bytes(big.sumOf { it.length() })}") { if (big.isNotEmpty()) browse = "big" } }
-        item { MenuRow(Icons.Outlined.PhotoLibrary, L("Duplicates"), sub = twins.let { t -> if (t == null) L("Looking…") else if (t.isEmpty()) L("None") else "${t.size} · ${bytes(t.keys.sumOf { it.length() })} · " + L("one of each stays") }) { if (!twins.isNullOrEmpty()) browse = "twins" } }
+        item { MenuRow(Icons.Outlined.Videocam, L("Big videos"), sub = if (big.isEmpty()) L("None") else "${big.size} · ${bytes(big.sumOf { it.length() })}") { if (big.isNotEmpty()) { StorageUi.sel = emptySet(); StorageUi.sort = "big"; browse = "big" } } }
+        item { MenuRow(Icons.Outlined.PhotoLibrary, L("Duplicates"), sub = twins.let { t -> if (t == null) L("Looking…") else if (t.isEmpty()) L("None") else "${t.size} · ${bytes(t.keys.sumOf { it.length() })} · " + L("one of each stays") }) { twins?.takeIf { it.isNotEmpty() }?.let { t -> StorageUi.sel = t.keys.map { it.name }.toSet(); StorageUi.sort = "big"; browse = "twins" } } }
         item { Header(L("Keep media")) }
         item {
             Row(Modifier.padding(horizontal = 26.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1153,11 +1212,20 @@ fun StorageScreen() {
             }) {}
         }
     }
-    confirm?.let { c ->
-        AlertDialog(onDismissRequest = { confirm = null }, title = { Text(L("Clear") + " " + c.name + "?") }, text = { Text("${c.files.size} · ${bytes(c.bytes)}") },
-            confirmButton = { TextButton({ c.files.forEach { it.delete() }; Engine.mediaVersion.value++; confirm = null; tick++ }) { Text(L("Clear")) } },
-            dismissButton = { TextButton({ confirm = null }) { Text(L("Cancel")) } })
+    if (askMedia) {
+        val l = cats.filter { it.name in tick1 }
+        AlertDialog(onDismissRequest = { askMedia = false }, containerColor = Color.Black, title = { Text(L("Delete selected") + "?") },
+            text = { Text(l.joinToString("\n") { "${it.name}: ${it.files.size} · ${bytes(it.bytes)}" } + "\n\n" + L("They are deleted from this phone. The people you chat with keep theirs.")) },
+            confirmButton = { TextButton({
+                askMedia = false; working = true
+                scope.launch { try { withContext(Dispatchers.IO) { l.forEach { c -> c.files.forEach { it.delete() } } } } finally { tick1 = emptySet(); working = false; Engine.mediaVersion.value++; tick++ } }
+            }) { Text(L("Delete")) } },
+            dismissButton = { TextButton({ askMedia = false }) { Text(L("Cancel")) } })
     }
+    if (askMessages) AlertDialog(onDismissRequest = { askMessages = false }, containerColor = Color.Black, title = { Text(L("Delete saved messages") + "?") },
+        text = { Text(L("All messages kept on this phone are deleted. Older ones may not come back.")) },
+        confirmButton = { TextButton({ askMessages = false; Store.clearCache(); tick++ }) { Text(L("Delete")) } },
+        dismissButton = { TextButton({ askMessages = false }) { Text(L("Cancel")) } })
 }
 
 val iconSpecs = listOf("Default" to (0xFF000000 to 0xFFFFFFFF), "Amoled" to (0xFF000000 to 0xFFFFFFFF), "Light" to (0xFFFFFFFF to 0xFF2E5BFF), "Mono" to (0xFFFFFFFF to 0xFF000000),
@@ -1364,42 +1432,81 @@ fun IgWebLogin(accId: String, onClose: () -> Unit) {
 }
 
 
-/** Grid of one storage category: tap/long-press to select, delete selected. */
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+/** The files of one kind: a tap ticks, holding and sliding ticks many, the small arrows open a file. */
 @Composable
-private fun MediaBrowser(title: String, filesIn: List<java.io.File>, onClose: () -> Unit, bySize: Boolean = false, all: Boolean = false, remove: (java.io.File) -> Unit = { it.delete() }) {
-    var files by remember { mutableStateOf(filesIn.sortedByDescending { if (bySize) it.length() else it.lastModified() }) }
-    var sel by remember { mutableStateOf(if (all) filesIn.map { it.name }.toSet() else setOf<String>()) }
-    androidx.activity.compose.BackHandler { onClose() }
+private fun MediaBrowser(title: String, filesIn: List<java.io.File>, onClose: () -> Unit, remove: (java.io.File) -> Unit = { it.delete() }) {
+    var gone by remember { mutableStateOf(setOf<String>()) }
+    var sel by StorageUi::sel
+    var sort by StorageUi::sort
+    var ask by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
-    val selBytes = files.filter { it.name in sel }.sumOf { it.length() }
+    fun close() { sel = emptySet(); onClose() }
+    androidx.activity.compose.BackHandler { if (sel.isNotEmpty()) sel = emptySet() else close() }
+    // size and date are read once, not again for every tile
+    val info = remember(filesIn) { filesIn.map { Triple(it, it.length(), it.lastModified()) } }
+    val files = remember(info, gone, sort) { info.filter { it.first.name !in gone }.let { l -> when (sort) { "big" -> l.sortedByDescending { it.second }; "old" -> l.sortedBy { it.third }; else -> l.sortedByDescending { it.third } } } }
+    // the tiles with a line for every month in between; a line's name begins with a slash, no file's does
+    val month = remember { java.text.SimpleDateFormat("LLLL yyyy", java.util.Locale.getDefault()) }
+    val groups = remember(files, sort) { if (sort == "big") emptyMap() else files.groupBy { "/" + month.format(java.util.Date(it.third)) } }
+    val cells: List<Pair<String, Triple<java.io.File, Long, Long>?>> = remember(files, groups) {
+        if (groups.isEmpty()) files.map { it.first.name to it } else groups.flatMap { (m, l) -> listOf(m to null) + l.map { it.first.name to it } }
+    }
+    val names = remember(files) { files.map { it.first.name }.toSet() }
+    val picked = files.filter { it.first.name in sel }
     Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClose) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null) }
+            IconButton({ if (sel.isEmpty()) close() else sel = emptySet() }) { Icon(if (sel.isEmpty()) Icons.AutoMirrored.Outlined.ArrowBack else Icons.Outlined.Close, null) }
             Column(Modifier.weight(1f)) {
-                Text(title, fontSize = 18.sp)
-                Text(if (sel.isEmpty()) "${files.size} · ${bytes(files.sumOf { it.length() })}" else "${sel.size} ${L("selected")} · ${bytes(selBytes)}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(if (sel.isEmpty()) title else "${picked.size} ${L("selected")}", fontSize = 19.sp, fontWeight = FontWeight.Medium)
+                Text(if (sel.isEmpty()) "${files.size} · ${bytes(files.sumOf { it.second })}" else bytes(picked.sumOf { it.second }), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            TextButton({ sel = if (sel.size == files.size) emptySet() else files.map { it.name }.toSet() }) { Text(L("Select all")) }
-            if (sel.isNotEmpty()) IconButton({
-                files.filter { it.name in sel }.forEach { remove(it) }
-                Engine.mediaVersion.value++
-                files = files.filterNot { it.name in sel }; sel = emptySet()
-            }) { Icon(Icons.Outlined.Delete, null) }
+            TextButton({ sel = if (picked.size == files.size) emptySet() else names }) { Text(if (picked.size == files.size && files.isNotEmpty()) L("Select none") else L("Select all")) }
+        }
+        Row(Modifier.padding(start = 14.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("new" to L("Newest"), "old" to L("Oldest"), "big" to L("Biggest")).forEach { (k, n) -> Pill(n, sort == k) { sort = k } }
         }
         val grid = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
         androidx.compose.foundation.lazy.grid.LazyVerticalGrid(androidx.compose.foundation.lazy.grid.GridCells.Fixed(3),
-            Modifier.fillMaxSize().dragSelect(grid, { files.map { it.name } }, { sel }) { sel = it },
-            state = grid, horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            items(files.size, key = { files[it].name }) { i ->
-                val f = files[i]; val on = f.name in sel
-                Box(Modifier.aspectRatio(1f).background(Color(0xFF111111)).clickable { if (sel.isNotEmpty()) sel = if (on) sel - f.name else sel + f.name },
-                    contentAlignment = Alignment.Center) {
-                    FileThumb(f)
-                    Text(bytes(f.length()), Modifier.align(Alignment.BottomStart).padding(4.dp).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 4.dp), fontSize = 10.sp)
-                    if (on) Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.3f)), contentAlignment = Alignment.TopEnd) { Icon(Icons.Outlined.CheckCircle, null, Modifier.padding(6.dp).size(22.dp)) }
+            Modifier.weight(1f).fillMaxWidth().dragSelect(grid, { cells.map { it.first } }, { sel }) { n -> sel = n.filterTo(HashSet()) { !it.startsWith("/") } },
+            state = grid, horizontalArrangement = Arrangement.spacedBy(3.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            items(cells.size, key = { cells[it].first }, span = { androidx.compose.foundation.lazy.grid.GridItemSpan(if (cells[it].second == null) maxLineSpan else 1) }) { i ->
+                val (name, cell) = cells[i]
+                if (cell == null) {
+                    val mine = groups[name].orEmpty().map { it.first.name }.toSet(); val on = mine.isNotEmpty() && sel.containsAll(mine)
+                    Row(Modifier.fillMaxWidth().clickable { sel = if (on) sel - mine else sel + mine }.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(name.drop(1), Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        TickMark(on)
+                    }
+                    return@items
+                }
+                val f = cell.first; val on = name in sel
+                Box(Modifier.aspectRatio(1f).background(Color(0xFF111111)).clickable { sel = if (on) sel - name else sel + name }, contentAlignment = Alignment.Center) {
+                    // a ticked one steps back a little, so it is plain which ones go
+                    Box(Modifier.fillMaxSize().padding(if (on) 12.dp else 0.dp).clip(RoundedCornerShape(if (on) 12.dp else 0.dp)), contentAlignment = Alignment.Center) { FileThumb(f) }
+                    Box(Modifier.align(Alignment.TopEnd).padding(6.dp)) { TickMark(on) }
+                    Text(bytes(cell.second), Modifier.align(Alignment.BottomStart).padding(5.dp).clip(RoundedCornerShape(6.dp)).background(Color.Black.copy(alpha = 0.65f)).padding(horizontal = 5.dp, vertical = 1.dp), fontSize = 11.sp, color = Color.White)
+                    Icon(Icons.Outlined.OpenInFull, L("Open"), Modifier.align(Alignment.BottomEnd).clickable {
+                        val video = name.endsWith(".mp4")
+                        if (video || listOf(".jpg", ".jpeg", ".png", ".webp", ".gif").any { name.endsWith(it) }) Nav.push(Screen.Gallery(listOf(GalleryItem("bm:$name", video)), 0)) else openFile(ctx, f, name)
+                    }.padding(6.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)).padding(5.dp).size(14.dp), tint = Color.White)
                 }
             }
         }
+        if (picked.isNotEmpty()) Box(Modifier.fillMaxWidth().padding(14.dp).clip(RoundedCornerShape(18.dp)).background(Color.White).clickable(enabled = !busy) { ask = true }.padding(15.dp), contentAlignment = Alignment.Center) {
+            Text(if (busy) L("Working…") else L("Delete") + " · ${picked.size} · " + bytes(picked.sumOf { it.second }), color = Color.Black, fontWeight = FontWeight.SemiBold)
+        }
     }
+    if (ask) AlertDialog(onDismissRequest = { ask = false }, containerColor = Color.Black, title = { Text(L("Delete selected") + "?") }, text = { Text("${picked.size} · ${bytes(picked.sumOf { it.second })}") },
+        confirmButton = { TextButton({
+            ask = false; busy = true
+            val l = picked.map { it.first }
+            scope.launch { try { withContext(Dispatchers.IO) { l.forEach { remove(it) } } } finally { gone = gone + l.map { it.name }; sel = emptySet(); busy = false; Engine.mediaVersion.value++ } }
+        }) { Text(L("Delete")) } }, dismissButton = { TextButton({ ask = false }) { Text(L("Cancel")) } })
+}
+
+@Composable
+private fun TickMark(on: Boolean) = Box(Modifier.size(24.dp).clip(CircleShape).background(if (on) Color.White else Color.Black.copy(alpha = 0.45f)).border(1.5.dp, Color.White, CircleShape), contentAlignment = Alignment.Center) {
+    if (on) Icon(Icons.Outlined.Check, null, Modifier.size(17.dp), tint = Color.Black)
 }

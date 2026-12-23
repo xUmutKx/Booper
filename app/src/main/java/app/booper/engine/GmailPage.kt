@@ -32,6 +32,8 @@ interface MailBox {
     fun page(folder: String, before: Int): Pair<List<MailHead>, Int>
     fun search(folder: String, text: String): List<MailHead>
     fun body(folder: String, uid: Long): MailBody
+    /** The mail ahead of time: nothing on the server may notice, and a big one is left alone (null). */
+    fun peek(folder: String, uid: Long): MailBody?
     fun flag(folder: String, uid: Long, flag: String, on: Boolean)
     fun move(folder: String, uid: Long, dest: String?)
     fun unseenCount(folder: String): Int
@@ -41,9 +43,9 @@ interface MailBox {
  * Gmail with the ordinary Google sign-in: its own page runs unseen and is only read and pressed, the app draws the mails itself.
  * [n] is the account's place in the browser session (mail.google.com/mail/u/n).
  */
-class GmailPage(private val n: Int) : MailBox {
+class GmailPage(private var n: Int, private val user: String = "") : MailBox {
     private var web: WebView? = null
-    private val base = "https://mail.google.com/mail/u/$n/"
+    private val base get() = "https://mail.google.com/mail/u/$n/"
     /** Mail number to conversation number, both as Gmail writes them. */
     private val threads = java.util.concurrent.ConcurrentHashMap<Long, String>()
 
@@ -59,6 +61,14 @@ class GmailPage(private val n: Int) : MailBox {
 
     private suspend fun ready(): WebView {
         web?.let { return it }
+        // the places move when an account signs in or out: another account's mail must never show under this name
+        if (user.isNotBlank()) {
+            val there = runCatching { unread(n) }.getOrNull()
+            if (there == null || !there.user.equals(user, true)) {
+                val at = runCatching { accounts() }.getOrDefault(emptyList()).firstOrNull { it.second.equals(user, true) }
+                if (at != null) { n = at.first; app.booper.ui.MailStore.placed(user, n) } else if (there != null) throw IOException(L("Sign in to Gmail again") + ": " + user)
+            }
+        }
         val w = page()
         w.loadUrl("$base?hl=en#inbox")
         val ok = withTimeoutOrNull(45_000) {
@@ -135,7 +145,9 @@ class GmailPage(private val n: Int) : MailBox {
     @Synchronized override fun search(folder: String, text: String): List<MailHead> =
         heads(main { list("search/" + Uri.encode(text).replace("%20", "+")) }.optJSONArray("rows") ?: JSONArray())
 
-    @Synchronized override fun body(folder: String, uid: Long): MailBody {
+    @Synchronized override fun peek(folder: String, uid: Long): MailBody? = original(uid)
+    /** The mail as it was sent; null when the page does not hand it out. */
+    private fun original(uid: Long): MailBody? {
         val id = java.lang.Long.toHexString(uid)
         // the mail as it was sent; the same address Gmail's own "download message" uses
         val raw = main {
@@ -146,6 +158,11 @@ class GmailPage(private val n: Int) : MailBox {
         }
         val bytes = if (raw.length > 8) runCatching { Base64.decode(raw, Base64.DEFAULT) }.getOrNull() else null
         if (bytes != null && Regex("(?im)^(from|received|message-id|delivered-to):").containsMatchIn(String(bytes, 0, minOf(bytes.size, 6000), Charsets.ISO_8859_1))) return parseMessage(bytes)
+        return null
+    }
+    @Synchronized override fun body(folder: String, uid: Long): MailBody {
+        original(uid)?.let { return it }
+        val id = java.lang.Long.toHexString(uid)
         // otherwise as the page shows it
         val o = main {
             val w = ready()
@@ -244,7 +261,14 @@ class GmailPage(private val n: Int) : MailBox {
         /** The Google accounts signed in on the mail page: place in the session and address. */
         suspend fun accounts(): List<Pair<Int, String>> {
             val out = ArrayList<Pair<Int, String>>()
-            for (i in 0..7) { val u = runCatching { unread(i) }.getOrNull() ?: break; if (out.any { it.second == u.user }) break; out.add(i to u.user) }
+            var missing = 0
+            for (i in 0..9) {
+                // one that has to sign in again leaves a gap, the ones after it still count
+                val u = runCatching { unread(i) }.getOrNull()
+                if (u == null) { if (++missing > 1) break else continue }
+                if (out.any { it.second.equals(u.user, true) }) break
+                out.add(i to u.user)
+            }
             return out
         }
     }

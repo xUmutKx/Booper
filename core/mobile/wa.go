@@ -961,12 +961,13 @@ func (a *waAccount) sendMediaCtx(ctx context.Context, chat, mime, name string, d
 		kind = "audio"
 	}
 	var wave []byte
+	voice := false // only a real Opus recording may go out as a voice message: WhatsApp calls anything else damaged
 	if kind == "audio" {
 		if wave = waveOf(caption); wave != nil {
 			caption = ""
 		}
 		if v := voiceNote(data); v != nil {
-			data = v
+			data, voice = v, true
 		} else if len(data) > 8 && string(data[4:8]) == "ftyp" {
 			mime = "audio/mp4" // recorded on an Android that cannot write Opus
 		}
@@ -992,7 +993,7 @@ func (a *waAccount) sendMediaCtx(ctx context.Context, chat, mime, name string, d
 		msg = &waE2E.Message{VideoMessage: &waE2E.VideoMessage{ContextInfo: who, Caption: proto.String(caption), Mimetype: proto.String(mime), URL: &up.URL, DirectPath: &up.DirectPath,
 			MediaKey: up.MediaKey, FileEncSHA256: up.FileEncSHA256, FileSHA256: up.FileSHA256, FileLength: ln, ViewOnce: proto.Bool(viewOnce), GifPlayback: proto.Bool(gif)}}
 	case "audio":
-		ptt := strings.Contains(mime, "ogg") || strings.Contains(mime, "opus")
+		ptt := voice
 		am := &waE2E.AudioMessage{Mimetype: proto.String(mime), PTT: proto.Bool(ptt), URL: &up.URL, DirectPath: &up.DirectPath,
 			MediaKey: up.MediaKey, FileEncSHA256: up.FileEncSHA256, FileSHA256: up.FileSHA256, FileLength: ln}
 		if ptt {

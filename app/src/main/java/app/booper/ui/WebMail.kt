@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.DropdownMenu
@@ -88,7 +87,7 @@ run();setInterval(run,700);})()"""
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun WebMailScreen(url: String, onLeave: () -> Unit) {
+fun WebMailScreen(url: String, open: (String) -> Unit, onLeave: () -> Unit) {
     val ctx = LocalContext.current
     var web by remember { mutableStateOf<WebView?>(null) }
     var progress by remember { mutableIntStateOf(0) }
@@ -100,18 +99,20 @@ fun WebMailScreen(url: String, onLeave: () -> Unit) {
     BackHandler(canBack) { web?.goBack() }
     DisposableEffect(Unit) { onDispose { runCatching { Engine.cookies(MAIL_PROFILE).flush() } } }
 
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+    Tabbed("mail") { Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null) }
-            Text(L("Mail"), Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.Medium)
+            Text(webMails.firstOrNull { it.second == url }?.first ?: L("Mail"), Modifier.weight(1f).padding(start = 14.dp), fontSize = 20.sp, fontWeight = FontWeight.Medium)
             IconButton({ web?.reload() }) { Icon(Icons.Outlined.Refresh, null) }
             Box {
                 IconButton({ menu = true }) { Icon(Icons.Outlined.Settings, null) }
-                DropdownMenu(menu, { menu = false }) {
+                DropdownMenu(menu, { menu = false }, containerColor = androidx.compose.ui.graphics.Color.Black) {
+                    // the other accounts are one tap away here too
+                    MailStore.accounts().forEach { a -> DropdownMenuItem({ Text(a.user) }, { menu = false; MailStore.all = false; MailStore.select(a.user); onLeave() }) }
+                    MailStore.webs.filter { it != url }.forEach { u -> DropdownMenuItem({ Text(webMails.firstOrNull { it.second == u }?.first ?: u) }, { menu = false; open(u) }) }
                     DropdownMenuItem({ Text(L("Start page")) }, { menu = false; web?.loadUrl(url) })
                     if ("google" in url) DropdownMenuItem({ Text(L("Add another account")) }, { menu = false; web?.loadUrl("https://accounts.google.com/AddSession?continue=" + Uri.encode(url)) })
                     DropdownMenuItem({ Text(L("Another mail service")) }, { menu = false; onLeave() })
-                    DropdownMenuItem({ Text(L("Sign out")) }, { menu = false; runCatching { Engine.cookies(MAIL_PROFILE).removeAllCookies(null) }; web?.clearCache(true); onLeave() })
+                    DropdownMenuItem({ Text(L("Sign out")) }, { menu = false; runCatching { Engine.cookies(MAIL_PROFILE).removeAllCookies(null) }; web?.clearCache(true); MailStore.webs = MailStore.webs - url; onLeave() })
                 }
             }
         }
@@ -166,5 +167,5 @@ fun WebMailScreen(url: String, onLeave: () -> Unit) {
                 web = w
             }
         }, Modifier.weight(1f).fillMaxWidth().navigationBarsPadding().imePadding(), onRelease = { it.destroy() })
-    }
+    } }
 }

@@ -1,5 +1,8 @@
 package app.booper.engine
 
+import app.booper.ui.FeedCache
+import app.booper.ui.MAIL_PROFILE
+import app.booper.ui.MailBoxes
 import kotlinx.coroutines.launch
 import androidx.core.net.toUri
 import android.annotation.SuppressLint
@@ -81,7 +84,26 @@ object Engine {
     const val MOBILE_UA = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36"
     const val DESKTOP_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"
 
-    fun mediaDir() = File(app.cacheDir, "media").apply { mkdirs() }
+    /** Photos, videos and voice messages. Not among the cache: emptying that one, here or in the phone's settings, leaves them alone. */
+    fun mediaDir() = File(app.filesDir, "media").apply { mkdirs() }
+    /** They were in the cache folder before. */
+    private fun moveMedia() {
+        val old = File(app.cacheDir, "media"); val new = File(app.filesDir, "media")
+        if (!old.isDirectory) return
+        if (!new.exists() && old.renameTo(new)) {
+            // a copy that points to the picture that is kept has to find it in its new place
+            Thread { new.listFiles()?.forEach { f -> runCatching {
+                if (java.nio.file.Files.isSymbolicLink(f.toPath())) { val to = java.nio.file.Files.readSymbolicLink(f.toPath()).fileName.toString(); f.delete(); android.system.Os.symlink(File(new, to).absolutePath, f.absolutePath) }
+            } } }.start()
+        } else { new.mkdirs(); old.listFiles()?.forEach { f -> runCatching { val to = File(new, f.name); if (!to.exists()) f.renameTo(to) } }; old.deleteRecursively() }
+    }
+    /** What can be fetched again at any time: pictures of posts, the saved posts and mails, and the caches of the web pages. */
+    fun cacheParts(): List<Pair<String, List<File>>> {
+        val c = app.cacheDir
+        val pictures = listOf(File(c, "image_cache")); val web = listOf(File(c, "WebView"), File(c, "org.chromium.android_webview"))
+        val rest = c.listFiles().orEmpty().filter { it !in pictures && it !in web && it.name != "media" }
+        return listOf("Pictures of posts and profiles" to pictures, "Saved posts" to listOf(File(app.filesDir, "feed")), "Saved mails" to listOf(File(app.filesDir, "mail")), "Web pages" to web, "Temporary files" to rest)
+    }
     fun mediaFile(src: String): File? = when {
         src.startsWith("bm:") -> File(mediaDir(), src.drop(3)).takeIf { it.exists() }
         src.startsWith("av:") -> File(avatarDir(), src.drop(3)).takeIf { it.exists() }
@@ -139,6 +161,7 @@ object Engine {
 
     fun init(c: Context) {
         app = c.applicationContext
+        moveMedia()
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main).launch {
             front.collect { n -> if (n > 0) wakeWeb() else { main.removeCallbacks(rest); main.postDelayed(rest, 20_000) }; pace(n > 0) }
         }
@@ -518,6 +541,26 @@ object Engine {
     fun dirSize(f: File): Long = if (!f.exists()) 0 else f.walkTopDown().filter { it.isFile }.sumOf { it.length() }
     fun webviewTotal(): Long = app.dataDir.listFiles()?.filter { it.name.startsWith("app_webview") }?.sumOf { dirSize(it) } ?: 0
     fun clearMedia() { mediaDir().deleteRecursively(); mediaVersion.value++ }
+    /** Empties the parts of [cacheParts] with these names; what is needed is fetched again. */
+    @OptIn(coil.annotation.ExperimentalCoilApi::class)
+    suspend fun clearCache(names: Set<String>) {
+        val parts = cacheParts().filter { it.first in names }
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+            if ("Web pages" in names) {
+                sessions.values.forEach { it.web.clearCache(true) }
+                WebView(app).also { w -> useProfile(w, MAIL_PROFILE); w.clearCache(true); w.destroy() }
+            }
+            if ("Saved posts" in names) FeedCache.forget()
+            if ("Saved mails" in names) MailBoxes.forget()
+        }
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            parts.forEach { (n, files) -> when (n) {
+                "Pictures of posts and profiles" -> runCatching { coil.Coil.imageLoader(app).let { it.memoryCache?.clear(); it.diskCache?.clear() } }
+                "Web pages" -> {}
+                else -> files.forEach { runCatching { it.deleteRecursively() } }
+            } }
+        }
+    }
     fun clearWebCache(accId: String) = main.post { sessions[accId]?.web?.clearCache(true) }
     fun stringsOf(a: JSONArray?) = a.strings()
 }

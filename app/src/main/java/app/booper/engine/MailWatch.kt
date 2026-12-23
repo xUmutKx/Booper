@@ -2,6 +2,7 @@ package app.booper.engine
 
 import android.text.Html
 import app.booper.data.Prefs
+import app.booper.ui.MailBoxes
 import app.booper.ui.MailStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -46,6 +47,7 @@ object MailWatch {
         // its own connection: the open mail screen keeps using the shared one
         val s = ImapSession(a.imap, a.user, a.pass)
         val heads = try { s.connect(); s.page("INBOX", 0, 20).first } finally { s.close() }
+        MailBoxes.found(a.user, heads, false)
         val who = a.user + "@" + a.imap
         val top = heads.maxOfOrNull { it.uid } ?: 0L
         val seen = mark(who)
@@ -60,11 +62,15 @@ object MailWatch {
     private suspend fun gmail(n: Int, user: String) {
         val feed = GmailPage.unread(n) ?: return
         // the places move when an account signs out: never tell about one account's mail under the name of another
-        if (user.isNotBlank() && !feed.user.equals(user, true)) return
+        if (user.isNotBlank() && !feed.user.equals(user, true)) { MailStore.adopt(false); return }
         fun tag(s: String, n: String) = Regex("<$n>(.*?)</$n>", RegexOption.DOT_MATCHES_ALL).find(s)?.groupValues?.get(1)?.let { Html.fromHtml(it, Html.FROM_HTML_MODE_LEGACY).toString().trim() }.orEmpty()
         val list = feed.entries.mapNotNull { e ->
             (Regex("message_id=([0-9a-f]+)").find(e)?.groupValues?.get(1)?.toLongOrNull(16) ?: tag(e, "id").substringAfterLast(':').toLongOrNull())?.let { it to e }
         }.sortedBy { it.first }
+        if (user.isNotBlank()) MailBoxes.found(user, list.map { (id, e) ->
+            val by = e.substringAfter("<author>", "")
+            MailHead(id, tag(by, "name").ifBlank { tag(by, "email") }, tag(by, "email"), "", tag(e, "title").ifBlank { "(no subject)" }, runCatching { java.time.Instant.parse(tag(e, "issued")).toEpochMilli() }.getOrDefault(0L), true, false, tag(e, "summary"))
+        }.filter { it.date > 0 }, feed.entries.size < 20)
         val who = "gmail:" + feed.user
         val seen = mark(who)
         if (seen != null) list.filter { it.first > seen }.takeLast(8).forEach { (id, e) ->

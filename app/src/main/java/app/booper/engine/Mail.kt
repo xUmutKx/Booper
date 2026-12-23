@@ -13,7 +13,10 @@ import javax.net.ssl.SSLSocketFactory
 
 data class MailHead(val uid: Long, val from: String, val fromAddr: String, val to: String, val subject: String, val date: Long, val unread: Boolean, val starred: Boolean, val snippet: String = "")
 data class MailFolder(val raw: String, val name: String, val use: String)
-data class MailBody(val text: String, val html: String, val attachments: List<String>, val replyTo: String, val to: String, val cc: String, val messageId: String)
+data class MailBody(val text: String, val html: String, val attachments: List<String>, val replyTo: String, val to: String, val cc: String, val messageId: String,
+    /** The attached files themselves; only there right after the mail was fetched. */
+    val files: List<MailFile> = emptyList())
+class MailFile(val name: String, val mime: String, val bytes: ByteArray)
 
 private class Untagged { val parts = ArrayList<Any>(); val line get() = parts.filterIsInstance<String>().joinToString(" ") }
 
@@ -150,6 +153,12 @@ class ImapSession(private val host: String, private val user: String, private va
         return parseMessage(raw)
     }
 
+    @Synchronized override fun peek(folder: String, uid: Long): MailBody? {
+        select(folder)
+        val size = cmd("UID FETCH $uid RFC822.SIZE").second.firstNotNullOfOrNull { Regex("""RFC822\.SIZE (\d+)""").find(it.line)?.groupValues?.get(1)?.toLongOrNull() }
+        return if (size == null || size > 1_500_000) null else body(folder, uid)
+    }
+
     @Synchronized override fun flag(folder: String, uid: Long, flag: String, on: Boolean) { select(folder); cmd("UID STORE $uid ${if (on) "+" else "-"}FLAGS.SILENT (\\$flag)") }
 
     /** Moves a message to [dest] (null = just remove from this folder, which archives it in Gmail). */
@@ -283,7 +292,8 @@ private fun textOf(e: Entity): String {
 }
 
 fun parseMessage(raw: ByteArray): MailBody {
-    var text = ""; var html = ""; val att = ArrayList<String>()
+    var text = ""; var html = ""; val att = ArrayList<MailFile>()
+    val inside = HashMap<String, MailFile>() // pictures the text itself shows
     val top = splitEntity(raw)
     fun walk(e: Entity) {
         val ct = e.headers["content-type"].orEmpty().ifBlank { "text/plain" }
@@ -299,12 +309,20 @@ fun parseMessage(raw: ByteArray): MailBody {
                 walk(splitEntity(part.toByteArray(Charsets.ISO_8859_1)))
             }
         } else if (disp.lowercase().startsWith("attachment") || param(disp, "filename").isNotBlank() || param(ct, "name").isNotBlank()) {
-            att.add(decodeWords(param(disp, "filename").ifBlank { param(ct, "name") }))
+            val name = param(disp, "filename").ifBlank { param(ct, "name") }.let { n -> if (n.startsWith("utf-8''", true)) android.net.Uri.decode(n.substring(7)) else decodeWords(n) }
+            val f = MailFile(name, low.substringBefore(';').trim(), decodeBody(e))
+            val id = e.headers["content-id"].orEmpty().trim().removeSurrounding("<", ">")
+            if (id.isNotEmpty() && f.mime.startsWith("image/")) inside[id] = f else att.add(f)
         } else if (low.startsWith("text/html")) { if (html.isEmpty()) html = textOf(e) }
         else if (low.startsWith("text/plain") || low.startsWith("text")) { if (text.isEmpty()) text = textOf(e) }
-        else if (low.startsWith("message/rfc822")) att.add("message.eml")
+        else if (low.startsWith("image/") && e.headers["content-id"] != null) inside[e.headers["content-id"].orEmpty().trim().removeSurrounding("<", ">")] = MailFile("", low.substringBefore(';').trim(), decodeBody(e))
+        else if (low.startsWith("message/rfc822")) att.add(MailFile("message.eml", "message/rfc822", e.body))
     }
     walk(top)
+    inside.forEach { (id, f) ->
+        if ("cid:$id" in html) { if (f.bytes.size < 1_500_000) html = html.replace("cid:$id", "data:${f.mime};base64," + Base64.encodeToString(f.bytes, Base64.NO_WRAP)) }
+        else if (f.name.isNotBlank()) att.add(f)
+    }
     val h = top.headers
-    return MailBody(text.trim(), html, att, decodeWords(h["reply-to"] ?: h["from"].orEmpty()), decodeWords(h["to"].orEmpty()), decodeWords(h["cc"].orEmpty()), h["message-id"].orEmpty())
+    return MailBody(text.trim(), html, att.map { it.name }, decodeWords(h["reply-to"] ?: h["from"].orEmpty()), decodeWords(h["to"].orEmpty()), decodeWords(h["cc"].orEmpty()), h["message-id"].orEmpty(), att)
 }

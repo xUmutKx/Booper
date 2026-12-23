@@ -382,6 +382,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     val typed = if (field.text == text) field else TextFieldValue(text, TextRange(text.length))
     fun put(v: TextFieldValue) { field = v; text = v.text }
     LaunchedEffect(key) { withContext(Dispatchers.IO) { Native.loadPeople(key) }; Native.nameOld(key.substringBefore('|'), key) }
+    LaunchedEffect(key, msgs.lastOrNull()?.id) { ttAhead(msgs.takeLast(40).flatMap { m -> m.media.map { it.src } }.filter { "tiktok.com" in it }.reversed()) }
     // a chat that is sliding out must not take this back
     SideEffect { if (Engine.visibleChat == null || Engine.visibleChat == key) Ui.chatKey = key }
     var attach by remember { mutableStateOf(false) }

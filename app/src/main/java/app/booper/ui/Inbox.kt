@@ -22,6 +22,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.Column
@@ -320,6 +324,7 @@ fun InboxScreen() {
     val s by Prefs.s.collectAsState()
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { delay(30_000); now = System.currentTimeMillis() } }
+    LaunchedEffect(Unit) { warmFeeds() }
     val enabledIds = accounts.filter { it.enabled }.map { it.id }.toSet()
     val all = chatsMap.filterKeys { it in enabledIds }.values.flatten()
     val folders by Store.labels.collectAsState()
@@ -454,7 +459,7 @@ fun InboxScreen() {
                     Modifier.fillMaxWidth().padding(40.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        if (Ui.selected.isNotEmpty()) SelectBar() else BottomBar(Ui.filter != "all", s.compact)
+        if (Ui.selected.isNotEmpty()) SelectBar() else BottomBar(Ui.filter != "all")
     }
     Ui.sheetFor?.let { ChatActions(it) }
     }
@@ -771,7 +776,10 @@ private fun SelectBar() {
 }
 
 @Composable
-private fun BottomBar(unreadOnly: Boolean, compact: Boolean) {
+private fun BottomBar(unreadOnly: Boolean, here: String = "") {
+    // from Mail or Social everything that belongs to the inbox goes there first
+    fun inbox(f: () -> Unit) { if (here.isNotEmpty()) Nav.home(); f() }
+    fun tab(name: String, s: Screen) { if (here == name) return; if (here.isEmpty()) Nav.push(s) else Nav.replace(s) }
     Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 8.dp, vertical = 10.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         var fm by remember { mutableStateOf(false) }
         Box {
@@ -779,16 +787,28 @@ private fun BottomBar(unreadOnly: Boolean, compact: Boolean) {
             DropdownMenu(fm, { fm = false }, containerColor = Color.Black, shape = RoundedCornerShape(22.dp)) {
                 listOf("groups" to L("Groups"), "dms" to L("DMs"), "drafts" to L("Drafts"), "unanswered" to L("Unanswered"), "unread" to L("Unread"), "all" to L("All")).forEach { (k, n) ->
                     DropdownMenuItem(text = { Text(n, fontSize = 17.sp, fontWeight = if (Ui.filter == k) FontWeight.Bold else FontWeight.Normal) },
-                        onClick = { Ui.filter = k; fm = false })
+                        onClick = { fm = false; inbox { Ui.filter = k } })
                 }
             }
         }
-        BarBtn(Icons.Outlined.Inbox, Ui.space == "inbox" && !Ui.searching) { Ui.searching = false; Ui.query = ""; Ui.selected.clear(); Ui.space = "inbox" }
-        BarBtn(Icons.Outlined.Archive, Ui.space == "archive" && !Ui.searching) { Ui.searching = false; Ui.query = ""; Ui.selected.clear(); Ui.space = "archive" }
-        BarBtn(Icons.Outlined.Mail, false) { Nav.push(Screen.Mail) }
-        BarBtn(Icons.Outlined.DynamicFeed, false) { Nav.push(Screen.Feed) }
-        BarBtn(Icons.Outlined.Search, Ui.searching) { Ui.searching = !Ui.searching; if (!Ui.searching) Ui.query = "" }
+        BarBtn(Icons.Outlined.Inbox, here.isEmpty() && Ui.space == "inbox" && !Ui.searching) { inbox { Ui.searching = false; Ui.query = ""; Ui.selected.clear(); Ui.space = "inbox" } }
+        BarBtn(Icons.Outlined.Archive, here.isEmpty() && Ui.space == "archive" && !Ui.searching) { inbox { Ui.searching = false; Ui.query = ""; Ui.selected.clear(); Ui.space = "archive" } }
+        BarBtn(Icons.Outlined.Mail, here == "mail") { tab("mail", Screen.Mail) }
+        BarBtn(Icons.Outlined.DynamicFeed, here == "feed") { tab("feed", Screen.Feed) }
+        BarBtn(Icons.Outlined.Search, here.isEmpty() && Ui.searching) { if (here.isNotEmpty()) inbox { Ui.searching = true } else { Ui.searching = !Ui.searching; if (!Ui.searching) Ui.query = "" } }
         BarBtn(Icons.Outlined.Settings, false) { Nav.push(Screen.Settings) }
+    }
+}
+
+/** Mail and Social with the inbox's bar below them, so one is a tap away from the other. It steps aside for the keyboard. */
+@Composable
+internal fun Tabbed(here: String, content: @Composable () -> Unit) {
+    val typing = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
+    // beside the inbox, or in a window of its own, there already is one, or none is wanted
+    val bar = !Nav.wide && !Nav.inBubble && !typing
+    Column(Modifier.fillMaxSize().background(Color.Black).imePadding()) {
+        Box(Modifier.weight(1f).fillMaxWidth().let { if (bar) it.consumeWindowInsets(WindowInsets.navigationBars) else it }) { content() }
+        if (bar) BottomBar(Ui.filter != "all", here)
     }
 }
 

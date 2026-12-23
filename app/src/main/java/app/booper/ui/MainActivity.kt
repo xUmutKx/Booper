@@ -214,7 +214,7 @@ class MainActivity : FragmentActivity() {
             i.getStringExtra("mailAcc")?.takeIf { it.isNotBlank() }?.let { MailStore.select(it) }
             Nav.home(); Nav.push(Screen.Mail)
             val uid = i.getLongExtra("uid", 0)
-            if (uid > 0) Nav.push(Screen.MailView("INBOX", uid, i.getStringExtra("from").orEmpty(), i.getStringExtra("subject").orEmpty(), i.getLongExtra("date", 0)))
+            if (uid > 0) Nav.push(Screen.MailView("INBOX", uid, i.getStringExtra("from").orEmpty(), i.getStringExtra("subject").orEmpty(), i.getLongExtra("date", 0), i.getStringExtra("mailAcc").orEmpty()))
         }
         i?.getStringExtra("chat")?.let {
             Nav.home(); Nav.openChat(it)
@@ -401,7 +401,10 @@ fun ProblemReportDialog() {
 
 @Composable
 private fun OnePane(stack: androidx.compose.runtime.snapshots.SnapshotStateList<Screen>, forward: Boolean, base: (@Composable () -> Unit)?) {
+    val tabs = setOf(Screen.Inbox, Screen.Mail, Screen.Feed)
     AnimatedContent(stack.last(), transitionSpec = {
+        // Inbox, Mail and Social change in place: the bar below them stands still
+        if (initialState in tabs && targetState in tabs) return@AnimatedContent androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
         val spec = androidx.compose.animation.core.tween<androidx.compose.ui.unit.IntOffset>(260, easing = androidx.compose.animation.core.FastOutSlowInEasing)
         if (forward) (androidx.compose.animation.slideInHorizontally(spec) { it / 3 } + fadeIn()) togetherWith (androidx.compose.animation.slideOutHorizontally(spec) { -it / 6 } + fadeOut())
         else (androidx.compose.animation.slideInHorizontally(spec) { -it / 6 } + fadeIn()) togetherWith (androidx.compose.animation.slideOutHorizontally(spec) { it / 3 } + fadeOut())
@@ -481,8 +484,8 @@ private fun ScreenOf(s: Screen) {
         is Screen.IgProfile -> IgProfileScreen(s.accId, s.user)
         is Screen.IgPost -> IgPostScreen(s.accId, s.id)
         Screen.Mail -> MailScreen()
-        is Screen.MailView -> MailViewScreen(s.folder, s.uid, s.from, s.subject, s.date)
-        is Screen.MailCompose -> MailComposeScreen(s.to, s.cc, s.subject, s.body, s.replyId)
+        is Screen.MailView -> MailViewScreen(s.acc.ifBlank { MailStore.user }, s.folder, s.uid, s.from, s.subject, s.date)
+        is Screen.MailCompose -> MailComposeScreen(s.to, s.cc, s.subject, s.body, s.replyId, s.acc)
         is Screen.Video -> GalleryScreen(listOf(GalleryItem(s.src, true)), 0)
         Screen.Accounts -> AccountsScreen()
         Screen.Appearance -> AppearanceScreen()

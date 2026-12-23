@@ -164,6 +164,17 @@ private fun ttTrim(keep: File?) {
     for (f in all) { if (sum <= max) break; if (f == keep) continue; sum -= f.length(); f.delete() }
 }
 
+/** The newest TikTok videos of an opened chat are fetched before they are tapped. Not on mobile data. */
+internal fun ttAhead(srcs: List<String>) {
+    if (srcs.isEmpty() || !app.booper.engine.Native.freeNet()) return
+    ttScope.launch {
+        for (id in srcs.mapNotNull { tiktokId.find(it)?.groupValues?.get(1) }.distinct().take(3)) {
+            if (ttFile(id).exists()) continue
+            tiktokResolve(id)?.let { if (it.url.isNotBlank()) ttLoad(id, it) }
+        }
+    }
+}
+
 /** A video on its way into the cache; the player reads it while it is still coming in. */
 private class TtLoad(val file: File) {
     val lock = Object()
