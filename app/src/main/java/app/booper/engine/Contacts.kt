@@ -10,6 +10,25 @@ object Contacts {
     @Volatile private var map: Map<String, String> = emptyMap()
     private val num = Regex("""\+?\d[\d\s\-()]{6,}\d""")
 
+    /** Hidden WhatsApp ids (digits) and the phone number behind each. */
+    private val lids = java.util.concurrent.ConcurrentHashMap<String, String>()
+    fun learn(lid: String, pn: String) {
+        val l = lid.substringAfter('|').substringBefore('@').substringBefore(':'); val p = pn.substringAfter('|').substringBefore('@').filter { it.isDigit() }
+        if (l.isNotEmpty() && p.length >= 7) lids[l] = p
+    }
+
+    /** A title or name that is only a hidden id becomes the saved name or number behind it; anything else stays. */
+    fun clean(s: String): String {
+        val t = s.trim().removePrefix("~").trim()
+        val lid = t.endsWith("@lid")
+        val d = t.substringBefore('@').removePrefix("+")
+        if (d.length < 13 || !d.all { it.isDigit() }) return s
+        val phone = lids[d]
+        // phone numbers reach 13 digits, hidden ids are longer
+        if (phone == null && !lid && d.length < 14) return s
+        return if (phone != null) name("+$phone") else app.booper.ui.L("Unknown number")
+    }
+
     private fun key(n: String): String = n.filter { it.isDigit() }.takeLast(10)
 
     fun load(c: Context) {
@@ -31,7 +50,9 @@ object Contacts {
     /** Name for a phone-number-looking string, or the input unchanged. */
     fun name(s: String): String {
         val t = s.trim().removePrefix("~").trim()
+        if (t.endsWith("@lid")) return clean(t)
         if (!num.matches(t)) return s
+        if (t.removePrefix("+").let { d -> d.all { it.isDigit() } && (d in lids || d.length >= 14) }) return clean(t)
         if (map.isEmpty()) return fmt(t)
         return map[key(t)] ?: fmt(t)
     }

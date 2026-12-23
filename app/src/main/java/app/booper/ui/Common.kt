@@ -132,7 +132,7 @@ sealed class Screen {
 fun Long.color() = Color(this.toInt())
 
 /** Display name: local nickname wins over the network title. */
-fun Chat.name(): String = Store.meta(key).nick.ifBlank { title }
+fun Chat.name(): String = Store.meta(key).nick.ifBlank { app.booper.engine.Contacts.clean(title) }
 fun Chat.avatarSrc(): String? = Engine.avatarOverride(key) ?: avatar
 
 @Composable

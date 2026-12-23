@@ -575,6 +575,10 @@ func (a *waAccount) chatName(jid types.JID, pushName string, fromMe bool) string
 		}
 		return jid.User
 	}
+	// a hidden id is not a phone number: the person behind it is looked up first
+	if jid.Server == types.HiddenUserServer {
+		jid = a.canon(jid, types.EmptyJID)
+	}
 	if c, err := a.client.Store.Contacts.GetContact(ctx, jid); err == nil && c.Found {
 		for _, n := range []string{c.FullName, c.FirstName, c.BusinessName, c.PushName} {
 			if n != "" {
@@ -584,6 +588,9 @@ func (a *waAccount) chatName(jid types.JID, pushName string, fromMe bool) string
 	}
 	if !fromMe && pushName != "" {
 		return pushName
+	}
+	if jid.Server == types.HiddenUserServer {
+		return ""
 	}
 	return "+" + jid.User
 }

@@ -499,7 +499,7 @@ object Native : Listener {
     /** Phone number (digits) behind a WhatsApp LID id, or "". */
     fun lidPhone(acc: String, id: String): String {
         if (!id.endsWith("@lid")) return ""
-        return runCatching { Mobile.resolveLids(acc, id) }.getOrDefault("").substringAfter('=', "").substringBefore('@').filter { it.isDigit() }
+        return runCatching { Mobile.resolveLids(acc, id) }.getOrDefault("").substringAfter('=', "").substringBefore('@').filter { it.isDigit() }.also { Contacts.learn(id, it) }
     }
 
     /** WhatsApp chats that are still a LID: ask the core which phone number they belong to and link them to that chat. */

@@ -54,6 +54,7 @@ object Store {
             }
         }
         loadStars()
+        runCatching { aliasPrefs().all.forEach { (l, p) -> if (p is String) app.booper.engine.Contacts.learn(l, p) } }
         // the key could not be opened this time: nothing was read, so nothing may be concluded or written
         if (Safe.locked) return
         // files from before the encryption are written again, encrypted
@@ -354,8 +355,10 @@ object Store {
         val all = keys.toSet() + m.filterValues { it.link in ids }.keys
         // another id of a person in the vault goes there too
         val hide = all.any { m[it]?.hidden == true }
-        if (all.all { m[it]?.link == id && (m[it]?.hidden == true) == hide }) return m
-        return m + all.associateWith { (m[it] ?: ChatMeta()).copy(link = id, hidden = hide) }
+        // and one that was put to Low Priority stays there, under its new ids too
+        val low = all.any { m[it]?.lowPriority == true }
+        if (all.all { m[it]?.link == id && (m[it]?.hidden == true) == hide && (m[it]?.lowPriority == true) == low }) return m
+        return m + all.associateWith { k -> (m[k] ?: ChatMeta()).let { x -> x.copy(link = id, hidden = hide, lowPriority = low, muted = x.muted || low, archived = x.archived && !low) } }
     }
     fun merge(keys: Collection<String>) {
         if (keys.size < 2) return
@@ -376,6 +379,7 @@ object Store {
     private fun aliasPrefs() = app.booper.engine.Engine.appContext().getSharedPreferences("lidAlias", 0)
     fun addAlias(lidKey: String, pnKey: String) {
         aliasPrefs().edit().putString(lidKey, pnKey).apply()
+        app.booper.engine.Contacts.learn(lidKey, pnKey)
         save()
     }
 

@@ -221,8 +221,10 @@ private val phoneRe = Regex("""^\+?[\d\s()\-]{7,}$""")
 
 fun filterChats(space: String, all: List<Chat>, meta: Map<String, ChatMeta>, now: Long, unreadOnly: Boolean, q: String): List<Chat> {
     fun m(c: Chat) = meta[c.key] ?: ChatMeta()
+    // one id of a merged person in Low Priority puts the whole person there
+    val lowLinks = meta.values.filter { it.lowPriority && it.link.isNotBlank() }.map { it.link }.toSet()
     return all.asSequence().filter { c ->
-        val x = m(c); val snoozed = x.snoozeUntil > now
+        val x = m(c).let { x -> if (!x.lowPriority && x.link in lowLinks) x.copy(lowPriority = true) else x }; val snoozed = x.snoozeUntil > now
         // opened only for its info page, nothing written yet
         if (c.order < 0 && c.preview.isBlank() && !x.pinned && q.isBlank()) return@filter false
         if (c.preview.isBlank() && (c.time.isBlank() || c.time.startsWith("01.01.1970")) && c.title.removePrefix("+").let { t -> t.length >= 5 && t.all { it.isDigit() } } && !x.pinned && space == "inbox" && q.isBlank()) return@filter false
@@ -1243,8 +1245,10 @@ fun NewChatScreen() {
     val msgs by Store.messages.collectAsState()
     var q by remember { mutableStateOf("") }
     val all = chatsMap.values.flatten().filter { !Store.meta(it.key).hidden }
-    val frequent = remember(msgs.size) { all.sortedByDescending { msgs[it.key]?.count { m -> m.out } ?: 0 }.take(5) }
-    val list = all.filter { c -> !isStoryChat(c.id) && (q.isBlank() || c.name().contains(q, true) || c.title.contains(q, true) || app.booper.engine.Contacts.name(c.title).contains(q, true) || Store.meta(c.key).nick.contains(q, true) ||
+    val lowLinks = all.map { Store.meta(it.key) }.filter { it.lowPriority }.map { it.link }.filter { it.isNotBlank() }.toSet()
+    fun usual(c: Chat) = Store.meta(c.key).let { !it.lowPriority && !it.archived && it.link !in lowLinks } && !AiInbox.away(c.accountId)
+    val frequent = remember(msgs.size) { all.filter { usual(it) }.sortedByDescending { msgs[it.key]?.count { m -> m.out } ?: 0 }.take(5) }
+    val list = all.filter { c -> !isStoryChat(c.id) && (q.isNotBlank() || usual(c)) && (q.isBlank() || c.name().contains(q, true) || c.title.contains(q, true) || app.booper.engine.Contacts.name(c.title).contains(q, true) || Store.meta(c.key).nick.contains(q, true) ||
         (q.count { it.isDigit() } >= 4 && normDigits(q).let { n -> normDigits(c.title).contains(n) || normDigits(c.id.substringBefore('@')).contains(n) })) }.sortedByDescending { if (it.order > 1_000_000_000_000L) it.order else timeRank(it.time, it.order) }
     val digits = normDigits(q)
     val wa = accounts.firstOrNull { it.network == Network.WHATSAPP && it.loggedIn }
@@ -1257,7 +1261,7 @@ fun NewChatScreen() {
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().navigationBarsPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null) }
-            TextField(q, { q = it }, Modifier.weight(1f), placeholder = { Text(L("Search"), fontSize = 20.sp) }, singleLine = true,
+            TextField(q, { q = it }, Modifier.weight(1f), placeholder = { Text(L("Name or phone number"), fontSize = 20.sp) }, singleLine = true,
                 colors = TextFieldDefaults.colors(focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent, focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent))
         }
         LazyColumn(Modifier.weight(1f)) {
