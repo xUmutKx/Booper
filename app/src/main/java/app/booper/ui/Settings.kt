@@ -625,6 +625,22 @@ fun CustomizeScreen() {
     val s by Prefs.s.collectAsState()
     var swipe by remember { mutableStateOf("") }
     var menuPick by remember { mutableStateOf(false) }
+    var infoPick by remember { mutableStateOf(false) }
+    if (infoPick) AlertDialog(onDismissRequest = { infoPick = false }, confirmButton = { TextButton({ infoPick = false }) { Text(L("Done")) } },
+        title = { Text(L("Chat info rows")) }, text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                val hidden = s.infoHidden.split(',').filter { it.isNotBlank() }.toSet()
+                listOf("note" to "Private note", "stats" to "Chat statistics", "bookmarks" to "Bookmarks", "online" to "Tell me when online", "lang" to "Language of this chat",
+                    "low" to "Move to Low Priority", "sysnotif" to "System notification settings", "remind" to "Remind me", "labels" to "Labels",
+                    "vault" to "Move to hidden vault", "pdf" to "Export as PDF").forEach { (id, name) ->
+                    fun flip() = set { it.copy(infoHidden = (if (id in hidden) hidden - id else hidden + id).joinToString(",")) }
+                    Row(Modifier.fillMaxWidth().clickable { flip() }.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(L(name), Modifier.weight(1f), fontSize = 16.sp)
+                        androidx.compose.material3.Checkbox(id !in hidden, { flip() })
+                    }
+                }
+            }
+        })
     if (menuPick) AlertDialog(onDismissRequest = { menuPick = false }, confirmButton = { TextButton({ menuPick = false }) { Text(L("Done")) } },
         title = { Text(L("Long-press menu")) }, text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -650,6 +666,7 @@ fun CustomizeScreen() {
         item { MenuRow(Icons.Outlined.Swipe, L("Favorite pulled down"), sub = actionLabel(s.favDown)) { swipe = "fd" } }
         item { Header(L("Inbox")) }
         item { MenuRow(Icons.Outlined.MoreHoriz, L("Long-press menu"), sub = L("Which actions appear when a chat is held")) { menuPick = true } }
+        item { MenuRow(Icons.Outlined.MoreHoriz, L("Chat info rows"), sub = L("Which options the info page of a chat shows")) { infoPick = true } }
         item { SwitchRow(Icons.Outlined.VerticalSplit, L("Open beside another chat"), L("Adds it to chat info: two chats on the screen at once"), s.secondChat) { v -> set { it.copy(secondChat = v) } } }
         item { SwitchRow(Icons.Outlined.FavoriteBorder, L("Favorites row"), L("Pinned chats as big avatars on top"), s.showFavorites) { v -> set { it.copy(showFavorites = v) } } }
         if (s.showFavorites) item { SwitchRow(Icons.Outlined.ViewAgenda, L("Favorites in one row"), L("Off: two rows when there are more than 4"), s.favRows == 1) { v -> set { it.copy(favRows = if (v) 1 else 0) } } }

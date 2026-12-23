@@ -408,6 +408,8 @@ private val TR: Map<String, String> = hashMapOf(
     "Comments" to "Yorumlar",
     "Add another account" to "Başka hesap ekle",
     "Close mail" to "Postayı kapat",
+    "Chat info rows" to "Sohbet bilgisi seçenekleri",
+    "Which options the info page of a chat shows" to "Bir sohbetin bilgi ekranında hangi seçenekler görünsün",
     "Your Reddit subreddits could not be read. Sign in to Reddit again." to "Reddit üyeliklerin okunamadı. Reddit'e tekrar giriş yap.",
     "No NSFW posts from your subreddits. Join some, and switch mature content on in your Reddit account." to "Üye olduğun sub'lardan NSFW gönderi yok. NSFW sub'lara üye ol ve Reddit hesabında yetişkin içeriği aç.",
     "Search in mail" to "Postalarda ara",
