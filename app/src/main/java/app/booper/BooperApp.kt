@@ -33,6 +33,7 @@ class BooperApp : Application(), coil.ImageLoaderFactory {
         }
         app.booper.engine.AiQueue.rearm()
         app.booper.engine.GitWatch.start()
+        app.booper.engine.Expire.rearm()
         SyncService.start(this)
         app.booper.service.ChatWidget.watch(this)
         app.booper.engine.Updater.check()

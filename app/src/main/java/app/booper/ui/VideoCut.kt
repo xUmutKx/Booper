@@ -84,9 +84,9 @@ import java.io.File
 import kotlin.coroutines.resume
 
 /** Length in ms, upright size, and bits per second of a video. */
-private class Clip(val ms: Long, val w: Int, val h: Int, val rate: Long)
+internal class Clip(val ms: Long, val w: Int, val h: Int, val rate: Long)
 
-private object VideoCut {
+internal object VideoCut {
     private inline fun <T> read(ctx: android.content.Context, u: Uri, f: (MediaMetadataRetriever) -> T): T? = runCatching {
         val r = MediaMetadataRetriever()
         try { r.setDataSource(ctx, u); f(r) } finally { runCatching { r.release() } }

@@ -181,6 +181,7 @@ class ActionReceiver : BroadcastReceiver() {
                 Store.editMeta(key) { it.copy(reminderAt = 0) }
                 Notifier.reminder(key, Store.chat(key)?.title ?: L("Chat"))
             }
+            EXPIRE -> app.booper.engine.Expire.run(i.getStringExtra("x") ?: return)
             AI_LATER -> app.booper.engine.AiQueue.run(i.getStringExtra("x") ?: return)
             SEND_LATER -> {
                 val id = i.getStringExtra("x") ?: return
@@ -193,7 +194,7 @@ class ActionReceiver : BroadcastReceiver() {
         const val DECLINE = "app.booper.DECLINE"
         const val HANGUP = "app.booper.HANGUP"; const val CALL_MUTE = "app.booper.CALL_MUTE"; const val REPLY = "app.booper.REPLY"; const val READ = "app.booper.READ"; const val MUTE = "app.booper.MUTE"
         const val MAIL_READ = "app.booper.MAIL_READ"; const val MAIL_REPLY = "app.booper.MAIL_REPLY"
-        const val NUDGE_OFF = "app.booper.NUDGE_OFF"; const val REMIND = "app.booper.REMIND"; const val SEND_LATER = "app.booper.SEND_LATER"; const val AI_LATER = "app.booper.AI_LATER"
+        const val NUDGE_OFF = "app.booper.NUDGE_OFF"; const val REMIND = "app.booper.REMIND"; const val SEND_LATER = "app.booper.SEND_LATER"; const val AI_LATER = "app.booper.AI_LATER"; const val EXPIRE = "app.booper.EXPIRE"
     }
 }
 

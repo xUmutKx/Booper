@@ -224,6 +224,7 @@ import app.booper.data.Scheduled
 import app.booper.data.Settings
 import app.booper.data.Store
 import app.booper.engine.Engine
+import app.booper.engine.Split
 import app.booper.engine.Notifier
 import app.booper.service.ActionReceiver
 import kotlinx.coroutines.Dispatchers
@@ -399,6 +400,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     burst?.let { EmojiBurst(it) { burst = null } }
     var emojis by remember { mutableStateOf(false) }
     var schedule by remember { mutableStateOf(false) }
+    var holdSend by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<Message?>(null) }
     var reply by remember { mutableStateOf<Message?>(null) }
     // "Reply" pressed in the photo/video viewer
@@ -493,10 +495,42 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     fun quotedOf(x: Message, all: List<Message>): Message? = all.firstOrNull { x.replyId.isNotEmpty() && it.id == x.replyId }
         ?: x.quoted.trim().takeIf { it.isNotEmpty() && x.replyId.isEmpty() }?.let { q -> all.lastOrNull { it.ts < x.ts && it.id != x.id && it.text.isNotBlank() && (it.text.trim() == q || (q.length > 20 && it.text.trim().startsWith(q.trimEnd('…', '.')))) } }
 
+    var large by remember { mutableStateOf<Triple<Uri, String, Long>?>(null) }
     fun queue(uri: Uri, mime: String? = null) { pending = pending + (uri to mime) }
+    large?.let { (uri, mime, size) ->
+        val video = mime.removePrefix("doc:").startsWith("video/")
+        AlertDialog(onDismissRequest = { large = null }, title = { Text(L("Large file")) },
+            text = { Text(L("It is too big for one message and can go in %d parts.").format(Split.parts(size)) + if (video) "\n" + L("A video is cut into parts that each play by themselves.") else "") },
+            confirmButton = { TextButton({
+                large = null; replied = true
+                val name = displayName(ctx, uri)
+                if (!video) Split.send(ctx, key, uri, name, size)
+                else scope.launch {
+                    Toast.makeText(ctx, L("Cutting the video…"), Toast.LENGTH_SHORT).show()
+                    val clip = withContext(Dispatchers.IO) { VideoCut.info(ctx, uri) }
+                    if (clip == null) { Split.send(ctx, key, uri, name, size); return@launch }
+                    // cuts fall on whole frames, so one spare part leaves room
+                    val n = Split.parts(size) + 1
+                    for (i in 0 until n) {
+                        val f = VideoCut.run(ctx, uri, clip, clip.ms * i / n, clip.ms * (i + 1) / n, 0, 0) {}
+                        if (f == null || f.length() > 90L * 1024 * 1024) { Split.send(ctx, key, uri, name, size); break }
+                        val data = withContext(Dispatchers.IO) { f.readBytes().also { f.delete() } }
+                        Native.sendMedia(key, "video/mp4", "video_${i + 1}.mp4", data, "${i + 1}/$n").join()
+                    }
+                }
+            }) { Text(L("Send")) } },
+            dismissButton = { TextButton({ large = null }) { Text(L("Cancel")) } })
+    }
     fun sendBytes(uri: Uri, forcedMime: String? = null, caption: String = text.trim(), once: Boolean = false) = scope.launch {
         val cr = ctx.contentResolver
         val mime = forcedMime ?: cr.getType(uri) ?: "application/octet-stream"
+        // too large for one message: offered in parts, before it is read into memory
+        val whole = withContext(Dispatchers.IO) { Split.size(ctx, uri) }
+        if (whole > 90L * 1024 * 1024) {
+            if (acc?.network?.kind == app.booper.data.Kind.NATIVE) large = Triple(uri, mime, whole)
+            else Toast.makeText(ctx, L("File too large"), Toast.LENGTH_SHORT).show()
+            return@launch
+        }
         var bytes = withContext(Dispatchers.IO) { cr.openInputStream(uri)?.use { it.readBytes() } } ?: return@launch
         var outMime = mime
         if (!hd && mime.startsWith("image/") && !mime.contains("gif")) {
@@ -931,7 +965,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                 IconButton({ toggleRecord() }) { Icon(if (recording != null) Icons.Outlined.Stop else Icons.Outlined.Mic, null, Modifier.size(22.dp)) }
                 if (s.archiveInComposer && !quick) IconButton({ Store.editMeta(key) { it.copy(archived = true) }; onClose() }) { Icon(Icons.Outlined.Archive, null) }
             } else {
-                SendButton(s.sendStyle, onLong = { schedule = true }) { send() }
+                SendButton(s.sendStyle, onLong = { if (acc?.network == Network.WHATSAPP || acc?.network == Network.TELEGRAM) holdSend = true else schedule = true }) { send() }
             }
         }
         if (attach && !readOnly) LazyRow(Modifier.navigationBarsPadding().padding(bottom = 14.dp), contentPadding = PaddingValues(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1046,6 +1080,19 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
             }
         }
     }
+    if (holdSend) AlertDialog(onDismissRequest = { holdSend = false }, confirmButton = {}, title = { Text(L("Send")) }, text = {
+        Column {
+            @Composable fun row(t: String, go: () -> Unit) = Text(t, Modifier.fillMaxWidth().clickable { holdSend = false; go() }.padding(vertical = 11.dp), fontSize = 16.sp)
+            row(L("Send later")) { schedule = true }
+            listOf(1L to L("Delete for everyone after 1 minute"), 60L to L("Delete for everyone after 1 hour"), 480L to L("Delete for everyone after 8 hours"),
+                1440L to L("Delete for everyone after 1 day"), 2880L to L("Delete for everyone after 2 days")).forEach { (min, label) ->
+                row(label) {
+                    val t = text.trim(); val files = pending.isNotEmpty()
+                    if (editing == null && (files || t.isNotEmpty())) { send(); app.booper.engine.Expire.watch(key, if (files) "" else app.booper.engine.Clean.text(t), files, min * 60_000L) }
+                }
+            }
+        }
+    })
     if (schedule) TimePickDialog(L("Send later"), { schedule = false }) { t ->
         val sc = Scheduled(UUID.randomUUID().toString().take(8), key, text.trim(), t)
         Store.schedule(sc); Notifier.alarm(t, ActionReceiver.SEND_LATER, sc.id, sc.id.hashCode()); text = ""
