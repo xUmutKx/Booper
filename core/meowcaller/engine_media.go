@@ -309,6 +309,12 @@ func (e *engine) runMedia(ctx context.Context, callID string, call *Call, callKe
 		return err
 	}
 	ch := newRelayLink(relayCh, getMediaRelayEndpoint(rd, inbound))
+	meter := &callMeter{}
+	if call != nil {
+		meter = &call.meter
+	}
+	ch.meter = meter
+	var videoLeftOut uint64
 	defer ch.Close()
 	relayNudge := make(chan struct{}, 1)
 	e.mu.Lock()
@@ -865,6 +871,9 @@ func (e *engine) runMedia(ctx context.Context, callID string, call *Call, callKe
 					videoReception.Retain(audioReceivers.ActiveVideoSSRCs())
 				}
 				audioReports := audioReception.Reports(nowMs)
+				if len(audioReports) > 0 {
+					meter.voiceLoss.Store(percentLost(audioReports[0].FractionLost))
+				}
 				_, err := sendMediaSrtcpReceptionReports(
 					audioRtcp,
 					txPipe.SenderStats(),
@@ -882,6 +891,9 @@ func (e *engine) runMedia(ctx context.Context, callID string, call *Call, callKe
 				videoStats := txVideoPipe.SenderStats()
 				if videoStats.PacketsSent > 0 {
 					videoReports := videoReception.Reports(nowMs)
+					if len(videoReports) > 0 {
+						meter.lossIn.Store(percentLost(videoReports[0].FractionLost))
+					}
 					_, err = sendMediaSrtcpReceptionReports(
 						videoRtcp,
 						videoStats,
@@ -974,6 +986,7 @@ func (e *engine) runMedia(ctx context.Context, callID string, call *Call, callKe
 			if rtcpIn++; rtcpIn == 1 {
 				log.Info().Uint32("ssrc", senderSsrc).Uint32("index", index).Msg("first authenticated peer SRTCP received")
 			}
+			meter.peerReport(plain, videoSelfSsrc, time.Now())
 			keyframe := rtp.RtcpRequestsKeyframe(plain, videoSelfSsrc)
 			if keyframe {
 				vsender.peerRequestedKeyframe()
@@ -1085,6 +1098,19 @@ func (e *engine) runMedia(ctx context.Context, callID string, call *Call, callKe
 				videoState = &videoReceiveState{orientation: -1}
 				videoReceiveStates[media.receiver] = videoState
 			}
+			meter.videoIn.Add(uint64(n))
+			if meter.videoOff.Load() {
+				if videoLeftOut++; videoLeftOut%videoKeepOneIn == 1 {
+					videoReception.Observe(vh.Ssrc, vh.SequenceNumber, vh.Timestamp, uint64(time.Now().UnixMilli()), 90000)
+				}
+				continue
+			}
+			if meter.videoAgain.Swap(false) {
+				videoState.assembler = rtp.H264ReorderingAssembler{}
+				if packet, pliErr := videoRtcp.pictureLossIndication(vh.Ssrc); pliErr == nil {
+					_, _ = ch.Send(packet)
+				}
+			}
 			videoReception.Observe(vh.Ssrc, vh.SequenceNumber, vh.Timestamp, uint64(time.Now().UnixMilli()), 90000)
 			if vh.VideoExtension != nil {
 				orientation := vh.VideoExtension.DisplayOrientation()
@@ -1141,6 +1167,7 @@ func (e *engine) runMedia(ctx context.Context, callID string, call *Call, callKe
 					})
 				}
 				videoWireFrame++
+				meter.frames.Add(1)
 				e.c.diag.Emit("video", map[string]any{"event": "frame", "ssrc": vh.Ssrc, "bytes": len(frame)})
 				deliveredParticipantFrame := false
 				if call != nil {
@@ -1682,7 +1709,11 @@ func (vs *videoSender) sendLocked(au []byte, duration time.Duration) (askIDR boo
 	}
 	sent := 0
 	wireBytes := 0
-	for _, pkt := range packets {
+	for i, pkt := range packets {
+		// a whole picture is many packets: spread out, they do not push the voice aside
+		if i > 0 && i%6 == 0 {
+			time.Sleep(2 * time.Millisecond)
+		}
 		if _, err := vs.ch.Send(pkt); err != nil {
 			return false
 		}

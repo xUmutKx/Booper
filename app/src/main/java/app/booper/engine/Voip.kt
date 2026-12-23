@@ -204,7 +204,7 @@ object Voip {
                 .setBufferSizeInBytes(maxOf(min, PIECE * 2)).setTransferMode(AudioTrack.MODE_STREAM).build() }.getOrNull()
             runCatching {
                 out!!.play()
-                while (on()) { val b = Mobile.callEar(acc, id) ?: continue; if (b.isNotEmpty()) out.write(b, 0, b.size) }
+                while (on()) { val b = Mobile.callEar(acc, id, 200) ?: continue; if (b.isNotEmpty()) out.write(b, 0, b.size) }
             }.onFailure { android.util.Log.w("Booper", "ear", it) }
             runCatching { out?.stop() }; runCatching { out?.release() }
         }

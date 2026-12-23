@@ -222,6 +222,6 @@ private fun Eye(l: Voip.Live, seen: Boolean, mod: Modifier) {
                 override fun onSurfaceTextureDestroyed(t: SurfaceTexture): Boolean = false
                 override fun onSurfaceTextureUpdated(t: SurfaceTexture) {}
             }
-        } }, Modifier.rotate(l.turn * 90f).requiredSize(if (side) h else w, if (side) w else h))
+        } }, Modifier.rotate(l.turn * -90f).requiredSize(if (side) h else w, if (side) w else h))
     }
 }

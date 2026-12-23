@@ -209,6 +209,7 @@ type relayLink struct {
 	endpoint *relayEndpoint
 	swaps    uint64
 	closed   bool
+	meter    *callMeter // nil: nobody counts
 }
 
 func newRelayLink(ch relayChannel, endpoint *relayEndpoint) *relayLink {
@@ -232,6 +233,9 @@ func (l *relayLink) replaced(swaps uint64) bool {
 // Send writes one packet to the current channel. A write that fails because
 // the channel was swapped out under it goes to the replacement.
 func (l *relayLink) Send(packet []byte) (int, error) {
+	if l.meter != nil {
+		l.meter.out.Add(uint64(len(packet)))
+	}
 	ch, swaps := l.current()
 	n, err := ch.Send(packet)
 	if err != nil && l.replaced(swaps) {
@@ -249,6 +253,9 @@ func (l *relayLink) Recv(buf []byte) (int, error) {
 		n, err := ch.Recv(buf)
 		if err != nil && l.replaced(swaps) {
 			continue
+		}
+		if l.meter != nil && n > 0 {
+			l.meter.in.Add(uint64(n))
 		}
 		return n, err
 	}

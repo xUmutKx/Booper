@@ -437,3 +437,52 @@ func RtcpRequestsKeyframe(data []byte, localVideoSsrc uint32) bool {
 	}
 	return false
 }
+
+// ReceptionReportFor finds what the sender of a compound RTCP packet reports about the stream ssrc.
+func ReceptionReportFor(data []byte, ssrc uint32) (RtcpReceptionReport, bool) {
+	for offset := 0; offset+4 <= len(data); {
+		if (data[offset]>>6)&0x03 != 2 {
+			break
+		}
+		packetLen := (int(binary.BigEndian.Uint16(data[offset+2:offset+4])) + 1) * 4
+		if offset+packetLen > len(data) {
+			break
+		}
+		packet := data[offset : offset+packetLen]
+		first := 0
+		switch packet[1] {
+		case RtcpPtSr:
+			first = 28
+		case RtcpPtSr + 1: // receiver report
+			first = 8
+		}
+		// the count in the header may carry flags of its own, so the length decides
+		for at := first; first > 0 && at+24 <= len(packet); at += 24 {
+			b := packet[at : at+24]
+			if binary.BigEndian.Uint32(b) != ssrc {
+				continue
+			}
+			lost := int32(uint32(b[5])<<16|uint32(b[6])<<8|uint32(b[7])) << 8 >> 8
+			return RtcpReceptionReport{
+				Ssrc: ssrc, FractionLost: b[4], CumulativeLost: lost,
+				ExtendedHighestSequence: binary.BigEndian.Uint32(b[8:]), Jitter: binary.BigEndian.Uint32(b[12:]),
+				LastSenderReport: binary.BigEndian.Uint32(b[16:]), DelaySinceLastSenderReport: binary.BigEndian.Uint32(b[20:]),
+			}, true
+		}
+		offset += packetLen
+	}
+	return RtcpReceptionReport{}, false
+}
+
+// RoundTripMs is the way there and back according to a report about a stream of ours.
+func RoundTripMs(r RtcpReceptionReport, nowMs uint64) (uint32, bool) {
+	if r.LastSenderReport == 0 {
+		return 0, false
+	}
+	now := uint32((nowMs/1000)+ntpUnixOffsetSecs)<<16 | uint32(nowMs%1000*65536/1000)
+	d := now - r.LastSenderReport - r.DelaySinceLastSenderReport
+	if d > 60<<16 { // clocks jumped, or the report is about something else
+		return 0, false
+	}
+	return uint32(uint64(d) * 1000 / 65536), true
+}

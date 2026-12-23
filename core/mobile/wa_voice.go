@@ -3,6 +3,7 @@ package mobile
 import (
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"sync"
 	"time"
@@ -21,6 +22,7 @@ const voiceFrame = meowcaller.FrameSamples * 2 // bytes
 type waVoice struct {
 	call *meowcaller.Call
 	mic  chan []float32
+	hold int // pieces of the microphone to gather before speaking goes on
 	ear  chan []byte
 	over chan struct{}
 	once sync.Once
@@ -31,17 +33,39 @@ type waVoice struct {
 }
 
 func newVoice(c *meowcaller.Call) *waVoice {
-	return &waVoice{call: c, mic: make(chan []float32, 4), ear: make(chan []byte, 8), eye: make(chan []byte, 60), over: make(chan struct{})}
+	return &waVoice{call: c, mic: make(chan []float32, 6), hold: micHold, ear: make(chan []byte, 10), eye: make(chan []byte, 60), over: make(chan struct{})}
 }
+
+// micHold pieces are gathered before the first one goes out. The phone does not deliver them evenly: without some
+// in hand every late one would tear a hole into the voice.
+const micHold = 2
 
 // ReadFrame gives the next piece of the microphone; it must not wait, so silence is sent when nothing is there yet.
 func (v *waVoice) ReadFrame() ([]float32, error) {
-	select {
-	case f := <-v.mic:
-		return f, nil
-	default:
+	if len(v.mic) < v.hold {
 		return make([]float32, meowcaller.FrameSamples), nil
 	}
+	v.hold = 0
+	select {
+	case f := <-v.mic:
+		// more waits than is needed against unevenness: a quiet piece is left out so that the talk does not lag behind
+		if len(v.mic) > micHold+1 && quiet(f) {
+			f = <-v.mic
+		}
+		return f, nil
+	default:
+		v.hold = micHold
+		return make([]float32, meowcaller.FrameSamples), nil
+	}
+}
+
+func quiet(f []float32) bool {
+	for _, s := range f {
+		if s > 0.02 || s < -0.02 {
+			return false
+		}
+	}
+	return true
 }
 
 // WriteFrame takes the voice of the other side. When the phone does not keep up, the oldest piece goes.
@@ -284,18 +308,50 @@ func CallSee(acc, id string) ([]byte, error) {
 	}
 }
 
-// CallEar waits for the next piece to play: empty when there was nothing for a while, an error when the call is over.
-func CallEar(acc, id string) ([]byte, error) {
+// CallEar waits up to ms for the next piece to play: empty when there was nothing, an error when the call is over.
+func CallEar(acc, id string, ms int) ([]byte, error) {
 	v := waEnsure(acc).voice(id)
 	if v == nil {
 		return nil, fmt.Errorf("over")
 	}
 	select {
 	case b := <-v.ear:
+		// a burst after a gap: what is quiet is left out until the talk is on time again
+		for len(v.ear) > 3 && quietPCM(b) {
+			b = <-v.ear
+		}
 		return b, nil
 	case <-v.over:
 		return nil, fmt.Errorf("over")
-	case <-time.After(200 * time.Millisecond):
+	case <-time.After(time.Duration(ms) * time.Millisecond):
 		return []byte{}, nil
+	}
+}
+
+func quietPCM(b []byte) bool {
+	for i := 0; i+1 < len(b); i += 2 {
+		if s := int16(binary.LittleEndian.Uint16(b[i:])); s > 650 || s < -650 {
+			return false
+		}
+	}
+	return true
+}
+
+// CallStats tells how the connection of a call is doing, as JSON.
+func CallStats(acc, id string) string {
+	v := waEnsure(acc).voice(id)
+	if v == nil {
+		return ""
+	}
+	s := v.call.Stats()
+	b, _ := json.Marshal(map[string]any{"in": s.BytesIn, "out": s.BytesOut, "videoIn": s.VideoBytesIn, "frames": s.VideoFramesIn,
+		"lossOut": s.LossOut, "lossIn": s.LossIn, "voiceLoss": s.VoiceLoss, "reports": s.Reports, "rtt": s.RTT.Milliseconds()})
+	return string(b)
+}
+
+// CallWatch takes the pictures of the other side or leaves them out to save data; the voice goes on.
+func CallWatch(acc, id string, on bool) {
+	if v := waEnsure(acc).voice(id); v != nil {
+		v.call.SetVideoReceiving(on)
 	}
 }
