@@ -872,6 +872,27 @@ val chatMenuItems: List<Triple<String, String, ImageVector>> = listOf(
     Triple("lock", "Lock chat", Icons.Outlined.Lock), Triple("vault", "Move to hidden vault", Icons.Outlined.VisibilityOff), Triple("unmerge", "Unmerge", Icons.AutoMirrored.Outlined.CallSplit),
     Triple("label", "Label", Icons.AutoMirrored.Outlined.Label))
 
+/** The order the actions of the long-press menu are in, as the user arranged them. */
+private object MenuOrder {
+    private fun sp() = app.booper.engine.Engine.appContext().getSharedPreferences("booper", 0)
+    private var held by mutableStateOf<List<String>?>(null)
+    private val rowIds = setOf("select", "pin", "mute", "read", "delete")
+    fun isIcon(id: String) = id in rowIds
+    var ids: List<String>
+        get() {
+            val kept = held ?: sp().getString("menuOrder", "").orEmpty().split(',').filter { it.isNotBlank() }
+            val all = chatMenuItems.map { it.first }
+            return kept.filter { it in all } + all.filter { it !in kept }
+        }
+        set(v) { held = v; sp().edit().putString("menuOrder", v.joinToString(",")).apply() }
+    /** One place up or down among its own kind: the icons stay a row, the rest a list. */
+    fun move(id: String, by: Int) {
+        val group = ids.filter { isIcon(it) == isIcon(id) }
+        val other = group.getOrNull(group.indexOf(id) + by) ?: return
+        ids = ids.map { when (it) { id -> other; other -> id; else -> it } }
+    }
+}
+
 /** Which actions the long-press menu of a chat has. */
 @Composable
 fun MenuPicker(close: () -> Unit) {
@@ -879,26 +900,36 @@ fun MenuPicker(close: () -> Unit) {
     AlertDialog(onDismissRequest = close, confirmButton = { TextButton(close) { Text(L("Done")) } }, title = { Text(L("Long-press menu")) }, text = {
         Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) {
             val hidden = s.menuHidden.split(',').filter { it.isNotBlank() }.toSet()
-            chatMenuItems.forEach { (id, name, icon) ->
-                fun flip() = Prefs.update { it.copy(menuHidden = (if (id in hidden) hidden - id else hidden + id).joinToString(",")) }
-                Row(Modifier.fillMaxWidth().clickable { flip() }.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(icon, null); Spacer(Modifier.width(14.dp)); Text(L(name), Modifier.weight(1f), fontSize = 16.sp)
-                    androidx.compose.material3.Checkbox(id !in hidden, { flip() })
+            val order = MenuOrder.ids
+            listOf(true, false).forEach { icons ->
+                Text(if (icons) L("Icon row") else L("List"), Modifier.padding(top = 6.dp, bottom = 2.dp), fontSize = 13.sp, color = Color.Gray)
+                val group = order.filter { MenuOrder.isIcon(it) == icons }
+                group.forEachIndexed { at, id ->
+                    val item = chatMenuItems.first { it.first == id }
+                    fun flip() = Prefs.update { it.copy(menuHidden = (if (id in hidden) hidden - id else hidden + id).joinToString(",")) }
+                    Row(Modifier.fillMaxWidth().clickable { flip() }, verticalAlignment = Alignment.CenterVertically) {
+                        Icon(item.third, null, Modifier.size(20.dp)); Spacer(Modifier.width(10.dp)); Text(L(item.second), Modifier.weight(1f), fontSize = 15.sp, maxLines = 2)
+                        IconButton({ MenuOrder.move(id, -1) }, Modifier.size(34.dp), enabled = at > 0) { Icon(Icons.Outlined.KeyboardArrowUp, L("Up")) }
+                        IconButton({ MenuOrder.move(id, 1) }, Modifier.size(34.dp), enabled = at < group.lastIndex) { Icon(Icons.Outlined.KeyboardArrowDown, L("Down")) }
+                        androidx.compose.material3.Checkbox(id !in hidden, { flip() })
+                    }
                 }
             }
         }
     })
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun MenuIcon(name: String, icon: ImageVector, filled: Boolean = false, onClick: () -> Unit) {
-    IconButton(onClick, Modifier.size(56.dp)) {
+private fun MenuIcon(name: String, icon: ImageVector, filled: Boolean = false, onLong: (() -> Unit)? = null, onClick: () -> Unit) {
+    Box(Modifier.size(56.dp).clip(CircleShape).combinedClickable(onLongClick = onLong, onClick = onClick), contentAlignment = Alignment.Center) {
         Box(Modifier.size(40.dp).clip(CircleShape).background(if (filled) Color.White else Color.Transparent), contentAlignment = Alignment.Center) {
             Icon(icon, name, Modifier.size(24.dp), tint = if (filled) Color.Black else Color.White)
         }
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun ChatActions(key: String) {
     val c = Store.chat(key) ?: run { Ui.sheetFor = null; return }
@@ -919,40 +950,50 @@ fun ChatActions(key: String) {
                 Spacer(Modifier.height(12.dp))
                 val off = s.menuHidden.split(',').toSet()
                 fun on(id: String) = id !in off
-                // what an icon says by itself is one row of icons; the rest are named
-                Row(Modifier.clip(RoundedCornerShape(30.dp)).background(Color.Black).padding(horizontal = 6.dp, vertical = 2.dp)) {
-                    if (on("select")) MenuIcon(L("Select"), Icons.Outlined.CheckCircle) { Ui.selected.clear(); Ui.selected.add(key); close() }
-                    if (on("pin")) MenuIcon(if (m.pinned) L("Unpin") else L("Pin"), Icons.Outlined.PushPin, filled = m.pinned) { runAction("pin", c); close() }
-                    if (on("mute")) MenuIcon(if (m.muted) L("Unmute") else L("Mute"), if (m.muted) Icons.Outlined.Notifications else Icons.Outlined.NotificationsOff) {
-                        val v = !m.muted; Store.linked(key).forEach { x -> Store.editMeta(x) { it.copy(muted = v) } }; close()
-                    }
-                    if (on("read")) MenuIcon(if (unread) L("Mark as Read") else L("Mark as Unread"), if (unread) Icons.Outlined.MarkEmailRead else Icons.Outlined.MarkEmailUnread) { runAction("read", c); close() }
-                    if (on("delete")) MenuIcon(L("Delete chat"), Icons.Outlined.Delete) { dlg = "delete" }
-                }
                 var pick by remember { mutableStateOf(false) }
                 if (pick) MenuPicker { pick = false }
-                val rows = listOf("contact", "lowp", "remind", "snooze", "lock", "vault", "unmerge", "label").any { on(it) && (it != "contact" || unsavedPhone(c) != null) && (it != "unmerge" || Store.channels(key).size > 1) }
-                if (rows) {
-                    Spacer(Modifier.height(10.dp))
-                    Column(Modifier.fillMaxWidth(0.7f).clip(RoundedCornerShape(30.dp)).background(Color.Black).padding(vertical = 10.dp)) {
-                        if (on("contact") && unsavedPhone(c) != null) { val cx = androidx.compose.ui.platform.LocalContext.current; MenuItem(L("Add to contacts"), Icons.Outlined.PersonAdd) { addToContacts(cx, c); close() } }
-                        if (on("lowp")) MenuItem(if (m.lowPriority) L("Remove from Low Priority") else L("Move to Low Priority"), Icons.Outlined.KeyboardDoubleArrowDown) { runAction("lowp", c); close() }
-                        if (on("remind")) MenuItem(if (m.reminderAt > 0) L("Remove reminder") else L("Remind Me"), Icons.Outlined.AccessTime) {
-                            if (m.reminderAt > 0) { Store.editMeta(key) { it.copy(reminderAt = 0) }; close() } else { dlg = "remind" }
+                // holding any action arranges the menu
+                val edit = { pick = true }
+                val order = MenuOrder.ids.filter { on(it) }
+                // what an icon says by itself is one row of icons; the rest are named
+                Row(Modifier.clip(RoundedCornerShape(30.dp)).background(Color.Black).padding(horizontal = 6.dp, vertical = 2.dp)) {
+                    order.filter { MenuOrder.isIcon(it) }.forEach { id ->
+                        when (id) {
+                            "select" -> MenuIcon(L("Select"), Icons.Outlined.CheckCircle, onLong = edit) { Ui.selected.clear(); Ui.selected.add(key); close() }
+                            "pin" -> MenuIcon(if (m.pinned) L("Unpin") else L("Pin"), Icons.Outlined.PushPin, filled = m.pinned, onLong = edit) { runAction("pin", c); close() }
+                            "mute" -> MenuIcon(if (m.muted) L("Unmute") else L("Mute"), if (m.muted) Icons.Outlined.Notifications else Icons.Outlined.NotificationsOff, onLong = edit) {
+                                val v = !m.muted; Store.linked(key).forEach { x -> Store.editMeta(x) { it.copy(muted = v) } }; close()
+                            }
+                            "read" -> MenuIcon(if (unread) L("Mark as Read") else L("Mark as Unread"), if (unread) Icons.Outlined.MarkEmailRead else Icons.Outlined.MarkEmailUnread, onLong = edit) { runAction("read", c); close() }
+                            "delete" -> MenuIcon(L("Delete chat"), Icons.Outlined.Delete, onLong = edit) { dlg = "delete" }
                         }
-                        if (on("snooze")) MenuItem(if (m.snoozeUntil > now) L("Unsnooze") else L("Snooze"), Icons.Outlined.Bedtime) {
-                            if (m.snoozeUntil > now) { Store.editMeta(key) { it.copy(snoozeUntil = 0) }; close() } else { dlg = "snooze" }
-                        }
-                        if (on("lock")) MenuItem(if (m.locked) L("Unlock chat") else L("Lock chat"), if (m.locked) Icons.Outlined.LockOpen else Icons.Outlined.Lock) {
-                            Nav.auth(L("Chat lock")) { Store.editMeta(key) { it.copy(locked = !it.locked) } }; close()
-                        }
-                        if (on("vault")) MenuItem(if (m.hidden) L("Take out of the vault") else L("Move to hidden vault"), Icons.Outlined.VisibilityOff) { if (m.hidden) HiddenVault.hide(key, false) else HiddenVault.put(key); close() }
-                        if (on("unmerge") && Store.channels(key).size > 1) MenuItem(L("Unmerge"), Icons.AutoMirrored.Outlined.CallSplit) { Store.unmerge(key); close() }
-                        if (on("label")) MenuItem(L("Label"), Icons.AutoMirrored.Outlined.Label, chevron = true) { dlg = "labels" }
                     }
                 }
-                Spacer(Modifier.height(10.dp))
-                Column(Modifier.fillMaxWidth(0.7f).clip(RoundedCornerShape(30.dp)).background(Color.Black)) { MenuItem(L("Edit this menu"), Icons.Outlined.Tune) { pick = true } }
+                val list = order.filter { !MenuOrder.isIcon(it) && (it != "contact" || unsavedPhone(c) != null) && (it != "unmerge" || Store.channels(key).size > 1) }
+                if (list.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    Column(Modifier.fillMaxWidth(0.7f).clip(RoundedCornerShape(30.dp)).background(Color.Black).padding(vertical = 10.dp)) {
+                        val cx = androidx.compose.ui.platform.LocalContext.current
+                        list.forEach { id ->
+                            when (id) {
+                                "contact" -> MenuItem(L("Add to contacts"), Icons.Outlined.PersonAdd, onLong = edit) { addToContacts(cx, c); close() }
+                                "lowp" -> MenuItem(if (m.lowPriority) L("Remove from Low Priority") else L("Move to Low Priority"), Icons.Outlined.KeyboardDoubleArrowDown, onLong = edit) { runAction("lowp", c); close() }
+                                "remind" -> MenuItem(if (m.reminderAt > 0) L("Remove reminder") else L("Remind Me"), Icons.Outlined.AccessTime, onLong = edit) {
+                                    if (m.reminderAt > 0) { Store.editMeta(key) { it.copy(reminderAt = 0) }; close() } else { dlg = "remind" }
+                                }
+                                "snooze" -> MenuItem(if (m.snoozeUntil > now) L("Unsnooze") else L("Snooze"), Icons.Outlined.Bedtime, onLong = edit) {
+                                    if (m.snoozeUntil > now) { Store.editMeta(key) { it.copy(snoozeUntil = 0) }; close() } else { dlg = "snooze" }
+                                }
+                                "lock" -> MenuItem(if (m.locked) L("Unlock chat") else L("Lock chat"), if (m.locked) Icons.Outlined.LockOpen else Icons.Outlined.Lock, onLong = edit) {
+                                    Nav.auth(L("Chat lock")) { Store.editMeta(key) { it.copy(locked = !it.locked) } }; close()
+                                }
+                                "vault" -> MenuItem(if (m.hidden) L("Take out of the vault") else L("Move to hidden vault"), Icons.Outlined.VisibilityOff, onLong = edit) { if (m.hidden) HiddenVault.hide(key, false) else HiddenVault.put(key); close() }
+                                "unmerge" -> MenuItem(L("Unmerge"), Icons.AutoMirrored.Outlined.CallSplit, onLong = edit) { Store.unmerge(key); close() }
+                                "label" -> MenuItem(L("Label"), Icons.AutoMirrored.Outlined.Label, chevron = true, onLong = edit) { dlg = "labels" }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -1024,9 +1065,10 @@ private fun likeness(a: Chat, b: Chat): Int {
     return if (shared > 0) 40 + shared * 10 else if (na.length >= 4 && (na in nb || nb.length >= 4 && nb in na)) 30 else 0
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun MenuItem(text: String, icon: ImageVector, chevron: Boolean = false, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 24.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun MenuItem(text: String, icon: ImageVector, chevron: Boolean = false, onLong: (() -> Unit)? = null, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().combinedClickable(onLongClick = onLong, onClick = onClick).padding(horizontal = 24.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(text, Modifier.weight(1f), fontSize = 17.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Icon(if (chevron) Icons.Outlined.KeyboardArrowRight else icon, null, Modifier.size(24.dp), tint = Color.White)
     }

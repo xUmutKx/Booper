@@ -517,6 +517,8 @@ private val TR: Map<String, String> = hashMapOf(
     "Change my name on WhatsApp too" to "Adımı WhatsApp'ta da değiştir",
     "Name changed on WhatsApp" to "WhatsApp'taki ad değiştirildi",
     "WhatsApp did not take the name" to "WhatsApp adı kabul etmedi",
+    "Icon row" to "Simge sırası",
+    "List" to "Liste",
     "Votes" to "Oylar",
     "Votes are anonymous" to "Oylar gizli",
     "Color by sender" to "Gönderene göre renk",

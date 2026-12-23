@@ -567,7 +567,7 @@ object Engine {
             } }
             // what a keyboard app does: the page cannot tell it from real typing
             "typeText" -> { val t = JSONObject(json).optString("text"); main.post { sessions[accId]?.web?.let { w -> w.requestFocus(); w.onCreateInputConnection(android.view.inputmethod.EditorInfo())?.commitText(t, 1) } } }
-            "sendFailed" -> main.post { android.widget.Toast.makeText(app, acc.network.title + ": " + L("Not sent"), android.widget.Toast.LENGTH_LONG).show() }
+            "sendFailed" -> main.post { android.widget.Toast.makeText(app, acc.network.title + ": " + L("Not sent") + JSONObject(json).optString("why").let { if (it.isBlank()) "" else " ($it)" }, android.widget.Toast.LENGTH_LONG).show() }
             "chats" -> {
                 val a = JSONArray(json)
                 val now = System.currentTimeMillis()

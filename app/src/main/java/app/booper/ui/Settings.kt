@@ -406,12 +406,12 @@ fun AccountsScreen() {
             items(main) { n -> NetRow(n) }
             item {
                 Row(Modifier.fillMaxWidth().clickable { lemmy = true }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(androidx.compose.ui.res.painterResource(app.booper.R.drawable.ic_net_lemmy), null, Modifier.size(26.dp).padding(1.dp), tint = markColor()); Spacer(Modifier.width(14.dp)); Text("Lemmy", fontSize = 17.sp)
+                    Icon(androidx.compose.ui.res.painterResource(app.booper.R.drawable.ic_net_lemmy), null, Modifier.size(26.dp).padding(1.dp), tint = markColor()); Spacer(Modifier.width(14.dp)); Text("Lemmy", fontSize = 17.sp, color = MaterialTheme.colorScheme.onSurface)
                 }
             }
             item {
                 Row(Modifier.fillMaxWidth().clickable { git = true }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(androidx.compose.ui.res.painterResource(app.booper.R.drawable.ic_net_github), null, Modifier.size(26.dp).padding(1.dp), tint = markColor()); Spacer(Modifier.width(14.dp)); Text("GitHub", fontSize = 17.sp)
+                    Icon(androidx.compose.ui.res.painterResource(app.booper.R.drawable.ic_net_github), null, Modifier.size(26.dp).padding(1.dp), tint = markColor()); Spacer(Modifier.width(14.dp)); Text("GitHub", fontSize = 17.sp, color = MaterialTheme.colorScheme.onSurface)
                 }
             }
             item {

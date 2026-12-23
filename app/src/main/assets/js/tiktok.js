@@ -69,7 +69,7 @@ Object.assign(B.A, {
   send(text) {
     const box = () => this.composer();
     const left = () => { const c = box(); return !!c && !B.txt(c).includes(text.slice(0, 40).trim()); };
-    const c = box(); if (!c) { B.post('sendFailed', {}); return; }
+    const c = box(); if (!c) { B.post('sendFailed', { why: 'no message box on the page' + (B.ttWhy ? ', ' + B.ttWhy : '') }); return; }
     B.typeInto(c, text);
     setTimeout(() => {
       // the editor did not take the typed text: let the phone's own text input write it
@@ -80,7 +80,7 @@ Object.assign(B.A, {
         setTimeout(() => {
           if (left()) return;
           c.focus(); B.post('pressEnter', {});
-          setTimeout(() => { if (!left()) B.post('sendFailed', {}); }, 1200);
+          setTimeout(() => { if (!left()) B.post('sendFailed', { why: 'the message box kept the text' + (B.ttWhy ? ', ' + B.ttWhy : '') }); }, 1200);
         }, 900);
       }, 600);
     }, 250);
@@ -193,12 +193,12 @@ Object.assign(B.A, {
       const my = me(); if (my) (chats[conv] = chats[conv] || {})[id] = { id, by: my, at: Date.now(), body: { text }, kind: '7', index: '' };
       B.tick(true);
     } catch (e) {
-      console.log('[booper] tiktok send ' + e.message);
+      console.log('[booper] tiktok send ' + e.message); B.ttWhy = 'TikTok said: ' + e.message;
       // an answer that got lost must not send the message twice: look before typing it
       const since = Date.now() - 60000, my = me();
       try { await past(conv); } catch (x) {}
       if (Object.values(chats[conv] || {}).some(m => m.by === my && m.at > since && m.body.text === text)) return;
-      if (B.active === conv) typed.call(B.A, text); else B.post('sendFailed', {});
+      if (B.active === conv) typed.call(B.A, text); else B.post('sendFailed', { why: B.ttWhy });
     }
   };
   B.open = (id) => { open(id); [1500, 6000].forEach(t => setTimeout(() => { if (B.active === id && Object.keys(chats[id] || {}).length < 20) past(id).catch(e => console.log('[booper] tiktok past ' + e.message)); }, t)); };
@@ -236,5 +236,51 @@ Object.assign(B.A, {
     }).filter(m => m.text || m.media.length);
     // the page may show more than was heard so far
     return list.length >= page.length ? list : page;
+  };
+})();
+// Message requests sit behind their own entry of the list. Their rows are read now and then and shown as
+// "name · Request"; writing back presses TikTok's own "Accept" first, as one has to on the page.
+(function () {
+  const KEY = 'booperTtReq';
+  const saved = () => { try { return JSON.parse(sessionStorage.getItem(KEY)) || { at: 0, rows: [] }; } catch (e) { return { at: 0, rows: [] }; } };
+  const keep = (v) => { try { sessionStorage.setItem(KEY, JSON.stringify(v)); } catch (e) {} };
+  const pressable = (re) => B.$$('button, [role="button"], [data-e2e], p, span, div').find(e => e.children.length < 3 && re.test((e.textContent || '').trim()) && e.offsetParent !== null);
+  const entry = () => pressable(/^(message requests?|mesaj istekleri|mesaj istekleri \(\d+\)|message requests? \(\d+\))$/i);
+  const accept = () => pressable(/^(accept|kabul et|onayla)$/i);
+  const press = (e) => B.fire(e.closest('button, [role="button"]') || e);
+  let reading = false;
+  const list = B.A.chats;
+  B.A.chats = function () {
+    const l = list.call(B.A), had = saved(), e = entry();
+    if (e && !B.active && !reading && Date.now() - had.at > 10 * 60000) {
+      reading = true;
+      const before = new Set(l.map(c => c.id));
+      press(e);
+      setTimeout(() => {
+        const rows = list.call(B.A).filter(c => !before.has(c.id)).map(c => Object.assign(c, { title: c.title + ' · Request' }));
+        keep({ at: Date.now(), rows }); reading = false;
+        // back to the ordinary list
+        location.href = 'https://www.tiktok.com/messages';
+      }, 3000);
+      return l;
+    }
+    const known = new Set(l.map(c => c.id));
+    return l.concat(had.rows.filter(c => !known.has(c.id)));
+  };
+  const open = B.A.open;
+  B.A.open = function (id) {
+    if (!B.A.findRow(id) && saved().rows.some(c => c.id === id)) {
+      const e = entry(); if (e) { press(e); setTimeout(() => open.call(B.A, id), 1500); return; }
+    }
+    open.call(B.A, id);
+  };
+  const send = B.A.send;
+  B.A.send = function (text) {
+    B.ttWhy = '';
+    const a = accept();
+    if (!a) return send.call(B.A, text);
+    press(a);
+    const had = saved(); had.rows = had.rows.filter(c => c.id !== B.active); had.at = 0; keep(had);
+    setTimeout(() => send.call(B.A, text), 1800);
   };
 })();
