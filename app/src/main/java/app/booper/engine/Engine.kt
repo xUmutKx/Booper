@@ -101,7 +101,7 @@ object Engine {
     fun cacheParts(): List<Pair<String, List<File>>> {
         val c = app.cacheDir
         val pictures = listOf(File(c, "image_cache")); val web = listOf(File(c, "WebView"), File(c, "org.chromium.android_webview"))
-        val rest = c.listFiles().orEmpty().filter { it !in pictures && it !in web && it.name != "media" }
+        val rest = c.listFiles().orEmpty().filter { it !in pictures && it !in web && it.name != "media" } + File(app.filesDir, "git")
         return listOf("Pictures of posts and profiles" to pictures, "Saved posts" to listOf(File(app.filesDir, "feed")), "Saved mails" to listOf(File(app.filesDir, "mail")), "Web pages" to web, "Temporary files" to rest)
     }
     fun mediaFile(src: String): File? = when {
@@ -162,6 +162,7 @@ object Engine {
     fun init(c: Context) {
         app = c.applicationContext
         moveMedia()
+        main.post { buryProfiles() }
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main).launch {
             front.collect { n -> if (n > 0) wakeWeb() else { main.removeCallbacks(rest); main.postDelayed(rest, 20_000) }; pace(n > 0) }
         }
@@ -211,10 +212,8 @@ object Engine {
         sessions[a.id]?.let { return it }
         val ctx = MutableContextWrapper(app)
         val wv = WebView(ctx)
-        if (multiProfile) runCatching {
-            ProfileStore.getInstance().getOrCreateProfile("acc_${a.id}")
-            WebViewCompat.setProfile(wv, "acc_${a.id}")
-        }
+        // without a profile of its own the page would share the sign-in of another account: then it is not opened at all
+        val own = useProfile(wv, a.id)
         val s = Session(a, wv, ctx)
         sessions[a.id] = s
         wv.settings.apply {
@@ -266,6 +265,7 @@ object Engine {
         offscreen(s)
         // the page of a natively connected network is only opened for a moment, for what the core cannot do
         if (a.network.native) return s
+        if (!own && Store.accounts.value.any { it.id != a.id && it.network == a.network }) { Store.setStatus(a.id, L("This phone's WebView can not keep two accounts of one network apart. Update Android System WebView.")); return s }
         wv.loadUrl(a.network.url)
         Store.setStatus(a.id, L("Connecting…"))
         // watchdog: re-inject adapter if page replaced it (SPA reloads)
@@ -296,11 +296,39 @@ object Engine {
     fun cookies(s: Session): CookieManager = cookies(s.account.id)
     /** Cookies of an account's own web profile (main thread). */
     fun cookies(accId: String): CookieManager =
-        if (multiProfile) runCatching { ProfileStore.getInstance().getProfile("acc_$accId")!!.cookieManager }.getOrElse { CookieManager.getInstance() }
+        if (multiProfile) runCatching { ProfileStore.getInstance().getOrCreateProfile("acc_$accId").cookieManager }.getOrElse { CookieManager.getInstance() }
         else CookieManager.getInstance()
 
     /** Puts a new, still unused WebView into an account's web profile, so it is signed in like the account's own page. */
-    fun useProfile(w: WebView, accId: String) { if (multiProfile) runCatching { ProfileStore.getInstance().getOrCreateProfile("acc_$accId"); WebViewCompat.setProfile(w, "acc_$accId") } }
+    fun useProfile(w: WebView, accId: String): Boolean = multiProfile && runCatching {
+        // in use again after a sign-out: no longer to be deleted
+        graves().getStringSet("dead", emptySet()).orEmpty().let { if (accId in it) graves().edit().putStringSet("dead", it - accId).apply() }
+        ProfileStore.getInstance().getOrCreateProfile("acc_$accId"); WebViewCompat.setProfile(w, "acc_$accId") }.isSuccess
+    /** Signs one site out and leaves the other sites of the same profile alone. */
+    fun forgetCookies(accId: String, url: String) {
+        val jar = cookies(accId); val host = android.net.Uri.parse(url).host ?: return
+        // a cookie only goes when the domain it was set for is named too
+        val parts = host.split('.'); val domains = (0..parts.size - 2).map { parts.drop(it).joinToString(".") }
+        jar.getCookie(url).orEmpty().split(';').map { it.substringBefore('=').trim() }.filter { it.isNotEmpty() }.distinct().forEach { n ->
+            val off = "$n=; Max-Age=0; Path=/; Secure"
+            jar.setCookie(url, off); domains.forEach { jar.setCookie(url, "$off; Domain=.$it") }
+        }
+        jar.flush()
+    }
+    // a profile that was used can not be deleted before the next start: until then it is empty, and its name is kept
+    private fun graves() = app.getSharedPreferences("booper_web", 0)
+    private fun dropProfile(accId: String) {
+        if (!multiProfile) return
+        graves().edit().putStringSet("dead", graves().getStringSet("dead", emptySet()).orEmpty() + accId).apply()
+        runCatching { ProfileStore.getInstance().getOrCreateProfile("acc_$accId").apply { cookieManager.removeAllCookies(null); cookieManager.flush(); webStorage.deleteAllData() } }
+        main.postDelayed({ runCatching { ProfileStore.getInstance().deleteProfile("acc_$accId") } }, 800)
+    }
+    private fun buryProfiles() {
+        val dead = graves().getStringSet("dead", emptySet()).orEmpty(); if (dead.isEmpty() || !multiProfile) return
+        // one that signed in again keeps its profile
+        dead.filter { Store.account(it) == null }.forEach { runCatching { ProfileStore.getInstance().deleteProfile("acc_$it") } }
+        graves().edit().remove("dead").apply()
+    }
 
     // ---------- visible mode (login / full web view)
     fun attach(accId: String, parent: ViewGroup, activity: Context) {
@@ -357,19 +385,20 @@ object Engine {
             Native.logout(accId)
             // Discord's page was signed in too
             if (Store.account(accId)?.network == Network.DISCORD) main.post {
-                cookies(accId).removeAllCookies(null); stop(accId)
-                main.postDelayed({ if (multiProfile) runCatching { ProfileStore.getInstance().deleteProfile("acc_$accId") } }, 800)
+                stop(accId); if (multiProfile) dropProfile(accId) else forgetCookies(accId, "https://discord.com")
             }
             return
         }
         logoutWeb(accId)
     }
     private fun logoutWeb(accId: String) = main.post {
-        val s = sessions[accId] ?: return@post
-        cookies(s).removeAllCookies(null)
+        val s = sessions[accId]
+        // a page that was never opened since the start is signed out just as well
+        if (s == null) { dropProfile(accId); return@post }
+        if (multiProfile) cookies(s).removeAllCookies(null) else forgetCookies(accId, s.account.network.url)
         s.web.clearCache(true)
         s.web.evaluateJavascript("try{localStorage.clear();sessionStorage.clear();indexedDB.databases().then(d=>d.forEach(x=>indexedDB.deleteDatabase(x.name)))}catch(e){}", null)
-        main.postDelayed({ stop(accId); if (multiProfile) runCatching { ProfileStore.getInstance().deleteProfile("acc_$accId") } }, 800)
+        main.postDelayed({ stop(accId); dropProfile(accId) }, 800)
     }
 
     // ---------- commands

@@ -3,6 +3,7 @@ package app.booper.ui
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.collectAsState
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -93,7 +94,23 @@ internal data class FeedMedia(val url: String, val video: Boolean)
 internal data class FeedPost(val id: String, val user: String, val pic: String, val caption: String, val likes: Long, val ts: Long, val media: List<FeedMedia>, val net: Network = Network.INSTAGRAM, val extra: String = "", val link: String = "", val nsfw: Boolean = false, val flair: String = "", val spoiler: Boolean = false, val site: String = "", val joined: Boolean = false, val suggested: Boolean = false, /** Its number on the own Lemmy server; 0 for the other networks. */ val lemmy: Long = 0)
 
 /** Social tab: posts of the people you follow (Instagram), loaded on demand, nothing is marked as seen. */
-private fun redditAcc() = Store.accounts.value.firstOrNull { it.enabled && it.network == Network.REDDIT }?.id
+/** The accounts of a network Social can show; the chosen one is kept, else it is the first. */
+private fun socialAccs(n: Network) = Store.accounts.value.filter { it.enabled && it.network == n && (n != Network.DISCORD || it.loggedIn) }
+private val picks = androidx.compose.runtime.mutableStateMapOf<Network, String>()
+internal fun socialAcc(n: Network): app.booper.data.Account? = socialAccs(n).let { l -> val id = picks[n] ?: rsp().getString("socialAcc_" + n.id, "").orEmpty(); l.firstOrNull { it.id == id } ?: l.firstOrNull() }
+private fun useSocial(n: Network, id: String) {
+    rsp().edit().putString("socialAcc_" + n.id, id).apply()
+    if (n == Network.REDDIT) { mySubs = null; joinedNow.clear() }
+    picks[n] = id
+}
+/** One tap from one account to the other, where there are several. */
+@Composable
+private fun AccountChips(n: Network) {
+    val l = socialAccs(n); if (l.size < 2) return
+    val on = socialAcc(n)?.id
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { l.forEach { a -> Pill(a.name, a.id == on) { useSocial(n, a.id) } } }
+}
+private fun redditAcc() = socialAcc(Network.REDDIT)?.id
 /** Cookies of the signed-in Reddit account; every account has a web profile of its own. */
 private fun redditJar() = redditAcc()?.let { app.booper.engine.Engine.cookies(it) } ?: android.webkit.CookieManager.getInstance()
 private suspend fun redditCookie() = withContext(Dispatchers.Main) { runCatching { redditJar().getCookie("https://www.reddit.com") }.getOrNull().orEmpty() }
@@ -211,9 +228,44 @@ private suspend fun webJson(url: String, script: String = PAGE_TEXT): String = w
     } finally { w.destroy() }
 }
 
+/** Reddit refused to answer without a browser until then. */
+@Volatile private var plainOff = 0L
+/**
+ * A Reddit page asked for directly, with the cookies of the signed-in session: much lighter than a hidden browser page. Null
+ * when Reddit wants a browser, and then it is not tried again for an hour.
+ */
+private suspend fun plain(path: String): String? {
+    if (System.currentTimeMillis() < plainOff) return null
+    val c = redditCookie()
+    return withContext(Dispatchers.IO) {
+        val r = runCatching {
+            val cn = java.net.URL("https://old.reddit.com/$path").openConnection() as java.net.HttpURLConnection
+            try {
+                cn.connectTimeout = 8000; cn.readTimeout = 15000; cn.instanceFollowRedirects = false
+                cn.setRequestProperty("Cookie", "$c; over18=1"); cn.setRequestProperty("User-Agent", app.booper.engine.Engine.DESKTOP_UA); cn.setRequestProperty("Accept", "application/json")
+                val code = cn.responseCode
+                code to if (code == 200) cn.inputStream.bufferedReader().readText() else ""
+            } finally { cn.disconnect() }
+        }.getOrNull() ?: return@withContext null
+        val ok = r.first == 200 && r.second.trimStart().let { it.startsWith("[") || it.startsWith("{") } && "\"data\"" in r.second
+        if (!ok && (r.first == 403 || r.first == 429 || r.first == 200)) plainOff = System.currentTimeMillis() + 3600_000L
+        r.second.takeIf { ok }
+    }
+}
+
 /** Several Reddit JSON pages at once, asked by one signed-in page; null for the ones it did not get. */
 @android.annotation.SuppressLint("SetJavaScriptEnabled")
-private suspend fun webJsons(paths: List<String>): List<String?> = withContext(Dispatchers.Main) {
+private suspend fun webJsons(paths: List<String>): List<String?> {
+    val got = plain(paths.first()) ?: return webAll(paths)
+    val rest = kotlinx.coroutines.coroutineScope { paths.drop(1).map { p -> async { plain(p) } }.map { it.await() } }
+    val all = listOf<String?>(got) + rest
+    val missing = paths.indices.filter { all[it] == null }
+    if (missing.isEmpty()) return all
+    val more = webAll(missing.map { paths[it] })
+    return all.mapIndexed { i, t -> t ?: more[missing.indexOf(i)] }
+}
+@android.annotation.SuppressLint("SetJavaScriptEnabled")
+private suspend fun webAll(paths: List<String>): List<String?> = withContext(Dispatchers.Main) {
     redditJar().setCookie("https://old.reddit.com", "over18=1; Domain=.reddit.com; Path=/")
     val w = android.webkit.WebView(app.booper.engine.Engine.appContext())
     redditAcc()?.let { app.booper.engine.Engine.useProfile(w, it) }
@@ -242,6 +294,7 @@ private suspend fun webJsons(paths: List<String>): List<String?> = withContext(D
 private suspend fun redditGet(path: String): String {
     val session = "reddit_session" in redditCookie()
     // an answer without data is a refusal: then the API gets its chance
+    if (session) plain(path)?.let { return it }
     if (session) runCatching { val t = webJson("https://old.reddit.com/$path"); if (t.startsWith("[") || "\"data\"" in t) return t }
     return withContext(Dispatchers.IO) {
         val tok = redditToken()
@@ -391,7 +444,7 @@ private val feedScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Sup
 
 /** What a list shows; the name also is the one it is kept under. */
 private class FeedAsk(val src: String, val sort: String, val query: String, val nsfwOnly: Boolean, val suggest: Boolean, val mix: Boolean) {
-    val ig = Store.accounts.value.firstOrNull { it.enabled && it.network == Network.INSTAGRAM }?.id
+    val ig = socialAcc(Network.INSTAGRAM)?.id
     val rd = redditAcc()
     val name = if (src == "ig") "ig|$ig" else "$src|$rd|${Lemmy.user}|$sort|$nsfwOnly|${query.trim().lowercase()}" + (if (sort == "top" && rp("feedTop").isNotBlank()) "|" + rp("feedTop") else "")
 }
@@ -448,7 +501,8 @@ private suspend fun fill(cache: FeedState, q: FeedAsk, reset: Boolean, quiet: Bo
                 extra.forEachIndexed { i, p -> fromReddit.add(minOf(fromReddit.size, 4 + i * 5), p) }
             }
         }
-        if (mine != cache.turn) return
+        // the account was changed while it was asked: this may be the other one's
+        if (mine != cache.turn || (wantRd && q.rd != redditAcc())) return
         // nothing came: what is there stays
         if (reset && errs.isNotEmpty() && fresh.isEmpty() && fromReddit.isEmpty() && fromLemmy.isEmpty()) { if (!quiet || posts.isEmpty()) cache.err.value = errs.joinToString("\n"); return }
         if (reset && !quiet) {
@@ -492,8 +546,15 @@ internal fun warmFeeds() {
             if (if (src == "ig") q.ig == null else q.rd == null && !Lemmy.on) return@forEach
             val c = FeedCache.of(q.name)
             if (c.at == 0L) FeedCache.restore(c)
+            app.booper.engine.Engine.front.first { it > 0 }
             if (now - c.at > FEED_AGE) runCatching { fill(c, q, reset = true, quiet = true) }
             val seen = if (s.feedHideSeen) SeenPosts.all() else emptySet()
+            // enough for a good while, so the first look needs no loading at all
+            for (i in 0 until 3) {
+                if (c.err.value.isNotBlank() || c.posts.count { it.id !in seen } >= 40 || !(if (src == "ig") c.igMore.value else c.rdMore.value || c.lmMore.value)) break
+                app.booper.engine.Engine.front.first { it > 0 }
+                runCatching { fill(c, q, reset = false, quiet = true) }
+            }
             val ctx = app.booper.engine.Engine.appContext()
             c.posts.asSequence().filter { it.id !in seen }.take(5).flatMap { it.media.take(1) }.map { it.url.substringBefore("#v=") }.filter { it.startsWith("http") }
                 .forEach { coil.Coil.imageLoader(ctx).enqueue(coil.request.ImageRequest.Builder(ctx).data(it).build()) }
@@ -567,10 +628,10 @@ private object SeenPosts {
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun FeedScreen() {
-    val ig = Store.accounts.value.firstOrNull { it.enabled && it.network == Network.INSTAGRAM }
-    val rd = Store.accounts.value.firstOrNull { it.enabled && it.network == Network.REDDIT }
+    val ig = socialAcc(Network.INSTAGRAM)
+    val rd = socialAcc(Network.REDDIT)
     val s by app.booper.data.Prefs.s.collectAsState()
-    val dc = Store.accounts.value.firstOrNull { it.enabled && it.loggedIn && it.network == Network.DISCORD }
+    val dc = socialAcc(Network.DISCORD)
     // Reddit and Lemmy are one page: the same kind of posts
     val talk = rd != null || Lemmy.on
     var picked by FeedCache.src
@@ -588,7 +649,7 @@ fun FeedScreen() {
     var nsfwPicked by remember { mutableStateOf(sp.getBoolean("feedNsfwOnly", false)) }
     fun setNsfw(on: Boolean) { nsfwPicked = on; sp.edit().putBoolean("feedNsfwOnly", on).apply() }
     // one network at a time
-    val pages = listOfNotNull(if (ig != null) "ig" to Network.INSTAGRAM else null, if (talk) "rd" to Network.REDDIT else null, if (dc != null) "dc" to Network.DISCORD else null)
+    val pages = listOfNotNull(if (ig != null) "ig" to Network.INSTAGRAM else null, if (talk) "rd" to Network.REDDIT else null, if (dc != null) "dc" to Network.DISCORD else null, if (app.booper.engine.GitHub.on) "gh" to null else null)
     val src = pages.firstOrNull { it.first == picked }?.first ?: pages.firstOrNull()?.first ?: "ig"
     val nsfwOnly = nsfwPicked && src == "rd"
     fun pick(k: String) { picked = k; rsp().edit().putString("feedSrc", k).apply() }
@@ -610,7 +671,7 @@ fun FeedScreen() {
     val err by cache.err
     // it goes on when the screen is left, so the next visit finds it done
     suspend fun load(reset: Boolean, quiet: Boolean = false) {
-        if (src == "dc") return
+        if (src == "dc" || src == "gh") return
         if (reset && refreshing) mySubs = null
         val to = cache; val what = ask
         try { feedScope.async { fill(to, what, reset, quiet) }.await() } finally { if (reset && !quiet) refreshing = false }
@@ -626,7 +687,7 @@ fun FeedScreen() {
         when (kind) { "pic" -> p.media.any { !it.video }; "video" -> p.media.any { it.video }; "text" -> p.media.isEmpty(); else -> true }
     fun visible(p: FeedPost) = p.id !in cache.hiddenSeen.value && fits(p)
     LaunchedEffect(key) {
-        if (src == "dc") return@LaunchedEffect
+        if (src == "dc" || src == "gh") return@LaunchedEffect
         if (cache.at == 0L && query.isBlank()) FeedCache.restore(cache)
         // back after a while: what was seen is gone, the rest is there at once
         if (cache.leftAt > 0L && query.isBlank() && s.feedHideSeen && System.currentTimeMillis() - cache.leftAt > 10 * 60_000L) {
@@ -636,6 +697,23 @@ fun FeedScreen() {
         if (posts.isEmpty()) load(true)
         // new ones are fetched without a wheel and wait below what is on the screen
         else if (System.currentTimeMillis() - cache.at > FEED_AGE) load(true, quiet = true)
+        // it goes on like that for as long as the page is looked at, never while the app is away
+        while (query.isBlank()) {
+            kotlinx.coroutines.delay(60_000)
+            app.booper.engine.Engine.front.first { it > 0 }
+            if (!loading && System.currentTimeMillis() - cache.at > FEED_AGE) load(true, quiet = true)
+        }
+    }
+    // the pictures of the next posts are there before the posts are
+    LaunchedEffect(cache) {
+        val ctx = app.booper.engine.Engine.appContext()
+        val asked = HashSet<String>()
+        snapshotFlow { (cache.list.layoutInfo.visibleItemsInfo.lastOrNull()?.key as? String) to posts.size }.collect { (last, _) ->
+            val from = posts.indexOfFirst { it.id == last }
+            if (from < 0) return@collect
+            posts.asSequence().drop(from + 1).filter { visible(it) }.take(if (app.booper.engine.Native.freeNet()) 10 else 4).flatMap { it.media.take(1) }.map { it.url.substringBefore("#v=") }
+                .filter { it.startsWith("http") && asked.add(it) }.toList().forEach { coil.Coil.imageLoader(ctx).enqueue(coil.request.ImageRequest.Builder(ctx).data(it).build()) }
+        }
     }
     androidx.compose.runtime.DisposableEffect(Unit) {
         if (FeedCache.leftAt > 0 && System.currentTimeMillis() - FeedCache.leftAt > 5 * 60_000L) Places.forget()
@@ -647,14 +725,15 @@ fun FeedScreen() {
     LaunchedEffect(state, key, src, suggest, s.feedNsfwMix, kind) {
         snapshotFlow { (state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) to state.layoutInfo.totalItemsCount }.collect { (at, total) ->
             // well before the end, so the end is not reached
-            if (at < total - 25) return@collect
+            if (at < total - 40) return@collect
             fun count() = posts.count { visible(it) }
-            val enough = count() + 15
+            val enough = count() + 30
             var failed = 0
             // a feed that only repeats seen posts is given up after a while instead of being read to its end
             var dry = 0
             while (more() && count() < enough && failed < 3 && dry < 15) {
                 if (loading) { kotlinx.coroutines.delay(150); continue }
+                app.booper.engine.Engine.front.first { it > 0 }
                 val before = count()
                 load(false)
                 if (err.isNotBlank()) { failed++; kotlinx.coroutines.delay(2000L * failed) } else { failed = 0; dry = if (count() > before) 0 else dry + 1; kotlinx.coroutines.delay(150) }
@@ -679,16 +758,17 @@ fun FeedScreen() {
                     // held: the whole page gets a lock, or loses it
                     .combinedClickable(onLongClick = { Places.flip("page:$k") }) { if (src != k) Places.enter("page:$k") { query = ""; typed = ""; searching = false; pick(k) } else scope.launch { cache.list.animateScrollToItem(0) } }, contentAlignment = Alignment.Center) {
                     if (k == "rd" && rd == null) Icon(androidx.compose.ui.res.painterResource(app.booper.R.drawable.ic_net_lemmy), "Lemmy", Modifier.size(24.dp).graphicsLayer { alpha = if (src == k) 1f else 0.5f }, tint = Color.White)
+                    else if (n == null) Icon(androidx.compose.ui.res.painterResource(app.booper.R.drawable.ic_net_github), "GitHub", Modifier.size(24.dp).graphicsLayer { alpha = if (src == k) 1f else 0.5f }, tint = Color.White)
                     else NetBadge(n, Modifier.graphicsLayer { alpha = if (src == k) 1f else 0.5f }, 26.dp)
                     if (Places.locked("page:$k")) Icon(Icons.Outlined.Lock, L("Locked"), Modifier.align(Alignment.BottomEnd).padding(2.dp).size(14.dp).clip(CircleShape).background(Color.Black), tint = Color.White)
                 }
             }
             Box(Modifier.weight(1f))
-            if (src != "dc" && (talk || ig != null)) IconButton({
+            if (src != "dc" && src != "gh" && (talk || ig != null)) IconButton({
                 searching = !searching
                 if (!searching) { typed = ""; query = "" } else scope.launch { cache.list.scrollToItem(0) }
             }) { Icon(if (searching) Icons.Outlined.Close else Icons.Outlined.Search, L("Search")) }
-            if (src != "dc") IconButton({ settings = true }) { Icon(Icons.Outlined.Settings, L("Settings")) }
+            if (src != "dc" && src != "gh") IconButton({ settings = true }) { Icon(Icons.Outlined.Settings, L("Settings")) }
         }
         if (redditDlg) RedditKeyDialog { redditDlg = false; if (it) { rToken = ""; mySubs = null; scope.launch { load(true) } } }
         if (settings) FeedSettings({ settings = false }) {
@@ -736,7 +816,9 @@ fun FeedScreen() {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { androidx.compose.material3.OutlinedButton({ Places.enter("page:$src") {} }) { Icon(Icons.Outlined.Lock, null, Modifier.size(18.dp)); Text(L("Open"), Modifier.padding(start = 8.dp)) } }
             return@Column
         }
-        if (src == "dc" && dc != null) { DiscordPane(dc.id, Modifier.weight(1f)); return@Column }
+        if (src == "gh") { GitPane(Modifier.weight(1f)); return@Column }
+        if (src == "dc" && dc != null) { AccountChips(Network.DISCORD); androidx.compose.runtime.key(dc.id) { DiscordPane(dc.id, Modifier.weight(1f)) }; return@Column }
+        if (query.isBlank() && !searching) AccountChips(if (src == "ig") Network.INSTAGRAM else Network.REDDIT)
         if (err.isNotBlank()) Text(err, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
         // what is typed looks for accounts on Instagram and for subreddits, people and posts on Reddit, whichever is chosen above
         val goTo = { q: String -> val open = { query = q; typed = q; if (q.isNotBlank() && src == "ig" && talk) pick("rd") }

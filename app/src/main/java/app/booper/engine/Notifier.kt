@@ -139,6 +139,12 @@ object Notifier {
         } }
     }
 
+    /** Why nothing pops up, as far as an app can see it: 0 it should, 1 notifications are off, 2 the channel was turned down. */
+    fun popProblem(): Int = runCatching {
+        if (!NotificationManagerCompat.from(app).areNotificationsEnabled()) 1
+        else if ((app.getSystemService(NotificationManager::class.java).getNotificationChannel(CH_MSG)?.importance ?: 4) < NotificationManager.IMPORTANCE_HIGH) 2 else 0
+    }.getOrDefault(0)
+
     private fun canPost() = Prefs.v.notifications && NotificationManagerCompat.from(app).areNotificationsEnabled()
 
     private fun whatsApp(): Intent? = listOf("com.whatsapp", "com.whatsapp.w4b").firstNotNullOfOrNull { p -> app.packageManager.getLaunchIntentForPackage(p) }
@@ -342,9 +348,10 @@ object Notifier {
         val custom = s.customNotif && !canBubble
         // In groups the message author gets their own letter avatar; the group photo stays on the conversation.
         val badged = withNetwork(avatar, acc.network.tile, pair = custom)
+        val single = if (custom) withNetwork(avatar, acc.network.tile) else badged
         val senderIcon = if (c.group && senderName != chatTitle)
             avatarBitmap(Native.senderAvatars[senderName] ?: Native.senderAvatars[c.preview.substringBefore(": ", "")]) ?: initialsBitmap(senderName)
-            else badged
+            else single
         val person = androidx.core.app.Person.Builder().setName(senderName).setKey(c.key + senderName).setImportant(true)
             .setIcon(androidx.core.graphics.drawable.IconCompat.createWithBitmap(senderIcon)).build()
         val me = androidx.core.app.Person.Builder().setName(acc.name).build()
@@ -365,13 +372,14 @@ object Notifier {
             old?.messages?.takeLast(6)?.forEach { style.addMessage(it) }
         }
         style.addMessage(msg)
-        shortcut(c.key, chatTitle, if (custom) withNetwork(avatar, acc.network.tile) else badged)
+        shortcut(c.key, chatTitle, single)
+        fun make(own: Boolean): NotificationCompat.Builder {
         val nb = NotificationCompat.Builder(app, if (hit || (s.bypassDnd && s.showBypassDnd)) CH_KEY else channel(c.key))
             .setSmallIcon(acc.network.glyph.takeIf { it != 0 } ?: R.drawable.ic_notify)
             .setContentTitle(chatTitle)
             .setContentText(body)
             .apply {
-                if (custom) return@apply
+                if (own) return@apply
                 setStyle(style)
                 // the shortcut makes this a conversation notification: large picture, one face per sender, bubble button
                 setShortcutId(c.key)
@@ -383,9 +391,9 @@ object Notifier {
                     setBubbleMetadata(NotificationCompat.BubbleMetadata.Builder(bi, icon).setDesiredHeight(640).setAutoExpandBubble(false).setSuppressNotification(false).build())
                 }
             }
-            .apply { if (!custom) setLargeIcon(badged) }
+            .apply { if (!own) setLargeIcon(single) }
             .apply {
-                if (!custom) return@apply
+                if (!own) return@apply
                 val line = (if (c.group && senderName != chatTitle) "$senderName: " else "") + text.ifBlank { L("Photo") }
                 val lines = synchronized(history) {
                     if (app.getSystemService(NotificationManager::class.java).activeNotifications.none { it.id == id }) history.remove(c.key)
@@ -436,9 +444,19 @@ object Notifier {
             else NotificationCompat.Action.Builder(0, L("Reply"), quickPi).setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
                 .setShowsUserInterface(true).build())
         nb.setAllowSystemGeneratedContextualActions(false)
+        return nb
+        }
+        val nb = make(custom)
         synchronized(threads) { threads[c.key] = nb to style }
-        val n = nb.build()
-        runCatching { NotificationManagerCompat.from(app).notify(id, n) }
+        // Samsung's brief style draws its own pop-up and may leave out one whose layout the app made. So an ordinary message
+        // goes first, and Booper's layout takes its place in the shade, without a sound, once the pop-up is over.
+        val first = if (custom && !s.popDetailed) make(false) else nb
+        runCatching { NotificationManagerCompat.from(app).notify(id, first.build()) }
+        if (first !== nb) main.postDelayed({
+            if (synchronized(threads) { threads[c.key]?.first } === nb) worker.execute { runCatching {
+                if (app.getSystemService(NotificationManager::class.java).activeNotifications.any { it.id == id }) NotificationManagerCompat.from(app).notify(id, nb.setOnlyAlertOnce(true).setSilent(true).build())
+            } }
+        }, 7000)
         if (CarMode.on) CarMode.incoming(c.key, chatTitle, if (m.locked || s.obscureAll || m.obscure) L("New message") else c.preview)
         else if (s.noisyMode && !m.locked) main.post { speak("${c.title}: ${if (s.obscureAll || m.obscure) L("new message") else c.preview}") }
     }

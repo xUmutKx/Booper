@@ -287,6 +287,7 @@ fun AccountsScreen() {
     }
     var showMore by remember { mutableStateOf(false) }
     var lemmy by remember { mutableStateOf(false) }
+    var git by remember { mutableStateOf(false) }
     var rename by remember { mutableStateOf<String?>(null) }
     rename?.let { id ->
         val a = accounts.firstOrNull { it.id == id }
@@ -331,6 +332,15 @@ fun AccountsScreen() {
         }
         cards(accounts.filterNot(isMain).filter { showMore })
         cards(accounts.filter(isMain))
+        items(app.booper.engine.GitHub.accounts, key = { "git" + it.user }) { a ->
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp).clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceVariant).clickable { git = true }.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).background(Color.Black), contentAlignment = Alignment.Center) { Icon(androidx.compose.ui.res.painterResource(app.booper.R.drawable.ic_net_github), null, Modifier.size(22.dp), tint = Color.White) }
+                Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                    Text(a.user, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    Text("GitHub", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
         items(Lemmy.accounts, key = { "lemmy" + it.user }) { a ->
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp).clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceVariant).clickable { lemmy = true }.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).background(Color.Black), contentAlignment = Alignment.Center) { Icon(androidx.compose.ui.res.painterResource(app.booper.R.drawable.ic_net_lemmy), null, Modifier.size(24.dp), tint = Color.White) }
@@ -348,6 +358,7 @@ fun AccountsScreen() {
         }
     }
     if (lemmy) LemmyDialog { lemmy = false; add = false }
+    if (git) GitAccounts { git = false; add = false }
     if (add) AlertDialog(onDismissRequest = { add = false }, confirmButton = { TextButton({ add = false }) { Text(L("Close")) } }, title = { Text(L("Choose network")) }, text = {
         var more by remember { mutableStateOf(false) }
         val main = Network.entries.filter { it.kind == Kind.NATIVE || it == Network.TIKTOK }
@@ -367,6 +378,11 @@ fun AccountsScreen() {
             item {
                 Row(Modifier.fillMaxWidth().clickable { lemmy = true }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(androidx.compose.ui.res.painterResource(app.booper.R.drawable.ic_net_lemmy), null, Modifier.size(26.dp)); Spacer(Modifier.width(14.dp)); Text("Lemmy", fontSize = 17.sp)
+                }
+            }
+            item {
+                Row(Modifier.fillMaxWidth().clickable { git = true }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(androidx.compose.ui.res.painterResource(app.booper.R.drawable.ic_net_github), null, Modifier.size(26.dp)); Spacer(Modifier.width(14.dp)); Text("GitHub", fontSize = 17.sp)
                 }
             }
             item {
@@ -872,6 +888,16 @@ fun NotificationsScreen() {
         item { SwitchRow(Icons.Outlined.ChatBubbleOutline, L("Message preview"), null, s.notifPreview) { v -> set { it.copy(notifPreview = v) } } }
         item { SwitchRow(Icons.Outlined.AlternateEmail, L("Mentions always notify"), L("@you, @all and @everyone ring even in muted or Low Priority groups"), s.mentionAlways) { v -> set { it.copy(mentionAlways = v) } } }
         item { SwitchRow(Icons.Outlined.ViewAgenda, L("Custom notification layout"), L("Booper's own layout instead of Android's conversation style"), s.customNotif) { v -> set { it.copy(customNotif = v) } } }
+        if (s.customNotif) item { SwitchRow(Icons.Outlined.OpenInFull, L("Detailed pop-up"), L("Off: brief, in the style your phone is set to. On: Booper's own large one; Samsung's Brief style may not show it."), s.popDetailed) { v -> set { it.copy(popDetailed = v) } } }
+        item {
+            // read again when coming back from Android's settings
+            val front by Engine.front.collectAsState()
+            val bad = remember(front) { Notifier.popProblem() }
+            MenuRow(Icons.Outlined.Notifications, L("Pop-ups on the phone"), sub = when (bad) { 1 -> L("Notifications of Booper are off on this phone. Tap to turn them on."); 2 -> L("Pop-ups are turned off for the Messages channel. Tap to turn them on."); else -> L("Brief or detailed for Booper alone, in the phone's settings") }) {
+                runCatching { ctx.startActivity(if (bad == 2) Intent(SysSettings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(SysSettings.EXTRA_APP_PACKAGE, ctx.packageName).putExtra(SysSettings.EXTRA_CHANNEL_ID, Notifier.CH_MSG)
+                    else Intent(SysSettings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(SysSettings.EXTRA_APP_PACKAGE, ctx.packageName)) }
+            }
+        }
         item { SwitchRow(Icons.Outlined.RadioButtonUnchecked, L("White ring around the network logo"), null, s.netRing) { v -> set { it.copy(netRing = v) } } }
         item {
             var v by remember(s.quickEmojis) { mutableStateOf(s.quickEmojis) }
@@ -1398,13 +1424,16 @@ fun IgWebLogin(accId: String, onClose: () -> Unit) {
             IconButton(onClose) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null) }
             Text(L("Log in on instagram.com, then tap Done"), Modifier.weight(1f), fontSize = 14.sp)
             Button({
-                val c = android.webkit.CookieManager.getInstance().getCookie("https://www.instagram.com") ?: ""
+                val c = Engine.cookies(accId).getCookie("https://www.instagram.com") ?: ""
                 val sid = c.split(";").map { it.trim() }.firstOrNull { it.startsWith("sessionid=") }?.removePrefix("sessionid=")
                 if (sid.isNullOrBlank()) android.widget.Toast.makeText(wv?.context, L("Not logged in yet"), android.widget.Toast.LENGTH_SHORT).show()
                 else { Native.instagramSession(accId, sid); onClose() }
             }) { Text(L("Done")) }
         }
         AndroidView({ c -> android.webkit.WebView(c).also { w ->
+            // its own cookies: another Instagram account's sign-in must not be taken for this one
+            Engine.useProfile(w, accId)
+            Engine.forgetCookies(accId, "https://www.instagram.com")
             w.layoutParams = android.view.ViewGroup.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
             w.setBackgroundColor(android.graphics.Color.WHITE)
             w.settings.apply {
@@ -1415,13 +1444,13 @@ fun IgWebLogin(accId: String, onClose: () -> Unit) {
             }
             // Meta blocks logins from embedded browsers that announce themselves with X-Requested-With.
             runCatching { if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) androidx.webkit.WebSettingsCompat.setRequestedWithHeaderOriginAllowList(w.settings, emptySet()) }
-            android.webkit.CookieManager.getInstance().apply { setAcceptCookie(true); setAcceptThirdPartyCookies(w, true) }
+            Engine.cookies(accId).apply { setAcceptCookie(true); setAcceptThirdPartyCookies(w, true) }
             w.isFocusable = true; w.isFocusableInTouchMode = true
             w.webChromeClient = android.webkit.WebChromeClient()
             w.webViewClient = object : android.webkit.WebViewClient() {
                 override fun onPageFinished(view: android.webkit.WebView?, url: String?) {
                     // Finish by itself as soon as Instagram sets the session cookie.
-                    val ck = android.webkit.CookieManager.getInstance().getCookie("https://www.instagram.com") ?: ""
+                    val ck = Engine.cookies(accId).getCookie("https://www.instagram.com") ?: ""
                     val sid = ck.split(";").map { it.trim() }.firstOrNull { it.startsWith("sessionid=") }?.removePrefix("sessionid=")
                     if (!sid.isNullOrBlank() && !done) { done = true; Native.instagramSession(accId, sid); onClose() }
                 }

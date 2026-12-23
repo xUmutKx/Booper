@@ -14,6 +14,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -42,6 +43,7 @@ internal class MailList(val acc: String, val folder: String) {
  */
 internal object MailBoxes {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    init { scope.launch { Engine.front.collectLatest { if (it <= 0) { kotlinx.coroutines.delay(20_000); MailStore.rest() } } } }
     var folder by mutableStateOf("INBOX")
     val state = LazyListState()
     private val lists = HashMap<String, MailList>()

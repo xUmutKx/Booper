@@ -112,7 +112,11 @@ fun WebMailScreen(url: String, open: (String) -> Unit, onLeave: () -> Unit) {
                     DropdownMenuItem({ Text(L("Start page")) }, { menu = false; web?.loadUrl(url) })
                     if ("google" in url) DropdownMenuItem({ Text(L("Add another account")) }, { menu = false; web?.loadUrl("https://accounts.google.com/AddSession?continue=" + Uri.encode(url)) })
                     DropdownMenuItem({ Text(L("Another mail service")) }, { menu = false; onLeave() })
-                    DropdownMenuItem({ Text(L("Sign out")) }, { menu = false; runCatching { Engine.cookies(MAIL_PROFILE).removeAllCookies(null) }; web?.clearCache(true); MailStore.webs = MailStore.webs - url; onLeave() })
+                    DropdownMenuItem({ Text(L("Sign out")) }, { menu = false; 
+                        // the other mail accounts live in the same browser and stay signed in
+                        MailStore.webs = MailStore.webs - url
+                        runCatching { if (MailStore.webs.isEmpty() && MailStore.accounts().none { it.page >= 0 }) Engine.cookies(MAIL_PROFILE).removeAllCookies(null) else if ("google" !in url) (listOf(url) + listOfNotNull(web?.url)).forEach { Engine.forgetCookies(MAIL_PROFILE, it) } }
+                        onLeave() })
                 }
             }
         }

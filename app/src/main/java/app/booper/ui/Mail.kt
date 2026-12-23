@@ -93,6 +93,7 @@ import app.booper.engine.MailHead
 import app.booper.engine.MailSmtp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
@@ -173,7 +174,11 @@ object MailStore {
     fun account(name: String): Account? = accounts().firstOrNull { it.user.equals(name, true) }
     private fun use(a: Account?) { user = a?.user.orEmpty(); pass = a?.pass.orEmpty(); if (a != null) { imap = a.imap; smtp = a.smtp } }
     fun select(name: String) { val a = account(name) ?: return; if (!a.user.equals(user, true)) { keep(accounts()); use(a) } }
-    fun add(a: Account) { keep(accounts().filterNot { it.user.equals(a.user, true) } + a); web = ""; keepWeb = false; use(a) }
+    fun add(a: Account) {
+        // the same address over another way: the mails have other numbers there
+        if (account(a.user)?.let { (it.page >= 0) != (a.page >= 0) } == true) { slots.remove(a.user.lowercase())?.let { s -> MailBoxes.scope.launch { s.lock.withLock { s.box?.close(); s.box = null } } }; MailBoxes.drop(a.user); MailBoxes.folder = "INBOX"; bar = listOf("INBOX") }
+        keep(accounts().filterNot { it.user.equals(a.user, true) } + a); web = ""; keepWeb = false; use(a)
+    }
     fun signOut(name: String) {
         val a = account(name) ?: return
         val rest = accounts().filterNot { it.user.equals(a.user, true) }
@@ -184,7 +189,9 @@ object MailStore {
         MailBoxes.scope.launch { slots.remove(a.user.lowercase())?.let { s -> s.lock.withLock { s.box?.close(); s.box = null } } }
         MailBoxes.drop(a.user)
         // the Google session is shared by its accounts and goes with the last one
-        if (a.page >= 0 && rest.none { it.page >= 0 }) android.os.Handler(android.os.Looper.getMainLooper()).post { runCatching { Engine.cookies(MAIL_PROFILE).removeAllCookies(null) } }
+        if (a.page >= 0 && rest.none { it.page >= 0 }) android.os.Handler(android.os.Looper.getMainLooper()).post { runCatching {
+            if (webs.isEmpty()) Engine.cookies(MAIL_PROFILE).removeAllCookies(null) else listOf("https://mail.google.com/mail/", "https://accounts.google.com/").forEach { Engine.forgetCookies(MAIL_PROFILE, it) }
+        } }
     }
     /** Signs in once to see that the address and password work, then keeps them. */
     suspend fun tryAdd(a: Account) = withContext(Dispatchers.IO) {
@@ -218,6 +225,8 @@ object MailStore {
         // nobody used it for a while: closed
         finally { MailBoxes.scope.launch { kotlinx.coroutines.delay(5 * 60_000L); if (System.currentTimeMillis() - slot.used >= 5 * 60_000L - 500) shut(slot) } }
     }
+    /** The app is away: no page and no connection stays open behind it. */
+    fun rest() = slots.values.forEach { shut(it) }
     private fun shut(s: Slot) { if (s.lock.tryLock()) try { s.box?.close(); s.box = null } finally { s.lock.unlock() } }
 }
 
@@ -306,6 +315,8 @@ private fun MailInbox(user: String, add: () -> Unit, openWeb: (String) -> Unit, 
     // what is known is there at once; the servers are asked behind it, and again now and then
     LaunchedEffect(boxes) {
         while (true) {
+            // never while the app is away: the look for new mail has its own, lighter way
+            Engine.front.first { it > 0 }
             boxes.forEach { b -> launch { MailBoxes.refresh(b) } }
             kotlinx.coroutines.delay(3 * 60_000L)
         }
@@ -565,6 +576,7 @@ private fun GmailConnect(close: () -> Unit, done: () -> Unit) {
 
 @Composable
 private fun MailSetup(back: () -> Unit, openWeb: (String) -> Unit, done: () -> Unit) {
+    val ctx = LocalContext.current
     var gmail by remember { mutableStateOf(false) }
     if (gmail) { GmailConnect({ gmail = false }, done); return }
     var user by remember { mutableStateOf("") }
@@ -589,6 +601,8 @@ private fun MailSetup(back: () -> Unit, openWeb: (String) -> Unit, done: () -> U
             Text(L("Connect Gmail"), color = Color.Black, fontWeight = FontWeight.SemiBold)
         }
         Text(L("Or with an app password"), Modifier.padding(top = 24.dp), fontWeight = FontWeight.SemiBold)
+        Text(L("The fastest and lightest way, for Gmail too: no page of Google is needed, mail comes directly. Google gives an app password when two-step sign-in is on."), Modifier.padding(top = 4.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        TextButton({ runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://myaccount.google.com/apppasswords"))) } }) { Text(L("Get an app password from Google")) }
         OutlinedTextField(user, { user = it }, label = { Text(L("E-mail")) }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
         OutlinedTextField(pass, { pass = it }, label = { Text(L("App password")) }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), visualTransformation = PasswordVisualTransformation())
         OutlinedTextField(imap, { imap = it; manual = true }, label = { Text("IMAP") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))

@@ -62,7 +62,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** The Instagram account used for looking people up. */
-internal fun igAcc(): String? = Store.accounts.value.firstOrNull { it.enabled && it.network == Network.INSTAGRAM }?.id
+internal fun igAcc(): String? = socialAcc(Network.INSTAGRAM)?.id
 
 internal fun shortNumber(n: Long): String = when {
     n >= 1_000_000 -> String.format(java.util.Locale.getDefault(), "%.1f M", n / 1e6)

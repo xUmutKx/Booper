@@ -1,0 +1,707 @@
+package app.booper.ui
+
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.*
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import app.booper.R
+import app.booper.engine.Engine
+import app.booper.engine.GitError
+import app.booper.engine.GitHub
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+
+private val Dim = Color(0xFF9A9A9E)
+private val Line = Color(0xFF262629)
+private val Green = Color(0xFF3FB950)
+private val Red = Color(0xFFF85149)
+private val Yellow = Color(0xFFD29922)
+private val Purple = Color(0xFFA371F7)
+private val Blue = Color(0xFF7FB2FF)
+
+private fun list(a: JSONArray?): List<JSONObject> = (0 until (a?.length() ?: 0)).mapNotNull { a!!.optJSONObject(it) }
+/** A missing text is null in the answers, which must not become the word "null". */
+private fun JSONObject.str(k: String) = if (isNull(k)) "" else optString(k)
+private fun ago(iso: String): String = runCatching { java.time.Instant.parse(iso).toEpochMilli() }.getOrNull()?.let {
+    android.text.format.DateUtils.getRelativeTimeSpanString(it, System.currentTimeMillis(), 60_000L, android.text.format.DateUtils.FORMAT_ABBREV_RELATIVE).toString() }.orEmpty()
+private fun count(n: Int) = if (n >= 1000) String.format(java.util.Locale.US, "%.1fk", n / 1000.0) else "$n"
+private fun toast(t: String?) = Toast.makeText(Engine.appContext(), t ?: "Error", Toast.LENGTH_LONG).show()
+private fun CoroutineScope.act(done: () -> Unit = {}, f: suspend () -> Unit) = launch { try { f(); done() } catch (e: CancellationException) { throw e } catch (e: Exception) { toast(e.message) } }
+
+/** One answer of GitHub: what is known shows at once, the new one follows, and again every [every] seconds while the app is on the screen. */
+private class GitData(val path: String) { var text by mutableStateOf(GitHub.known(path)); var err by mutableStateOf(""); var code = 0
+    val obj by derivedStateOf { text?.let { runCatching { JSONObject(it) }.getOrNull() } }
+    val arr by derivedStateOf { text?.let { runCatching { JSONArray(it) }.getOrNull() } } }
+@Composable
+private fun gitData(path: String, tick: Int = 0, every: (GitData) -> Int = { 0 }): GitData {
+    val d = remember(path) { GitData(path) }
+    LaunchedEffect(d, tick) {
+        while (d.path.isNotEmpty()) {
+            Engine.front.first { it > 0 }
+            try { d.text = GitHub.get(d.path); d.err = "" } catch (e: CancellationException) { throw e } catch (e: Exception) { d.err = e.message ?: "Error"; d.code = (e as? GitError)?.code ?: 0 }
+            val s = every(d); if (s <= 0) break
+            delay(s * 1000L)
+        }
+    }
+    return d
+}
+
+@Composable private fun Wheel() = Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(26.dp), color = Color.White, strokeWidth = 2.dp) }
+@Composable private fun Note(t: String, red: Boolean = false) = Text(t, Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp), color = if (red) Red else Dim, fontSize = 14.sp)
+private fun LazyListScope.status(d: GitData, empty: Boolean) = item { if (d.err.isNotBlank()) Note(d.err, true) else if (d.text == null) Wheel() else if (empty) Note(L("Nothing here")) }
+
+@Composable
+private fun Entry(icon: @Composable () -> Unit, title: String, sub: String, bold: Boolean = false, end: @Composable () -> Unit = {}, click: (() -> Unit)?) =
+    Row(Modifier.fillMaxWidth().clickable(enabled = click != null) { click?.invoke() }.padding(horizontal = 16.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) { icon() }
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            Text(title, color = Color.White, fontSize = 16.sp, fontWeight = if (bold) FontWeight.Bold else FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (sub.isNotBlank()) Text(sub, color = Dim, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        end()
+    }
+@Composable private fun Face(url: String, size: Int = 36) = coil.compose.AsyncImage(url, null, Modifier.size(size.dp).clip(CircleShape).background(Color(0xFF1A1A1A)))
+@Composable private fun Mark(i: ImageVector, c: Color = Dim) = Icon(i, null, Modifier.size(22.dp), tint = c)
+
+@Composable
+private fun Page(title: String, sub: String = "", actions: @Composable RowScope.() -> Unit = {}, content: @Composable ColumnScope.() -> Unit) = Amoled {
+    Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding().imePadding()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, L("Back")) }
+            Column(Modifier.weight(1f).padding(start = 4.dp)) {
+                Text(title, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (sub.isNotBlank()) Text(sub, fontSize = 13.sp, color = Dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            actions()
+        }
+        content()
+    }
+}
+@Composable private fun Chips(all: List<Pair<String, String>>, on: String, pick: (String) -> Unit) =
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { all.forEach { (k, n) -> Pill(n, on == k) { pick(k) } } }
+
+private fun issueIcon(o: JSONObject): Pair<ImageVector, Color> {
+    val pr = o.optJSONObject("pull_request"); val open = o.str("state") == "open"
+    return when {
+        pr != null && (pr.str("merged_at").isNotBlank() || o.str("merged_at").isNotBlank()) -> Icons.AutoMirrored.Outlined.CallMerge to Purple
+        pr != null -> Icons.AutoMirrored.Outlined.CallMerge to if (!open) Red else if (o.optBoolean("draft")) Dim else Green
+        else -> (if (open) Icons.Outlined.Adjust else Icons.Outlined.CheckCircle) to if (open) Green else Purple
+    }
+}
+@Composable
+private fun IssueRow(o: JSONObject, repo: String, showRepo: Boolean) {
+    val (i, c) = issueIcon(o); val n = o.optInt("number")
+    Entry({ Mark(i, c) }, o.str("title"), (if (showRepo) "$repo " else "") + "#$n · " + o.optJSONObject("user")?.str("login").orEmpty() + " · " + ago(o.str("updated_at")), end = {
+        if (o.optInt("comments") > 0) Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.AutoMirrored.Outlined.Chat, null, Modifier.size(15.dp), tint = Dim); Text(" ${o.optInt("comments")}", color = Dim, fontSize = 13.sp) }
+    }) { Nav.push(Screen.GitTalk(repo, n)) }
+}
+
+/** The GitHub page of Social. */
+@Composable
+internal fun GitPane(modifier: Modifier) {
+    var tab by rememberSaveable { mutableStateOf("repos") }
+    var typed by rememberSaveable { mutableStateOf("") }
+    var find by rememberSaveable { mutableStateOf("") }
+    var people by remember { mutableStateOf(false) }
+    var tick by remember { mutableIntStateOf(0) }
+    val me = GitHub.me ?: return
+    val scope = rememberCoroutineScope()
+    BackHandler(find.isNotBlank()) { find = ""; typed = "" }
+    Column(modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(typed, { typed = it; if (it.isBlank()) find = "" }, Modifier.weight(1f), singleLine = true, shape = CircleShape, placeholder = { Text(L("Search GitHub")) },
+                leadingIcon = { Icon(Icons.Outlined.Search, null) }, trailingIcon = if (typed.isNotEmpty()) ({ IconButton({ typed = ""; find = "" }) { Icon(Icons.Outlined.Close, null) } }) else null,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { find = typed.trim() }))
+            Box(Modifier.padding(start = 10.dp).clip(CircleShape).clickable { people = true }) { Face(me.pic, 38) }
+        }
+        if (find.isBlank()) Chips(listOf("repos" to L("Repositories"), "bell" to L("Notifications"), "mine" to L("Issues & pull requests"), "star" to L("Starred")), tab) { tab = it }
+        key(me.user) {
+            when {
+                find.isNotBlank() -> RepoList("search/repositories?per_page=40&q=" + GitHub.ref(find), tick)
+                tab == "repos" -> RepoList("user/repos?sort=pushed&per_page=100", tick)
+                tab == "star" -> RepoList("user/starred?per_page=100", tick)
+                tab == "mine" -> {
+                    val d = gitData("issues?filter=all&state=open&sort=updated&per_page=100", tick); val l = remember(d.arr) { list(d.arr) }
+                    LazyColumn(Modifier.fillMaxSize()) {
+                        items(l, key = { it.optLong("id") }) { IssueRow(it, it.optJSONObject("repository")?.str("full_name").orEmpty(), true) }
+                        status(d, l.isEmpty())
+                    }
+                }
+                else -> {
+                    val d = gitData("notifications?all=true&per_page=50", tick) { 60 }; val l = remember(d.arr) { list(d.arr) }
+                    LazyColumn(Modifier.fillMaxSize()) {
+                        items(l, key = { it.str("id") }) { o ->
+                            val s = o.optJSONObject("subject") ?: JSONObject(); val repo = o.optJSONObject("repository")?.str("full_name").orEmpty(); val kind = s.str("type")
+                            Entry({ Mark(when (kind) { "Issue" -> Icons.Outlined.Adjust; "PullRequest" -> Icons.AutoMirrored.Outlined.CallMerge; "Release" -> Icons.Outlined.NewReleases; "CheckSuite" -> Icons.Outlined.Build; else -> Icons.Outlined.Notifications }, if (o.optBoolean("unread")) Color.White else Dim) },
+                                s.str("title"), repo + " · " + ago(o.str("updated_at")), o.optBoolean("unread")) {
+                                if (o.optBoolean("unread")) scope.act({ tick++ }) { GitHub.send("PATCH", "notifications/threads/" + o.str("id")) }
+                                val n = s.str("url").substringAfterLast('/').toIntOrNull()
+                                Nav.push(if ((kind == "Issue" || kind == "PullRequest") && n != null) Screen.GitTalk(repo, n) else Screen.GitRepo(repo, when (kind) { "CheckSuite" -> "builds"; "Release" -> "releases"; else -> "code" }))
+                            }
+                        }
+                        status(d, l.isEmpty())
+                    }
+                }
+            }
+        }
+    }
+    if (people) GitAccounts { people = false }
+}
+
+@Composable
+private fun RepoList(path: String, tick: Int) {
+    val d = gitData(path, tick)
+    val l = remember(d.text) { list(d.arr ?: d.obj?.optJSONArray("items")).distinctBy { it.str("full_name") } }
+    // a hundred at a time; more come when the end is near
+    val more = remember(path) { mutableStateListOf<JSONObject>() }
+    var page by remember(path) { mutableIntStateOf(1) }
+    var end by remember(path) { mutableStateOf(false) }
+    val state = rememberLazyListState()
+    LaunchedEffect(path, l.size) {
+        if (l.size < 100) return@LaunchedEffect
+        snapshotFlow { (state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) > state.layoutInfo.totalItemsCount - 30 }.collect { near ->
+            if (near && !end) runCatching { list(JSONArray(GitHub.get("$path&page=${page + 1}"))) }.onSuccess { n -> page++; if (n.size < 100) end = true; val have = (l + more).mapTo(HashSet()) { it.str("full_name") }; more.addAll(n.filter { have.add(it.str("full_name")) }) }.onFailure { if (it is CancellationException) throw it }
+        }
+    }
+    LazyColumn(Modifier.fillMaxSize(), state) {
+        items(l + more, key = { it.str("full_name") }) { o ->
+            Entry({ Face(o.optJSONObject("owner")?.str("avatar_url").orEmpty()) }, o.str("full_name"),
+                listOf(o.str("description"), listOf(o.str("language"), ago(o.str("pushed_at"))).filter { it.isNotBlank() }.joinToString(" · ")).filter { it.isNotBlank() }.joinToString("\n"), end = {
+                    if (o.optBoolean("private")) Icon(Icons.Outlined.Lock, null, Modifier.padding(end = 8.dp).size(15.dp), tint = Dim)
+                    if (o.optInt("stargazers_count") > 0) { Icon(Icons.Outlined.StarBorder, null, Modifier.size(15.dp), tint = Dim); Text(" " + count(o.optInt("stargazers_count")), color = Dim, fontSize = 13.sp) }
+                }) { Nav.push(Screen.GitRepo(o.str("full_name"))) }
+        }
+        status(d, l.isEmpty())
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun GitAccounts(close: () -> Unit) {
+    var add by remember { mutableStateOf(!GitHub.on) }
+    if (add) { GitSignIn { if (GitHub.on) add = false; close() }; return }
+    ModalBottomSheet(close, containerColor = Color.Black, contentColor = Color.White) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 12.dp)) {
+            GitHub.accounts.forEach { a ->
+                Entry({ Face(a.pic) }, a.user, "", end = {
+                    if (a === GitHub.me) Icon(Icons.Outlined.Check, null)
+                    IconButton({ GitHub.remove(a.user); if (!GitHub.on) close() }) { Icon(Icons.AutoMirrored.Outlined.Logout, L("Sign out"), tint = Dim) }
+                }) { GitHub.use(a.user); close() }
+            }
+            Entry({ Mark(Icons.Outlined.Add, Color.White) }, L("Add another account"), "") { add = true }
+        }
+    }
+}
+
+/** GitHub's own page makes the token: signing in and pressing its green button is all there is to do. */
+@android.annotation.SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun GitSignIn(close: () -> Unit) = androidx.compose.ui.window.Dialog(close, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var page by remember { mutableStateOf<android.webkit.WebView?>(null) }
+    var web by remember { mutableStateOf(false) }
+    var token by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var err by remember { mutableStateOf("") }
+    fun take(t: String) {
+        if (busy) return
+        busy = true; err = ""
+        scope.launch {
+            try { GitHub.signIn(t); runCatching { Engine.cookies("github").removeAllCookies(null) }; close() } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { err = if ((e as? GitError)?.code == 401) L("GitHub does not know this token") else e.message ?: "Error"; web = false }
+            busy = false
+        }
+    }
+    LaunchedEffect(web) {
+        while (web && !busy) {
+            delay(1000)
+            val u = android.net.Uri.parse(page?.url.orEmpty())
+            // only where GitHub shows a new token
+            if (u.host == "github.com" && u.path.orEmpty().startsWith("/settings/tokens")) page?.evaluateJavascript("(function(){var e=document.querySelector('#new-oauth-token');var t=(e?e.textContent||e.value:'')||'';var m=t.match(/gh[pousr]_[A-Za-z0-9_]{30,}/);return m?m[0]:''})()") { r -> r.trim('"').takeIf { it.startsWith("gh") }?.let { take(it) } }
+        }
+    }
+    BackHandler { if (web && page?.canGoBack() == true) page?.goBack() else if (web) web = false else close() }
+    Amoled { Column(Modifier.fillMaxSize().background(Color.Black).systemBarsPadding().imePadding()) {
+        Row(Modifier.fillMaxWidth().padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton({ if (web) web = false else close() }) { Icon(Icons.Outlined.Close, L("Close")) }
+            Text(if (web) L("Sign in, then press \"Generate token\" at the bottom. Booper goes on by itself.") else "GitHub", Modifier.weight(1f), fontSize = if (web) 14.sp else 20.sp)
+        }
+        if (busy) Wheel()
+        else if (web) AndroidView({ c -> android.webkit.WebView(c).also { w ->
+            Engine.useProfile(w, "github"); page = w
+            w.settings.apply { javaScriptEnabled = true; domStorageEnabled = true }
+            w.webViewClient = android.webkit.WebViewClient(); w.webChromeClient = android.webkit.WebChromeClient()
+            w.loadUrl(GitHub.NEW_TOKEN)
+        } }, Modifier.fillMaxSize(), onRelease = { page = null; it.destroy() })
+        else Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Icon(painterResource(R.drawable.ic_net_github), null, Modifier.size(54.dp), tint = Color.White)
+            Text(L("Your repositories, issues as chats, builds, downloads and commits, in Social."), color = Dim, fontSize = 15.sp)
+            Button({ web = true }, Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(Color.White, Color.Black)) { Text(L("Sign in with GitHub"), Modifier.padding(6.dp)) }
+            Text(L("Or paste a token (repo, workflow, notifications, read:user)"), Modifier.padding(top = 14.dp), color = Dim, fontSize = 14.sp)
+            OutlinedTextField(token, { token = it.trim() }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Token") }, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+            if (err.isNotBlank()) Text(err, color = Red)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton({ take(token) }, enabled = token.length > 20) { Text(L("Connect")) }
+                TextButton({ runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(GitHub.NEW_TOKEN))) } }) { Text(L("Make one in the browser")) }
+            }
+        }
+    } }
+}
+
+@Composable
+internal fun GitRepoScreen(repo: String, start: String) {
+    val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
+    var tab by rememberSaveable { mutableStateOf(start) }
+    var tick by remember { mutableIntStateOf(0) }
+    val info = gitData("repos/$repo", tick)
+    val o = info.obj
+    var star by remember { mutableStateOf<Boolean?>(null) }
+    var branch by rememberSaveable { mutableStateOf("") }
+    var branches by remember { mutableStateOf(false) }
+    val ref = branch.ifBlank { o?.str("default_branch").orEmpty() }
+    val push = o?.optJSONObject("permissions")?.optBoolean("push") == true
+    LaunchedEffect(repo) { runCatching { star = GitHub.yes("user/starred/$repo") } }
+    Page(repo.substringAfter('/'), repo.substringBefore('/') + (if (o?.optBoolean("private") == true) " · " + L("Private") else ""), {
+        TextButton({ val on = star != true; star = on; scope.launch { runCatching { GitHub.send(if (on) "PUT" else "DELETE", "user/starred/$repo") }.onFailure { star = !on; toast(it.message) }.onSuccess { tick++ } } }, enabled = star != null) {
+            Icon(if (star == true) Icons.Outlined.Star else Icons.Outlined.StarBorder, L("Star"), tint = if (star == true) Color(0xFFFFC107) else Color.White); Text(" " + count(o?.optInt("stargazers_count") ?: 0), color = Color.White)
+        }
+        IconButton({ tick++ }) { Icon(Icons.Outlined.Refresh, L("Refresh")) }
+        IconButton({ runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/$repo"))) } }) { Icon(Icons.Outlined.OpenInBrowser, L("Open in browser")) }
+    }) {
+        Chips(listOf("code" to L("Code"), "issues" to "Issues", "pulls" to "Pull requests", "builds" to L("Builds"), "releases" to L("Downloads"), "commits" to "Commits"), tab) { tab = it }
+        if (o == null) { if (info.err.isNotBlank()) Note(info.err, true) else Wheel(); return@Page }
+        if (tab == "code" || tab == "commits") Row(Modifier.padding(start = 14.dp, bottom = 4.dp).clip(CircleShape).border(1.dp, Line, CircleShape).clickable { branches = true }.padding(horizontal = 14.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.AccountTree, null, Modifier.size(16.dp)); Text(ref, Modifier.padding(horizontal = 8.dp).widthIn(max = 260.dp), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis); Icon(Icons.Outlined.ExpandMore, null, Modifier.size(16.dp))
+        }
+        key(tab) { when (tab) {
+            "code" -> if (ref.isNotBlank()) Files(repo, ref, push, o.str("description"), tick) { tick++ }
+            "issues", "pulls" -> Issues(repo, tab == "pulls", tick)
+            "builds" -> Builds(repo, o.str("default_branch"), push, tick)
+            "releases" -> Releases(repo, tick)
+            else -> {
+                val d = gitData("repos/$repo/commits?per_page=60&sha=" + GitHub.ref(ref), tick); val l = remember(d.arr) { list(d.arr) }
+                LazyColumn(Modifier.fillMaxSize()) {
+                    items(l, key = { it.str("sha") }) { c ->
+                        val m = c.optJSONObject("commit") ?: JSONObject(); val by = m.optJSONObject("author")
+                        Entry({ Face(c.optJSONObject("author")?.str("avatar_url").orEmpty()) }, m.str("message").lineSequence().first(), by?.str("name").orEmpty() + " · " + ago(by?.str("date").orEmpty()) + " · " + c.str("sha").take(7)) { Nav.push(Screen.GitDiff(repo, "commits/" + c.str("sha"), m.str("message").lineSequence().first())) }
+                    }
+                    status(d, l.isEmpty())
+                }
+            }
+        } }
+    }
+    if (branches) PickBranch(repo, ref, { branches = false }) { branch = it }
+}
+
+@Composable
+private fun PickBranch(repo: String, now: String, close: () -> Unit, pick: (String) -> Unit) = AlertDialog(close, { TextButton(close) { Text(L("Close")) } }, containerColor = Color.Black, title = { Text(L("Branch")) }, text = {
+    val d = gitData("repos/$repo/branches?per_page=100"); val l = remember(d.arr) { list(d.arr).map { it.str("name") } }
+    LazyColumn {
+        items(l) { b -> Row(Modifier.fillMaxWidth().clickable { pick(b); close() }.padding(vertical = 12.dp)) { Text(b, Modifier.weight(1f), fontWeight = if (b == now) FontWeight.Bold else FontWeight.Normal); if (b == now) Icon(Icons.Outlined.Check, null) } }
+        status(d, l.isEmpty())
+    }
+})
+
+/** The folders of a branch; the readme below the first one. */
+@Composable
+private fun Files(repo: String, ref: String, push: Boolean, about: String, tick: Int, changed: () -> Unit) {
+    var at by rememberSaveable(ref) { mutableStateOf("") }
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var up by remember { mutableStateOf<android.net.Uri?>(null) }
+    var fresh by remember { mutableStateOf(false) }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { up = it }
+    BackHandler(at.isNotEmpty()) { at = at.substringBeforeLast('/', "") }
+    val d = gitData("repos/$repo/contents/" + GitHub.enc(at) + "?ref=" + GitHub.ref(ref), tick)
+    val l = remember(d.arr) { list(d.arr).sortedWith(compareBy({ it.str("type") != "dir" }, { it.str("name").lowercase() })) }
+    val readme = l.firstOrNull { it.str("name").equals("readme.md", true) }
+    val text = gitData(readme?.let { "repos/$repo/contents/" + GitHub.enc(it.str("path")) + "?ref=" + GitHub.ref(ref) }.orEmpty(), tick)
+    val shown = remember(text.obj) { text.obj?.str("content")?.let { c -> runCatching { String(android.util.Base64.decode(c, android.util.Base64.DEFAULT)) }.getOrNull() } }
+    LazyColumn(Modifier.fillMaxSize()) {
+        if (at.isEmpty() && about.isNotBlank()) item { Text(about, Modifier.padding(horizontal = 18.dp, vertical = 8.dp), fontSize = 15.sp, color = Color(0xFFD0D0D4)) }
+        if (push) item { Row(Modifier.padding(horizontal = 8.dp)) {
+            TextButton({ fresh = true }) { Icon(Icons.Outlined.NoteAdd, null, Modifier.size(18.dp)); Text(L("New file"), Modifier.padding(start = 6.dp)) }
+            TextButton({ runCatching { pick.launch("*/*") } }) { Icon(Icons.Outlined.UploadFile, null, Modifier.size(18.dp)); Text(L("Upload from phone"), Modifier.padding(start = 6.dp)) }
+        } }
+        if (at.isNotEmpty()) item { Entry({ Mark(Icons.Outlined.ArrowUpward) }, "..", at) { at = at.substringBeforeLast('/', "") } }
+        items(l, key = { it.str("path") }) { f ->
+            val dir = f.str("type") == "dir"
+            Entry({ Mark(if (dir) Icons.Outlined.Folder else Icons.Outlined.Description, if (dir) Blue else Dim) }, f.str("name"), if (dir) "" else bytes(f.optLong("size"))) { if (dir) at = f.str("path") else Nav.push(Screen.GitFile(repo, f.str("path"), ref, push)) }
+        }
+        // an empty repository answers that nothing was found
+        if (d.code == 404 && at.isEmpty() && d.text == null) item { Note(L("Nothing here")) } else status(d, l.isEmpty())
+        shown?.let { item { Box(Modifier.padding(16.dp).fillMaxWidth().border(1.dp, Line, RoundedCornerShape(16.dp)).padding(16.dp)) { MarkdownText(it, 15f) } } }
+    }
+    if (fresh) { var name by remember { mutableStateOf("") }
+        AlertDialog({ fresh = false }, { TextButton({ fresh = false; Nav.push(Screen.GitFile(repo, (if (at.isEmpty()) "" else "$at/") + name.trim().trim('/'), ref, true, true)) }, enabled = name.isNotBlank()) { Text(L("Next")) } }, containerColor = Color.Black, title = { Text(L("New file")) },
+            text = { OutlinedTextField(name, { name = it }, singleLine = true, label = { Text(L("Name")) }) }) }
+    up?.let { u ->
+        var name by remember(u) { mutableStateOf(runCatching { ctx.contentResolver.query(u, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null } }.getOrNull() ?: "file") }
+        Commit(L("Upload from phone"), ref, "Add $name", { up = null }, { OutlinedTextField(name, { name = it }, singleLine = true, label = { Text(L("Name")) }) }) { msg ->
+            val b = withContext(Dispatchers.IO) { ctx.contentResolver.openInputStream(u)!!.use { it.readBytes() } }
+            if (b.size > 40_000_000) error(L("This file is too big"))
+            val path = (if (at.isEmpty()) "" else "$at/") + name.trim().trim('/')
+            GitHub.commit(repo, path, b, msg, ref, l.firstOrNull { it.str("path") == path }?.str("sha").orEmpty())
+            up = null; toast(L("Pushed")); changed()
+        }
+    }
+}
+
+@Composable
+private fun Commit(title: String, branch: String, start: String, close: () -> Unit, more: @Composable () -> Unit = {}, go: suspend (String) -> Unit) {
+    var msg by remember { mutableStateOf(start) }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    AlertDialog({ if (!busy) close() }, { TextButton({ busy = true; scope.launch { try { go(msg.trim()) } catch (e: CancellationException) { throw e } catch (e: Exception) { toast(e.message) } finally { busy = false } } }, enabled = !busy && msg.isNotBlank()) { Text(if (busy) L("Working…") else "Push") } },
+        dismissButton = { TextButton(close, enabled = !busy) { Text(L("Cancel")) } }, containerColor = Color.Black, title = { Text(title) },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { more(); OutlinedTextField(msg, { msg = it }, label = { Text(L("Commit message")) }); Text("→ $branch", color = Dim, fontSize = 13.sp) } })
+}
+
+@Composable
+internal fun GitFileScreen(repo: String, path: String, ref: String, push: Boolean, fresh: Boolean) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val name = path.substringAfterLast('/')
+    var sha by remember { mutableStateOf("") }
+    var text by remember { mutableStateOf<String?>(if (fresh) "" else null) }
+    var draft by remember { mutableStateOf<String?>(if (fresh) "" else null) }
+    var other by remember { mutableStateOf(false) }
+    var err by remember { mutableStateOf("") }
+    var save by remember { mutableStateOf(false) }
+    var leave by remember { mutableStateOf(false) }
+    var tick by remember { mutableIntStateOf(0) }
+    val url = "repos/$repo/contents/" + GitHub.enc(path) + "?ref=" + GitHub.ref(ref)
+    LaunchedEffect(tick) {
+        if (fresh && tick == 0) return@LaunchedEffect
+        try {
+            val o = JSONObject(GitHub.get(url)); sha = o.str("sha")
+            val b = withContext(Dispatchers.Default) { if (o.str("encoding") == "base64") android.util.Base64.decode(o.str("content"), android.util.Base64.DEFAULT) else null }
+            if (b == null || b.size > 400_000 || b.any { it == 0.toByte() }) other = true else text = String(b)
+        } catch (e: CancellationException) { throw e } catch (e: Exception) { err = e.message ?: "Error" }
+    }
+    val dirty = draft != null && draft != text
+    BackHandler(draft != null) { if (dirty) leave = true else if (fresh) Nav.pop() else draft = null }
+    Page(name, path, {
+        if (draft != null) TextButton({ save = true }, enabled = dirty || (fresh && tick == 0)) { Text("Push") }
+        else {
+            if (push && text != null) IconButton({ draft = text }) { Icon(Icons.Outlined.Edit, L("Edit")) }
+            // the listing of its folder knows the file by its content's number, however big it is
+            if (sha.isNotBlank()) IconButton({ scope.act { openFile(ctx, rawFile(repo, path, ref, name), name) } }) { Icon(Icons.Outlined.OpenInNew, L("Open")) }
+        }
+    }) {
+        val t = text; val e = draft
+        when {
+            e != null -> BasicTextField(e, { draft = it }, Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp), textStyle = TextStyle(Color(0xFFE4E4E4), 13.5.sp, fontFamily = FontFamily.Monospace, lineHeight = 19.sp), cursorBrush = SolidColor(Color.White),
+                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false))
+            err.isNotBlank() -> Note(err, true)
+            other -> Note(L("This file can not be shown here; open it with the button above."))
+            t == null -> Wheel()
+            name.endsWith(".md", true) -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) { MarkdownText(t, 15f) }
+            else -> { val lines = remember(t) { t.lines() }
+                androidx.compose.foundation.text.selection.SelectionContainer(Modifier.fillMaxSize()) { LazyColumn(Modifier.fillMaxSize().padding(horizontal = 10.dp)) { items(lines.size) { i -> Row {
+                    androidx.compose.foundation.text.selection.DisableSelection { Text("${i + 1}", Modifier.width(38.dp), color = Color(0xFF55555A), fontSize = 12.sp, fontFamily = FontFamily.Monospace, lineHeight = 18.sp) }
+                    Text(lines[i], color = Color(0xFFE4E4E4), fontSize = 12.5.sp, fontFamily = FontFamily.Monospace, lineHeight = 18.sp)
+                } } } } }
+        }
+    }
+    if (save) Commit(name, ref, (if (sha.isBlank()) "Add " else "Update ") + name, { save = false }) { msg ->
+        val now = draft.orEmpty(); GitHub.commit(repo, path, now.toByteArray(), msg, ref, sha)
+        save = false; text = now; draft = null; tick++; toast(L("Pushed"))
+    }
+    if (leave) AlertDialog({ leave = false }, { TextButton({ leave = false; draft = null; if (text.isNullOrEmpty() && sha.isBlank()) Nav.pop() }) { Text(L("Discard")) } }, dismissButton = { TextButton({ leave = false }) { Text(L("Cancel")) } }, containerColor = Color.Black, title = { Text(L("Discard the changes?")) })
+}
+/** Big files come through their blob, which has no size limit worth naming. */
+private suspend fun rawFile(repo: String, path: String, ref: String, name: String): java.io.File {
+    val o = JSONObject(GitHub.get("repos/$repo/contents/" + GitHub.enc(path) + "?ref=" + GitHub.ref(ref)))
+    val b = if (o.str("encoding") == "base64") o.str("content") else JSONObject(GitHub.get("repos/$repo/git/blobs/" + o.str("sha"))).str("content")
+    return withContext(Dispatchers.IO) { java.io.File(GitHub.dir(), name.trimStart('.').ifBlank { "file" }).apply { writeBytes(android.util.Base64.decode(b, android.util.Base64.DEFAULT)) } }
+}
+
+@Composable
+private fun Issues(repo: String, pulls: Boolean, tick: Int) {
+    var state by rememberSaveable { mutableStateOf("open") }
+    var new by remember { mutableStateOf(false) }
+    // GitHub counts pull requests among the issues
+    val d = gitData(if (pulls) "repos/$repo/pulls?state=$state&sort=updated&direction=desc&per_page=100" else "repos/$repo/issues?state=$state&sort=updated&per_page=100", tick)
+    val l = remember(d.arr) { list(d.arr).filter { pulls || !it.has("pull_request") }.onEach { if (pulls && !it.has("pull_request")) it.put("pull_request", JSONObject()) } }
+    Box(Modifier.fillMaxSize()) {
+        Column {
+            Chips(listOf("open" to L("Open now"), "closed" to L("Closed")), state) { state = it }
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 90.dp)) { items(l, key = { it.optLong("id") }) { IssueRow(it, repo, false) }; status(d, l.isEmpty()) }
+        }
+        if (!pulls) FloatingActionButton({ new = true }, Modifier.align(Alignment.BottomEnd).padding(18.dp), containerColor = Color.White, contentColor = Color.Black) { Icon(Icons.Outlined.Add, L("New issue")) }
+    }
+    if (new) {
+        var title by remember { mutableStateOf("") }; var body by remember { mutableStateOf("") }; var busy by remember { mutableStateOf(false) }; val scope = rememberCoroutineScope()
+        AlertDialog({ if (!busy) new = false }, { TextButton({ busy = true; scope.launch {
+            runCatching { JSONObject(GitHub.send("POST", "repos/$repo/issues", JSONObject().put("title", title.trim()).put("body", body))) }.onSuccess { new = false; Nav.push(Screen.GitTalk(repo, it.optInt("number"))) }.onFailure { toast(it.message) }; busy = false
+        } }, enabled = title.isNotBlank() && !busy) { Text(L("Send")) } }, dismissButton = { TextButton({ new = false }) { Text(L("Cancel")) } }, containerColor = Color.Black, title = { Text(L("New issue")) },
+            text = { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { OutlinedTextField(title, { title = it }, label = { Text(L("Title")) }); OutlinedTextField(body, { body = it }, label = { Text(L("Message")) }, minLines = 4) } })
+    }
+}
+
+/** An issue or a pull request as a chat. */
+@Composable
+internal fun GitTalkScreen(repo: String, n: Int) {
+    val scope = rememberCoroutineScope()
+    var tick by remember { mutableIntStateOf(0) }
+    val d = gitData("repos/$repo/issues/$n", tick) { 20 }
+    val o = d.obj
+    val pr = o?.has("pull_request") == true
+    val more = gitData(if (pr) "repos/$repo/pulls/$n" else "", tick)
+    val total = o?.optInt("comments") ?: 0
+    // the newest hundred first, older ones when asked for
+    var from by remember { mutableIntStateOf(0) }
+    val last = maxOf(1, (total + 99) / 100)
+    val shown = remember { mutableStateMapOf<Int, List<JSONObject>>() }
+    var err by remember { mutableStateOf("") }
+    LaunchedEffect(o?.str("updated_at"), from, tick) {
+        if (o == null) return@LaunchedEffect
+        val first = if (from == 0) last else from
+        for (p in first..last) try { if (p >= last - 1 || p !in shown) shown[p] = list(JSONArray(GitHub.get("repos/$repo/issues/$n/comments?per_page=100&page=$p"))) } catch (e: CancellationException) { throw e } catch (e: Exception) { err = e.message ?: "Error" }
+    }
+    val talk = shown.toSortedMap().values.flatten().distinctBy { it.optLong("id") }
+    var text by rememberSaveable { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var merge by remember { mutableStateOf(false) }
+    val state = rememberLazyListState()
+    var seen by remember { mutableIntStateOf(0) }
+    LaunchedEffect(talk.size) { if (talk.size > seen && (seen == 0 || !state.canScrollForward)) state.scrollToItem(talk.size + 3); seen = talk.size }
+    val open = o?.str("state") == "open"
+    val push = gitData("repos/$repo").obj?.optJSONObject("permissions")?.optBoolean("push") == true
+    val mine = o?.optJSONObject("user")?.str("login") == GitHub.me?.user
+    Page(o?.str("title") ?: "#$n", "$repo #$n", {
+        if (pr) IconButton({ Nav.push(Screen.GitDiff(repo, "pulls/$n/files?per_page=100", "#$n")) }) { Icon(Icons.Outlined.Difference, L("Changed files")) }
+        if (pr && open && push && !o!!.optBoolean("draft")) IconButton({ merge = true }) { Icon(Icons.AutoMirrored.Outlined.CallMerge, "Merge", tint = Green) }
+        if (o != null && (push || mine)) TextButton({ scope.act({ tick++ }) { GitHub.send("PATCH", "repos/$repo/issues/$n", JSONObject().put("state", if (open) "closed" else "open")) } }, enabled = !(pr && more.obj?.optBoolean("merged") == true)) { Text(if (open) L("Close it") else L("Reopen")) }
+    }) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (o == null) item { if (d.err.isNotBlank()) Note(d.err, true) else Wheel() }
+            else {
+                item { val (i, c) = issueIcon(o.apply { more.obj?.let { put("merged_at", it.str("merged_at")) } })
+                    Row(verticalAlignment = Alignment.CenterVertically) { Mark(i, c); Text(" " + (if (more.obj?.optBoolean("merged") == true) L("Merged") else if (open) L("Open now") else L("Closed")) + (more.obj?.let { " · ${it.optJSONObject("head")?.str("ref")} → ${it.optJSONObject("base")?.str("ref")} · +${it.optInt("additions")} −${it.optInt("deletions")}" } ?: ""), color = Dim, fontSize = 13.sp) } }
+                item { Bubble(o) }
+                item { val first = shown.keys.minOrNull() ?: 1; if (first > 1) TextButton({ from = first - 1 }) { Text(L("Earlier messages")) } }
+                items(talk, key = { it.optLong("id") }) { Bubble(it) }
+                if (err.isNotBlank()) item { Note(err, true) }
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.Bottom) {
+            OutlinedTextField(text, { text = it }, Modifier.weight(1f), placeholder = { Text(L("Message")) }, shape = RoundedCornerShape(26.dp), maxLines = 6)
+            IconButton({ busy = true; scope.launch {
+                runCatching { JSONObject(GitHub.send("POST", "repos/$repo/issues/$n/comments", JSONObject().put("body", text))) }.onSuccess { c -> text = ""; shown[last] = shown[last].orEmpty() + c; tick++ }.onFailure { toast(it.message) }; busy = false
+            } }, Modifier.padding(start = 8.dp, bottom = 4.dp).clip(CircleShape).background(if (text.isBlank() || busy) Color(0xFF1C1C1E) else Color.White), enabled = text.isNotBlank() && !busy) { Icon(Icons.AutoMirrored.Outlined.Send, L("Send"), tint = if (text.isBlank() || busy) Dim else Color.Black) }
+        }
+    }
+    if (merge) AlertDialog({ merge = false }, {}, containerColor = Color.Black, title = { Text(L("Merge this pull request?")) }, text = { Column {
+        val m = more.obj
+        Text("${m?.optJSONObject("head")?.str("ref")} → ${m?.optJSONObject("base")?.str("ref")}", color = Dim)
+        if (m?.str("mergeable_state") == "dirty") Text(L("It has conflicts, GitHub will refuse."), color = Red)
+        listOf("squash" to L("As one commit"), "merge" to L("With all commits"), "rebase" to "Rebase").forEach { (k, name) ->
+            // the version that was looked at, not one pushed since
+            TextButton({ merge = false; scope.act({ tick++; toast(L("Merged")) }) { GitHub.send("PUT", "repos/$repo/pulls/$n/merge", JSONObject().put("merge_method", k).put("sha", m?.optJSONObject("head")?.str("sha").orEmpty())) } }, enabled = m != null) { Text(name) }
+        }
+    } }, dismissButton = { TextButton({ merge = false }) { Text(L("Cancel")) } })
+}
+@Composable
+private fun Bubble(o: JSONObject) {
+    val by = o.optJSONObject("user"); val me = by?.str("login") == GitHub.me?.user
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = if (me) Arrangement.End else Arrangement.Start) {
+        if (!me) { Face(by?.str("avatar_url").orEmpty(), 30); Spacer(Modifier.width(8.dp)) }
+        Column(Modifier.weight(1f, false).widthIn(max = 330.dp).clip(RoundedCornerShape(20.dp)).background(if (me) Color(0xFF1B3A5C) else Color(0xFF1A1A1C)).padding(horizontal = 14.dp, vertical = 10.dp)) {
+            if (!me) Text(by?.str("login").orEmpty(), color = nameColor(by?.str("login").orEmpty()), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            val t = o.str("body").replace(Regex("(?s)<!--.*?-->"), "").trim()
+            if (t.isBlank()) Text(L("No text"), color = Dim) else MarkdownText(t, 15f)
+            Text(ago(o.str("created_at")), Modifier.align(Alignment.End), color = Dim, fontSize = 11.sp)
+        }
+    }
+}
+
+@Composable
+internal fun GitDiffScreen(repo: String, what: String, title: String) = Page(title, repo) {
+    val d = gitData("repos/$repo/$what"); val l = remember(d.text) { list(d.arr ?: d.obj?.optJSONArray("files")) }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        items(l, key = { it.str("filename") }) { f -> Column {
+            Text(f.str("filename"), fontSize = 14.sp, fontWeight = FontWeight.SemiBold); Text("+${f.optInt("additions")} −${f.optInt("deletions")}", Modifier.padding(bottom = 6.dp), color = Dim, fontSize = 12.sp)
+            if (f.str("patch").isNotBlank()) DiffView(f.str("patch").lines())
+        } }
+        status(d, l.isEmpty())
+    }
+}
+
+private fun runMark(o: JSONObject): Pair<ImageVector, Color> = when {
+    o.str("status") != "completed" -> Icons.Outlined.Pending to Yellow
+    o.str("conclusion") == "success" -> Icons.Outlined.CheckCircle to Green
+    o.str("conclusion") in setOf("skipped", "cancelled", "neutral") -> Icons.Outlined.RemoveCircleOutline to Dim
+    else -> Icons.Outlined.Cancel to Red
+}
+@Composable private fun RunIcon(o: JSONObject) { val (i, c) = runMark(o); if (o.str("status") == "in_progress") CircularProgressIndicator(Modifier.size(20.dp), color = c, strokeWidth = 2.dp) else Mark(i, c) }
+
+@Composable
+private fun Builds(repo: String, main: String, push: Boolean, tick0: Int) {
+    var tick by remember { mutableIntStateOf(0) }
+    var start by remember { mutableStateOf(false) }
+    val d = gitData("repos/$repo/actions/runs?per_page=40", tick + tick0) { g -> if (list(g.obj?.optJSONArray("workflow_runs")).any { it.str("status") != "completed" }) 8 else 30 }
+    val l = remember(d.obj) { list(d.obj?.optJSONArray("workflow_runs")) }
+    Column {
+        if (push) Button({ start = true }, Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), colors = ButtonDefaults.buttonColors(Color.White, Color.Black)) { Icon(Icons.Outlined.PlayArrow, null); Text(L("Start a build"), Modifier.padding(6.dp)) }
+        LazyColumn(Modifier.fillMaxSize()) {
+            items(l, key = { it.optLong("id") }) { r -> Entry({ RunIcon(r) }, r.str("display_title"), "${r.str("name")} #${r.optInt("run_number")} · ${r.str("head_branch")} · ${ago(r.str("created_at"))}") { Nav.push(Screen.GitRun(repo, r.optLong("id"))) } }
+            status(d, l.isEmpty())
+        }
+    }
+    if (start) StartBuild(repo, main, { start = false }) { start = false; tick++ }
+}
+
+@Composable
+private fun StartBuild(repo: String, main: String, close: () -> Unit, done: () -> Unit) {
+    val d = gitData("repos/$repo/actions/workflows?per_page=100"); val all = remember(d.obj) { list(d.obj?.optJSONArray("workflows")).filter { it.str("state") == "active" && it.str("path").startsWith(".github/") } }
+    var ref by remember { mutableStateOf(main) }
+    var which by remember { mutableStateOf<JSONObject?>(null) }
+    var asks by remember { mutableStateOf<List<GitHub.Input>?>(null) }
+    var why by remember { mutableStateOf("") }
+    val say = remember { mutableStateMapOf<String, String>() }
+    var branch by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(all) { if (which == null && all.size == 1) which = all[0] }
+    LaunchedEffect(which, ref) {
+        val w = which ?: return@LaunchedEffect
+        asks = null; why = ""; say.clear()
+        try {
+            val o = JSONObject(GitHub.get("repos/$repo/contents/" + GitHub.enc(w.str("path")) + "?ref=" + GitHub.ref(ref)))
+            asks = GitHub.inputs(String(android.util.Base64.decode(o.str("content"), android.util.Base64.DEFAULT)))
+            if (asks == null) why = L("This one has no workflow_dispatch, so it can not be started by hand.")
+            asks?.forEach { say[it.name] = it.start }
+        } catch (e: CancellationException) { throw e } catch (e: Exception) { why = if ((e as? GitError)?.code == 404) L("It does not exist on this branch.") else e.message ?: "Error" }
+    }
+    AlertDialog({ if (!busy) close() }, {
+        TextButton({ busy = true; scope.launch {
+            try {
+                GitHub.send("POST", "repos/$repo/actions/workflows/${which!!.optLong("id")}/dispatches", JSONObject().put("ref", ref).put("inputs", JSONObject(say.filterValues { it.isNotEmpty() })))
+                // it takes GitHub a moment to list it
+                delay(2500); toast(L("Build started")); done()
+            } catch (e: CancellationException) { throw e } catch (e: Exception) { toast(e.message) } finally { busy = false }
+        } }, enabled = asks != null && !busy && asks!!.none { it.must && say[it.name].isNullOrBlank() }) { Text(if (busy) L("Working…") else L("Start")) }
+    }, dismissButton = { TextButton(close) { Text(L("Cancel")) } }, containerColor = Color.Black, title = { Text(L("Start a build")) }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (d.err.isNotBlank()) Note(d.err, true) else if (d.text == null) Wheel() else if (all.isEmpty()) Note(L("This repository has no workflows."))
+            all.forEach { w -> Row(Modifier.fillMaxWidth().clickable { which = w }, verticalAlignment = Alignment.CenterVertically) { RadioButton(which?.optLong("id") == w.optLong("id"), { which = w }); Text(w.str("name")) } }
+            Row(Modifier.clip(CircleShape).border(1.dp, Line, CircleShape).clickable { branch = true }.padding(horizontal = 14.dp, vertical = 8.dp)) { Icon(Icons.Outlined.AccountTree, null, Modifier.size(18.dp)); Text(ref, Modifier.padding(start = 8.dp)) }
+            asks?.forEach { i ->
+                if (i.options.isEmpty()) OutlinedTextField(say[i.name].orEmpty(), { say[i.name] = it }, Modifier.fillMaxWidth(), label = { Text(i.about.ifBlank { i.name } + if (i.must) " *" else "") })
+                else { Text(i.about.ifBlank { i.name }, color = Dim, fontSize = 13.sp); Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) { i.options.forEach { o -> Pill(o, say[i.name] == o) { say[i.name] = o } } } }
+            }
+            if (why.isNotBlank()) Text(why, color = Red, fontSize = 13.sp)
+        }
+    })
+    if (branch) PickBranch(repo, ref, { branch = false }) { ref = it }
+}
+
+@Composable
+internal fun GitRunScreen(repo: String, id: Long) {
+    val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
+    var tick by remember { mutableIntStateOf(0) }
+    val d = gitData("repos/$repo/actions/runs/$id", tick) { if (it.obj?.str("status") != "completed") 6 else 0 }
+    val run = d.obj; val live = run != null && run.str("status") != "completed"
+    val jobs = gitData("repos/$repo/actions/runs/$id/jobs?per_page=100", tick + if (live) 0 else 1000) { if (live) 6 else 0 }
+    val left = gitData("repos/$repo/actions/runs/$id/artifacts?per_page=100", tick + if (live) 0 else 1000)
+    val push = gitData("repos/$repo").obj?.optJSONObject("permissions")?.optBoolean("push") == true
+    var open by remember { mutableStateOf(setOf<Long>()) }
+    var files by remember { mutableStateOf<List<java.io.File>?>(null) }
+    val load = remember { mutableStateMapOf<Long, Int>() }
+    Page(run?.str("display_title") ?: "…", run?.let { "${it.str("name")} #${it.optInt("run_number")} · ${it.str("head_branch")}" }.orEmpty(), {
+        if (push && live) TextButton({ scope.act({ toast(L("Stopping…")) }) { GitHub.send("POST", "repos/$repo/actions/runs/$id/cancel") } }) { Text(L("Stop"), color = Red) }
+        if (push && run != null && !live) TextButton({ scope.act({ tick++ }) { GitHub.send("POST", "repos/$repo/actions/runs/$id/rerun"); delay(2500) } }) { Text(L("Run again")) }
+    }) {
+        val a = remember(left.obj) { list(left.obj?.optJSONArray("artifacts")) }; val l = remember(jobs.obj) { list(jobs.obj?.optJSONArray("jobs")) }
+        LazyColumn(Modifier.fillMaxSize()) {
+            if (a.isNotEmpty()) item { Header(L("Downloads")) }
+            items(a, key = { "a" + it.optLong("id") }) { f -> val key = f.optLong("id")
+                Entry({ Down(load[key]) }, f.str("name"), if (f.optBoolean("expired")) L("Expired") else bytes(f.optLong("size_in_bytes"))) { if (key !in load && !f.optBoolean("expired")) { load[key] = 0; scope.launch {
+                    try { val l2 = GitHub.unpack(GitHub.download("repos/$repo/actions/artifacts/$key/zip", f.str("name") + "-$key.zip") { load[key] = it }); if (l2.size == 1) openFile(ctx, l2[0], l2[0].name) else files = l2 } catch (e: CancellationException) { throw e } catch (e: Exception) { toast(e.message) } finally { load.remove(key) }
+                } } }
+            }
+            item { Header(L("Steps")) }
+            items(l, key = { it.optLong("id") }) { j -> val key = j.optLong("id"); val bad = j.str("conclusion") == "failure"; val on = (key in open) != (bad || j.str("status") == "in_progress")
+                Column {
+                    Entry({ RunIcon(j) }, j.str("name"), ago(j.str("started_at")), end = { if (j.str("status") == "completed") TextButton({ scope.act { val f = GitHub.download("repos/$repo/actions/jobs/$key/logs", "log-$key.txt"); Nav.push(Screen.TextFile(f.absolutePath, j.str("name") + ".txt")) } }) { Text(L("Log")) } }) { open = if (key in open) open - key else open + key }
+                    if (on) list(j.optJSONArray("steps")).forEach { s -> Row(Modifier.padding(start = 64.dp, end = 16.dp, top = 3.dp, bottom = 3.dp), verticalAlignment = Alignment.CenterVertically) { val (i, c) = runMark(s); Icon(i, null, Modifier.size(15.dp), tint = if (s.str("status") == "queued" || s.str("status") == "pending") Dim else c); Text(s.str("name"), Modifier.padding(start = 8.dp), color = Color(0xFFCFCFD3), fontSize = 13.5.sp) } }
+                }
+            }
+            status(jobs, l.isEmpty())
+        }
+    }
+    files?.let { l -> AlertDialog({ files = null }, { TextButton({ files = null }) { Text(L("Close")) } }, containerColor = Color.Black, title = { Text(L("Files")) }, text = { LazyColumn { items(l) { f -> Entry({ Mark(Icons.Outlined.Description) }, f.name, bytes(f.length())) { openFile(ctx, f, f.name) } } } }) }
+}
+@Composable private fun Down(p: Int?) { if (p == null) Mark(Icons.Outlined.Download, Color.White) else if (p in 1..99) CircularProgressIndicator({ p / 100f }, Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp) else CircularProgressIndicator(Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp) }
+
+@Composable
+private fun Releases(repo: String, tick: Int) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val d = gitData("repos/$repo/releases?per_page=30", tick); val l = remember(d.arr) { list(d.arr) }
+    val load = remember { mutableStateMapOf<Long, Int>() }
+    LazyColumn(Modifier.fillMaxSize()) {
+        l.forEach { r ->
+            item(key = r.optLong("id")) { Column(Modifier.padding(start = 18.dp, end = 18.dp, top = 16.dp)) {
+                Text(r.str("name").ifBlank { r.str("tag_name") }, fontSize = 18.sp, fontWeight = FontWeight.SemiBold); Text(r.str("tag_name") + " · " + ago(r.str("published_at")), color = Dim, fontSize = 13.sp)
+                if (r.str("body").isNotBlank()) Box(Modifier.padding(top = 6.dp)) { MarkdownText(r.str("body"), 14f) }
+            } }
+            items(list(r.optJSONArray("assets")), key = { "a" + it.optLong("id") }) { f -> val key = f.optLong("id")
+                Entry({ Down(load[key]) }, f.str("name"), bytes(f.optLong("size")) + " · " + count(f.optInt("download_count")) + " ↓") { if (key !in load) { load[key] = 0; scope.launch {
+                    try { openFile(ctx, GitHub.download("repos/$repo/releases/assets/$key", f.str("name"), f.optLong("size")) { load[key] = it }, f.str("name")) } catch (e: CancellationException) { throw e } catch (e: Exception) { toast(e.message) } finally { load.remove(key) }
+                } } }
+            }
+        }
+        status(d, l.isEmpty())
+    }
+}
