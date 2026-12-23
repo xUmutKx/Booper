@@ -794,6 +794,8 @@ fun CustomizeScreen() {
         item { MenuRow(Icons.Outlined.MoreHoriz, L("Long-press menu"), sub = L("Which actions appear when a chat is held")) { menuPick = true } }
         item { MenuRow(Icons.Outlined.MoreHoriz, L("Chat info rows"), sub = L("Holding a row on that page hides it too")) { infoPick = true } }
         item { SwitchRow(Icons.Outlined.VerticalSplit, L("Open beside another chat"), L("Adds it to chat info: two chats on the screen at once"), s.secondChat) { v -> set { it.copy(secondChat = v) } } }
+        item { SwitchRow(Icons.Outlined.ViewAgenda, L("Recap"), L("A line on top of the inbox; made on this phone, nothing is sent"), Recap.on) { Recap.on = it } }
+        item { MenuRow(Icons.Outlined.ViewAgenda, L("Open the recap"), sub = L("Who wrote what, and about what")) { Nav.push(Screen.Recap) } }
         item { SwitchRow(Icons.Outlined.FavoriteBorder, L("Favorites row"), L("Pinned chats as big avatars on top"), s.showFavorites) { v -> set { it.copy(showFavorites = v) } } }
         if (s.showFavorites) item { SwitchRow(Icons.Outlined.ViewAgenda, L("Favorites in one row"), L("Off: two rows when there are more than 4"), s.favRows == 1) { v -> set { it.copy(favRows = if (v) 1 else 0) } } }
         item { SwitchRow(Icons.Outlined.Link, L("Merge chats automatically"), L("Link the same person's chats on different networks by name"), s.autoMerge) { v -> set { it.copy(autoMerge = v) } } }

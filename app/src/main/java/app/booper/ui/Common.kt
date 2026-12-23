@@ -109,6 +109,7 @@ sealed class Screen {
     data class Place(val key: String, val id: String, val text: String) : Screen()
     data object Stories : Screen()
     data object Blast : Screen()
+    data object Recap : Screen()
     data object Feed : Screen()
     /** A GitHub repository; [tab] is code, issues, pulls, builds, releases or commits. */
     data class GitRepo(val repo: String, val tab: String = "code") : Screen()

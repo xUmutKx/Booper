@@ -4,6 +4,7 @@ package app.booper.ui
 
 import app.booper.engine.LocalGroups
 import app.booper.engine.LocalGroup
+import androidx.compose.material.icons.outlined.Summarize
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.AutoAwesome
@@ -451,6 +452,16 @@ fun InboxScreen() {
                     }
                 }
                 Spacer(Modifier.height(14.dp))
+            }
+            // what came in and is not read yet, told in one line; the whole of it is one tap away
+            if (Recap.on && Ui.space == "inbox" && Ui.query.isBlank()) {
+                val fresh = list.filter { it.unread > 0 && meta[it.key]?.locked != true }
+                if (fresh.isNotEmpty()) item(key = "recap") {
+                    Row(Modifier.fillMaxWidth().clickable { Nav.push(Screen.Recap) }.padding(horizontal = 22.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.Summarize, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant); Spacer(Modifier.width(10.dp))
+                        Text(L("Recap") + " · " + L("%d messages in %d chats").format(fresh.sumOf { it.unread }, fresh.size), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
             }
             if (Ui.query.isNotBlank()) {
                 val nd = normDigits(Ui.query)
@@ -1269,6 +1280,7 @@ fun NewChatScreen() {
             accounts.filter { it.network in aiSites && it.loggedIn && it.enabled }.forEach { a -> item { NewRow(Icons.Outlined.AutoAwesome, a.name) { Nav.pop(); Nav.push(aiHome(a.network, a.id)) } } }
             accounts.filter { it.network == Network.DISCORD && it.loggedIn && it.enabled }.forEach { a -> item { NewRow(Icons.Outlined.Groups, L("Friends and servers") + " · " + a.name) { Nav.pop(); Nav.push(Screen.Discord(a.id)) } } }
             item { NewRow(Icons.Outlined.Add, L("Join with link")) { Nav.pop(); Ui.joinLink = q.takeIf { "/" in it } ?: "" } }
+            if (q.isBlank()) item { NewRow(Icons.Outlined.Summarize, L("Recap")) { Nav.pop(); Nav.push(Screen.Recap) } }
             if (q.isBlank()) item { NewRow(Icons.Outlined.Campaign, L("Blast")) { Nav.pop(); Nav.push(Screen.Blast) } }
             if (q.isBlank()) item { NewRow(Icons.Outlined.Image, L("Social")) { Nav.pop(); Nav.push(Screen.Feed) } }
             if (q.isBlank()) item { NewRow(Icons.Outlined.Mail, L("Mail")) { Nav.pop(); Nav.push(Screen.Mail) } }

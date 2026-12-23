@@ -1,5 +1,7 @@
 package app.booper.engine
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -20,6 +22,42 @@ object GitWatch {
         set(v) { sp().edit().putBoolean("notify", v).apply(); app.booper.service.MailJob.plan(Engine.appContext()); if (v) start() }
     val on get() = GitHub.on && notify
 
+    /** What GitHub tells of, one choice each. */
+    val kinds = listOf("mention", "issue", "pr", "release", "build", "follow", "other")
+    const val RING = 2; const val QUIET = 1; const val OFF = 0
+    private var bump by androidx.compose.runtime.mutableIntStateOf(0)
+    fun mode(kind: String): Int = bump.let { sp().getInt("mode_$kind", RING) }
+    fun setMode(kind: String, v: Int) { sp().edit().putInt("mode_$kind", v).apply(); bump++ }
+
+    /** Followed workflows as "owner/repo|workflow id|name": each finished run of one is told of. */
+    val followed: List<String> get() = bump.let { sp().getString("follow", "").orEmpty().split('\n').filter { it.isNotBlank() } }
+    fun follows(repo: String, workflow: Long) = followed.any { it.startsWith("$repo|$workflow|") }
+    fun follow(repo: String, workflow: Long, name: String, yes: Boolean) {
+        val l = followed.filterNot { it.startsWith("$repo|$workflow|") } + if (yes) listOf("$repo|$workflow|${name.replace('\n', ' ').replace('|', ' ')}") else emptyList()
+        sp().edit().putString("follow", l.joinToString("\n")).remove("ran_$repo|$workflow").apply(); bump++
+        if (yes) start()
+    }
+
+    private suspend fun lookRuns() {
+        followed.forEach { f ->
+            val (repo, wf, name) = f.split('|', limit = 3).takeIf { it.size == 3 } ?: return@forEach
+            val a = org.json.JSONObject(GitHub.get("repos/$repo/actions/workflows/$wf/runs?per_page=10")).optJSONArray("workflow_runs") ?: return@forEach
+            val key = "ran_$repo|$wf"
+            val old = sp().getString(key, null)
+            val told = old.orEmpty().split('\n').toSet()
+            val now = ArrayList<String>()
+            for (i in 0 until a.length()) {
+                val r = a.getJSONObject(i)
+                if (r.optString("status") != "completed") continue
+                val mark = "${r.optLong("id")}.${r.optInt("run_attempt")}"
+                now.add(mark)
+                if (old != null && mark !in told && mode("follow") != OFF)
+                    Notifier.git("run_$mark", repo, "$name #${r.optInt("run_number")}: ${r.optString("conclusion")} · ${r.optString("display_title")}", "CheckSuite", 0, mode("follow") == QUIET)
+            }
+            sp().edit().putString(key, (now + told.filter { it !in now }).take(60).joinToString("\n")).apply()
+        }
+    }
+
     @Synchronized fun start() {
         if (loop?.isActive != true) loop = io.launch { while (isActive) { runCatching { look() }; delay(3 * 60_000L) } }
     }
@@ -39,10 +77,14 @@ object GitWatch {
             // the first look only remembers what is there already
             if (old == null || mark in told || !o.optBoolean("unread")) continue
             val s = o.optJSONObject("subject") ?: continue
+            val kind = if (o.optString("reason").endsWith("mention")) "mention" else when (s.optString("type")) {
+                "Issue" -> "issue"; "PullRequest" -> "pr"; "Release" -> "release"; "CheckSuite", "WorkflowRun" -> "build"; else -> "other" }
+            if (mode(kind) == OFF) continue
             Notifier.git(o.optString("id"), o.optJSONObject("repository")?.optString("full_name").orEmpty(), s.optString("title"), s.optString("type"),
-                s.optString("url").substringAfterLast('/').toIntOrNull() ?: 0)
+                s.optString("url").substringAfterLast('/').toIntOrNull() ?: 0, mode(kind) == QUIET)
         }
         sp().edit().putString(key, (now + told.filter { it !in now }).take(300).joinToString("\n")).apply()
+        runCatching { lookRuns() }
     }
 
     /** A mail GitHub sent about a repository that Booper tells of itself, so it need not ring a second time. */

@@ -238,6 +238,23 @@ internal fun GitAccounts(close: () -> Unit) {
             Entry({ Mark(Icons.Outlined.Notifications, Color.White) }, L("Notifications"), L("Releases, issues and builds of what you watch; GitHub's mail then stays quiet"), end = {
                 androidx.compose.material3.Switch(tell, { tell = it; app.booper.engine.GitWatch.notify = it })
             }) { tell = !tell; app.booper.engine.GitWatch.notify = tell }
+            if (tell) {
+                val g = app.booper.engine.GitWatch
+                val names = mapOf("mention" to L("Mentions of you"), "issue" to "Issues", "pr" to "Pull requests", "release" to L("Releases"), "build" to L("Builds"), "follow" to L("Followed runs"), "other" to L("Other"))
+                g.kinds.forEach { k ->
+                    val m = g.mode(k)
+                    Entry({ Mark(if (m == g.OFF) Icons.Outlined.NotificationsOff else Icons.Outlined.Notifications, if (m == g.RING) Color.White else Dim) }, names[k].orEmpty(), "",
+                        end = { Text(if (m == g.RING) L("Notify") else if (m == g.QUIET) L("Quiet") else L("Off"), color = Dim, fontSize = 14.sp) }) { g.setMode(k, (m + 2) % 3) }
+                }
+                g.followed.forEach { f ->
+                    val p = f.split('|', limit = 3)
+                    if (p.size == 3) Entry({ Mark(Icons.Outlined.Visibility, Color.White) }, p[2], p[0], end = { Text(L("Stop following"), color = Dim, fontSize = 13.sp) }) { g.follow(p[0], p[1].toLong(), p[2], false) }
+                }
+                val ctx = LocalContext.current
+                Entry({ Mark(Icons.Outlined.Mail, Color.White) }, L("GitHub's e-mail settings"), L("Switch its mail off there; only GitHub can")) {
+                    runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/settings/notifications"))) }
+                }
+            }
         }
     }
 }
@@ -665,6 +682,10 @@ internal fun GitRunScreen(repo: String, id: Long) {
     Page(run?.str("display_title") ?: "…", run?.let { "${it.str("name")} #${it.optInt("run_number")} · ${it.str("head_branch")}" }.orEmpty(), {
         if (push && live) TextButton({ scope.act({ toast(L("Stopping…")) }) { GitHub.send("POST", "repos/$repo/actions/runs/$id/cancel") } }) { Text(L("Stop"), color = Red) }
         if (push && run != null && !live) TextButton({ scope.act({ tick++ }) { GitHub.send("POST", "repos/$repo/actions/runs/$id/rerun"); delay(2500) } }) { Text(L("Run again")) }
+        run?.optLong("workflow_id")?.takeIf { it > 0 }?.let { w ->
+            val followed = app.booper.engine.GitWatch.follows(repo, w)
+            TextButton({ app.booper.engine.GitWatch.follow(repo, w, run.str("name"), !followed) }) { Text(if (followed) L("Stop following") else L("Follow")) }
+        }
     }) {
         val a = remember(left.obj) { list(left.obj?.optJSONArray("artifacts")) }; val l = remember(jobs.obj) { list(jobs.obj?.optJSONArray("jobs")) }
         LazyColumn(Modifier.fillMaxSize()) {

@@ -456,6 +456,7 @@ internal fun ScreenOf(s: Screen) {
         Screen.Settings -> SettingsScreen()
         Screen.Stories -> StoriesScreen()
         Screen.Blast -> BlastScreen()
+        Screen.Recap -> RecapScreen()
         Screen.Feed -> FeedScreen()
         is Screen.GitRepo -> GitRepoScreen(s.repo, s.tab)
         is Screen.GitTalk -> GitTalkScreen(s.repo, s.n)
