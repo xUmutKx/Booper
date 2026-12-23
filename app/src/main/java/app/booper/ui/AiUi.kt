@@ -1,5 +1,6 @@
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.DataUsage
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.ui.graphics.luminance
@@ -214,6 +215,7 @@ fun AiHome(accId: String) {
                 Round(Icons.Outlined.Code, "Codex") { Engine.openPage(accId, "/codex"); Nav.push(Screen.Web(accId, "Codex")) }
                 Round(Icons.Outlined.DataUsage, L("Usage")) { Engine.openPage(accId, "/codex/settings/usage"); Nav.push(Screen.Web(accId, L("Usage"))) }
             }
+            Round(Icons.Outlined.Forum, L("All AI chats")) { Nav.push(Screen.AiAll) }
             Round(Icons.Outlined.OpenInBrowser, L("Open as a web page")) { Nav.push(Screen.Web(accId)) }
         }
         find?.let { f -> OutlinedTextField(f, { find = it }, Modifier.fillMaxWidth().padding(horizontal = 14.dp), singleLine = true, placeholder = { Text(L("Search")) }, shape = RoundedCornerShape(24.dp)) }

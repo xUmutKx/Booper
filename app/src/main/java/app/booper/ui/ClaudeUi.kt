@@ -1,5 +1,6 @@
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.Forum
 import app.booper.data.Network
 import androidx.compose.material.icons.outlined.VisibilityOff
 import android.content.Context
@@ -208,6 +209,7 @@ fun ClaudeHome(accId: String) {
             Round(Icons.Outlined.Search, L("Search"), find != null) { find = if (find == null) "" else null }
             Round(Icons.Outlined.VisibilityOff, L("Incognito chat")) { Nav.push(Screen.ClaudeTalk(accId, "chat", "", "", temp = true)) }
             Round(Icons.Outlined.DataUsage, L("Usage")) { usage = true }
+            Round(Icons.Outlined.Forum, L("All AI chats")) { Nav.push(Screen.AiAll) }
             Round(Icons.Outlined.OpenInBrowser, L("Open as a web page")) { Nav.push(Screen.Web(accId)) }
         }
         find?.let { f -> OutlinedTextField(f, { find = it }, Modifier.fillMaxWidth().padding(horizontal = 14.dp), singleLine = true, placeholder = { Text(L("Search")) }, shape = RoundedCornerShape(24.dp)) }
@@ -458,9 +460,8 @@ private fun Doing(t: ClaudeTalk) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(1000) } }
     val s = ((now - t.since) / 1000).coerceAtLeast(0)
-    val turn by rememberInfiniteTransition(label = "turn").animateFloat(0f, 360f, infiniteRepeatable(tween(2600, easing = LinearEasing)), label = "turn")
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("✳", Modifier.graphicsLayer { rotationZ = turn }, color = Clay, fontSize = 20.sp); Spacer(Modifier.width(10.dp))
+        BusyMark(Clay); Spacer(Modifier.width(10.dp))
         Text(t.doing, Modifier.weight(1f, false), color = Color(0xFFCFCFD3), fontSize = 14.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (t.since > 0) Text("  " + (if (s >= 60) "${s / 60}m " else "") + "${s % 60}s", color = Dim, fontSize = 13.sp)
     }
@@ -617,3 +618,23 @@ private fun TalkInfo(app: ClaudeApp, t: ClaudeTalk, row: ClaudeRow, chatKey: Str
 }
 
 @Composable private fun <T> kotlinx.coroutines.flow.StateFlow<T>.collectAsStateCompat() = androidx.compose.runtime.produceState(value) { collect { value = it } }
+
+/** Claude at work: eight rays that breathe one after the other while the whole star turns. */
+@Composable
+private fun BusyMark(color: Color) {
+    val move = rememberInfiniteTransition(label = "busy")
+    val turn by move.animateFloat(0f, 360f, infiniteRepeatable(tween(5200, easing = LinearEasing)), label = "turn")
+    val wave by move.animateFloat(0f, 1f, infiniteRepeatable(tween(1300, easing = LinearEasing)), label = "wave")
+    androidx.compose.foundation.Canvas(Modifier.size(20.dp)) {
+        val r = size.minDimension / 2
+        for (i in 0 until 8) {
+            val beat = (kotlin.math.sin(2 * Math.PI * (wave + i / 8f * 2)).toFloat() + 1f) / 2f
+            val angle = Math.toRadians(turn + i * 45.0)
+            val way = androidx.compose.ui.geometry.Offset(kotlin.math.cos(angle).toFloat(), kotlin.math.sin(angle).toFloat())
+            val tip = r * (0.55f + 0.38f * beat)
+            drawLine(color, center + way * (r * 0.14f), center + way * tip, strokeWidth = r * 0.17f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+            // a dot leaves the longest ray
+            if (beat > 0.75f) drawCircle(color, r * 0.09f * (beat - 0.75f) * 4, center + way * (r * 0.98f))
+        }
+    }
+}

@@ -1083,7 +1083,7 @@ fun SpacesScreen() {
     val s by Prefs.s.collectAsState()
     val hidden = s.spaceHidden.split(',').filter { it.isNotBlank() }.toSet()
     val ids = remember(accounts, labels, s.spaceOrder, hidden, edit) {
-        val all = listOf("inbox", "archive") + aiSites.map { "ai:" + it.id } + listOf("past", "car", "label", "reminders", "later", "requests", "lowp") + accounts.filter { it.network !in aiSites }.map { "acc:" + it.id } + labels.map { "lab:" + it.id } + listOf("snoozed", "locked")
+        val all = listOf("inbox", "archive", "aiall") + aiSites.map { "ai:" + it.id } + listOf("past", "car", "label", "reminders", "later", "requests", "lowp") + accounts.filter { it.network !in aiSites }.map { "acc:" + it.id } + labels.map { "lab:" + it.id } + listOf("snoozed", "locked")
         val l = s.spaceOrder.split(',').filter { it in all }.distinct().toMutableList()
         // what is new since the order was chosen goes behind the row it normally follows
         all.forEachIndexed { i, id -> if (id !in l) l.add(if (i == 0) 0 else l.indexOf(all[i - 1]) + 1, id) }
@@ -1135,6 +1135,7 @@ private fun SpaceRow(id: String, edit: Boolean, go: (String) -> Unit, unread: ((
     when (id) {
         "inbox" -> MenuRow(Icons.Outlined.Inbox, L("Inbox"), selected = Ui.space == "inbox", trailing = { Count(unread { meta[it.key]?.archived != true && meta[it.key]?.lowPriority != true }) }) { go("inbox") }
         "archive" -> MenuRow(Icons.Outlined.Archive, L("Archive"), selected = Ui.space == "archive") { go("archive") }
+        "aiall" -> MenuRow(Icons.Outlined.AutoAwesome, L("All AI chats")) { Nav.replace(Screen.AiAll) }
         "past" -> MenuRow(Icons.Outlined.History, L("On this day")) { Nav.replace(Screen.Past) }
         "car" -> MenuRow(Icons.Outlined.DirectionsCar, L("Car mode")) { Nav.replace(Screen.Car) }
         "label" -> MenuRow(Icons.Outlined.AddBox, L("Create Label")) { Ui.labelDialog = true; Nav.pop() }

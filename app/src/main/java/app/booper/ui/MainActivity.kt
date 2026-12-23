@@ -464,6 +464,7 @@ internal fun ScreenOf(s: Screen) {
         is Screen.MailCompose -> MailComposeScreen(s.to, s.cc, s.subject, s.body, s.replyId, s.acc)
         is Screen.Video -> GalleryScreen(listOf(GalleryItem(s.src, true)), 0)
         Screen.Accounts -> AccountsScreen()
+        Screen.AiAll -> AiAllScreen()
         Screen.Appearance -> AppearanceScreen()
         Screen.Notifications -> NotificationsScreen()
         Screen.Privacy -> PrivacyScreen()

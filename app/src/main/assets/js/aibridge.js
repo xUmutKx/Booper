@@ -133,7 +133,37 @@ window.__bai = (function () {
     if (X.gem) { const a = $('a[aria-label*="Google"][href*="accounts.google.com"]'); const m = a ? /[\w.+-]+@[\w.-]+/.exec(a.getAttribute('aria-label')) : null; return { name: m ? m[0] : '' }; }
     await key(); return { name: X.user.email || X.user.name || '' };
   };
+  // Gemini: the list its side bar is filled from, asked for directly; the side bar itself differs from page to page
+  async function gemList() {
+    const w = window.WIZ_global_data || {}; if (!w.SNlM0e) throw new Error('signed out');
+    const prefix = (/^\/u\/\d+/.exec(location.pathname) || [''])[0];
+    const out = [], seen = {};
+    for (const pinned of [1, 0]) {
+      const q = new URLSearchParams({ rpcids: 'MaZiqc', 'source-path': prefix + '/app', hl: 'en', rt: 'c', _reqid: String(100000 + Math.floor(Math.random() * 800000)) });
+      if (w.cfb2h) q.set('bl', w.cfb2h); if (w.FdrFJe) q.set('f.sid', w.FdrFJe);
+      const body = new URLSearchParams({ 'f.req': JSON.stringify([[['MaZiqc', JSON.stringify([200, null, [pinned, null, 1]]), null, 'generic']]]), at: w.SNlM0e });
+      const res = await fetch(prefix + '/_/BardChatUi/data/batchexecute?' + q, { method: 'POST', credentials: 'include', headers: { 'X-Same-Domain': '1' }, body });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      for (const row of (await res.text()).split('\n')) {
+        if (row[0] !== '[') continue;
+        let parts; try { parts = JSON.parse(row); } catch (e) { continue; }
+        for (const part of parts) {
+          if (!part || part[1] !== 'MaZiqc' || !part[2]) continue;
+          let list; try { list = JSON.parse(part[2])[2]; } catch (e) { continue; }
+          for (const c of list || []) {
+            const id = String((c && c[0]) || '').replace(/^c_/, ''); if (!id || seen[id]) continue; seen[id] = 1;
+            out.push({ id, title: c[1] || '', at: c[5] ? c[5][0] * 1000 : 0, star: !!c[2] });
+          }
+        }
+      }
+    }
+    return out.sort((a, b) => b.at - a.at);
+  }
   F.list = async a => {
+    if (X.gem) try {
+      const all = await gemList(); const from = a.from || 0;
+      if (all.length) return { rows: all.slice(from, from + 50), more: all.length > from + 50 };
+    } catch (e) { /* the side bar of the page is read instead */ }
     if (!X.gem) try {
       const j = await api('/conversations?offset=' + (a.from || 0) + '&limit=50&order=updated'); const l = (j.items || []).map(row);
       return { rows: l, more: (a.from || 0) + l.length < (j.total || 0) && l.length > 0 };
@@ -146,7 +176,7 @@ window.__bai = (function () {
     const l = plain(side()); return { rows: l, more: l.length >= 5 };
   };
   F.find = async a => {
-    if (X.gem) return { rows: plain(side()).filter(r => r.title.toLowerCase().includes(a.q.toLowerCase())) };
+    if (X.gem) { const l = await gemList().catch(() => plain(side())); return { rows: l.filter(r => r.title.toLowerCase().includes(a.q.toLowerCase())) }; }
     const j = await api('/conversations/search?query=' + encodeURIComponent(a.q) + '&cursor='); return { rows: (j.items || []).map(row) };
   };
   // projects, own GPTs, gems, notebooks and the other places of the side bar

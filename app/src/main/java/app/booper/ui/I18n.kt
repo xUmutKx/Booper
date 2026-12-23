@@ -444,6 +444,8 @@ private val TR: Map<String, String> = hashMapOf(
     "Group calls need the WhatsApp app" to "Grup araması için WhatsApp uygulaması gerekir",
     "Group call in the WhatsApp app" to "WhatsApp uygulamasında grup araması",
     "Opens the group there; press call" to "Grubu orada açar; arama tuşuna bas",
+    "All AI chats" to "Tüm yapay zeka sohbetleri",
+    "All accounts" to "Tüm hesaplar",
     "Votes" to "Oylar",
     "Votes are anonymous" to "Oylar gizli",
     "Color by sender" to "Gönderene göre renk",

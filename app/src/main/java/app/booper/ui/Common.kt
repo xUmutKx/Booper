@@ -81,6 +81,8 @@ sealed class Screen {
     data class Login(val accId: String, val fresh: Boolean = false) : Screen()
     data object Settings : Screen()
     data object Accounts : Screen()
+    /** Every assistant's conversations in one list. */
+    data object AiAll : Screen()
     data object Appearance : Screen()
     data object Customize : Screen()
     data object Notifications : Screen()

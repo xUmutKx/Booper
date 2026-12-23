@@ -520,7 +520,8 @@ object Engine {
                 val o = JSONObject(json)
                 val li = o.optBoolean("loggedIn")
                 if (li) { offCount[accId] = 0; runCatching { sessions[accId]?.let { cookies(it).flush() } } }
-                else { offCount[accId] = (offCount[accId] ?: 0) + 1; if ((offCount[accId] ?: 0) in 1..7 && (offCount[accId] ?: 0) % 2 == 0) reload(accId) }
+                // never under the hands of somebody who is signing in: a reload would throw them back to the start
+                else { offCount[accId] = (offCount[accId] ?: 0) + 1; if ((offCount[accId] ?: 0) in 1..7 && (offCount[accId] ?: 0) % 2 == 0 && sessions[accId]?.visible != true) reload(accId) }
                 // a single "logged out" report is often a slow page; only drop the session after 4 in a row
                 val eff = if (li) true else if (acc.loggedIn && (offCount[accId] ?: 0) < 4) true else false
                 if (eff != acc.loggedIn) Store.updateAccount(acc.copy(loggedIn = eff))
