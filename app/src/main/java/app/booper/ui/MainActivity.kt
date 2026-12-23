@@ -169,6 +169,8 @@ class MainActivity : FragmentActivity() {
             Ui.space = "inbox"; Ui.filter = "all"; Ui.searching = false; Ui.query = ""; Ui.selected.clear()
             Ui.sheetFor = null; Ui.newChat = false
         }
+        // left unlocked a moment ago: taking the app off the recent list and opening it again does not ask either
+        if (Prefs.v.lockMode == 1 && leftUnlockedJustNow()) sessionUnlocked = true
         locked = Prefs.v.appLock && !(Prefs.v.lockMode != 2 && sessionUnlocked)
         requestPermissions((if (Build.VERSION.SDK_INT >= 33) arrayOf(Manifest.permission.POST_NOTIFICATIONS) else emptyArray()) + Manifest.permission.READ_CONTACTS, 1)
         handle(intent)
@@ -231,7 +233,21 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    override fun onStop() { super.onStop(); app.booper.engine.Engine.front.value--; Store.flush(); if (!Nav.authing) stoppedAt = SystemClock.elapsedRealtime(); app.booper.engine.Notifier.publishShare() }
+    override fun onStop() { super.onStop(); app.booper.engine.Engine.front.value--; Store.flush(); if (!Nav.authing) { stoppedAt = SystemClock.elapsedRealtime(); rememberLeft() }; app.booper.engine.Notifier.publishShare() }
+
+    /** How many times the phone has started: a restart always asks again. */
+    private fun boot() = runCatching { android.provider.Settings.Global.getInt(contentResolver, android.provider.Settings.Global.BOOT_COUNT) }.getOrDefault(-1)
+    private fun rememberLeft() {
+        val e = getSharedPreferences("booper", 0).edit()
+        if (locked) e.remove("lockLeft") else e.putLong("lockLeft", SystemClock.elapsedRealtime()).putInt("lockBoot", boot())
+        e.apply()
+    }
+    private fun leftUnlockedJustNow(): Boolean {
+        val sp = getSharedPreferences("booper", 0)
+        val at = sp.getLong("lockLeft", -1)
+        val away = SystemClock.elapsedRealtime() - at
+        return at >= 0 && boot() >= 0 && sp.getInt("lockBoot", -2) == boot() && away >= 0 && away <= Prefs.v.appLockTimeoutSec * 1000L
+    }
     override fun onStart() {
         super.onStart()
         app.booper.engine.Engine.front.value++

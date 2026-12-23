@@ -31,7 +31,7 @@ data class Settings(
     val syncIntervalSec: Int = 3,
     // privacy
     val appLock: Boolean = false,
-    val appLockTimeoutSec: Int = 120,
+    val appLockTimeoutSec: Int = 60,
     val chatLock: Boolean = true,
     val incognito: Boolean = false,      // never auto-open chats in background (no read receipts)
     val obscureAll: Boolean = false,
@@ -163,6 +163,11 @@ object Prefs {
         if (read && !sp.getBoolean("inboxPlain", false)) {
             if (raw != null) _s.value = _s.value.copy(folderBar = false, swipePages = false, swipeRight = "archive", swipeLeft = "mute")
             sp.edit().putBoolean("inboxPlain", true).putString("settings", _s.value.toJson().toString()).apply()
+        }
+        // once: the lock asks after a minute away (and after a restart of the phone)
+        if (read && !sp.getBoolean("lockMinute", false)) {
+            if (raw != null) _s.value = _s.value.copy(lockMode = 1, appLockTimeoutSec = 60)
+            sp.edit().putBoolean("lockMinute", true).putString("settings", _s.value.toJson().toString()).apply()
         }
     }
 
