@@ -113,19 +113,17 @@ private fun prepared(uri: Uri, kind: String): Triple<ByteArray, Int, Int> {
 
 /** The own account in the story line: the profile and the three things to share. */
 @Composable
-internal fun OwnIgMenu(accId: String, user: String, note: (() -> Unit)? = null, close: () -> Unit) {
+internal fun OwnIgMenu(accId: String, user: String, pic: String? = null, note: (() -> Unit)? = null, close: () -> Unit) {
     var share by remember { mutableStateOf<String?>(null) }
     val kind = share
     if (kind != null) { IgShareDialog(accId, kind) { share = null; close() }; return }
-    AlertDialog(onDismissRequest = close, confirmButton = { TextButton(close) { Text(L("Close")) } }, title = { Text(user.ifBlank { "Instagram" }) }, text = {
-        Column {
-            if (user.isNotBlank()) MenuRow(Icons.Outlined.Person, L("My profile")) { close(); Nav.push(Screen.IgProfile(accId, user)) }
-            if (note != null) MenuRow(Icons.Outlined.MusicNote, L("Your note")) { close(); note() }
-            MenuRow(Icons.Outlined.Image, L("New post")) { share = "post" }
-            MenuRow(Icons.Outlined.Add, L("New story")) { share = "story" }
-            MenuRow(Icons.Outlined.PhotoCamera, L("New Instant")) { share = "instant" }
-        }
-    })
+    PersonSheet(user.ifBlank { "Instagram" }, pic, close) {
+        if (user.isNotBlank()) SheetRow(Icons.Outlined.Person, L("My profile")) { close(); Nav.push(Screen.IgProfile(accId, user)) }
+        if (note != null) SheetRow(Icons.Outlined.MusicNote, L("Your note")) { close(); note() }
+        SheetRow(Icons.Outlined.Image, L("New post")) { share = "post" }
+        SheetRow(Icons.Outlined.Add, L("New story")) { share = "story" }
+        SheetRow(Icons.Outlined.PhotoCamera, L("New Instant")) { share = "instant" }
+    }
 }
 
 /** Picks a picture and publishes it; a post also takes a caption and a song. */
