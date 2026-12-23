@@ -1146,8 +1146,8 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
             @Composable fun row(t: String, go: () -> Unit) = Text(t, Modifier.fillMaxWidth().clickable { holdSend = false; go() }.padding(vertical = 11.dp), fontSize = 16.sp)
             row(L("Send later")) { schedule = true }
             if (text.isNotBlank()) row(L("Improve with AI")) { ask = text to true }
-            if (text.trim().split(Regex("\n\s*\n")).size > 1) row(L("Send each paragraph on its own")) {
-                val parts = text.trim().split(Regex("\n\s*\n")).map { it.trim() }.filter { it.isNotEmpty() }
+            if (text.trim().split(Regex("\\n\\s*\\n")).size > 1) row(L("Send each paragraph on its own")) {
+                val parts = text.trim().split(Regex("\\n\\s*\\n")).map { it.trim() }.filter { it.isNotEmpty() }
                 text = ""; Ui.setDraft(key, "")
                 scope.launch { parts.forEachIndexed { i, p -> if (i > 0) kotlinx.coroutines.delay(700); Engine.send(key, p) } }
             }

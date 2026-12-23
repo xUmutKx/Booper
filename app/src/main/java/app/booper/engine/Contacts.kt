@@ -52,7 +52,7 @@ object Contacts {
         val t = s.trim().removePrefix("~").trim()
         if (t.endsWith("@lid")) return clean(t)
         if (!num.matches(t)) return s
-        if (t.removePrefix("+").let { d -> d.all { it.isDigit() } && (d in lids || d.length >= 14) }) return clean(t)
+        if (t.removePrefix("+").let { d -> d.all { it.isDigit() } && (lids.containsKey(d) || d.length >= 14) }) return clean(t)
         if (map.isEmpty()) return fmt(t)
         return map[key(t)] ?: fmt(t)
     }
