@@ -1,0 +1,604 @@
+package app.booper.ui
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.provider.OpenableColumns
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.Chat
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.ArrowDownward
+import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.outlined.Build
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Checklist
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DataUsage
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Difference
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.OpenInBrowser
+import androidx.compose.material.icons.outlined.Psychology
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material.icons.outlined.Stop
+import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.booper.data.Store
+import app.booper.engine.ClaudeApp
+import app.booper.engine.ClaudeFile
+import app.booper.engine.ClaudeItem
+import app.booper.engine.ClaudeModel
+import app.booper.engine.ClaudeOption
+import app.booper.engine.ClaudeRepo
+import app.booper.engine.ClaudeRow
+import app.booper.engine.ClaudeStep
+import app.booper.engine.ClaudeTalk
+import app.booper.engine.Engine
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private val Card = Color(0xFF0C0C0C)
+private val Line = Color(0xFF232323)
+private val Dim = Color(0xFF9A9A9E)
+private val Clay = Color(0xFFD97757)
+private val Plus = Color(0xFF3FCB6B)
+private val Minus = Color(0xFFFF5C6E)
+private val Warn = Color(0xFFFFB31A)
+private val Blue = Color(0xFF2F86EA)
+
+internal fun claudePath(id: String): Pair<String, String>? = when {
+    id.startsWith("/chat/") -> "chat" to id.removePrefix("/chat/").substringBefore('/').substringBefore('?')
+    id.startsWith("/code/session_") || id.startsWith("/code/cse_") -> "code" to id.removePrefix("/code/").substringBefore('/').substringBefore('?')
+    else -> null
+}
+
+@Composable
+private fun Round(icon: ImageVector, name: String, on: Boolean = false, onClick: () -> Unit) =
+    Box(Modifier.size(44.dp).clip(CircleShape).background(if (on) Color.White else Card).border(1.dp, Line, CircleShape).clickable(onClick = onClick), contentAlignment = Alignment.Center) { Icon(icon, name, Modifier.size(22.dp), tint = if (on) Color.Black else Color.White) }
+
+@Composable
+private fun Beat(color: Color = Clay) {
+    val a by rememberInfiniteTransition(label = "beat").animateFloat(0.3f, 1f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "beat")
+    Box(Modifier.size(9.dp).graphicsLayer { alpha = a }.background(color, CircleShape))
+}
+
+@Composable
+private fun StateDot(state: String, unread: Boolean) = when {
+    state == "working" -> Beat()
+    state == "blocked" -> Box(Modifier.size(9.dp).background(Warn, CircleShape))
+    state == "failed" -> Box(Modifier.size(9.dp).background(Minus, CircleShape))
+    unread || state == "review_ready" -> Box(Modifier.size(9.dp).background(Blue, CircleShape))
+    else -> Unit
+}
+
+private fun ago(t: Long): String {
+    if (t <= 0) return ""
+    val m = (System.currentTimeMillis() - t) / 60000
+    return when { m < 1 -> L("now"); m < 60 -> "$m " + L("min"); m < 1440 -> "${m / 60} " + L("h"); m < 10080 -> "${m / 1440} " + L("d"); else -> java.text.SimpleDateFormat("dd.MM.yy", java.util.Locale.getDefault()).format(java.util.Date(t)) }
+}
+private fun whenResets(t: Long) = if (t <= 0) "" else L("Resets") + " " + java.text.SimpleDateFormat(if (t - System.currentTimeMillis() < 20 * 3600_000L) "HH:mm" else "EEE HH:mm", java.util.Locale.getDefault()).format(java.util.Date(t))
+private fun short(n: Long) = if (n >= 1_000_000) "%.1fM".format(n / 1e6) else if (n >= 1000) "%.1fk".format(n / 1e3) else "$n"
+
+/** Everything of a claude.ai account: chats, Code sessions, Duet and projects. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun ClaudeHome(accId: String) {
+    val app = remember(accId) { ClaudeApp.of(accId) }
+    var tab by rememberSaveable { mutableStateOf("chat") }
+    var find by rememberSaveable { mutableStateOf<String?>(null) }
+    var usage by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf<ClaudeRow?>(null) }
+    fun load() = app.run { when (tab) { "chat" -> app.loadChats(); "code" -> app.loadSessions(); else -> app.loadSpaces() } }
+    LaunchedEffect(tab) { while (true) { load(); delay(if (tab == "code") 15_000 else 60_000) } }
+    BackHandler(find != null) { find = null }
+    Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding().imePadding()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Round(Icons.AutoMirrored.Outlined.ArrowBack, L("Back")) { Nav.pop() }
+            Spacer(Modifier.weight(1f))
+            Round(Icons.Outlined.Search, L("Search"), find != null) { find = if (find == null) "" else null }
+            Round(Icons.Outlined.DataUsage, L("Usage")) { usage = true }
+            Round(Icons.Outlined.OpenInBrowser, L("Open as a web page")) { Nav.push(Screen.Web(accId)) }
+        }
+        find?.let { f -> OutlinedTextField(f, { find = it }, Modifier.fillMaxWidth().padding(horizontal = 14.dp), singleLine = true, placeholder = { Text(L("Search")) }, shape = RoundedCornerShape(24.dp)) }
+            ?: Text(when (tab) { "chat" -> "Claude"; "code" -> "Claude Code"; else -> "Claude Duet" }, Modifier.padding(horizontal = 20.dp, vertical = 6.dp), color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+        if (app.problem.isNotBlank()) Problem(app.problem, { load() }) { Nav.push(Screen.Login(accId)) }
+        val rows = when (tab) { "chat" -> app.chats; "code" -> app.sessions; else -> app.spaces }.filter { r -> find.isNullOrBlank() || r.title.contains(find!!, true) || r.sub.contains(find!!, true) }
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {
+            if (rows.isEmpty()) item { Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) { if (app.busy) CircularProgressIndicator(Modifier.size(26.dp), color = Clay, strokeWidth = 2.dp) else if (app.problem.isBlank()) Text(L("Nothing here yet"), color = Dim) } }
+            val pinned = rows.filter { it.star }
+            @Composable fun Entry(r: ClaudeRow) = Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).combinedClickable(onLongClick = { if (r.kind != "duet") menu = r }) { Nav.push(Screen.ClaudeTalk(accId, r.kind, r.id, r.org)) }.padding(horizontal = 12.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(r.title, color = Color.White, fontSize = 16.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = if (r.unread) FontWeight.SemiBold else FontWeight.Normal)
+                    if (r.sub.isNotBlank()) Text(r.sub, color = if (r.state == "blocked") Warn else Dim, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Spacer(Modifier.width(10.dp)); Text(ago(r.at), color = Dim, fontSize = 12.sp); Spacer(Modifier.width(10.dp))
+                Box(Modifier.width(10.dp), contentAlignment = Alignment.Center) { StateDot(r.state, r.unread) }
+            }
+            if (pinned.isNotEmpty()) { item { Small(L("Pinned")) }; items(pinned, key = { "p" + it.id }) { Entry(it) }; item { Small(L("Recents")) } }
+            items(rows.filter { !it.star }, key = { it.id }) { Entry(it) }
+            if (tab == "duet" && rows.isNotEmpty()) item { Text(L("Duet works on its own and uses your plan's or its own credits. Booper only sends what you write here."), Modifier.padding(16.dp), color = Dim, fontSize = 12.5.sp) }
+        }
+        if (tab != "duet") Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp).clip(RoundedCornerShape(30.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(30.dp)).clickable { Nav.push(Screen.ClaudeTalk(accId, tab, "", "")) }.padding(horizontal = 18.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.Add, null, tint = Color.White); Spacer(Modifier.width(12.dp)); Text(if (tab == "code") L("Start a coding session") else L("Ask Claude"), color = Dim, fontSize = 16.sp)
+        }
+        Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+            listOf(Triple("chat", L("Chat"), Icons.AutoMirrored.Outlined.Chat), Triple("code", "Code", Icons.Outlined.Code), Triple("duet", "Duet", Icons.Outlined.Folder)).forEach { (k, n, i) ->
+                Column(Modifier.clip(RoundedCornerShape(24.dp)).background(if (tab == k) Color(0xFF1A1A1A) else Color.Transparent).clickable { tab = k }.padding(horizontal = 26.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(i, null, Modifier.size(22.dp), tint = if (tab == k) Color.White else Dim); Text(n, color = if (tab == k) Color.White else Dim, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+        }
+    }
+    if (usage) UsageSheet(app, null) { usage = false }
+    menu?.let { r -> RowMenu(app, r) { menu = null } }
+}
+
+@Composable private fun Small(t: String) = Text(t, Modifier.padding(start = 12.dp, top = 14.dp, bottom = 4.dp), color = Dim, fontSize = 13.5.sp)
+
+@Composable
+private fun Problem(t: String, retry: () -> Unit, web: () -> Unit) = Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFF1A0D0D)).padding(start = 14.dp, top = 6.dp, bottom = 6.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Text(t, Modifier.weight(1f), color = Color(0xFFFFB4B4), fontSize = 13.5.sp, maxLines = 5, overflow = TextOverflow.Ellipsis)
+    TextButton(retry) { Text(L("Try again"), color = Color.White) }; TextButton(web) { Text("Web", color = Color.White) }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun Sheet(onDismiss: () -> Unit, content: @Composable () -> Unit) = ModalBottomSheet(onDismiss, containerColor = Color(0xFF050505), contentColor = Color.White, sheetState = rememberModalBottomSheetState(true)) {
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 28.dp)) { content() }
+}
+
+@Composable
+private fun RowMenu(app: ClaudeApp, r: ClaudeRow, done: () -> Unit) {
+    var edit by remember { mutableStateOf(false) }; var sure by remember { mutableStateOf(false) }; var t by remember { mutableStateOf(r.title) }
+    if (edit) AlertDialog(done, containerColor = Color.Black, title = { Text(L("Rename")) }, text = { OutlinedTextField(t, { t = it }, singleLine = true) }, confirmButton = { TextButton({ app.run { app.rename(r, t.trim()) }; done() }, enabled = t.isNotBlank()) { Text(L("Save")) } }, dismissButton = { TextButton(done) { Text(L("Cancel")) } })
+    else if (sure) AlertDialog(done, containerColor = Color.Black, title = { Text(L("Delete this conversation?")) }, text = { Text(L("It is deleted from your Claude account too.")) }, confirmButton = { TextButton({ app.run { app.delete(r) }; done() }) { Text(L("Delete"), color = Minus) } }, dismissButton = { TextButton(done) { Text(L("Cancel")) } })
+    else Sheet(done) {
+        MenuRow(Icons.Outlined.Edit, L("Rename")) { edit = true }
+        if (r.kind == "code") MenuRow(Icons.Outlined.Archive, L("Archive")) { app.run { app.archive(r) }; done() }
+        MenuRow(Icons.Outlined.Delete, L("Delete")) { sure = true }
+    }
+}
+
+@Composable
+private fun Meter(name: String, percent: Int, sub: String, hot: Boolean) = Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp).clip(RoundedCornerShape(18.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(18.dp)).padding(16.dp)) {
+    Row { Text(name, Modifier.weight(1f), fontSize = 16.sp); Text("%$percent", color = Dim, fontSize = 15.sp) }
+    Box(Modifier.padding(vertical = 10.dp).fillMaxWidth().height(7.dp).clip(CircleShape).background(Color(0xFF1E1E1E))) { Box(Modifier.fillMaxWidth((percent / 100f).coerceIn(0f, 1f)).fillMaxHeight().clip(CircleShape).background(if (percent >= 95) Minus else if (hot || percent >= 75) Warn else Blue)) }
+    if (sub.isNotBlank()) Text(sub, color = Dim, fontSize = 13.sp)
+}
+
+@Composable
+private fun UsageSheet(app: ClaudeApp, talk: ClaudeTalk?, done: () -> Unit) {
+    LaunchedEffect(Unit) { app.run { app.loadUsage() } }
+    Sheet(done) { UsageBody(app, talk) }
+}
+@Composable
+private fun UsageBody(app: ClaudeApp, talk: ClaudeTalk?) {
+    if (talk != null && talk.room > 0) { Small("   " + L("Context")); Meter(L("Context window"), (talk.used * 100 / talk.room).toInt(), "${short(talk.used)} / ${short(talk.room)} token", talk.used * 100 / talk.room > 75) }
+    Small("   " + L("Plan usage"))
+    if (app.limits.isEmpty()) Text(if (app.busy) L("Loading…") else app.problem.ifBlank { L("Nothing here yet") }, Modifier.padding(horizontal = 24.dp, vertical = 10.dp), color = Dim)
+    app.limits.forEach { Meter(it.name, it.percent, whenResets(it.resets), it.hot) }
+    if (app.credits.isNotBlank()) Row(Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 12.dp)) { Text(L("Credits left"), Modifier.weight(1f)); Text(app.credits, color = Dim) }
+}
+
+/** Model, thinking and, for Code, what it may do without asking. */
+@Composable
+private fun ModelSheet(app: ClaudeApp, t: ClaudeTalk, done: () -> Unit) {
+    LaunchedEffect(Unit) { app.run { } }
+    Sheet(done) { ModelBody(app, t) }
+}
+@Composable
+private fun Choice(name: String, sub: String, on: Boolean, enabled: Boolean = true, onClick: () -> Unit) = Row(Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick).padding(horizontal = 24.dp, vertical = 11.dp).graphicsLayer { alpha = if (enabled) 1f else 0.4f }, verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.weight(1f)) { Text(name, fontSize = 16.sp); if (sub.isNotBlank()) Text(sub, color = Dim, fontSize = 13.sp) }
+    if (on) Icon(Icons.Outlined.Check, null, tint = Clay)
+}
+@Composable
+private fun Chips(l: List<ClaudeOption>, on: String, pick: (String) -> Unit) = Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    l.forEach { o -> Text(o.name, Modifier.clip(CircleShape).background(if (o.id == on) Color.White else Card).border(1.dp, Line, CircleShape).clickable { pick(o.id) }.padding(horizontal = 16.dp, vertical = 9.dp), color = if (o.id == on) Color.Black else Color.White, fontSize = 14.5.sp) }
+}
+private fun permissions() = listOf(ClaudeOption("default", L("Ask first"), L("Asks before commands and changes")), ClaudeOption("acceptEdits", L("Accept edits"), L("Changes files without asking, asks before commands")), ClaudeOption("plan", L("Plan"), L("Reads and plans, changes nothing")), ClaudeOption("auto", L("Auto"), L("Decides by itself what needs a question")))
+
+@Composable
+private fun ModelBody(app: ClaudeApp, t: ClaudeTalk) {
+    val s = if (t.kind == "chat") "chat" else "code"
+    val all = app.models[s].orEmpty(); val now = t.model.ifEmpty { app.model[s].orEmpty() }
+    var more by remember { mutableStateOf(false) }
+    Small("   " + L("Model"))
+    if (all.isEmpty()) Text(if (app.busy) L("Loading…") else app.problem.ifBlank { L("Nothing here yet") }, Modifier.padding(horizontal = 24.dp, vertical = 10.dp), color = Dim)
+    all.filter { !it.more || more || it.id == now }.forEach { m: ClaudeModel -> Choice(m.name, m.about, m.id == now, !m.off) { t.useModel(m.id) } }
+    if (!more && all.any { it.more && it.id != now }) Choice(L("More models"), "", false) { more = true }
+    val m = all.firstOrNull { it.id == now }
+    if (m != null && m.efforts.isNotEmpty()) { Small("   " + L("Thinking effort")); val e = (if (t.kind == "chat") app.effort["chat"] else t.effort.ifEmpty { app.effort["code"] }).orEmpty().ifEmpty { m.efforts.firstOrNull { it.best }?.id.orEmpty() }; Chips(m.efforts, e) { t.useEffort(it) }
+        m.efforts.firstOrNull { it.id == e }?.about?.takeIf { it.isNotBlank() }?.let { Text(it, Modifier.padding(horizontal = 24.dp), color = Dim, fontSize = 13.sp) } }
+    if (s == "chat" && m != null && m.modes.isNotEmpty()) { Small("   " + L("Thinking")); Chips(m.modes, app.mode) { app.pickMode(it) } }
+    if (t.kind == "code") { Small("   " + L("What it may do")); val p = t.permission.ifEmpty { app.permission.ifEmpty { "default" } }; permissions().forEach { o -> Choice(o.name, o.about, o.id == p) { t.usePermission(o.id) } } }
+}
+
+private fun readFile(ctx: Context, u: Uri): ClaudeFile? = runCatching {
+    val cr = ctx.contentResolver
+    var name = "file"; cr.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) name = it.getString(0) ?: name }
+    val mime = cr.getType(u) ?: android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.').lowercase()) ?: "application/octet-stream"
+    val raw = cr.openInputStream(u)!!.use { it.readBytes() }
+    if (raw.size > 30_000_000) return null
+    if (mime.startsWith("image/") && (raw.size > 3_000_000 || mime !in setOf("image/jpeg", "image/png", "image/webp", "image/gif"))) {
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }; BitmapFactory.decodeByteArray(raw, 0, raw.size, o)
+        o.inSampleSize = 1; while (maxOf(o.outWidth, o.outHeight) / (o.inSampleSize * 2) >= 1800) o.inSampleSize *= 2
+        o.inJustDecodeBounds = false
+        val b = BitmapFactory.decodeByteArray(raw, 0, raw.size, o)
+        val out = java.io.ByteArrayOutputStream(); b.compress(Bitmap.CompressFormat.JPEG, 88, out); ClaudeFile(name.substringBeforeLast('.') + ".jpg", "image/jpeg", out.toByteArray())
+    } else ClaudeFile(name, mime, raw)
+}.getOrNull()
+
+/** One conversation with Claude, a Code session or Duet. */
+@Composable
+fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatKey: String = "") {
+    val app = remember(accId) { ClaudeApp.of(accId) }
+    val t = remember(accId, kind, id) { app.talk(id, kind, org) }
+    val ctx = LocalContext.current; val scope = rememberCoroutineScope()
+    DisposableEffect(t) { t.open(); if (chatKey.isNotEmpty()) Engine.seen(chatKey); onDispose { t.close(); app.keep(t) } }
+    var text by rememberSaveable(id) { mutableStateOf("") }
+    val files = remember { mutableStateListOf<ClaudeFile>() }
+    var sheet by remember { mutableStateOf("") }
+    var env by rememberSaveable { mutableStateOf("") }; var repo by remember { mutableStateOf<ClaudeRepo?>(null) }; var branch by rememberSaveable { mutableStateOf("") }
+    val fresh = t.id.isEmpty()
+    LaunchedEffect(kind, fresh) { if (kind == "code" && fresh) app.run { app.loadPlaces() } }
+    LaunchedEffect(app.environments) { if (env.isEmpty()) env = app.environments.firstOrNull()?.id.orEmpty() }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { l -> scope.launch(Dispatchers.IO) { l.take(10).forEach { u -> val f = readFile(ctx, u); withContext(Dispatchers.Main) { if (f != null) files += f else Toast.makeText(ctx, L("This file is too big"), Toast.LENGTH_SHORT).show() } } } }
+    val list = rememberLazyListState()
+    val shown = t.items
+    val row = ClaudeRow(t.id, kind, t.title, "", 0, org = t.org)
+    Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding().imePadding()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Round(Icons.AutoMirrored.Outlined.ArrowBack, L("Back")) { Nav.pop() }
+            Column(Modifier.weight(1f).clickable(enabled = !fresh) { sheet = "info" }.padding(start = 4.dp)) {
+                Text(t.title.ifBlank { if (fresh) (if (kind == "code") L("New session") else L("New chat")) else if (kind == "duet") "Claude Duet" else "Claude" }, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val sub = listOf(t.repo.substringAfterLast('/'), t.branch).filter { it.isNotBlank() }.joinToString(" · ")
+                if (sub.isNotBlank()) Text(sub, color = Dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (t.room > 0) { val part = t.used.toFloat() / t.room; Box(Modifier.size(44.dp).clip(CircleShape).background(Card).clickable { sheet = "usage" }.drawBehind {
+                val w = 3.dp.toPx(); val i = 7.dp.toPx(); val sz = androidx.compose.ui.geometry.Size(size.width - 2 * i, size.height - 2 * i); val o = androidx.compose.ui.geometry.Offset(i, i)
+                drawArc(Color(0xFF2A2A2A), 0f, 360f, false, o, sz, style = Stroke(w)); drawArc(if (part > 0.75f) Warn else Blue, -90f, 360f * part.coerceAtMost(1f), false, o, sz, style = Stroke(w, cap = StrokeCap.Round))
+            }, contentAlignment = Alignment.Center) { Text("${(part * 100).toInt()}", color = Color.White, fontSize = 11.sp) } }
+            if (kind != "chat" && !fresh && kind == "code") Round(Icons.Outlined.Difference, L("Changes")) { sheet = "changes" }
+            if (!fresh) Round(Icons.Outlined.MoreVert, L("Info")) { sheet = "info" }
+        }
+        if (t.problem.isNotBlank()) Problem(t.problem, { t.problem = ""; t.close(); t.open() }) { Nav.push(Screen.Login(accId)) }
+        else if (fresh && app.problem.isNotBlank()) Problem(app.problem, { app.run { if (kind == "code") app.loadPlaces() } }) { Nav.push(Screen.Login(accId)) }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            LazyColumn(Modifier.fillMaxSize(), state = list, reverseLayout = true, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                if (t.working) item(key = "doing") { Doing(t) }
+                items(shown.asReversed(), key = { it.id }) { x -> ItemView(t, x, app) }
+                if (t.older) item(key = "older") { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { TextButton({ t.more() }, enabled = !t.loading) { Text(L("Earlier messages"), color = Dim) } } }
+                if (shown.isEmpty()) item(key = "none") { Box(Modifier.fillMaxWidth().padding(vertical = 60.dp), contentAlignment = Alignment.Center) {
+                    if (t.loading && t.problem.isBlank()) CircularProgressIndicator(Modifier.size(26.dp), color = Clay, strokeWidth = 2.dp) else Text(if (kind == "code") L("What should Claude build?") else if (fresh) L("What can I help with?") else L("No messages yet"), color = Dim, fontSize = 20.sp) } }
+            }
+            val away by remember { derivedStateOf { list.firstVisibleItemIndex > 2 } }
+            if (away) Box(Modifier.align(Alignment.BottomCenter).padding(8.dp)) { Round(Icons.Outlined.ArrowDownward, L("To the end")) { scope.launch { list.animateScrollToItem(0) } } }
+        }
+        // the plan it works through
+        val open = t.todos.count { it.state != "completed" }
+        if (kind == "code" && open > 0) { var all by remember { mutableStateOf(false) }
+            Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp).clip(RoundedCornerShape(18.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(18.dp)).clickable { all = !all }.animateContentSize().padding(horizontal = 14.dp, vertical = 10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Outlined.Checklist, null, Modifier.size(18.dp), tint = Dim); Spacer(Modifier.width(10.dp)); Text((t.todos.firstOrNull { it.state == "in_progress" } ?: t.todos.first { it.state != "completed" }).text, Modifier.weight(1f), color = Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis); Text("${t.todos.size - open}/${t.todos.size}", color = Dim, fontSize = 13.sp) }
+                if (all) t.todos.forEach { d -> Row(Modifier.padding(top = 7.dp)) { Icon(if (d.state == "completed") Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked, null, Modifier.size(17.dp), tint = if (d.state == "completed") Plus else if (d.state == "in_progress") Clay else Dim); Spacer(Modifier.width(10.dp)); Text(d.text, color = if (d.state == "completed") Dim else Color.White, fontSize = 14.sp) } }
+            } }
+        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).clip(RoundedCornerShape(28.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(28.dp)).padding(8.dp)) {
+            if (kind == "code" && fresh) Row(Modifier.horizontalScroll(rememberScrollState()).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Tag(Icons.Outlined.Cloud, app.environments.firstOrNull { it.id == env }?.name ?: L("Environment")) { sheet = "env" }
+                Tag(Icons.Outlined.Folder, repo?.full ?: L("No repository")) { sheet = "repo" }
+                if (repo != null) Tag(Icons.Outlined.Code, branch.ifBlank { repo!!.branch.ifBlank { L("Branch") } }) { sheet = "branch" }
+            }
+            if (files.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { files.toList().forEach { f -> Tag(Icons.Outlined.Close, f.name) { files.remove(f) } } }
+            BasicTextField(text, { text = it }, Modifier.fillMaxWidth().heightIn(min = 26.dp, max = 190.dp).padding(horizontal = 12.dp, vertical = 8.dp), textStyle = TextStyle(color = Color.White, fontSize = 16.5.sp, lineHeight = 22.sp), cursorBrush = SolidColor(Clay),
+                decorationBox = { inner -> Box { if (text.isEmpty()) Text(if (kind == "code") (if (t.working) L("Add something while it works") else L("Tell Claude what to do")) else if (kind == "duet") L("Write to Duet") else L("Ask Claude"), color = Dim, fontSize = 16.5.sp); inner() } })
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (kind != "duet") Round(Icons.Outlined.Add, L("Attach")) { pick.launch("*/*") }
+                val s = if (kind == "chat") "chat" else "code"
+                if (kind != "duet") {
+                    val m = t.model.ifEmpty { app.model[s].orEmpty() }; val e = (if (kind == "chat") app.effort["chat"] else t.effort.ifEmpty { app.effort["code"] }).orEmpty()
+                    Row(Modifier.weight(1f, false).height(44.dp).clip(CircleShape).background(Color(0xFF161616)).clickable { sheet = "model" }.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (m.isEmpty()) L("Model") else app.modelName(s, m), color = Color.White, fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        app.find(s, m)?.efforts?.firstOrNull { it.id == e }?.let { Text("  " + it.name, color = Dim, fontSize = 14.5.sp, maxLines = 1) }
+                    }
+                }
+                Spacer(Modifier.weight(0.01f))
+                if (t.working && kind != "duet") Round(Icons.Outlined.Stop, L("Stop")) { t.stop() }
+                val can = (text.isNotBlank() || files.isNotEmpty()) && !(kind == "chat" && t.working) && !(kind == "code" && fresh && (env.isEmpty() || t.loading))
+                if (can || !t.working) Box(Modifier.size(44.dp).clip(CircleShape).background(if (can) Color.White else Color(0xFF1E1E1E)).clickable(enabled = can) {
+                    if (t.send(text.trim(), files.toList(), env, repo, branch.ifBlank { repo?.branch.orEmpty() })) { text = ""; files.clear(); scope.launch { list.scrollToItem(0) } }
+                }, contentAlignment = Alignment.Center) { Icon(Icons.Outlined.ArrowUpward, L("Send"), tint = if (can) Color.Black else Dim) }
+            }
+        }
+    }
+    when (sheet) {
+        "model" -> ModelSheet(app, t) { sheet = "" }
+        "usage" -> UsageSheet(app, t) { sheet = "" }
+        "changes" -> ChangesSheet(t) { sheet = "" }
+        "info" -> TalkInfo(app, t, row, chatKey) { sheet = "" }
+        "env" -> PickSheet(L("Environment"), app.environments, env, { sheet = "" }) { env = it }
+        "repo" -> PickSheet(L("Repository"), listOf(ClaudeOption("", L("No repository"))) + app.repos.map { ClaudeOption(it.full, it.full) }, repo?.full.orEmpty(), { sheet = "" }) { f -> repo = app.repos.firstOrNull { it.full == f }; branch = "" }
+        "branch" -> { var l by remember { mutableStateOf<List<String>>(emptyList()) }; LaunchedEffect(repo) { repo?.let { r -> app.run { l = app.branches(r) } } }; PickSheet(L("Branch"), l.map { ClaudeOption(it, it) }, branch, { sheet = "" }) { branch = it } }
+    }
+}
+
+@Composable
+private fun Tag(icon: ImageVector, t: String, onClick: () -> Unit) = Row(Modifier.clip(CircleShape).background(Color(0xFF161616)).clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) { Icon(icon, null, Modifier.size(16.dp), tint = Dim); Spacer(Modifier.width(6.dp)); Text(t, Modifier.widthIn(max = 190.dp), color = Color.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+
+@Composable
+private fun PickSheet(title: String, l: List<ClaudeOption>, on: String, done: () -> Unit, pick: (String) -> Unit) = Sheet(done) {
+    var f by remember { mutableStateOf("") }
+    Text(title, Modifier.padding(horizontal = 24.dp, vertical = 6.dp), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+    if (l.size > 8) OutlinedTextField(f, { f = it }, Modifier.fillMaxWidth().padding(horizontal = 20.dp), singleLine = true, placeholder = { Text(L("Search")) }, shape = RoundedCornerShape(24.dp))
+    if (l.isEmpty()) Text(L("Loading…"), Modifier.padding(24.dp), color = Dim)
+    l.filter { it.name.contains(f, true) }.take(150).forEach { o -> Choice(o.name, "", o.id == on) { pick(o.id); done() } }
+}
+
+@Composable
+private fun Doing(t: ClaudeTalk) {
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(1000) } }
+    val s = ((now - t.since) / 1000).coerceAtLeast(0)
+    val turn by rememberInfiniteTransition(label = "turn").animateFloat(0f, 360f, infiniteRepeatable(tween(2600, easing = LinearEasing)), label = "turn")
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("✳", Modifier.graphicsLayer { rotationZ = turn }, color = Clay, fontSize = 20.sp); Spacer(Modifier.width(10.dp))
+        Text(t.doing, Modifier.weight(1f, false), color = Color(0xFFCFCFD3), fontSize = 14.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        if (t.since > 0) Text("  " + (if (s >= 60) "${s / 60}m " else "") + "${s % 60}s", color = Dim, fontSize = 13.sp)
+    }
+}
+
+private fun stepIcon(tool: String) = when (tool) { "Bash" -> Icons.Outlined.Terminal; "Edit", "Write", "MultiEdit" -> Icons.Outlined.Edit; "Read" -> Icons.Outlined.Description; "Grep", "Glob" -> Icons.Outlined.Search; "WebSearch", "WebFetch", "web_search", "web_fetch" -> Icons.Outlined.Language; "TodoWrite" -> Icons.Outlined.Checklist; else -> Icons.Outlined.Build }
+
+@Composable
+private fun Counts(p: Int, m: Int) { if (p > 0) Text("+$p", color = Plus, fontSize = 13.sp); if (m > 0) { Spacer(Modifier.width(6.dp)); Text("−$m", color = Minus, fontSize = 13.sp) } }
+
+@Composable
+internal fun DiffView(lines: List<String>, most: Int = 60) {
+    var all by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFF070707)).border(1.dp, Line, RoundedCornerShape(12.dp)).padding(vertical = 6.dp)) {
+        Column(Modifier.horizontalScroll(rememberScrollState())) {
+            (if (all) lines else lines.take(most)).forEach { l ->
+                val c = l.firstOrNull()
+                Text(l.ifEmpty { " " }, Modifier.widthIn(min = 360.dp).background(when (c) { '+' -> Color(0xFF0B2A15); '-' -> Color(0xFF2E0E13); else -> Color.Transparent }).padding(horizontal = 12.dp), color = when (c) { '+' -> Color(0xFF9BE8B0); '-' -> Color(0xFFFFAAB4); '@' -> Blue; else -> Color(0xFFB8B8BC) }, fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, lineHeight = 17.sp, softWrap = false)
+            }
+        }
+        if (!all && lines.size > most) TextButton({ all = true }) { Text(L("Show more") + " (${lines.size - most})", color = Dim) }
+    }
+}
+
+@Composable
+private fun StepView(s: ClaudeStep, live: Boolean) {
+    var open by rememberSaveable(s.id) { mutableStateOf(false) }
+    val more = s.diff.isNotEmpty() || s.input.isNotBlank() || s.output.isNotBlank()
+    Column(Modifier.fillMaxWidth().animateContentSize()) {
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable(enabled = more) { open = !open }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.width(26.dp)) { if (!s.done && live) CircularProgressIndicator(Modifier.size(15.dp), color = Clay, strokeWidth = 1.7.dp) else Icon(if (s.failed) Icons.Outlined.ErrorOutline else stepIcon(s.tool), null, Modifier.size(17.dp), tint = if (s.failed) Minus else Dim) }
+            Text(s.title.ifBlank { s.tool }, Modifier.weight(1f), color = Color(0xFFD5D5D8), fontSize = 14.sp, maxLines = if (open) 6 else 1, overflow = TextOverflow.Ellipsis); Spacer(Modifier.width(8.dp)); Counts(s.plus, s.minus)
+        }
+        if (open) Column(Modifier.padding(start = 26.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (s.diff.isNotEmpty()) DiffView(s.diff) else if (s.input.isNotBlank()) CodeBlock(s.input, s.tool)
+            if (s.output.isNotBlank() && s.diff.isEmpty()) CodeBlock(s.output, L("Result"))
+        }
+    }
+}
+
+@Composable
+private fun WorkView(w: ClaudeItem.Work, live: Boolean) {
+    var open by rememberSaveable(w.id) { mutableStateOf(false) }
+    if (w.steps.size == 1) { StepView(w.steps[0], live); return }
+    val p = w.steps.sumOf { it.plus }; val m = w.steps.sumOf { it.minus }
+    val what = w.steps.groupBy { when (it.tool) { "Bash" -> L("commands"); "Edit", "Write", "MultiEdit" -> L("edits"); "Read" -> L("files read"); "Grep", "Glob", "WebSearch", "web_search" -> L("searches"); else -> L("steps") } }.map { "${it.value.size} ${it.key}" }.joinToString(", ")
+    Column(Modifier.fillMaxWidth().animateContentSize()) {
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { open = !open }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(what, Modifier.weight(1f, false), color = Dim, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis); Spacer(Modifier.width(8.dp)); Counts(p, m)
+            Icon(if (open) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null, Modifier.size(18.dp), tint = Dim)
+        }
+        if (open) w.steps.forEach { StepView(it, live) } else if (live) w.steps.lastOrNull { !it.done }?.let { StepView(it, true) }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ItemView(t: ClaudeTalk, x: ClaudeItem, app: ClaudeApp) {
+    val clip = LocalClipboardManager.current; val ctx = LocalContext.current
+    fun copy(s: String) { clip.setText(AnnotatedString(s)); Toast.makeText(ctx, L("Copied"), Toast.LENGTH_SHORT).show() }
+    when (x) {
+        is ClaudeItem.Said -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+            Column(Modifier.widthIn(max = 320.dp).clip(RoundedCornerShape(22.dp)).background(Color(0xFF1B1B1B)).combinedClickable(onLongClick = { copy(x.text) }) { }.graphicsLayer { alpha = if (x.waiting) 0.6f else 1f }.padding(horizontal = 16.dp, vertical = 11.dp)) {
+                x.files.forEach { f -> Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Outlined.Description, null, Modifier.size(15.dp), tint = Dim); Spacer(Modifier.width(6.dp)); Text(f, color = Dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) } }
+                var all by remember(x.id) { mutableStateOf(false) }
+                if (x.text.isNotBlank()) Text(remember(x.text) { markdownInline(x.text, Color(0xFF7FB2FF)) }, color = Color.White, fontSize = 16.sp, lineHeight = 22.sp, maxLines = if (all) Int.MAX_VALUE else 14, overflow = TextOverflow.Ellipsis)
+                if (!all && (x.text.length > 700 || x.text.count { it == '\n' } > 13)) Text(L("Show more"), Modifier.clickable { all = true }.padding(top = 6.dp), color = Dim, fontSize = 14.sp)
+            }
+            if (x.failed) Row(verticalAlignment = Alignment.CenterVertically) { Text(L("Not sent"), color = Minus, fontSize = 13.sp); TextButton({ t.retry(x) }) { Text(L("Try again"), color = Color.White) } }
+        }
+        is ClaudeItem.Answer -> Column(Modifier.fillMaxWidth()) {
+            MarkdownText(x.text)
+            if (!x.live) Icon(Icons.Outlined.ContentCopy, L("Copy"), Modifier.padding(top = 4.dp).size(34.dp).clip(CircleShape).clickable { copy(x.text) }.padding(9.dp), tint = Color(0xFF6E6E72))
+        }
+        is ClaudeItem.Thought -> { var open by rememberSaveable(x.id) { mutableStateOf(false) }
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { open = !open }.animateContentSize()) {
+                Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Outlined.Psychology, null, Modifier.size(17.dp), tint = Dim); Spacer(Modifier.width(9.dp)); Text(if (x.live) L("Thinking…") else L("Thought"), color = Dim, fontSize = 14.sp) }
+                if (open && x.text.isNotBlank()) Text(x.text, Modifier.padding(start = 26.dp, top = 6.dp), color = Dim, fontSize = 14.sp, lineHeight = 20.sp, fontStyle = FontStyle.Italic)
+            } }
+        is ClaudeItem.Work -> WorkView(x, t.working && t.items.lastOrNull { it !is ClaudeItem.Said || !it.waiting }?.id == x.id)
+        is ClaudeItem.Note -> Text(x.text, Modifier.fillMaxWidth().padding(vertical = 2.dp), color = if (x.bad) Color(0xFFFF9C9C) else Dim, fontSize = 13.5.sp)
+        is ClaudeItem.Ask -> Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Card).border(1.dp, Warn.copy(alpha = 0.5f), RoundedCornerShape(20.dp)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(L("Claude wants to use") + " " + x.tool, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.5.sp)
+            if (x.title.isNotBlank()) Text(x.title, color = Color(0xFFD5D5D8), fontSize = 14.5.sp)
+            if (x.about.isNotBlank()) { val plan = x.raw.optString("tool_name") == "ExitPlanMode"; if (plan) MarkdownText(x.about, 15f) else if (x.about.startsWith("+") || x.about.startsWith("-") || "\n+" in x.about) DiffView(x.about.split('\n')) else CodeBlock(x.about, x.tool) }
+            var no by remember(x.id) { mutableStateOf(false) }; var why by remember(x.id) { mutableStateOf("") }
+            if (no) OutlinedTextField(why, { why = it }, Modifier.fillMaxWidth(), placeholder = { Text(L("What should it do instead?")) }, shape = RoundedCornerShape(16.dp))
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!no) { Press(L("Allow"), true) { t.allow(x, true) }; if ((x.raw.optJSONArray("permission_suggestions")?.length() ?: 0) > 0 && !x.raw.optBoolean("suppress_always_allow_rule")) Press(L("Always allow"), false) { t.allow(x, true, always = true) } }
+                Press(L("Deny"), no) { if (no || t.kind == "chat") t.allow(x, false, why = why.trim()) else no = true }
+            }
+        }
+        is ClaudeItem.Choose -> { val picked = remember(x.id) { mutableStateMapOf<String, List<String>>() }; val own = remember(x.id) { mutableStateMapOf<String, String>() }
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Card).border(1.dp, Clay.copy(alpha = 0.5f), RoundedCornerShape(20.dp)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                x.questions.forEach { q ->
+                    Text(q.text, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.5.sp)
+                    q.options.forEach { o -> val on = o.id in picked[q.text].orEmpty()
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(if (on) Color(0xFF241711) else Color(0xFF141414)).border(1.dp, if (on) Clay else Color.Transparent, RoundedCornerShape(14.dp)).clickable { own.remove(q.text); picked[q.text] = if (q.many) (if (on) picked[q.text].orEmpty() - o.id else picked[q.text].orEmpty() + o.id) else listOf(o.id) }.padding(12.dp)) {
+                            Column { Text(o.name, color = Color.White, fontSize = 15.sp); if (o.about.isNotBlank()) Text(o.about, color = Dim, fontSize = 13.sp) } } }
+                    OutlinedTextField(own[q.text].orEmpty(), { own[q.text] = it; if (it.isNotBlank()) picked.remove(q.text) }, Modifier.fillMaxWidth(), placeholder = { Text(L("Something else")) }, shape = RoundedCornerShape(16.dp))
+                }
+                val ans = x.questions.associate { q -> q.text to (own[q.text]?.trim()?.ifEmpty { null } ?: picked[q.text].orEmpty().joinToString(", ")) }
+                Press(L("Send"), true, ans.values.all { it.isNotBlank() }) { t.choose(x, ans) }
+            } }
+    }
+}
+
+@Composable
+private fun Press(t: String, main: Boolean, enabled: Boolean = true, onClick: () -> Unit) = Text(t, Modifier.clip(CircleShape).background(if (main) Color.White else Color(0xFF1E1E1E)).clickable(enabled = enabled, onClick = onClick).graphicsLayer { alpha = if (enabled) 1f else 0.4f }.padding(horizontal = 18.dp, vertical = 10.dp), color = if (main) Color.Black else Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
+
+@Composable
+private fun ChangesSheet(t: ClaudeTalk, done: () -> Unit) = Sheet(done) {
+    val l = t.changes()
+    Row(Modifier.padding(horizontal = 24.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) { Text(L("Changes") + " (${l.size})", Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.Bold); Counts(l.sumOf { it.plus }, l.sumOf { it.minus }) }
+    if (l.isEmpty()) Text(L("No files changed in the messages loaded so far"), Modifier.padding(24.dp), color = Dim)
+    if (t.older) Text(L("Only edits in the loaded messages are counted."), Modifier.padding(horizontal = 24.dp), color = Dim, fontSize = 13.sp)
+    l.forEach { f -> var open by remember(f.file) { mutableStateOf(false) }
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { open = !open }.padding(8.dp), verticalAlignment = Alignment.CenterVertically) { Column(Modifier.weight(1f)) { Text(f.file.substringAfterLast('/'), fontSize = 15.sp); Text(f.file.substringBeforeLast('/', ""), color = Dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }; Counts(f.plus, f.minus) }
+            if (open) DiffView(f.diff, 200)
+        } }
+}
+
+/** The information page of an AI conversation: what it runs on, what it has used, and the few things of Booper that make sense here. */
+@Composable
+private fun TalkInfo(app: ClaudeApp, t: ClaudeTalk, row: ClaudeRow, chatKey: String, done: () -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { app.run { app.loadUsage() } }
+    val ctx = LocalContext.current; val clip = LocalClipboardManager.current
+    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { u -> if (u != null) { ctx.contentResolver.openOutputStream(u)?.use { o -> o.write(t.items.mapNotNull { when (it) { is ClaudeItem.Said -> "**" + L("You") + ":** " + it.text; is ClaudeItem.Answer -> it.text; is ClaudeItem.Work -> it.steps.joinToString("\n") { s -> "- `${s.tool}` ${s.title}" }; else -> null } }.joinToString("\n\n").toByteArray()) } } }
+    Sheet(done) {
+        Column(Modifier.padding(horizontal = 24.dp, vertical = 4.dp)) {
+            Text(t.title.ifBlank { "Claude" }, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            listOf(when (t.kind) { "code" -> "Claude Code"; "duet" -> "Claude Duet"; else -> "Claude" }, t.repo, t.branch).filter { it.isNotBlank() }.joinToString(" · ").let { Text(it, color = Dim, fontSize = 13.5.sp) }
+        }
+        val said = t.items.count { it is ClaudeItem.Said }; val steps = t.items.filterIsInstance<ClaudeItem.Work>().sumOf { it.steps.size }; val ch = t.changes()
+        Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            @Composable fun Fact(v: String, n: String) = Column(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(16.dp)).padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) { Text(v, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1); Text(n, color = Dim, fontSize = 12.sp, maxLines = 1) }
+            Fact("$said", L("messages")); Fact("$steps", L("steps")); if (t.kind == "code") { Fact("${ch.size}", L("files")); if (t.tokensOut > 0) Fact(short(t.tokensOut), "token") }
+        }
+        if (t.kind != "duet") ModelBody(app, t)
+        UsageBody(app, t)
+        Small("   " + L("Conversation"))
+        if (chatKey.isNotEmpty()) { val meta by Store.meta.collectAsStateCompat(); val muted = meta[chatKey]?.muted == true; SwitchRow(Icons.Outlined.ErrorOutline, L("Mute"), null, muted) { v -> Store.editMeta(chatKey) { it.copy(muted = v) } } }
+        MenuRow(Icons.Outlined.Description, L("Export chat")) { save.launch(t.title.ifBlank { "claude" }.replace(Regex("[^\\p{L}\\p{N} ._-]"), "") + ".md") }
+        if (t.kind != "duet") {
+            val link = "https://claude.ai/" + (if (t.kind == "code") "code/" else "chat/") + t.id.replace(Regex("^cse_"), "session_")
+            MenuRow(Icons.Outlined.ContentCopy, L("Copy link")) { clip.setText(AnnotatedString(link)); Toast.makeText(ctx, L("Copied"), Toast.LENGTH_SHORT).show() }
+            MenuRow(Icons.Outlined.MoreVert, L("Rename, archive or delete")) { menu = true }
+        }
+    }
+    if (menu) RowMenu(app, row) { menu = false; done() }
+}
+
+@Composable private fun <T> kotlinx.coroutines.flow.StateFlow<T>.collectAsStateCompat() = androidx.compose.runtime.produceState(value) { collect { value = it } }

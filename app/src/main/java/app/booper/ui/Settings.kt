@@ -696,7 +696,7 @@ fun CustomizeScreen() {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 val hidden = s.infoHidden.split(',').filter { it.isNotBlank() }.toSet()
                 listOf("note" to "Private note", "stats" to "Chat statistics", "bookmarks" to "Bookmarks", "online" to "Tell me when online", "lang" to "Language of this chat",
-                    "low" to "Move to Low Priority", "sysnotif" to "System notification settings", "remind" to "Remind me", "labels" to "Labels",
+                    "sysnotif" to "System notification settings", "remind" to "Remind me", "labels" to "Labels",
                     "vault" to "Move to hidden vault", "pdf" to "Export as PDF").forEach { (id, name) ->
                     fun flip() = set { it.copy(infoHidden = (if (id in hidden) hidden - id else hidden + id).joinToString(",")) }
                     Row(Modifier.fillMaxWidth().clickable { flip() }.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1142,7 +1142,7 @@ fun StorageScreen() {
         item { SwitchRow(Icons.Outlined.Photo, L("Photos"), null, st.autoPhotos) { v -> set { it.copy(autoPhotos = v) } } }
         item { SwitchRow(Icons.Outlined.Movie, L("Videos"), null, st.autoVideos) { v -> set { it.copy(autoVideos = v) } } }
         item { SwitchRow(Icons.Outlined.Mic, L("Voice messages"), null, st.autoAudio) { v -> set { it.copy(autoAudio = v) } } }
-        item { SwitchRow(Icons.Outlined.Groups, L("Photos and videos in groups"), L("Off: a blurred preview, tap to load it in full quality"), st.autoGroups) { v -> set { it.copy(autoGroups = v) } } }
+        item { SwitchRow(Icons.Outlined.Groups, L("Photos and videos in groups"), L("Off: on Wi-Fi photos you look at still load in full; on mobile data a preview, tap to load it"), st.autoGroups) { v -> set { it.copy(autoGroups = v) } } }
         item { SwitchRow(Icons.Outlined.Wifi, L("Only on Wi-Fi"), L("Don't auto-download on mobile data"), st.wifiOnly) { v -> set { it.copy(wifiOnly = v) } } }
         item { Header(L("Media visibility")) }
         item { SwitchRow(Icons.Outlined.Image, L("Save to gallery"), L("Only what people send you on WhatsApp; groups stay out unless you turn it on in the group"), st.saveToGallery) { v -> set { it.copy(saveToGallery = v) } } }

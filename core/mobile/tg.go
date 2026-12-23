@@ -19,6 +19,7 @@ import (
 	"github.com/gotd/td/telegram/downloader"
 	"github.com/gotd/td/telegram/uploader"
 	"github.com/gotd/td/tg"
+	"github.com/gotd/td/tgerr"
 )
 
 type tgAccount struct {
@@ -665,8 +666,15 @@ func (a *tgAccount) toMsg(m *tg.Message, download bool) jMsg {
 func bestSize(p *tg.Photo) string {
 	best, area := "x", 0
 	for _, s := range p.Sizes {
-		if x, ok := s.(*tg.PhotoSize); ok && x.W*x.H > area && x.W <= 1280 {
-			best, area = x.Type, x.W*x.H
+		switch x := s.(type) {
+		case *tg.PhotoSize:
+			if x.W*x.H > area && x.W <= 1280 {
+				best, area = x.Type, x.W*x.H
+			}
+		case *tg.PhotoSizeProgressive: // the large sizes mostly come in this form
+			if x.W*x.H > area && x.W <= 1280 {
+				best, area = x.Type, x.W*x.H
+			}
 		}
 	}
 	return best
@@ -684,10 +692,14 @@ func (a *tgAccount) fetch(name string, loc tg.InputFileLocationClass, group bool
 		return
 	}
 	if previewOnly(name, group) {
-		// groups: only the small size of a photo, the real one comes with a tap
-		if ph, ok := loc.(*tg.InputPhotoFileLocation); ok && ph.ThumbSize != "m" {
+		// groups: a middle size that is still sharp in the chat, the full one comes with a tap
+		if ph, ok := loc.(*tg.InputPhotoFileLocation); ok {
+			if ph.ThumbSize == "x" || ph.ThumbSize == "m" {
+				a.get(name, loc)
+				return
+			}
 			small := *ph
-			small.ThumbSize = "m"
+			small.ThumbSize = "x"
 			a.getPreview(name, &small)
 		}
 		return
@@ -700,6 +712,9 @@ func (a *tgAccount) downloadStored(name string) {
 	a.mu.Lock()
 	loc := a.locs[name]
 	a.mu.Unlock()
+	if loc == nil { // after a restart the address of the file is asked for again
+		loc = a.findLoc(name)
+	}
 	if loc == nil {
 		emit("status", a.id, map[string]any{"text": "Open the chat again, then retry download"})
 		return
@@ -730,7 +745,15 @@ func (a *tgAccount) get(name string, loc tg.InputFileLocationClass) {
 	p := mediaPath(name)
 	go func() {
 		tmp := p + ".part"
-		if _, err := downloader.NewDownloader().Download(a.api, loc).ToPath(a.ctx, tmp); err == nil {
+		_, err := downloader.NewDownloader().Download(a.api, loc).ToPath(a.ctx, tmp)
+		if tgerr.Is(err, "FILE_REFERENCE_EXPIRED", "FILE_REFERENCE_INVALID", "FILE_REFERENCE_EMPTY") {
+			if l := a.findLoc(name); l != nil {
+				_, err = downloader.NewDownloader().Download(a.api, l).ToPath(a.ctx, tmp)
+			}
+		}
+		if err != nil {
+			_ = os.Remove(tmp)
+		} else {
 			_ = os.Rename(tmp, p)
 			_ = os.Remove(lowMark(name))
 			emit("media", a.id, map[string]any{"key": name})

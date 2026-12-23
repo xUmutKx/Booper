@@ -2,6 +2,7 @@
 
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.AlternateEmail
 import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.History
@@ -1077,6 +1078,7 @@ fun SpacesScreen() {
                         IconButton({ menuFor = a.id }) { Icon(Icons.Outlined.MoreHoriz, null) }
                         DropdownMenu(menuFor == a.id, { menuFor = null }) {
                             DropdownMenuItem({ Text(L("Login / connection")) }, { menuFor = null; Nav.push(Screen.Login(a.id)) }, leadingIcon = { Icon(Icons.Outlined.OpenInBrowser, null) })
+                            if (a.network == Network.CLAUDE_WEB && a.loggedIn) DropdownMenuItem({ Text(L("Chats, Code and Duet")) }, { menuFor = null; Nav.push(Screen.Claude(a.id)) }, leadingIcon = { Icon(Icons.Outlined.AutoAwesome, null) })
                             if (a.network == Network.DISCORD && a.loggedIn) DropdownMenuItem({ Text(L("Friends and servers")) }, { menuFor = null; Nav.push(Screen.Discord(a.id)) }, leadingIcon = { Icon(Icons.Outlined.Groups, null) })
                             DropdownMenuItem({ Text(L("Reconnect")) }, { menuFor = null; if (a.network.native) app.booper.engine.Native.connect(a.id) else Engine.reload(a.id) }, leadingIcon = { Icon(Icons.Outlined.Refresh, null) })
                             DropdownMenuItem({ Text(L("Accounts")) }, { menuFor = null; Nav.push(Screen.Accounts) }, leadingIcon = { Icon(Icons.Outlined.Person, null) })
@@ -1129,6 +1131,7 @@ fun NewChatScreen() {
         }
         LazyColumn(Modifier.weight(1f)) {
             item { NewRow(Icons.Outlined.Group, L("Create group")) { Nav.replace(Screen.CreateGroup) } }
+            accounts.filter { it.network == Network.CLAUDE_WEB && it.loggedIn && it.enabled }.forEach { a -> item { NewRow(Icons.Outlined.AutoAwesome, L("Chats, Code and Duet") + " · " + a.name) { Nav.pop(); Nav.push(Screen.Claude(a.id)) } } }
             accounts.filter { it.network == Network.DISCORD && it.loggedIn && it.enabled }.forEach { a -> item { NewRow(Icons.Outlined.Groups, L("Friends and servers") + " · " + a.name) { Nav.pop(); Nav.push(Screen.Discord(a.id)) } } }
             item { NewRow(Icons.Outlined.Add, L("Join with link")) { Nav.pop(); Ui.joinLink = q.takeIf { "/" in it } ?: "" } }
             if (q.isBlank()) item { NewRow(Icons.Outlined.Campaign, L("Blast")) { Nav.pop(); Nav.push(Screen.Blast) } }

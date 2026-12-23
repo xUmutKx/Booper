@@ -54,6 +54,8 @@ object Native : Listener {
         Mobile.setAutoGroups(Prefs.v.autoGroups)
         Prefs.v.let { Mobile.setAutoDownload(ok && it.autoPhotos, ok && it.autoVideos, ok && it.autoAudio) }
     }
+    /** Not on mobile data. */
+    fun freeNet() = runCatching { !Engine.appContext().getSystemService(android.net.ConnectivityManager::class.java).isActiveNetworkMetered }.getOrDefault(false)
     private var netWatch = false
     /** Re-evaluates the Wi-Fi-only rule whenever the active network changes. */
     fun watchNetwork() {
@@ -442,6 +444,12 @@ object Native : Listener {
                 Store.editMessage(key, pid) { m -> m.copy(text = "⚠ " + sendErr(key, it)) }
                 Store.setStatus(key.substringBefore('|'), sendErr(key, it))
             }
+    }
+    /** The network passes the message on itself; false: nothing was sent, the file has to go the long way. */
+    suspend fun passOn(from: String, msg: app.booper.data.Message, to: String): Boolean = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        AutoArchive.onOutgoing(to)
+        runCatching { Mobile.forwardMessage(from.substringBefore('|'), net(from), chatId(from), msg.id, chatId(to), msg.media[0].src.removePrefix("bm:").let { if (msg.media[0].type == "video") it.replace(".thumb.jpg", ".mp4") else it }, msg.text) }
+            .onFailure { android.util.Log.w("booper", "passOn", it) }.isSuccess
     }
     fun sendSticker(key: String, webp: ByteArray) = io.launch {
         runCatching { Mobile.sendSticker(key.substringBefore('|'), net(key), chatId(key), webp) }

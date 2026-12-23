@@ -55,14 +55,17 @@ import kotlinx.coroutines.withContext
 
 /** Chats of all networks to choose from, the newest first. With [single] a tap is the answer. */
 @Composable
-fun ChatPicker(title: String, action: String, start: Set<String> = emptySet(), without: Set<String> = emptySet(), single: Boolean = false, allowNone: Boolean = false, onDismiss: () -> Unit, onDone: (Set<String>) -> Unit) {
+fun ChatPicker(title: String, action: String, start: Set<String> = emptySet(), without: Set<String> = emptySet(), single: Boolean = false, allowNone: Boolean = false, sending: Boolean = false, onDismiss: () -> Unit, onDone: (Set<String>) -> Unit) {
     var q by remember { mutableStateOf("") }
     var sel by remember { mutableStateOf(start) }
     // the order stays as it was when this opened: rows must not move away from under the finger
     val all = remember {
         val live = Store.accounts.value.filter { it.enabled }.map { it.id }.toSet(); val seen = HashSet<String>()
         Store.chats.value.filterKeys { it in live }.values.flatten().filter { !isStoryChat(it.id) && !Store.meta(it.key).hidden && it.key !in without }
-            .sortedWith(compareByDescending<app.booper.data.Chat> { it.key in start }.thenByDescending { if (it.order > 1_000_000_000_000L) it.order else timeRank(it.time, it.order) })
+            // for sending on: only people and groups one can write to, nothing that was put away and no AI chats
+            .filter { c -> !sending || !c.readOnly && Store.meta(c.key).let { !it.lowPriority && !it.archived } && Store.account(c.accountId)?.network?.let { n -> n.kind != app.booper.data.Kind.AI && n != Network.CLAUDE_WEB && n != Network.CHATGPT_WEB } == true }
+            .map { c -> c to maxOf(if (c.order > 1_000_000_000_000L) c.order else if (c.time.isBlank()) 0L else timeRank(c.time, c.order), Store.messages.value[c.key]?.lastOrNull()?.ts ?: 0L) }
+            .sortedWith(compareByDescending<Pair<app.booper.data.Chat, Long>> { it.first.key in start }.thenByDescending { it.second }).map { it.first }
             // a merged person is one row
             .filter { c -> Store.meta(c.key).link.let { l -> l.isBlank() || seen.add(l) } }
     }
@@ -99,34 +102,49 @@ object ForwardTo {
     fun run(from: String, msg: Message, to: Collection<String>) = scope.launch {
         val ctx = Engine.appContext()
         fun say(t: String) = Toast.makeText(ctx, t, Toast.LENGTH_LONG).show()
-        if (msg.media.isNotEmpty()) say(L("Forwarding…"))
-        val parts = msg.media.mapNotNull { md ->
-            // loaded first when it is not on the phone yet
-            val f = messageFile(from, md) ?: return@mapNotNull null
-            if (f.length() > 90L * 1024 * 1024) return@mapNotNull null
-            val name = when (md.type) { "file" -> md.dur.substringBefore('|').ifBlank { "file" }; "video" -> "video.mp4"; "audio" -> "voice.ogg"; "sticker" -> "sticker.webp"; else -> "photo.jpg" }
-            val mime = when (md.type) { "file" -> mimeOf(name); "video" -> "video/mp4"; "audio" -> "audio/ogg; codecs=opus"; "sticker" -> "image/webp"; else -> "image/jpeg" }
-            withContext(Dispatchers.IO) { runCatching { f.readBytes() }.getOrNull() }?.let { Part(name, mime, it, md.type == "sticker") }
+        // one person: their chat opens at once and shows the message going out
+        to.singleOrNull()?.let { if (!Engine.isOpen(it)) Nav.openChat(it) }
+        val targets = to.map { Store.sendTarget(it) }
+        val left = ArrayList(targets); var sent = 0; val not = ArrayList<String>()
+        // the same account: the network passes the message on by itself, no file has to be here
+        val old = System.currentTimeMillis() - msg.ts > 10L * 86_400_000 // WhatsApp keeps files only for a while
+        if (msg.media.size == 1 && msg.ts > 0 && !msg.viewOnce) targets.filter { it.substringBefore('|') == from.substringBefore('|') }.forEach { k ->
+            val net = Store.account(k.substringBefore('|'))?.network
+            if ((net == Network.WHATSAPP && !old || net == Network.TELEGRAM) && Native.passOn(from, msg, k)) { left.remove(k); sent++ }
         }
-        if (parts.size < msg.media.size) { say(L("The picture or file could not be loaded, nothing was forwarded")); return@launch }
-        var sent = 0; val not = ArrayList<String>()
-        for (k0 in to) {
-            val k = Store.sendTarget(k0)
-            val acc = Store.account(k.substringBefore('|'))
-            when {
-                parts.isEmpty() -> { Engine.send(k, msg.text); sent++ }
-                acc?.network?.kind != Kind.NATIVE -> not += Store.chat(k)?.name() ?: acc?.name.orEmpty()
-                else -> {
-                    parts.forEachIndexed { i, p ->
-                        if (p.sticker && (acc.network == Network.WHATSAPP || acc.network == Network.TELEGRAM)) Native.sendSticker(k, p.bytes)
-                        else Engine.sendFile(k, p.name, p.mime, p.bytes, if (i == 0) msg.text else "")
-                        delay(150)
-                    }
-                    sent++
-                }
+        if (msg.media.isEmpty()) left.toList().forEach { k -> Engine.send(k, msg.text); sent++; left.remove(k); delay(pause(k)) }
+        if (left.isNotEmpty()) {
+            // what waits for its file is already seen in the chat; the cross on it calls it off
+            val pid = "pending_fw" + System.currentTimeMillis()
+            left.forEach { k -> if (Store.account(k.substringBefore('|'))?.network?.kind == app.booper.data.Kind.NATIVE)
+                Store.mergeMessages(k, listOf(Message(pid, true, msg.text, media = msg.media, ts = System.currentTimeMillis()))) }
+            if (to.size > 1) say(L("Forwarding…"))
+            val parts = msg.media.mapNotNull { md ->
+                // loaded first when it is not on the phone yet
+                val f = messageFile(from, md) ?: return@mapNotNull null
+                if (f.length() > 90L * 1024 * 1024) return@mapNotNull null
+                val name = when (md.type) { "file" -> md.dur.substringBefore('|').ifBlank { "file" }; "video" -> "video.mp4"; "audio" -> "voice.ogg"; "sticker" -> "sticker.webp"; else -> "photo.jpg" }
+                val mime = when (md.type) { "file" -> mimeOf(name); "video" -> "video/mp4"; "audio" -> "audio/ogg; codecs=opus"; "sticker" -> "image/webp"; else -> "image/jpeg" }
+                withContext(Dispatchers.IO) { runCatching { f.readBytes() }.getOrNull() }?.let { Part(name, mime, it, md.type == "sticker") }
             }
-            delay(700)
+            val shown = left.filter { k -> Store.messages.value[k].orEmpty().any { it.id == pid } }.toSet()
+            left.forEach { Store.removeMessage(it, pid) }
+            if (parts.size < msg.media.size) { say(L("The picture or file could not be loaded, it was not forwarded")); return@launch }
+            for (k in left) {
+                val acc = Store.account(k.substringBefore('|'))
+                if (acc?.network?.kind != app.booper.data.Kind.NATIVE) { not += Store.chat(k)?.name() ?: acc?.name.orEmpty(); continue }
+                if (k !in shown) continue
+                parts.forEachIndexed { i, p ->
+                    if (p.sticker && (acc.network == Network.WHATSAPP || acc.network == Network.TELEGRAM)) Native.sendSticker(k, p.bytes)
+                    else Engine.sendFile(k, p.name, p.mime, p.bytes, if (i == 0) msg.text else "")
+                    delay(150)
+                }
+                sent++
+                delay(pause(k))
+            }
         }
-        if (not.isNotEmpty()) say(L("Files cannot be forwarded to: %s").format(not.joinToString(", "))) else say(L("Sent to %d chats").format(sent))
+        if (not.isNotEmpty()) say(L("Files cannot be forwarded to: %s").format(not.joinToString(", "))) else if (to.size > 1) say(L("Sent to %d chats").format(sent))
     }
+    /** A web page shows one chat at a time: the next one may only open when this message has left. */
+    private fun pause(k: String) = if (Store.account(k.substringBefore('|'))?.network?.kind == app.booper.data.Kind.WEB) 6500L else 500L
 }

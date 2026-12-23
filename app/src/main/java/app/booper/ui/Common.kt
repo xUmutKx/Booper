@@ -65,6 +65,9 @@ sealed class Screen {
     data object Inbox : Screen()
     data object Spaces : Screen()
     data class Discord(val accId: String) : Screen()
+    data class Claude(val accId: String) : Screen()
+    /** A conversation of a claude.ai account; [kind] is chat, code or duet, an empty [id] starts a new one. */
+    data class ClaudeTalk(val accId: String, val kind: String, val id: String, val org: String) : Screen()
     data class Chat(val key: String) : Screen()
     data class ChatInfo(val key: String) : Screen()
     data class MediaView(val src: String) : Screen()

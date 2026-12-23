@@ -454,7 +454,13 @@ private fun ScreenOf(s: Screen) {
         Screen.Inbox -> InboxScreen()
         Screen.Spaces -> SpacesScreen()
         is Screen.Discord -> DiscordScreen(s.accId)
-        is Screen.Chat -> ChatScreen(s.key)
+        is Screen.Claude -> ClaudeHome(s.accId)
+        is Screen.ClaudeTalk -> ClaudeTalkScreen(s.accId, s.kind, s.id, s.org)
+        is Screen.Chat -> {
+            val acc = s.key.substringBefore('|')
+            val claude = if (Store.account(acc)?.network == app.booper.data.Network.CLAUDE_WEB) claudePath(s.key.substringAfter('|')) else null
+            if (claude != null) ClaudeTalkScreen(acc, claude.first, claude.second, "", s.key) else ChatScreen(s.key)
+        }
         is Screen.Split -> SplitScreen(s.a, s.b)
         is Screen.ChatInfo -> ChatInfoScreen(s.key)
         is Screen.MediaView -> GalleryScreen(listOf(GalleryItem(s.src, false)), 0)

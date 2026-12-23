@@ -697,7 +697,7 @@ internal suspend fun messageFile(key: String, md: app.booper.data.Media): File? 
     if (Engine.fullFile(src) == null) Native.downloadMedia(key, src)
     var got = Engine.fullFile(src)
     var tries = 0
-    while (got == null && tries++ < 120) { delay(500); got = Engine.fullFile(src) }
+    while (got == null && tries++ < 360) { delay(500); got = Engine.fullFile(src) }
     return got
 }
 

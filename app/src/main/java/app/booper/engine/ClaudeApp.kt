@@ -1,0 +1,294 @@
+package app.booper.engine
+
+import android.util.Base64
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import app.booper.data.Store
+import app.booper.ui.L
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.time.OffsetDateTime
+import java.util.TimeZone
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+
+fun JSONArray?.objects(): List<JSONObject> = if (this == null) emptyList() else (0 until length()).mapNotNull { optJSONObject(it) }
+fun JSONArray?.strings(): List<String> = if (this == null) emptyList() else (0 until length()).map { optString(it) }
+/** optString writes "null" for a null. */
+fun JSONObject?.str(k: String): String = if (this == null || isNull(k)) "" else optString(k)
+fun isoTime(s: String): Long = runCatching { OffsetDateTime.parse(s).toInstant().toEpochMilli() }.getOrDefault(0L)
+
+data class ClaudeOption(val id: String, val name: String, val about: String = "", val best: Boolean = false)
+data class ClaudeModel(val id: String, val name: String, val about: String, val more: Boolean, val off: Boolean, val efforts: List<ClaudeOption>, val modes: List<ClaudeOption>)
+data class ClaudeRow(val id: String, val kind: String, val title: String, val sub: String, val at: Long, val state: String = "", val unread: Boolean = false, val model: String = "", val org: String = "", val star: Boolean = false)
+data class ClaudeLimit(val name: String, val percent: Int, val resets: Long, val hot: Boolean)
+data class ClaudeRepo(val owner: String, val name: String, val branch: String, val url: String) { val full get() = "$owner/$name" }
+
+/** Chats, Code sessions and Duet of a claude.ai account, asked the way Claude's own app asks for them. */
+class ClaudeApp private constructor(val accId: String) {
+    companion object {
+        private val all = ConcurrentHashMap<String, ClaudeApp>()
+        fun of(accId: String) = all.getOrPut(accId) { ClaudeApp(accId) }
+        private class Wait(val done: CompletableDeferred<Pair<Int, String>>, val data: ((String) -> Unit)?)
+        private val waits = ConcurrentHashMap<String, Wait>()
+        private val bridge by lazy { Engine.asset("js/claudebridge.js") }
+
+        /** Called by the page, on its own thread. */
+        fun hear(json: String) {
+            val o = JSONObject(json); val w = waits[o.optString("id")] ?: return
+            o.optJSONArray("data").strings().forEach { d -> runCatching { w.data?.invoke(d) } }
+            if (o.has("end")) { waits.remove(o.optString("id")); w.done.complete(o.optInt("status") to o.optString("body")) }
+        }
+        const val ROOT = "00000000-0000-4000-8000-000000000000"
+    }
+
+    class Failed(val code: Int, msg: String) : IOException(msg)
+
+    private val sp = Engine.appContext().getSharedPreferences("claude_$accId", 0)
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile var org = ""
+    @Volatile private var orgs: List<String> = emptyList()
+    @Volatile var me = ""
+
+    var models by mutableStateOf<Map<String, List<ClaudeModel>>>(emptyMap())
+    var model by mutableStateOf(mapOf("chat" to sp.getString("m_chat", "").orEmpty(), "code" to sp.getString("m_code", "").orEmpty()))
+    var effort by mutableStateOf(mapOf("chat" to sp.getString("e_chat", "").orEmpty(), "code" to sp.getString("e_code", "").orEmpty()))
+    var mode by mutableStateOf(sp.getString("mode", "").orEmpty())
+    var permission by mutableStateOf(sp.getString("perm", "").orEmpty())
+    var chats by mutableStateOf<List<ClaudeRow>>(emptyList())
+    var sessions by mutableStateOf<List<ClaudeRow>>(emptyList())
+    var spaces by mutableStateOf<List<ClaudeRow>>(emptyList())
+    var limits by mutableStateOf<List<ClaudeLimit>>(emptyList())
+    var credits by mutableStateOf("")
+    var environments by mutableStateOf<List<ClaudeOption>>(emptyList())
+    var repos by mutableStateOf<List<ClaudeRepo>>(emptyList())
+    var problem by mutableStateOf("")
+    var busy by mutableStateOf(false)
+
+    fun pick(surface: String, id: String) { model = model + (surface to id); sp.edit().putString("m_$surface", id).apply(); if (effort[surface].orEmpty() !in find(surface, id)?.efforts.orEmpty().map { it.id }) pickEffort(surface, "") }
+    fun pickEffort(surface: String, id: String) { effort = effort + (surface to id); sp.edit().putString("e_$surface", id).apply() }
+    fun pickMode(id: String) { mode = id; sp.edit().putString("mode", id).apply() }
+    fun pickPermission(id: String) { permission = id; sp.edit().putString("perm", id).apply() }
+    fun find(surface: String, id: String) = models[surface].orEmpty().firstOrNull { it.id == id }
+    fun modelName(surface: String, id: String) = find(surface, id)?.name ?: id.removePrefix("claude-").split('-').joinToString(" ") { it.replaceFirstChar(Char::uppercase) }.replace(Regex("(\\d) (\\d)"), "$1.$2")
+
+    // ---------- asking
+    private suspend fun ready() {
+        val acc = Store.account(accId) ?: throw Failed(0, L("Account not connected"))
+        val ok = withTimeoutOrNull(40_000) {
+            while (true) {
+                val d = CompletableDeferred<String?>()
+                Engine.eval(acc, "(function(){if(location.host!=='claude.ai'||!document.body||!window.BooperNative)return '';\n$bridge\nreturn 'y'})()") { d.complete(it) }
+                if (withTimeoutOrNull(6000) { d.await() } == "\"y\"") break
+                delay(500)
+            }
+            true
+        }
+        if (ok != true) throw Failed(0, L("Claude's page did not answer"))
+    }
+
+    private suspend fun raw(method: String, path: String, body: JSONObject?, org: String, caps: String, file: JSONObject?, data: ((String) -> Unit)?): Pair<Int, String> {
+        ready()
+        val acc = Store.account(accId) ?: throw Failed(0, L("Account not connected"))
+        val id = UUID.randomUUID().toString()
+        val h = JSONObject()
+        if (path.startsWith("/v1/")) { h.put("anthropic-version", "2023-06-01").put("anthropic-beta", "ccr-byoc-2025-07-29").put("anthropic-client-feature", "ccr").put("x-organization-uuid", org); if (caps.isNotEmpty()) h.put("anthropic-client-capabilities", caps) }
+        val w = Wait(CompletableDeferred(), data); waits[id] = w
+        fun q(s: String) = JSONObject.quote(s)
+        Engine.eval(acc, "window.__booperAsk?(__booperAsk.ask(${q(id)},${q(method)},${q(path)},$h,${if (body == null) "null" else q(body.toString())},${data != null},${file ?: "null"}),'y'):''") { r -> if (r != "\"y\"") { waits.remove(id); w.done.complete(0 to "") } }
+        try {
+            return if (data != null) w.done.await() else withTimeoutOrNull(60_000) { w.done.await() } ?: (0 to L("No answer"))
+        } finally {
+            if (waits.remove(id) != null) Engine.eval(acc, "window.__booperAsk&&__booperAsk.stop(${q(id)})") {}
+        }
+    }
+
+    private fun check(r: Pair<Int, String>): String {
+        if (r.first in 200..299) return r.second
+        val e = runCatching { JSONObject(r.second) }.getOrNull()
+        val m = e?.optJSONObject("error").str("message").ifBlank { e.str("message") }
+        throw Failed(r.first, when {
+            m.isNotBlank() -> m
+            r.first == 401 || r.first == 403 -> L("Claude wants you to sign in again")
+            r.first == 0 -> L("No answer")
+            else -> "HTTP ${r.first}"
+        })
+    }
+    suspend fun ask(method: String, path: String, body: JSONObject? = null, org: String = this.org, caps: String = ""): JSONObject {
+        val t = check(raw(method, path, body, org, caps, null, null)).trim()
+        return if (t.startsWith("[")) JSONObject().put("data", JSONArray(t)) else if (t.startsWith("{")) JSONObject(t) else JSONObject()
+    }
+    /** Returns when the stream has ended; cancelling the caller ends it. */
+    suspend fun stream(method: String, path: String, body: JSONObject? = null, org: String = this.org, caps: String = "", data: (String) -> Unit) { check(raw(method, path, body, org, caps, null, data)) }
+    private suspend fun send(path: String, name: String, mime: String, bytes: ByteArray, org: String): JSONObject =
+        JSONObject(check(raw("POST", path, null, org, "", JSONObject().put("name", name).put("mime", mime).put("data", Base64.encodeToString(bytes, Base64.NO_WRAP)), null)))
+
+    // ---------- the account
+    suspend fun start() {
+        if (org.isNotEmpty()) return
+        val l = ask("GET", "/api/organizations", org = "").optJSONArray("data").objects()
+        val chat = l.filter { "chat" in it.optJSONArray("capabilities").strings() }.ifEmpty { l }
+        if (chat.isEmpty()) throw Failed(401, L("Claude wants you to sign in again"))
+        orgs = chat.map { it.str("uuid") }
+        val was = Store.account(accId)?.let { a -> val d = CompletableDeferred<String?>(); Engine.eval(a, "(/(?:^|; )lastActiveOrg=([^;]+)/.exec(document.cookie)||[])[1]||''") { d.complete(it) }; withTimeoutOrNull(4000) { d.await() }?.trim('"') }.orEmpty()
+        org = was.takeIf { it in orgs } ?: orgs.first()
+        runCatching { settings() }
+    }
+
+    private suspend fun settings() {
+        val o = ask("GET", "/api/bootstrap/$org/app_start?growthbook_format=sdk&include_system_prompts=false&model_selector_surfaces=chat&model_selector_surfaces=code")
+        me = o.optJSONObject("account").str("uuid")
+        fun options(a: JSONArray?) = a.objects().map { ClaudeOption(it.str("id"), it.str("name").ifBlank { it.str("id") }, it.str("description"), it.optBoolean("recommended")) }
+        val m = HashMap<String, List<ClaudeModel>>()
+        o.optJSONArray("model_selector_config").objects().forEach { c ->
+            m[c.str("id")] = c.optJSONArray("models").objects().map { x ->
+                val t = x.optJSONObject("thinking")
+                ClaudeModel(x.str("id"), x.str("name").ifBlank { x.str("id") }, x.str("description"), x.str("section").let { it.isNotEmpty() && it != "main" }, x.optBoolean("disabled"), options(t?.optJSONArray("effort_options")), options(t?.optJSONArray("mode_options")))
+            }.filter { it.id.isNotEmpty() }
+        }
+        if (m.isNotEmpty()) models = m
+        // what was chosen in Claude's own apps, unless something was chosen here
+        o.optJSONArray("model_selector_state").objects().forEach { s ->
+            val k = s.str("id"); if (k != "chat" && k != "code") return@forEach
+            if (model[k].isNullOrEmpty()) model = model + (k to s.str("model"))
+            val t = s.optJSONObject("thinking")
+            if (effort[k].isNullOrEmpty() && model[k] == s.str("model")) effort = effort + (k to t.str("effort"))
+            if (k == "chat" && mode.isEmpty()) mode = t.str("mode")
+        }
+    }
+
+    /** Runs [f] and keeps what went wrong for the screen. */
+    fun run(f: suspend () -> Unit): Job = scope.launch {
+        busy = true
+        try { start(); f(); problem = "" } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { problem = e.message ?: L("Did not work") } finally { busy = false }
+    }
+
+    suspend fun loadChats() {
+        val out = ArrayList<ClaudeRow>(); var err: Throwable? = null
+        for (o in listOf(org) + (orgs - org)) try {
+            ask("GET", "/api/organizations/$o/chat_conversations?limit=80", org = o).optJSONArray("data").objects().forEach { c ->
+                out += ClaudeRow(c.str("uuid"), "chat", c.str("name").ifBlank { L("New chat") }, "", isoTime(c.str("updated_at")), if (c.str("live_status").isNotEmpty() && c.str("live_status") != "idle") "working" else "", c.optBoolean("unread"), c.str("model"), o, c.optBoolean("is_starred"))
+            }
+        } catch (e: Failed) { err = e }
+        if (out.isEmpty()) err?.let { throw it }
+        chats = out.distinctBy { it.id }.sortedByDescending { it.at }
+    }
+
+    private fun row(s: JSONObject): ClaudeRow {
+        val x = s.optJSONObject("external_metadata"); val sum = x?.optJSONObject("post_turn_summary") ?: s.optJSONObject("post_turn_summary")
+        val task = x.str("task_summary").ifBlank { s.str("task_summary") }.takeIf { !it.startsWith("{") }.orEmpty()
+        val repo = s.optJSONObject("config")?.optJSONArray("sources").objects().firstOrNull().str("url").trimEnd('/').removeSuffix(".git").substringAfterLast('/')
+        val state = s.str("status_bucket").ifBlank { if (s.str("worker_status").contains("processing", true) || s.str("worker_status").contains("running", true)) "working" else "" }.lowercase()
+        val what = if (state == "working") task else sum.str("needs_action").ifBlank { sum.str("recent_action") }.ifBlank { task }
+        return ClaudeRow(s.str("id"), "code", s.str("title").ifBlank { L("New session") }, listOf(repo, what).filter { it.isNotBlank() }.joinToString(" · "), isoTime(s.str("last_event_at").ifBlank { s.str("updated_at") }), state, s.optBoolean("unread"), s.optJSONObject("config").str("model"), org)
+    }
+    suspend fun loadSessions() {
+        sessions = ask("GET", "/v1/code/sessions?limit=50").optJSONArray("data").objects().map(::row).sortedByDescending { it.at }
+    }
+    suspend fun loadSpaces() {
+        spaces = ask("GET", "/v1/code/channels?scope=joined&include_members=false&limit=50").optJSONArray("data").objects().filter { it.str("archived_at").isEmpty() }.map { c ->
+            ClaudeRow(c.str("id"), "duet", c.str("name").ifBlank { "Claude Duet" }, c.str("topic"), isoTime(c.str("last_message_at").ifBlank { c.str("updated_at") }), if (c.optBoolean("has_working_session")) "working" else "", c.optBoolean("has_unread"), org = org)
+        }.sortedWith(compareByDescending<ClaudeRow> { it.title.contains("duet", true) }.thenByDescending { it.at })
+    }
+
+    suspend fun loadUsage() {
+        val u = ask("GET", "/api/organizations/$org/usage?skip_spend=1")
+        fun at(o: JSONObject, k: String) = isoTime(o.str(k))
+        var l = u.optJSONArray("limits").objects().map { x ->
+            val s = x.optJSONObject("scope")
+            val n = when (x.str("kind").lowercase()) { "session" -> L("Current session"); "weekly_all" -> L("All models") + " · " + L("weekly"); else -> (s?.optJSONObject("model").str("display_name").ifBlank { s?.optJSONObject("surface").str("display_name") }.ifBlank { L("Other") }) + " · " + L("weekly") }
+            ClaudeLimit(n, x.optDouble("percent", 0.0).toInt(), at(x, "resets_at"), x.str("severity").lowercase().let { it == "warning" || it == "critical" })
+        }
+        // the older form of the same answer
+        if (l.isEmpty()) l = listOf("five_hour" to L("Current session"), "seven_day" to L("All models") + " · " + L("weekly"), "seven_day_opus" to "Opus · " + L("weekly"), "seven_day_sonnet" to "Sonnet · " + L("weekly")).mapNotNull { (k, n) ->
+            u.optJSONObject(k)?.let { ClaudeLimit(n, it.optDouble("utilization", 0.0).toInt(), at(it, "resets_at"), it.optDouble("utilization", 0.0) >= 80) } }
+        limits = l
+        credits = runCatching {
+            val c = ask("GET", "/api/organizations/$org/prepaid/credits")
+            (c.optJSONArray("tranches").objects() + c.optJSONArray("promo_tranches").objects()).filter { isoTime(it.str("expires_at")).let { t -> t == 0L || t > System.currentTimeMillis() } }
+                .groupBy { it.str("currency") }.map { (cur, t) -> "%.2f %s".format(t.sumOf { it.optLong("remaining_amount_minor_units") } / 100.0, cur.uppercase()) }.joinToString(" + ")
+        }.getOrDefault("")
+    }
+
+    suspend fun loadPlaces() {
+        environments = ask("GET", "/v1/environment_providers/private/organizations/$org/environments").optJSONArray("environments").objects()
+            .filter { it.optBoolean("can_start_sessions", true) && it.str("state").let { s -> s.isEmpty() || s.equals("active", true) } }
+            .map { ClaudeOption(it.str("environment_id"), it.str("name"), it.str("kind"), it.optBoolean("is_ccr_default")) }.sortedByDescending { it.best }
+        repos = ask("GET", "/api/organizations/$org/code/repos/all?page=1&per_page=100&sort=full_name&skip_status=true&paging=auto").optJSONArray("repos").objects().mapNotNull { r ->
+            val x = r.optJSONObject("repo") ?: r
+            val owner = x.optJSONObject("owner").str("login"); if (owner.isEmpty()) return@mapNotNull null
+            ClaudeRepo(owner, x.str("name"), x.str("default_branch"), x.str("sourceUrl").ifBlank { "https://github.com/$owner/${x.str("name")}" })
+        }
+    }
+    suspend fun branches(r: ClaudeRepo): List<String> = ask("GET", "/api/github/organizations/$org/github/${r.owner}/${r.name}/branches").let { o ->
+        val a = o.optJSONArray("branches") ?: o.optJSONArray("data"); a.objects().map { it.str("name") }.ifEmpty { a.strings() }.filter { it.isNotBlank() && !it.startsWith("{") } }
+
+    fun thinking() = JSONObject().apply { effort["chat"].orEmpty().let { if (it.isNotEmpty()) put("effort", it) }; if (mode.isNotEmpty()) put("thinking_mode", mode) }
+
+    /** Makes a chat and returns its id. */
+    suspend fun newChat(): String {
+        val id = UUID.randomUUID().toString()
+        val b = JSONObject().put("uuid", id).put("name", "").put("include_conversation_preferences", true)
+        model["chat"].orEmpty().let { if (it.isNotEmpty()) b.put("model", it) }
+        ask("POST", "/api/organizations/$org/chat_conversations", b)
+        return id
+    }
+
+    suspend fun newSession(text: String, pics: List<ClaudeFile>, env: String, repo: ClaudeRepo?, branch: String): String {
+        val c = JSONObject().put("sources", JSONArray()).put("outcomes", JSONArray())
+        if (repo != null) {
+            c.getJSONArray("sources").put(JSONObject().put("type", "git_repository").put("url", repo.url).apply { if (branch.isNotBlank()) put("revision", branch) })
+            val name = "claude/" + text.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').take(28).trim('-').ifBlank { "booper" } + "-" + UUID.randomUUID().toString().take(5)
+            c.getJSONArray("outcomes").put(JSONObject().put("type", "git_repository").put("git_info", JSONObject().put("type", "github").put("repo", repo.full).put("branches", JSONArray().put(name))))
+        }
+        model["code"].orEmpty().let { if (it.isNotEmpty()) c.put("model", it) }
+        effort["code"].orEmpty().let { if (it.isNotEmpty()) c.put("effort_level", it) }
+        if (permission.isNotEmpty()) c.put("permission_mode", permission)
+        val b = JSONObject().put("title", text.lineSequence().first().take(60).ifBlank { L("New session") }).put("title_generated", true).put("environment_id", env).put("config", c)
+            .put("events", JSONArray().put(JSONObject().put("payload", userEvent(text, pics, ""))))
+        val o = ask("POST", "/v1/code/sessions", b)
+        return (o.optJSONObject("session") ?: o).str("id").ifBlank { throw Failed(0, L("Did not work")) }
+    }
+
+    fun userEvent(text: String, pics: List<ClaudeFile>, session: String): JSONObject {
+        val content: Any = if (pics.isEmpty()) text else JSONArray().apply {
+            pics.forEach { p ->
+                if (p.mime.startsWith("image/")) put(JSONObject().put("type", "image").put("source", JSONObject().put("type", "base64").put("media_type", p.mime).put("data", Base64.encodeToString(p.bytes, Base64.NO_WRAP))))
+                else put(JSONObject().put("type", "text").put("text", "File ${p.name}:\n\n" + String(p.bytes)))
+            }
+            if (text.isNotBlank()) put(JSONObject().put("type", "text").put("text", text))
+        }
+        return JSONObject().put("type", "user").put("uuid", UUID.randomUUID().toString()).put("session_id", session).put("parent_tool_use_id", JSONObject.NULL).put("message", JSONObject().put("role", "user").put("content", content))
+    }
+
+    suspend fun upload(chat: String, org: String, f: ClaudeFile): String =
+        send("/api/organizations/$org/conversations/$chat/wiggle/upload-file", f.name, f.mime, f.bytes, org).let { it.str("file_uuid").ifBlank { it.str("uuid") }.ifBlank { it.optJSONObject("file").str("file_uuid") } }.ifBlank { throw Failed(0, L("Not sent")) }
+
+    suspend fun rename(r: ClaudeRow, title: String) {
+        if (r.kind == "code") ask("PUT", "/v1/code/sessions/${r.id}", JSONObject().put("title", title)) else ask("PUT", "/api/organizations/${r.org}/chat_conversations/${r.id}", JSONObject().put("name", title), r.org)
+        chats = chats.map { if (it.id == r.id) it.copy(title = title) else it }; sessions = sessions.map { if (it.id == r.id) it.copy(title = title) else it }
+    }
+    suspend fun delete(r: ClaudeRow) {
+        if (r.kind == "code") ask("DELETE", "/v1/code/sessions/${r.id}") else ask("DELETE", "/api/organizations/${r.org}/chat_conversations/${r.id}", null, r.org)
+        chats = chats.filter { it.id != r.id }; sessions = sessions.filter { it.id != r.id }
+    }
+    suspend fun archive(r: ClaudeRow) { ask("POST", "/v1/code/sessions/${r.id}/archive", JSONObject()); sessions = sessions.filter { it.id != r.id } }
+    private val talks = ConcurrentHashMap<String, ClaudeTalk>()
+    /** The same conversation again while its answer is still being written. */
+    fun talk(id: String, kind: String, org: String) = if (id.isEmpty()) ClaudeTalk(this, "", kind, org) else talks.getOrPut("$kind|$id") { ClaudeTalk(this, id, kind, org) }
+    fun keep(t: ClaudeTalk) { if (t.id.isNotEmpty()) talks["${t.kind}|${t.id}"] = t }
+    fun orgsFor(first: String) = (listOf(first, org) + orgs).filter { it.isNotEmpty() }.distinct()
+    fun zone(): String = TimeZone.getDefault().id
+}
+
+class ClaudeFile(val name: String, val mime: String, val bytes: ByteArray)

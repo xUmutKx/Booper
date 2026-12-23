@@ -1354,8 +1354,8 @@ func dcSmall(f dcAttachment) string {
 		s += "?"
 	}
 	s += "format=webp"
-	if f.W > 400 && f.H > 0 {
-		s += "&width=400&height=" + strconv.Itoa(max(1, f.H*400/f.W))
+	if f.W > 800 && f.H > 0 {
+		s += "&width=800&height=" + strconv.Itoa(max(1, f.H*800/f.W))
 	}
 	return s
 }

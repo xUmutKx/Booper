@@ -435,7 +435,7 @@ func DownloadMedia(acc, network, name string) {
 	case "whatsapp":
 		go waEnsure(acc).downloadStored(name)
 	case "telegram":
-		tgEnsure(acc).downloadStored(name)
+		go tgEnsure(acc).downloadStored(name)
 	case "discord":
 		go dcEnsure(acc).downloadStored(name)
 	case "signal":

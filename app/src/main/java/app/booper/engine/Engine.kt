@@ -353,6 +353,10 @@ object Engine {
     private fun js(accId: String, code: String) = main.post { wakeWeb(); sessions[accId]?.web?.evaluateJavascript("try{$code}catch(e){console.log('[booper] '+e)}", null) }
     private fun q(s: String) = JSONObject.quote(s)
 
+    /** Runs code in an account's own page, starting it when needed. Null: the page is not there yet. */
+    fun eval(acc: Account, code: String, done: (String?) -> Unit) = main.post { runCatching { val w = ensure(acc).web; wakeWeb(90_000); w.evaluateJavascript(code) { done(it) } }.onFailure { done(null) } }
+    fun asset(name: String) = runCatching { app.assets.open(name).bufferedReader().readText() }.getOrDefault("")
+
     fun openChat(key: String) {
         when (kind(key)) { Kind.NATIVE -> { Native.open(key); return }; Kind.AI -> return; else -> {} }
         val acc = key.substringBefore('|'); val id = key.substringAfter('|')
@@ -398,8 +402,14 @@ object Engine {
         if (kind(key) == Kind.NATIVE) { Native.sendMedia(key, mime, name, bytes, caption, wave, once); return }
         val acc = key.substringBefore('|')
         val b64 = Base64.encodeToString(if (Store.hidePlace && (mime.contains("image/") || mime.contains("video/"))) PlaceFree.clean(bytes) else bytes, Base64.NO_WRAP)
-        js(acc, "__booper.sendFile(${q(name)},${q(mime.removePrefix("doc:"))},${q(b64)},${q(caption)})")
+        // the page sends to the chat that is open in it: open the right one first
+        val now = android.os.SystemClock.uptimeMillis()
+        if (sessions[acc]?.activeChat != key) { openChat(key); fileReady[acc] = now + 2500; main.postDelayed({ if (!isOpen(key)) closeChat(key) }, 7000) }
+        val go = "__booper.sendFile(${q(name)},${q(mime.removePrefix("doc:"))},${q(b64)},${q(caption)})"
+        val wait = (fileReady[acc] ?: 0L) - now
+        if (wait <= 0) js(acc, go) else main.postDelayed({ js(acc, go) }, wait)
     }
+    private val fileReady = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     fun react(key: String, msgId: String, emoji: String) { if (kind(key) == Kind.NATIVE) Native.react(key, msgId, emoji) else reactWeb(key, msgId, emoji) }
     private fun reactWeb(key: String, msgId: String, emoji: String) = js(key.substringBefore('|'), "__booper.react(${q(msgId)},${q(emoji)})")
@@ -432,6 +442,7 @@ object Engine {
                 if (eff || !li) Store.setStatus(accId, if (eff) L("Connected") else L(o.optString("text", "Login required")))
                 o.optString("self").takeIf { it.any(Char::isLetterOrDigit) && it != acc.name && li && !acc.custom }?.let { Store.updateAccount(Store.account(accId)!!.copy(name = it)) }
             }
+            "claude" -> ClaudeApp.hear(json)
             "diag" -> android.util.Log.d("Booper", "adapter diag $accId: ${json.take(400)}")
             // some editors only listen to a real key press
             "pressEnter" -> main.post { sessions[accId]?.web?.let { w ->

@@ -846,8 +846,10 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
         }
         drawOn?.let { u -> DrawPhotoDialog(u, { drawOn = null }) { n -> pending = pending.map { if (it.first == u) n to "image/jpeg" else it }; drawOn = null } }
         cutIn?.let { u -> VideoCutDialog(u, { cutIn = null }) { n -> pending = pending.map { if (it.first == u) n to "video/mp4" else it }; cutIn = null } }
-        forward?.let { f -> val from = sk(f); ChatPicker(L("Forward"), L("Send"), onDismiss = { forward = null }) { to -> forward = null; ForwardTo.run(from, f, to) } }
+        forward?.let { f -> val from = sk(f); ChatPicker(L("Forward"), L("Send"), sending = true, onDismiss = { forward = null }) { to -> forward = null; ForwardTo.run(from, f, to) } }
         hideIn?.let { u -> HidePartsDialog(u, { hideIn = null }) { n -> pending = pending.map { if (it.first == u) n to "image/jpeg" else it }; hideIn = null } }
+        if (acc?.network?.kind == Kind.AI) { val busy by app.booper.engine.Ai.writing.collectAsState()
+            if (key in busy) Text(L("Stop"), Modifier.align(Alignment.CenterHorizontally).padding(4.dp).clip(CircleShape).background(Color(0xFF1C1C1E)).clickable { app.booper.engine.Ai.stop(key) }.padding(horizontal = 22.dp, vertical = 9.dp), color = Color.White, fontSize = 15.sp) }
         if (readOnly) Text(L("You cannot post here"), Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp).clip(RoundedCornerShape(22.dp))
             .border(1.dp, Color(0xFF3A3A3C), RoundedCornerShape(22.dp)).padding(vertical = 12.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (!readOnly) reply?.let { r ->
@@ -1158,6 +1160,11 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
                 val low = remember(md.src, mv) { md.type == "image" && Engine.isPreview(md.src) }
                 var loading by remember(md.src, low) { mutableStateOf(false) }
                 if (loading) LaunchedEffect(md.src) { kotlinx.coroutines.delay(30_000); loading = false }
+                // on Wi-Fi a photo that is looked at comes in full by itself
+                if (low && s.autoPhotos) LaunchedEffect(md.src) { kotlinx.coroutines.delay(300); if (Native.freeNet()) { loading = true; Native.downloadMedia(chatKey, md.src) } }
+                // a new file under the same name has to be read again, or the small preview stays
+                val stamp = remember(md.src, mv) { (model as? File)?.lastModified() ?: 0L }
+                val wide = remember(md.src, stamp, low) { if (low && model is File) android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }.also { android.graphics.BitmapFactory.decodeFile(model.path, it) }.outWidth else 0 }
                 Box(Modifier.padding(vertical = 2.dp).widthIn(max = 300.dp).clip(RoundedCornerShape(s.bubbleRadius.dp))
                     .combinedClickable(onClick = {
                         if (obscure && !reveal) { reveal = true }
@@ -1167,8 +1174,8 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
                     // photos and videos get their real shape up front: WhatsApp's small preview would otherwise show tiny
                     val sized = md.type != "sticker" && (md.type == "video" || (md.w > 0 && md.h > 0))
                     val ratio = if (md.w > 0 && md.h > 0) (md.w.toFloat() / md.h).coerceIn(0.56f, 1.9f) else 0.75f
-                    if (model != null && mv >= 0) androidx.compose.runtime.key(low) { AsyncImage(model, null, (if (sized) Modifier.width(260.dp).aspectRatio(ratio) else Modifier.widthIn(max = 300.dp).heightIn(max = if (md.type == "sticker") 170.dp else 440.dp))
-                        .let { if (obscure && !reveal && Build.VERSION.SDK_INT >= 31) it.blur(24.dp) else if (low && Build.VERSION.SDK_INT >= 31) it.blur(8.dp) else it }, contentScale = if (sized) ContentScale.Crop else ContentScale.Fit) }
+                    if (model != null && mv >= 0) androidx.compose.runtime.key(low, stamp) { AsyncImage(model, null, (if (sized) Modifier.width(260.dp).aspectRatio(ratio) else Modifier.widthIn(max = 300.dp).heightIn(max = if (md.type == "sticker") 170.dp else 440.dp))
+                        .let { if (obscure && !reveal && Build.VERSION.SDK_INT >= 31) it.blur(24.dp) else if (low && wide < 300 && Build.VERSION.SDK_INT >= 31) it.blur(3.dp) else it }, contentScale = if (sized) ContentScale.Crop else ContentScale.Fit, filterQuality = androidx.compose.ui.graphics.FilterQuality.High) }
                     else { var asked by remember(md.src) { mutableStateOf(false) }
                     Row(Modifier.background(MaterialTheme.colorScheme.surfaceVariant).clickable {
                         asked = true; Native.downloadMedia(chatKey, md.src)
@@ -1436,6 +1443,7 @@ private fun ChatSoundDialog(key: String, m: ChatMeta, onDismiss: () -> Unit) {
 
 @Composable
 fun ChatInfoScreen(key: String) {
+    if (Store.account(key.substringBefore('|'))?.network?.kind == Kind.AI) { AiInfoScreen(key); return }
     val c = Store.chat(key)
     val acc = Store.account(key.substringBefore('|'))
     val metaAll by Store.meta.collectAsState()
@@ -1695,8 +1703,6 @@ fun ChatInfoScreen(key: String) {
         }
         item { MenuRow(Icons.Outlined.MusicNote, L("Sound and vibration"), sub = if (m.sound.isEmpty() && m.vibrate == 0) L("Like the other chats") else listOfNotNull(m.sound.ifBlank { null }?.let { Notifier.soundLabel(it) },
             L("Vibration").takeIf { m.vibrate != 0 }).joinToString(" · ")) { dlg = "sound" } }
-        item { MenuRow(Icons.Outlined.Bedtime, if (m.snoozeUntil > System.currentTimeMillis()) L("Unsnooze") else L("Snooze")) {
-            if (m.snoozeUntil > System.currentTimeMillis()) Store.editMeta(key) { it.copy(snoozeUntil = 0) } else { dlg = "snooze" } } }
         if ("lang" !in off || m.lang.isNotEmpty()) item {
             var pick by remember { mutableStateOf(false) }
             MenuRow(Icons.Outlined.Translate, L("Language of this chat"), sub = if (m.lang.isEmpty()) L("Phone's language") else app.booper.engine.MsgTranslate.name(m.lang)) { pick = true }
@@ -1715,7 +1721,6 @@ fun ChatInfoScreen(key: String) {
         if (c?.group == true && acc?.network?.kind == Kind.NATIVE && acc.network != Network.INSTAGRAM) item {
             MenuRow(Icons.AutoMirrored.Outlined.ExitToApp, L("Leave group / channel")) { Native.leave(key); Store.editMeta(key) { it.copy(archived = true) }; Nav.pop() }
         }
-        if ("low" !in off || m.lowPriority) item { MenuRow(Icons.Outlined.KeyboardDoubleArrowDown, if (m.lowPriority) L("Remove from Low Priority") else L("Move to Low Priority")) { val on = !m.lowPriority; Store.linked(key).forEach { k -> Store.editMeta(k) { it.copy(lowPriority = on, archived = false) } } } }
         if ("sysnotif" !in off) item { MenuRow(Icons.Outlined.Notifications, L("System notification settings")) {
             ctx.startActivity(Intent(SysSettings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(SysSettings.EXTRA_APP_PACKAGE, ctx.packageName).putExtra(SysSettings.EXTRA_CHANNEL_ID, Notifier.channel(key)))
         } }
@@ -1723,7 +1728,6 @@ fun ChatInfoScreen(key: String) {
         if ("remind" !in off || m.reminderAt > 0) item { MenuRow(Icons.Outlined.AccessTime, if (m.reminderAt > 0) L("Remove reminder") else L("Remind me")) {
             if (m.reminderAt > 0) Store.editMeta(key) { it.copy(reminderAt = 0) } else { dlg = "remind" } } }
         if ("labels" !in off) item { MenuRow(Icons.AutoMirrored.Outlined.Label, L("Labels")) { dlg = "labels" } }
-        item { MenuRow(Icons.Outlined.Archive, if (m.archived) L("Unarchive") else L("Archive")) { Store.editMeta(key) { it.copy(archived = !it.archived) } } }
         item { MenuRow(Icons.Outlined.Lock, L("Chat lock"), trailing = { BSwitch(m.locked) { v -> Nav.auth(L("Chat lock")) { Store.editMeta(key) { it.copy(locked = v) } } } }) {
             Nav.auth(L("Chat lock")) { Store.editMeta(key) { it.copy(locked = !it.locked) } } } }
         if ("vault" !in off || m.hidden) item { MenuRow(Icons.Outlined.VisibilityOff, if (m.hidden) L("Take out of the vault") else L("Move to hidden vault"), sub = L("Appears nowhere and sends no notifications")) {
@@ -1732,7 +1736,6 @@ fun ChatInfoScreen(key: String) {
         item { MenuRow(Icons.Outlined.Download, L("Export chat"), sub = L("Back up this chat as a text file")) { exportChat.launch(((c?.title ?: "chat").replace(Regex("[^\\p{L}\\p{N} ._-]"), "") + ".txt")) } }
     }
     when (dlg) {
-        "snooze" -> TimePickDialog(L("Snooze"), { dlg = "" }) { t -> Store.editMeta(key) { it.copy(snoozeUntil = t) } }
         "remind" -> TimePickDialog(L("Remind me"), { dlg = "" }) { t -> Store.editMeta(key) { it.copy(reminderAt = t) }; Notifier.alarm(t, ActionReceiver.REMIND, key, key.hashCode() + 11) }
         "labels" -> LabelPicker(key) { dlg = "" }
         "merge" -> MergePicker(key) { dlg = "" }

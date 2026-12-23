@@ -64,6 +64,7 @@
   };
   try {
     const f0 = window.fetch;
+    if (net === 'claudeweb') window.__booperFetch = f0.bind(window);
     window.fetch = function (a, b) {
       const url = String((a && a.url) || a);
       auth(url, (b && b.headers) || (a && a.headers));
