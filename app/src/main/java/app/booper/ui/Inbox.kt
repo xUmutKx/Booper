@@ -429,7 +429,7 @@ fun InboxScreen() {
             } }
         }, state = Ui.listState, contentPadding = PaddingValues(bottom = 12.dp)) {
             // stories and Instants as rings above the chats
-            if (s.inboxRings && Ui.space == "inbox" && !Ui.searching && Ui.share == null) item(key = "rings") { StoriesRow(withInstants = true) }
+            if (s.inboxRings && Ui.space == "inbox" && !Ui.searching && Ui.share == null) item(key = "rings") { Column { NotesRow(); StoriesRow(withInstants = true) } }
             if (Ui.space == HiddenVault.SPACE && Ui.query.isBlank()) item { MenuRow(Icons.Outlined.Lock, L("Decoy PIN"), sub = L("A second PIN that opens an empty vault")) { HiddenVault.askDecoy = true } }
             if (pinned.isNotEmpty()) item {
                 val rows = if (s.favRows == 1 || pinned.size <= 4) 1 else 2

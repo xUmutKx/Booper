@@ -2,11 +2,14 @@ package mobile
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
+	"html"
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -31,6 +34,7 @@ type igTrack struct {
 	Title     string `json:"title"`
 	Artist    string `json:"artist"`
 	Start     int64  `json:"start"`
+	URL       string `json:"url"` // the sound itself, for putting it into a video
 }
 
 // IgMusic searches Instagram's music for a song to put on a post.
@@ -54,8 +58,18 @@ func IgMusic(acc, query string) (string, error) {
 		if h := arr(t["highlight_start_times_in_ms"]); len(h) > 0 {
 			start = num(h[0])
 		}
+		sound := str(t["progressive_download_url"])
+		if sound == "" {
+			// only a DASH list: its first address is the sound
+			m := str(t["dash_manifest"])
+			if i := strings.Index(m, "<BaseURL>"); i >= 0 {
+				if j := strings.Index(m[i:], "</BaseURL>"); j > 0 {
+					sound = html.UnescapeString(m[i+len("<BaseURL>") : i+j])
+				}
+			}
+		}
 		if id != "" && str(t["audio_cluster_id"]) != "" {
-			out = append(out, igTrack{id, str(t["audio_cluster_id"]), str(t["music_canonical_id"]), str(t["title"]), str(t["display_artist"]), start})
+			out = append(out, igTrack{id, str(t["audio_cluster_id"]), str(t["music_canonical_id"]), str(t["title"]), str(t["display_artist"]), start, sound})
 		}
 	}
 	b, err := json.Marshal(out)
@@ -64,12 +78,17 @@ func IgMusic(acc, query string) (string, error) {
 
 func (a *igAccount) rupload(data []byte) (string, error) {
 	uploadID := strconv.FormatInt(time.Now().UnixMilli(), 10)
+	return uploadID, a.ruploadAs(uploadID, "1", data)
+}
+
+// ruploadAs sends a picture under a given upload; kind "2" is the cover of a video.
+func (a *igAccount) ruploadAs(uploadID, kind string, data []byte) error {
 	entity := uploadID + "_0_" + strconv.FormatInt(1000000000+time.Now().UnixNano()%8999999999, 10)
-	params, _ := json.Marshal(map[string]any{"upload_id": uploadID, "media_type": "1", "retry_context": `{"num_step_auto_retry":0,"num_reupload":0,"num_step_manual_retry":0}`,
+	params, _ := json.Marshal(map[string]any{"upload_id": uploadID, "media_type": kind, "retry_context": `{"num_step_auto_retry":0,"num_reupload":0,"num_step_manual_retry":0}`,
 		"image_compression": `{"lib_name":"moz","lib_version":"3.1.m","quality":"80"}`, "xsharing_user_ids": "[]"})
 	req, err := http.NewRequest("POST", "https://i.instagram.com/rupload_igphoto/"+entity, bytes.NewReader(data))
 	if err != nil {
-		return "", err
+		return err
 	}
 	for k, v := range map[string]string{"User-Agent": igUA, "X-IG-App-ID": igAppID, "Authorization": a.s.Auth, "X-Instagram-Rupload-Params": string(params),
 		"X_FB_PHOTO_WATERFALL_ID": uuid4(), "X-Entity-Type": "image/jpeg", "Offset": "0", "X-Entity-Name": entity,
@@ -78,13 +97,13 @@ func (a *igAccount) rupload(data []byte) (string, error) {
 	}
 	resp, err := a.http.Do(req)
 	if err != nil {
-		return "", err
+		return err
 	}
 	resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return "", fmt.Errorf("instagram upload failed (%d)", resp.StatusCode)
+		return fmt.Errorf("instagram upload failed (%d)", resp.StatusCode)
 	}
-	return uploadID, nil
+	return nil
 }
 
 // IgShare publishes a JPEG of width x height as kind "post", "story" or "instant". caption and track (one entry of
@@ -190,4 +209,61 @@ func IgPicture(acc string, data []byte) error {
 	}
 	_, err = a.ask("POST", "accounts/change_profile_picture/", url.Values{"upload_id": {uploadID}, "use_fbuploader": {"true"}, "_uuid": {a.s.UUID}})
 	return err
+}
+
+// IgShareVideo publishes an mp4 as kind "post" (a reel that also shows in the grid) or "story"; cover is a JPEG of
+// its first picture.
+func IgShareVideo(acc, kind string, data, cover []byte, caption string) error {
+	a := igEnsure(acc)
+	if a.s.Auth == "" {
+		return fmt.Errorf("instagram: not signed in")
+	}
+	ms, w, h, ok := mp4Info(data)
+	if !ok {
+		return fmt.Errorf("Instagram takes only mp4 videos")
+	}
+	id := strconv.FormatInt(time.Now().UnixMilli(), 10)
+	entity := id + "_0_" + strconv.FormatInt(1000000000+time.Now().UnixNano()%8999999999, 10)
+	ctx, stop := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer stop()
+	if err := a.upload(ctx, "rupload_igvideo", entity, "video/mp4", map[string]any{"upload_id": id, "media_type": "2", "xsharing_user_ids": "[]",
+		"upload_media_duration_ms": strconv.FormatInt(ms, 10), "upload_media_width": strconv.Itoa(w), "upload_media_height": strconv.Itoa(h),
+		"retry_context": `{"num_step_auto_retry":0,"num_reupload":0,"num_step_manual_retry":0}`}, data); err != nil {
+		return err
+	}
+	if err := a.ruploadAs(id, "2", cover); err != nil {
+		return err
+	}
+	now := time.Now().Unix()
+	sec := float64(ms) / 1000
+	body := map[string]any{"upload_id": id, "_uuid": a.s.UUID, "_uid": a.s.UserID, "device_id": a.s.AndroidID, "source_type": "4", "length": sec,
+		"clips": []any{map[string]any{"length": sec, "source_type": "3"}}, "poster_frame_index": 0, "audio_muted": false, "filter_type": "0",
+		"extra":  map[string]any{"source_width": w, "source_height": h},
+		"device": map[string]any{"manufacturer": "samsung", "model": "SM-S911B", "android_version": 34, "android_release": "14"}}
+	var path string
+	switch kind {
+	case "post":
+		path, body["caption"], body["clips_share_preview_to_feed"] = "media/configure_to_clips/?video=1", caption, "1"
+	case "story":
+		path = "media/configure_to_story/?video=1"
+		body["configure_mode"], body["client_timestamp"], body["client_shared_at"] = "1", strconv.FormatInt(now, 10), strconv.FormatInt(now-5, 10)
+		body["original_media_type"], body["capture_type"], body["creation_surface"], body["video_result"] = "video", "normal", "camera", ""
+	default:
+		return fmt.Errorf("instagram: unknown kind")
+	}
+	// Instagram needs a moment to work the film over
+	for i := 0; ; i++ {
+		res, code, err := a.do("POST", path, signed(body))
+		if err != nil {
+			return err
+		}
+		if code == 200 && str(res["status"]) != "fail" {
+			return nil
+		}
+		msg := str(res["message"])
+		if i >= 30 || (code != 202 && !strings.Contains(strings.ToLower(msg), "transcod")) {
+			return fmt.Errorf("instagram could not publish it (%d) %s", code, msg)
+		}
+		time.Sleep(6 * time.Second)
+	}
 }

@@ -967,7 +967,7 @@ fun FeedScreen() {
         LazyColumn(Modifier.fillMaxSize(), state = state) {
             // stories belong to Instagram and WhatsApp, so they step aside on the Reddit filters
             // Instagram and WhatsApp stories; without an Instagram account the WhatsApp ones are still there
-            if ((src == "ig" || ig == null) && !nsfwOnly && query.isBlank()) item(key = "stories") { Column { StoriesRow(); if (src == "ig" && ig != null) InstantsRow() } }
+            if ((src == "ig" || ig == null) && !nsfwOnly && query.isBlank()) item(key = "stories") { Column { if (src == "ig" && ig != null) NotesRow(); StoriesRow(); if (src == "ig" && ig != null) InstantsRow() } }
             itemsIndexed(shown, key = { _, p -> p.id }) { _, p ->
                 PostCard(p, covered(p), { revealed.add(p.id) }, { sub -> goTo(sub) }, hide = { SeenPosts.done(p.id); cache.hiddenSeen.value += p.id },
                     onFlair = if (inR) { x: String -> seek = ""; find = "flair:$x" } else null) { url ->

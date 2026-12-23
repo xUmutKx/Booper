@@ -28,10 +28,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PhotoCamera
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -60,10 +58,8 @@ import app.booper.engine.Engine
 import app.booper.engine.Native
 import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 
@@ -136,20 +132,15 @@ internal fun IgShareDialog(accId: String, kind: String, close: () -> Unit) {
     val scope = rememberCoroutineScope()
     var picked by remember { mutableStateOf<Uri?>(null) }
     var caption by remember { mutableStateOf("") }
-    var find by remember { mutableStateOf("") }
-    var songs by remember { mutableStateOf(listOf<JSONObject>()) }
     var song by remember { mutableStateOf<JSONObject?>(null) }
+    var video by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { u -> if (u != null) picked = u else if (picked == null) close() }
-    fun choose() = pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-    LaunchedEffect(Unit) { choose() }
-    LaunchedEffect(find) {
-        val q = find.trim()
-        if (q.isEmpty()) { songs = emptyList(); return@LaunchedEffect }
-        delay(500)
-        withContext(Dispatchers.IO) { runCatching { val a = JSONArray(Native.igMusic(accId, q)); (0 until a.length()).map { a.getJSONObject(it) } } }
-            .onSuccess { songs = it.take(20) }.onFailure { if (it !is kotlinx.coroutines.CancellationException) tell(it.message) }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { u ->
+        if (u != null) { picked = u; video = Engine.appContext().contentResolver.getType(u)?.startsWith("video") == true } else if (picked == null) close()
     }
+    // an Instant is a photo
+    fun choose() = pick.launch(PickVisualMediaRequest(if (kind == "instant") ActivityResultContracts.PickVisualMedia.ImageOnly else ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+    LaunchedEffect(Unit) { choose() }
     androidx.compose.ui.window.Dialog({ if (!busy) close() }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
         Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().imePadding()) {
             Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -160,10 +151,19 @@ internal fun IgShareDialog(accId: String, kind: String, close: () -> Unit) {
                     val u = picked ?: return@OutlinedButton
                     busy = true
                     scope.launch {
-                        val r = withContext(Dispatchers.IO) { runCatching {
-                            val (bytes, w, h) = prepared(u, if (kind == "instant") "post" else kind)
-                            Native.igShare(accId, kind, bytes, w, h, caption.trim(), song?.toString().orEmpty())
-                        } }
+                        val r = runCatching {
+                            // a video, and a story with a song, go out as a film; the rest as the picture
+                            if (video || (kind == "story" && song != null)) {
+                                val source = if (video) u else withContext(Dispatchers.IO) {
+                                    val f = java.io.File(Engine.appContext().cacheDir, "story.jpg"); f.writeBytes(prepared(u, "story").first); Uri.fromFile(f)
+                                }
+                                val film = igVideo(source, !video, kind == "story", song)
+                                try { withContext(Dispatchers.IO) { Native.igShareVideo(accId, kind, film.readBytes(), igCover(film), caption.trim()) } } finally { film.delete() }
+                            } else withContext(Dispatchers.IO) {
+                                val (bytes, w, h) = prepared(u, if (kind == "instant") "post" else kind)
+                                Native.igShare(accId, kind, bytes, w, h, caption.trim(), song?.toString().orEmpty())
+                            }
+                        }
                         busy = false
                         r.onSuccess { tell(L("Shared")); close() }.onFailure { tell(it.message) }
                     }
@@ -171,23 +171,9 @@ internal fun IgShareDialog(accId: String, kind: String, close: () -> Unit) {
             }
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 AsyncImage(picked, null, Modifier.fillMaxWidth().heightIn(min = 160.dp, max = 380.dp).clip(RoundedCornerShape(12.dp)).clickable(enabled = !busy) { choose() }, contentScale = ContentScale.Fit)
-                if (kind == "post") {
-                    OutlinedTextField(caption, { caption = it }, Modifier.fillMaxWidth(), placeholder = { Text(L("Add a caption")) }, maxLines = 4)
-                    val s = song
-                    if (s != null) Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.MusicNote, null, tint = Color.White)
-                        Text(s.optString("title") + " · " + s.optString("artist"), Modifier.weight(1f).padding(start = 8.dp), color = Color.White, maxLines = 1)
-                        IconButton({ song = null }) { Icon(Icons.Outlined.Close, L("Delete"), tint = Color.White) }
-                    } else {
-                        OutlinedTextField(find, { find = it }, Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text(L("Add a song")) }, leadingIcon = { Icon(Icons.Outlined.Search, null) })
-                        songs.forEach { t ->
-                            Column(Modifier.fillMaxWidth().clickable { song = t; find = "" }.padding(vertical = 6.dp)) {
-                                Text(t.optString("title"), color = Color.White, maxLines = 1)
-                                Text(t.optString("artist"), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, maxLines = 1)
-                            }
-                        }
-                    }
-                }
+                if (video) Text(L("Video"), color = Color.White)
+                if (kind == "post") OutlinedTextField(caption, { caption = it }, Modifier.fillMaxWidth(), placeholder = { Text(L("Add a caption")) }, maxLines = 4)
+                if (kind != "instant") androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides Color.White) { SongPicker(accId, song) { song = it } }
             }
         }
     }
