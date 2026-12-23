@@ -960,6 +960,17 @@ func (a *waAccount) sendMediaCtx(ctx context.Context, chat, mime, name string, d
 	case strings.HasPrefix(mime, "audio/"):
 		kind = "audio"
 	}
+	var wave []byte
+	if kind == "audio" {
+		if wave = waveOf(caption); wave != nil {
+			caption = ""
+		}
+		if v := voiceNote(data); v != nil {
+			data = v
+		} else if len(data) > 8 && string(data[4:8]) == "ftyp" {
+			mime = "audio/mp4" // recorded on an Android that cannot write Opus
+		}
+	}
 	mt := map[string]whatsmeow.MediaType{"image": whatsmeow.MediaImage, "video": whatsmeow.MediaVideo, "audio": whatsmeow.MediaAudio, "document": whatsmeow.MediaDocument}[kind]
 	channel := jid.Server == types.NewsletterServer
 	upload := a.client.Upload
@@ -990,7 +1001,9 @@ func (a *waAccount) sendMediaCtx(ctx context.Context, chat, mime, name string, d
 			if sec := oggSeconds(data); sec > 0 {
 				am.Seconds = proto.Uint32(sec)
 			}
-			am.Waveform = fakeWaveform(data)
+			if am.Waveform = wave; wave == nil {
+				am.Waveform = fakeWaveform(data)
+			}
 		}
 		msg = &waE2E.Message{AudioMessage: am}
 		if viewOnce {
@@ -1000,6 +1013,21 @@ func (a *waAccount) sendMediaCtx(ctx context.Context, chat, mime, name string, d
 	default:
 		msg = &waE2E.Message{DocumentMessage: &waE2E.DocumentMessage{ContextInfo: who, Caption: proto.String(caption), FileName: proto.String(name), Title: proto.String(name), Mimetype: proto.String(mime),
 			URL: &up.URL, DirectPath: &up.DirectPath, MediaKey: up.MediaKey, FileEncSHA256: up.FileEncSHA256, FileSHA256: up.FileSHA256, FileLength: ln}}
+	}
+	if !channel {
+		at := proto.Int64(time.Now().Unix()) // without it an iPhone may take the file for one that is long gone
+		for _, m := range []*waE2E.Message{msg, msg.GetViewOnceMessageV2Extension().GetMessage()} {
+			switch {
+			case m.GetImageMessage() != nil:
+				m.ImageMessage.MediaKeyTimestamp = at
+			case m.GetVideoMessage() != nil:
+				m.VideoMessage.MediaKeyTimestamp = at
+			case m.GetAudioMessage() != nil:
+				m.AudioMessage.MediaKeyTimestamp = at
+			case m.GetDocumentMessage() != nil:
+				m.DocumentMessage.MediaKeyTimestamp = at
+			}
+		}
 	}
 	var extra []whatsmeow.SendRequestExtra
 	if channel {

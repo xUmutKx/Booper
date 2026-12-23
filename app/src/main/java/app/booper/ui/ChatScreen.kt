@@ -567,7 +567,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
             recAac = acc?.network == Network.INSTAGRAM || Build.VERSION.SDK_INT < 29
             if (!recAac) { rec.setOutputFormat(MediaRecorder.OutputFormat.OGG); rec.setAudioEncoder(MediaRecorder.AudioEncoder.OPUS) }
             else { rec.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4); rec.setAudioEncoder(MediaRecorder.AudioEncoder.AAC) }
-            rec.setAudioSamplingRate(48000); rec.setAudioEncodingBitRate(32000)
+            rec.setAudioChannels(1); rec.setAudioSamplingRate(48000); rec.setAudioEncodingBitRate(32000)
             rec.setOutputFile(recFile.absolutePath); rec.prepare(); rec.start(); recording = rec
             scope.launch { while (recording === rec) { recWave.add((runCatching { rec.maxAmplitude }.getOrDefault(0) / 32767f).coerceIn(0f, 1f)); kotlinx.coroutines.delay(80) } }
         }.onFailure { Toast.makeText(ctx, it.message, Toast.LENGTH_SHORT).show() }
@@ -592,12 +592,13 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
         Voice.stop()
         if (acc?.network == Network.INSTAGRAM && !recAac) { Toast.makeText(ctx, L("Record it again for Instagram"), Toast.LENGTH_SHORT).show(); return }
         withVoice { f ->
+            // how loud it was, for the drawing of the wave
+            val w = recWave.toList().let { l -> l.subList((l.size * voicePart.first).toInt().coerceIn(0, l.size), (l.size * voicePart.second).toInt().coerceIn(0, l.size).coerceAtLeast((l.size * voicePart.first).toInt().coerceIn(0, l.size))) }
+            // ten times a second, which is how Instagram draws it
+            val levels = org.json.JSONArray((0 until (w.size * 8 / 10).coerceAtLeast(1)).map { i -> "%.3f".format(java.util.Locale.US, w.getOrElse(i * 10 / 8) { 0.1f }).toDouble() })
             if (acc?.network == Network.INSTAGRAM) {
-                // levels ten times a second, which is how Instagram draws the wave
-                val w = recWave.toList().let { l -> l.subList((l.size * voicePart.first).toInt().coerceIn(0, l.size), (l.size * voicePart.second).toInt().coerceIn(0, l.size).coerceAtLeast((l.size * voicePart.first).toInt().coerceIn(0, l.size))) }
-                val levels = org.json.JSONArray((0 until (w.size * 8 / 10).coerceAtLeast(1)).map { i -> "%.3f".format(java.util.Locale.US, w.getOrElse(i * 10 / 8) { 0.1f }).toDouble() })
                 Engine.sendFile(key, "voice.m4a", "audio/mp4", f.readBytes(), "", levels.toString())
-            } else Engine.sendFile(key, "voice.ogg", "audio/ogg; codecs=opus", f.readBytes(), "", once = Ui.viewOnce)
+            } else Engine.sendFile(key, "voice.ogg", "audio/ogg; codecs=opus", f.readBytes(), "", if (acc?.network == Network.WHATSAPP && w.isNotEmpty()) levels.toString() else "", once = Ui.viewOnce)
             Ui.viewOnce = false
             voiceDraft = null; recWave.clear()
         }
