@@ -248,7 +248,7 @@ fun AiHome(accId: String) {
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).combinedClickable(onLongClick = { menu = r }) { open(r) }.padding(horizontal = 14.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(r.title.ifBlank { L("New chat") }, Modifier.weight(1f), color = Color.White, fontSize = 16.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (r.star) Icon(Icons.Outlined.PushPin, null, Modifier.padding(start = 8.dp).size(16.dp), tint = Dim)
-                    if (r.at > 0) Text(day(r.at), Modifier.padding(start = 10.dp), color = Dim, fontSize = 12.sp)
+                    if (r.at > 0) Text(stamp(r.at), Modifier.padding(start = 10.dp), color = Dim, fontSize = 12.sp)
                 }
             }
             if (rows.isEmpty() || app.busy) item { Box(Modifier.fillMaxWidth().padding(if (rows.isEmpty()) 48.dp else 14.dp), contentAlignment = Alignment.Center) {
@@ -288,11 +288,6 @@ internal fun AiAccounts(n: Network, accId: String, done: () -> Unit) {
     }
 }
 
-private fun day(t: Long): String {
-    val now = java.util.Calendar.getInstance(); val c = java.util.Calendar.getInstance().apply { timeInMillis = t }
-    val same = now.get(java.util.Calendar.YEAR) == c.get(java.util.Calendar.YEAR)
-    return java.text.SimpleDateFormat(if (same && now.get(java.util.Calendar.DAY_OF_YEAR) == c.get(java.util.Calendar.DAY_OF_YEAR)) "HH:mm" else if (same) "d MMM" else "dd.MM.yy", java.util.Locale.getDefault()).format(java.util.Date(t))
-}
 
 @Composable
 private fun RowSheet(app: PageAi, r: AiRow, done: () -> Unit) {

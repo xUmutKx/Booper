@@ -71,11 +71,6 @@ import kotlinx.coroutines.delay
 /** One conversation of any assistant, as a row of the common list. */
 private class AnyChat(val key: String, val acc: Account, val title: String, val sub: String, val at: Long, val open: () -> Unit)
 
-private fun since(t: Long): String {
-    if (t <= 0) return ""
-    val m = (System.currentTimeMillis() - t) / 60000
-    return when { m < 1 -> L("now"); m < 60 -> "$m " + L("min"); m < 1440 -> "${m / 60} " + L("h"); m < 10080 -> "${m / 1440} " + L("d"); else -> java.text.SimpleDateFormat("dd.MM.yy", java.util.Locale.getDefault()).format(java.util.Date(t)) }
-}
 
 /** The conversations of every assistant and every account in one list, and their settings behind one button. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -154,7 +149,7 @@ fun AiAllScreen() {
                         Text(c.title, color = Color.White, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (c.sub.isNotBlank()) Text(c.sub, color = Color(0xFF9A9A9E), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    Spacer(Modifier.width(10.dp)); Text(since(c.at), color = Color(0xFF9A9A9E), fontSize = 12.sp)
+                    Spacer(Modifier.width(10.dp)); Text(stamp(c.at), color = Color(0xFF9A9A9E), fontSize = 12.sp)
                 }
             }
         }

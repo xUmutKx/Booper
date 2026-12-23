@@ -1448,8 +1448,7 @@ private fun seenText(keys: List<String>): String? {
     val all = keys.mapNotNull { Native.presence[it] }
     if (all.any { it.first }) return L("online")
     val t = all.maxOfOrNull { it.second }?.takeIf { it > 0 } ?: return null
-    val today = android.text.format.DateUtils.isToday(t)
-    return L("last seen") + " " + java.text.SimpleDateFormat(if (today) "HH:mm" else "d MMM HH:mm", java.util.Locale.getDefault()).format(java.util.Date(t))
+    return L("last seen") + " " + stamp(t)
 }
 
 /** Own notification sound and vibration of one chat. */

@@ -181,11 +181,6 @@ private fun StateDot(state: String, unread: Boolean) = when {
     else -> Unit
 }
 
-private fun ago(t: Long): String {
-    if (t <= 0) return ""
-    val m = (System.currentTimeMillis() - t) / 60000
-    return when { m < 1 -> L("now"); m < 60 -> "$m " + L("min"); m < 1440 -> "${m / 60} " + L("h"); m < 10080 -> "${m / 1440} " + L("d"); else -> java.text.SimpleDateFormat("dd.MM.yy", java.util.Locale.getDefault()).format(java.util.Date(t)) }
-}
 private fun whenResets(t: Long) = if (t <= 0) "" else L("Resets") + " " + java.text.SimpleDateFormat(if (t - System.currentTimeMillis() < 20 * 3600_000L) "HH:mm" else "EEE HH:mm", java.util.Locale.getDefault()).format(java.util.Date(t))
 private fun short(n: Long) = if (n >= 1_000_000) "%.1fM".format(n / 1e6) else if (n >= 1000) "%.1fk".format(n / 1e3) else "$n"
 
@@ -230,7 +225,7 @@ fun ClaudeHome(accId: String) {
                     Text(r.title, color = Color.White, fontSize = 16.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = if (r.unread) FontWeight.SemiBold else FontWeight.Normal)
                     if (r.sub.isNotBlank()) Text(r.sub, color = if (r.state == "blocked") Warn else Dim, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Spacer(Modifier.width(10.dp)); Text(ago(r.at), color = Dim, fontSize = 12.sp); Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(10.dp)); Text(stamp(r.at), color = Dim, fontSize = 12.sp); Spacer(Modifier.width(10.dp))
                 Box(Modifier.width(10.dp), contentAlignment = Alignment.Center) { StateDot(r.state, r.unread) }
             }
             if (pinned.isNotEmpty()) { item { Small(L("Pinned")) }; items(pinned, key = { "p" + it.id }) { Entry(it) }; item { Small(L("Recents")) } }

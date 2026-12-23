@@ -176,7 +176,7 @@ fun StoriesScreen() {
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
                         Text(g.who, fontSize = 17.sp, fontWeight = FontWeight.Medium)
-                        Text("${g.net} · ${g.items.size} · ${g.items.last().time}" + if (g.hidden) " · " + L("hidden (long-press to show)") else "", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("${g.net} · ${g.items.size} · ${g.items.last().let { if (it.ts > 0) stamp(it.ts) else it.time }}" + if (g.hidden) " · " + L("hidden (long-press to show)") else "", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }

@@ -108,7 +108,7 @@ fun LocalGroupRow(g: LocalGroup) {
             Text(last?.let { l -> (if (l.msg.out) L("You") else who(l.from.first())) + ": " + (if (Store.meta(l.from.first()).locked) L("Locked chat") else l.msg.text.ifBlank { kindOf(l.msg.media.firstOrNull()?.type) }) } ?: L("Local group"),
                 fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Spacer(Modifier.width(10.dp)); Text(last?.msg?.time.orEmpty(), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.width(10.dp)); Text(last?.msg?.let { if (it.ts > 0) stamp(it.ts) else it.time }.orEmpty(), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 private fun kindOf(t: String?) = when (t) { "video" -> L("Video"); "audio" -> L("Voice message"); "sticker" -> L("Sticker"); "image" -> L("Photo"); null -> L("Message"); else -> L("File") }

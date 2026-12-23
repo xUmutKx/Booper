@@ -67,7 +67,7 @@ fun StarredScreen(key: String) {
                 Column(Modifier.weight(1f)) {
                     Row {
                         Text(Contacts.name(c?.name() ?: "?"), Modifier.weight(1f), fontWeight = FontWeight.Medium, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(listOf(m.date, m.time).filter { it.isNotBlank() }.joinToString(" "), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(if (m.ts > 0) stamp(m.ts) else listOf(m.date, m.time).filter { it.isNotBlank() }.joinToString(" "), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     val who = if (m.out) L("You") + ": " else m.sender.takeIf { c?.group == true && it.isNotBlank() && !Contacts.isLid(it) }?.let { Contacts.name(it) + ": " }.orEmpty()
                     Text(who + starText(m), fontSize = 14.sp, maxLines = 4, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f))

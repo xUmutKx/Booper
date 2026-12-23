@@ -67,8 +67,7 @@ private val Blue = Color(0xFF7FB2FF)
 private fun list(a: JSONArray?): List<JSONObject> = (0 until (a?.length() ?: 0)).mapNotNull { a!!.optJSONObject(it) }
 /** A missing text is null in the answers, which must not become the word "null". */
 private fun JSONObject.str(k: String) = if (isNull(k)) "" else optString(k)
-private fun ago(iso: String): String = runCatching { java.time.Instant.parse(iso).toEpochMilli() }.getOrNull()?.let {
-    android.text.format.DateUtils.getRelativeTimeSpanString(it, System.currentTimeMillis(), 60_000L, android.text.format.DateUtils.FORMAT_ABBREV_RELATIVE).toString() }.orEmpty()
+private fun ago(iso: String): String = runCatching { java.time.Instant.parse(iso).toEpochMilli() }.getOrNull()?.let { stamp(it) }.orEmpty()
 private fun count(n: Int) = if (n >= 1000) String.format(java.util.Locale.US, "%.1fk", n / 1000.0) else "$n"
 private fun toast(t: String?) = Toast.makeText(Engine.appContext(), t ?: "Error", Toast.LENGTH_LONG).show()
 private fun CoroutineScope.act(done: () -> Unit = {}, f: suspend () -> Unit) = launch { try { f(); done() } catch (e: CancellationException) { throw e } catch (e: Exception) { toast(e.message) } }

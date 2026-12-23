@@ -241,12 +241,7 @@ private fun folderIcon(f: MailFolder): ImageVector = when (f.use) {
 
 private fun folderTitle(f: MailFolder) = when (f.use) { "Inbox" -> L("Inbox"); "Sent" -> L("Sent"); "Trash" -> L("Trash"); "Junk" -> L("Spam"); "Drafts" -> L("Drafts"); "All" -> L("All mail"); "Flagged" -> L("Starred"); else -> f.name }
 
-private fun mailTime(t: Long): String {
-    if (t <= 0) return ""
-    val now = System.currentTimeMillis()
-    return if (now - t < 20 * 3600_000L) java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(t))
-    else java.text.SimpleDateFormat("d MMM", java.util.Locale.getDefault()).format(java.util.Date(t))
-}
+private fun mailTime(t: Long): String = stamp(t)
 
 private val mailColors = listOf(0xFF8E8E93, 0xFF6F7BC9, 0xFF4F93A8, 0xFFB07F5F, 0xFF5E9A70, 0xFFA86FA6, 0xFFB8606A, 0xFF9A8A3F, 0xFF5B84C4, 0xFF7C6BB0)
 private fun mailColor(name: String) = Color(mailColors[Math.floorMod(name.trim().lowercase().hashCode(), mailColors.size)])

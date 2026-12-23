@@ -200,7 +200,7 @@ fun ChatMediaScreen(key: String) {
                     }, onLongClick = { if (m.media.isNotEmpty()) scope.launch { saveMessageMedia(ctx, source(m), m) } }).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(label, fontSize = 15.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                            Text(listOf(if (m.out) L("You") else m.sender, m.date, m.time).filter { it.isNotBlank() }.joinToString(" · "), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(listOf(if (m.out) L("You") else m.sender, if (m.ts > 0) stamp(m.ts) else m.date.ifBlank { m.time }).filter { it.isNotBlank() }.joinToString(" · "), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         if (m.media.isNotEmpty()) IconButton({ scope.launch { saveMessageMedia(ctx, source(m), m) } }) { Icon(Icons.Outlined.Download, L("Download")) }
                     }

@@ -671,13 +671,15 @@ private fun PullRow(c: Chat, m: ChatMeta, s: Settings) {
     }
 }
 
+/** The time beside a chat; what only the network's own words say ("Yesterday") is read back into a date first. */
+private fun chatTime(c: Chat): String {
+    if (c.time.isBlank()) return ""
+    val at = if (c.order > 1_000_000_000_000L) c.order else timeRank(c.time, 0L)
+    return if (at > 1_000_000_000_000L) stamp(at) else c.time
+}
+
 private val senderRe = Regex("""^([^:\n]{1,28}):\s+(.+)$""", RegexOption.DOT_MATCHES_ALL)
 
-private fun draftTime(t: Long): String {
-    if (t <= 0) return ""
-    val today = android.text.format.DateUtils.isToday(t)
-    return java.text.SimpleDateFormat(if (today) "HH:mm" else "dd.MM.yyyy", java.util.Locale.getDefault()).format(java.util.Date(t))
-}
 
 @Composable
 fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
@@ -714,7 +716,7 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
                     if (m.muted || c.mutedRemote) Icon(Icons.Outlined.NotificationsOff, null, Modifier.padding(start = 8.dp).size(17.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (m.locked) Icon(Icons.Outlined.Lock, null, Modifier.padding(start = 6.dp).size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Text(if (draft != null) draftTime(Ui.draftAt[c.key] ?: 0L) else c.time, fontSize = 12.sp, letterSpacing = 0.3.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (unread) 1f else 0.85f))
+                    Text(if (draft != null) stamp(Ui.draftAt[c.key] ?: 0L) else chatTime(c), fontSize = 12.sp, letterSpacing = 0.3.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (unread) 1f else 0.85f))
                 }
                 Spacer(Modifier.height(3.dp))
                 Row(verticalAlignment = Alignment.Top) {
@@ -1262,7 +1264,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.messageHits(msgs: Map
             Avatar(c?.avatarSrc(), c?.name() ?: "", 42.dp, Store.account(k.substringBefore('|'))?.network, accId = k.substringBefore('|'))
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Row { Text(c?.name() ?: "", Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis); Text(m.date.ifBlank { m.time }, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                Row { Text(c?.name() ?: "", Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis); Text(if (m.ts > 0) stamp(m.ts) else m.date.ifBlank { m.time }, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 Text((if (m.out) L("You") + ": " else "") + m.text, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
