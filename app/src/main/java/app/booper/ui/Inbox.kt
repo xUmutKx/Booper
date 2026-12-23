@@ -231,7 +231,7 @@ fun filterChats(space: String, all: List<Chat>, meta: Map<String, ChatMeta>, now
         // what is in the vault is seen in the vault only
         if (x.hidden != (space == HiddenVault.SPACE) || (space == HiddenVault.SPACE && HiddenVault.decoy)) return@filter false
         val base = searching || when {
-            space == "inbox" -> !x.archived && !x.lowPriority && !snoozed && !x.hidden && (Store.account(c.accountId)?.network?.let { n -> app.booper.data.Prefs.v.netMode(n) } ?: 0).let { v -> v == 0 || (v == 1 && !c.group) }
+            space == "inbox" -> !AiInbox.away(c.accountId) && !x.archived && !x.lowPriority && !snoozed && !x.hidden && (Store.account(c.accountId)?.network?.let { n -> app.booper.data.Prefs.v.netMode(n) } ?: 0).let { v -> v == 0 || (v == 1 && !c.group) }
             space == "archive" -> x.archived && !x.lowPriority
             space == "lowp" -> x.lowPriority
             space == "snoozed" -> snoozed && !x.lowPriority
@@ -1134,7 +1134,7 @@ private fun SpaceRow(id: String, edit: Boolean, go: (String) -> Unit, unread: ((
     val ctx = androidx.compose.ui.platform.LocalContext.current
     var menu by remember { mutableStateOf(false) }
     when (id) {
-        "inbox" -> MenuRow(Icons.Outlined.Inbox, L("Inbox"), selected = Ui.space == "inbox", trailing = { Count(unread { meta[it.key]?.archived != true && meta[it.key]?.lowPriority != true }) }) { go("inbox") }
+        "inbox" -> MenuRow(Icons.Outlined.Inbox, L("Inbox"), selected = Ui.space == "inbox", trailing = { Count(unread { meta[it.key]?.archived != true && meta[it.key]?.lowPriority != true && !AiInbox.away(it.accountId) }) }) { go("inbox") }
         "archive" -> MenuRow(Icons.Outlined.Archive, L("Archive"), selected = Ui.space == "archive") { go("archive") }
         "aiall" -> MenuRow(Icons.Outlined.AutoAwesome, L("All AI chats")) { Nav.replace(Screen.AiAll) }
         "past" -> MenuRow(Icons.Outlined.History, L("On this day")) { Nav.replace(Screen.Past) }

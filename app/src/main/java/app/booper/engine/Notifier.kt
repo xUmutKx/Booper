@@ -46,6 +46,7 @@ object Notifier {
     const val CH_CALL = "call_quiet"
     const val CH_TALK = "call_now"
     const val CH_MAIL = "mail"
+    const val CH_GIT = "github"
     const val CH_ONLINE = "online"
 
     /** "" Booper's own sound, "default" system default, "none" silent, anything else a sound picked on the device. */
@@ -78,6 +79,7 @@ object Notifier {
         })
         nm.createNotificationChannel(NotificationChannel(CH_KEY, L("Keywords / Important"), NotificationManager.IMPORTANCE_HIGH).apply { setBypassDnd(true); setSound(snd, attrs); if (Build.VERSION.SDK_INT >= 29) setAllowBubbles(true) })
         nm.createNotificationChannel(NotificationChannel(CH_REM, L("Reminders"), NotificationManager.IMPORTANCE_HIGH).apply { setSound(snd, attrs) })
+        nm.createNotificationChannel(NotificationChannel(CH_GIT, "GitHub", NotificationManager.IMPORTANCE_DEFAULT))
         nm.createNotificationChannel(NotificationChannel(CH_MAIL, L("New mail"), NotificationManager.IMPORTANCE_HIGH).apply { setSound(snd, attrs) })
         nm.createNotificationChannel(NotificationChannel(CH_ONLINE, L("Someone comes online"), NotificationManager.IMPORTANCE_HIGH).apply { setSound(snd, attrs) })
         nm.createNotificationChannel(NotificationChannel(CH_RING, L("Incoming calls"), NotificationManager.IMPORTANCE_HIGH).apply {
@@ -191,6 +193,7 @@ object Notifier {
 
     /** A new mail; [uid] is its number in the inbox, 0 when it can only be opened on the mail page. */
     fun mail(id: String, from: String, subject: String, text: String, uid: Long, date: Long, account: String = "") {
+        if (GitWatch.doubles(from, subject)) return
         if (!canPost() || !firstTime(id, "$from|$subject|${text.take(80)}|$date")) return
         val n = ("mail_$id").hashCode()
         val open = PendingIntent.getActivity(app, n, Intent(app, MainActivity::class.java).putExtra("mail", true).putExtra("mailAcc", account).putExtra("uid", uid).putExtra("from", from).putExtra("subject", subject).putExtra("date", date)
@@ -219,6 +222,22 @@ object Notifier {
         if (keys.any { it in seen }) return false
         sp.edit().putString("k", (seen + keys).takeLast(400).joinToString("\n")).apply()
         return true
+    }
+    /** Something new on GitHub; [no] is the number of an issue or pull request. */
+    fun git(id: String, repo: String, title: String, type: String, no: Int) {
+        if (!canPost()) return
+        val n = ("git_$id").hashCode()
+        val tab = when (type) { "Release" -> "releases"; "CheckSuite" -> "builds"; else -> "code" }
+        val open = PendingIntent.getActivity(app, n, Intent(app, MainActivity::class.java).putExtra("gitRepo", repo).putExtra("gitTab", tab)
+            .putExtra("gitNo", if (type == "Issue" || type == "PullRequest") no else 0)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val show = Prefs.v.notifPreview && !Prefs.v.obscureAll
+        val kind = when (type) { "Release" -> L("Release"); "Issue" -> "Issue"; "PullRequest" -> "Pull request"; "CheckSuite" -> L("Build"); else -> "GitHub" }
+        val b = NotificationCompat.Builder(app, CH_GIT).setSmallIcon(R.drawable.ic_net_github).setColor(0xFF000000.toInt())
+            .setContentTitle(if (show) repo else "GitHub").setContentText(if (show) "$kind: $title" else kind)
+            .setAutoCancel(true).setContentIntent(open)
+        if (show) b.setStyle(NotificationCompat.BigTextStyle().bigText("$kind: $title"))
+        runCatching { NotificationManagerCompat.from(app).notify(n, b.build()) }
     }
     fun mailGone(id: String) { runCatching { NotificationManagerCompat.from(app).cancel(("mail_$id").hashCode()) } }
 

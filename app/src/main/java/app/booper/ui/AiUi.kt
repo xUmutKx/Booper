@@ -9,6 +9,7 @@ import androidx.compose.material3.MaterialTheme
 import app.booper.data.Prefs
 import app.booper.data.Account
 import android.widget.Toast
+import app.booper.engine.AiDrafts
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -131,6 +132,14 @@ private val Bad = Color(0xFFFFB4B4)
 val aiSites = listOf(Network.CLAUDE_WEB, Network.CHATGPT_WEB, Network.GEMINI_WEB)
 fun aiName(n: Network) = n.title.substringBefore(" ·")
 private fun aiPrefs() = Engine.appContext().getSharedPreferences("booper", 0)
+/** Whether assistants' conversations are also listed in the inbox. By default they live on the AI screens only. */
+internal object AiInbox {
+    private var held by mutableStateOf<Boolean?>(null)
+    var show: Boolean
+        get() = held ?: aiPrefs().getBoolean("aiInbox", false)
+        set(v) { held = v; aiPrefs().edit().putBoolean("aiInbox", v).apply() }
+    fun away(accountId: String): Boolean = !show && Store.account(accountId)?.network?.let { it.kind == app.booper.data.Kind.AI || it in aiSites } == true
+}
 fun aiScreen(n: Network, accId: String): Screen = if (n == Network.CLAUDE_WEB) Screen.Claude(accId) else Screen.Ai(accId)
 fun aiHome(n: Network, accId: String): Screen { aiPrefs().edit().putString("aiLast_${n.id}", accId).apply(); return aiScreen(n, accId) }
 fun aiAccount(n: Network, l0: List<Account>): Account? { val l = l0.filter { it.network == n && it.enabled }; return l.firstOrNull { it.id == aiPrefs().getString("aiLast_${n.id}", "") } ?: l.firstOrNull { it.loggedIn } ?: l.firstOrNull() }
@@ -309,14 +318,18 @@ private fun RowSheet(app: PageAi, r: AiRow, start: String = "", done: () -> Unit
 }
 
 /** One conversation with ChatGPT or Gemini. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun AiTalkScreen(accId: String, id: String, title: String, path: String = "", temp: Boolean = false, chatKey: String = "", no: Long = 0) {
     val app = remember(accId) { PageAi.of(accId) }
     val t = remember(accId, id, path, temp, no) { app.talk(id, title, path, temp, no) }
     val ctx = LocalContext.current; val scope = rememberCoroutineScope()
     DisposableEffect(t) { t.open(); if (chatKey.isNotEmpty()) Engine.seen(chatKey); onDispose { t.close() } }
-    var text by rememberSaveable(id, path, no) { mutableStateOf("") }
-    val files = remember { mutableStateListOf<ClaudeFile>() }
+    val draft = if (temp) "" else "ai|$accId|" + id.ifEmpty { "new$path" }
+    var text by rememberSaveable(id, path, no) { mutableStateOf(if (draft.isEmpty()) "" else AiDrafts.text(draft)) }
+    val files = remember(draft) { mutableStateListOf<ClaudeFile>().apply { if (draft.isNotEmpty()) addAll(AiDrafts.files(draft)) } }
+    KeepDraft(draft, text, files)
+    var later by remember { mutableStateOf(false) }
     var sheet by remember { mutableStateOf("") }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { l -> scope.launch(Dispatchers.IO) { l.take(10).forEach { u -> val f = readFile(ctx, u); withContext(Dispatchers.Main) { if (f != null) files += f else Toast.makeText(ctx, L("Could not read the file"), Toast.LENGTH_SHORT).show() } } } }
     // something shared from another app waits in the box until it is sent
@@ -369,12 +382,13 @@ fun AiTalkScreen(accId: String, id: String, title: String, path: String = "", te
                 Spacer(Modifier.weight(0.01f))
                 val can = (text.isNotBlank() || files.isNotEmpty()) && !t.working && !t.loading
                 if (t.working) Round(Icons.Outlined.Stop, L("Stop"), true) { t.stop() }
-                else Box(Modifier.size(44.dp).clip(CircleShape).background(if (can) Color.White else Color(0xFF1E1E1E)).clickable(enabled = can) {
-                    if (t.send(text.trim(), files.toList())) { text = ""; files.clear(); scope.launch { list.scrollToItem(0) } }
+                else Box(Modifier.size(44.dp).clip(CircleShape).background(if (can) Color.White else Color(0xFF1E1E1E)).combinedClickable(onLongClick = { later = true }) {
+                    if (can && t.send(text.trim(), files.toList())) { text = ""; files.clear(); scope.launch { list.scrollToItem(0) } }
                 }, contentAlignment = Alignment.Center) { Icon(Icons.Outlined.ArrowUpward, L("Send"), tint = if (can) Color.Black else Dim) }
             }
         }
     }
+    if (later) AiScheduleSheet(AiTarget(accId, false, "", t.id, "", t.title), text, files.toList(), { text = ""; files.clear() }) { later = false }
     when (sheet) {
         "plus" -> Below({ sheet = "" }) {
             MenuRow(Icons.Outlined.Image, L("Photos")) { sheet = ""; pick.launch("image/*") }

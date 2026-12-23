@@ -22,6 +22,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.*
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -233,6 +234,10 @@ internal fun GitAccounts(close: () -> Unit) {
                 }) { GitHub.use(a.user); close() }
             }
             Entry({ Mark(Icons.Outlined.Add, Color.White) }, L("Add another account"), "") { add = true }
+            var tell by remember { mutableStateOf(app.booper.engine.GitWatch.notify) }
+            Entry({ Mark(Icons.Outlined.Notifications, Color.White) }, L("Notifications"), L("Releases, issues and builds of what you watch; GitHub's mail then stays quiet"), end = {
+                androidx.compose.material3.Switch(tell, { tell = it; app.booper.engine.GitWatch.notify = it })
+            }) { tell = !tell; app.booper.engine.GitWatch.notify = tell }
         }
     }
 }
@@ -376,7 +381,7 @@ private fun Files(repo: String, ref: String, push: Boolean, about: String, tick:
         }
         // an empty repository answers that nothing was found
         if (d.code == 404 && at.isEmpty() && d.text == null) item { Note(L("Nothing here")) } else status(d, l.isEmpty())
-        shown?.let { item { Box(Modifier.padding(16.dp).fillMaxWidth().border(1.dp, Line, RoundedCornerShape(16.dp)).padding(16.dp)) { MarkdownText(it, 15f) } } }
+        shown?.let { item { Box(Modifier.padding(16.dp).fillMaxWidth().border(1.dp, Line, RoundedCornerShape(16.dp)).padding(16.dp)) { MarkdownText(remember(it) { githubText(it, repo, ref, readme?.str("path").orEmpty().substringBeforeLast('/', "")) }, 15f) } } }
     }
     if (fresh) { var name by remember { mutableStateOf("") }
         AlertDialog({ fresh = false }, { TextButton({ fresh = false; Nav.push(Screen.GitFile(repo, (if (at.isEmpty()) "" else "$at/") + name.trim().trim('/'), ref, true, true)) }, enabled = name.isNotBlank()) { Text(L("Next")) } }, containerColor = Color.Black, title = { Text(L("New file")) },
@@ -442,7 +447,7 @@ internal fun GitFileScreen(repo: String, path: String, ref: String, push: Boolea
             err.isNotBlank() -> Note(err, true)
             other -> Note(L("This file can not be shown here; open it with the button above."))
             t == null -> Wheel()
-            name.endsWith(".md", true) -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) { MarkdownText(t, 15f) }
+            name.endsWith(".md", true) -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) { MarkdownText(remember(t) { githubText(t, repo, ref, path.substringBeforeLast('/', "")) }, 15f) }
             else -> { val lines = remember(t) { t.lines() }
                 androidx.compose.foundation.text.selection.SelectionContainer(Modifier.fillMaxSize()) { LazyColumn(Modifier.fillMaxSize().padding(horizontal = 10.dp)) { items(lines.size) { i -> Row {
                     androidx.compose.foundation.text.selection.DisableSelection { Text("${i + 1}", Modifier.width(38.dp), color = Color(0xFF55555A), fontSize = 12.sp, fontFamily = FontFamily.Monospace, lineHeight = 18.sp) }
@@ -557,7 +562,7 @@ private fun Bubble(o: JSONObject) {
         Column(Modifier.weight(1f, false).widthIn(max = 330.dp).clip(RoundedCornerShape(20.dp)).background(if (me) Color(0xFF1B3A5C) else Color(0xFF1A1A1C)).padding(horizontal = 14.dp, vertical = 10.dp)) {
             if (!me) Text(by?.str("login").orEmpty(), color = nameColor(by?.str("login").orEmpty()), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             val t = o.str("body").replace(Regex("(?s)<!--.*?-->"), "").trim()
-            if (t.isBlank()) Text(L("No text"), color = Dim) else MarkdownText(t, 15f)
+            if (t.isBlank()) Text(L("No text"), color = Dim) else MarkdownText(remember(t) { githubText(t, o.optString("html_url").removePrefix("https://github.com/").split('/').take(2).joinToString("/"), "") }, 15f)
             Text(ago(o.str("created_at")), Modifier.align(Alignment.End), color = Dim, fontSize = 11.sp)
         }
     }
@@ -693,7 +698,7 @@ private fun Releases(repo: String, tick: Int) {
         l.forEach { r ->
             item(key = r.optLong("id")) { Column(Modifier.padding(start = 18.dp, end = 18.dp, top = 16.dp)) {
                 Text(r.str("name").ifBlank { r.str("tag_name") }, fontSize = 18.sp, fontWeight = FontWeight.SemiBold); Text(r.str("tag_name") + " · " + ago(r.str("published_at")), color = Dim, fontSize = 13.sp)
-                if (r.str("body").isNotBlank()) Box(Modifier.padding(top = 6.dp)) { MarkdownText(r.str("body"), 14f) }
+                if (r.str("body").isNotBlank()) Box(Modifier.padding(top = 6.dp)) { MarkdownText(githubText(r.str("body"), repo, ""), 14f) }
             } }
             items(list(r.optJSONArray("assets")), key = { "a" + it.optLong("id") }) { f -> val key = f.optLong("id")
                 Entry({ Down(load[key]) }, f.str("name"), bytes(f.optLong("size")) + " · " + count(f.optInt("download_count")) + " ↓") { if (key !in load) { load[key] = 0; scope.launch {

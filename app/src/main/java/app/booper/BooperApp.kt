@@ -10,6 +10,7 @@ import app.booper.service.SyncService
 class BooperApp : Application(), coil.ImageLoaderFactory {
     /** Animated stickers and GIFs play wherever a picture is shown. */
     override fun newImageLoader(): coil.ImageLoader = coil.ImageLoader.Builder(this).components {
+        add(coil.decode.SvgDecoder.Factory())
         if (android.os.Build.VERSION.SDK_INT >= 28) add(coil.decode.ImageDecoderDecoder.Factory()) else add(coil.decode.GifDecoder.Factory())
     }.build()
 
@@ -30,6 +31,8 @@ class BooperApp : Application(), coil.ImageLoaderFactory {
         Prefs.v.keepMediaDays.takeIf { it > 0 }?.let { d ->
             Thread { val cut = System.currentTimeMillis() - d * 86_400_000L; Engine.mediaDir().listFiles()?.filter { it.lastModified() < cut }?.forEach { it.delete() } }.start()
         }
+        app.booper.engine.AiQueue.rearm()
+        app.booper.engine.GitWatch.start()
         SyncService.start(this)
         app.booper.service.ChatWidget.watch(this)
         app.booper.engine.Updater.check()

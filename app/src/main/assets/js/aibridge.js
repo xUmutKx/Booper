@@ -104,8 +104,15 @@ window.__bai = (function () {
       if (!id && X.gem) id = /c_([0-9a-f]{8,})/.exec(el.getAttribute('jslog') || '');
       if (!id || seen[id[1]]) return null; seen[id[1]] = 1;
       const t = $('.conversation-title, [dir="auto"]', el) || el;
-      return { id: id[1], title: line(t.innerText || t.textContent).slice(0, 200), at: 0, star: !!$('mat-icon[fonticon="push_pin"], mat-icon[data-mat-icon-name="push_pin"], .pin-icon', el), el };
+      return { id: id[1], title: named(t).slice(0, 200), at: 0, star: !!$('mat-icon[fonticon="push_pin"], mat-icon[data-mat-icon-name="push_pin"], .pin-icon', el), el };
     }).filter(r => r && r.title);
+  }
+  // the row's text without its icons: these are drawn from words ("more_vert"), which would end up in the title
+  function named(t) {
+    const icons = 'mat-icon, .mat-icon, .google-symbols, button, svg, [aria-hidden="true"]';
+    const w = document.createTreeWalker(t, NodeFilter.SHOW_TEXT); let out = '';
+    while (w.nextNode()) if (!w.currentNode.parentElement.closest(icons)) out += w.currentNode.nodeValue + ' ';
+    return line(out).replace(/\b(more_vert|more_horiz|push_pin)\b/g, '').trim();
   }
   const plain = l => l.map(({ el, ...r }) => r);
   const openSide = async () => { if (side().length) return; const b = $('[data-test-id="side-nav-menu-button"], button[data-testid="open-sidebar-button"], button[aria-label="Open sidebar"], button[aria-label="Main menu"]'); if (b && $('bard-sidenav.collapsed, .sidenav-closed, bard-sidenav') || (!X.gem && b)) { click(b); await until(() => side().length, 4000); } };
@@ -228,19 +235,19 @@ window.__bai = (function () {
   F.model = async a => { if (!X.pick) await F.models(); if (X.pick) await X.pick(a.id); };
 
   /** Shows conversation [id], a [path], or a new one, on the page. */
-  X.go = (id, path, temp, model) => {
+  X.go = (id, path, temp, model, hard) => {
     if (X.gem) {
       if (id) { if (convId() === id) return 'here'; const r = side().find(s => s.id === id); if (r) { click(r.el.closest('a') || $('a', r.el) || r.el); return 'moved'; } location.href = '/app/' + id; return 'loads'; }
       if (path) { location.href = path; return 'loads'; }
       if (!convId() && !turns().length && !temp && !X.wasTemp && location.pathname.replace(/\/$/, '').endsWith('/app')) return 'here';
       X.wasTemp = false; location.href = '/app?hl=en'; return 'loads';
     }
-    if (id && convId() === id && !model) return 'here';
+    if (id && convId() === id && !model && !hard) return 'here';
     if (!id && !path && !model && location.pathname === '/' && !turns().length && composer() && /temporary-chat=true/.test(location.search) === !!temp) return 'here';
     const q = []; if (temp) q.push('temporary-chat=true'); if (model) q.push('model=' + encodeURIComponent(model));
     const to = (id ? '/c/' + id : path || '/') + (q.length ? '?' + q.join('&') : '');
     if (location.pathname + location.search === to && !turns().length) return 'here';
-    const a = id && !q.length ? $('a[href$="/c/' + id + '"]') : null; if (a) { click(a); return 'moved'; }
+    const a = id && !q.length && !hard ? $('a[href$="/c/' + id + '"]') : null; if (a) { click(a); return 'moved'; }
     location.href = to; return 'loads';
   };
   F.temp = async () => {

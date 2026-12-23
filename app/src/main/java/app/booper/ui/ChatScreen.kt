@@ -406,7 +406,9 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     // the unsent text is kept while typing already, so it survives the app being closed; an edit of an old message is no draft
     LaunchedEffect(text, editing) { if (editing == null) { kotlinx.coroutines.delay(400); Ui.setDraft(key, text) } }
     DisposableEffect(key) { onDispose { if (editing == null) Ui.setDraft(key, text) } }
-    var pending by remember { mutableStateOf(listOf<Pair<Uri, String?>>()) }
+    var pending by remember(key) { mutableStateOf(app.booper.engine.AiDrafts.picked(key)) }
+    // what was attached but not sent is still there the next time
+    LaunchedEffect(key, pending) { withContext(Dispatchers.IO) { app.booper.engine.AiDrafts.keepPicked(key, pending) } }
     var hd by remember { mutableStateOf(true) }
     var search by remember { mutableStateOf<String?>(null) }
     var recording by remember { mutableStateOf<MediaRecorder?>(null) }

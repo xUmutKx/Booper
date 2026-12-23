@@ -28,6 +28,8 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 data class AiRow(val id: String, val title: String, val at: Long, val star: Boolean)
+/** Icon names that older lists took along with a title. */
+fun aiTitle(t: String) = t.replace(Regex("\\s*\\b(more_vert|more_horiz|push_pin)\\b\\s*"), " ").trim()
 /** Something else of the side bar: project, gem or notebook (one writes there too), or a plain page. */
 data class AiPlace(val kind: String, val title: String, val path: String, val id: String)
 data class AiTurn(val id: String, val me: Boolean, val text: String, val images: List<String> = emptyList(), val files: List<String> = emptyList(), val waiting: Boolean = false, val failed: Boolean = false, val live: Boolean = false)
@@ -114,7 +116,7 @@ class PageAi private constructor(val accId: String) {
     }
 
     // ---------- the side bar
-    private fun rowsOf(a: JSONArray?): List<AiRow> = (0 until (a?.length() ?: 0)).map { a!!.getJSONObject(it) }.map { AiRow(it.optString("id"), it.optString("title"), it.optLong("at"), it.optBoolean("star")) }.filter { it.id.isNotEmpty() }
+    private fun rowsOf(a: JSONArray?): List<AiRow> = (0 until (a?.length() ?: 0)).map { a!!.getJSONObject(it) }.map { AiRow(it.optString("id"), aiTitle(it.optString("title")), it.optLong("at"), it.optBoolean("star")) }.filter { it.id.isNotEmpty() }
     private fun keep() = sp(accId).edit().putString("rows", Safe.lock(JSONArray(rows.take(100).map { JSONObject().put("id", it.id).put("title", it.title).put("at", it.at).put("star", it.star) }).toString())).apply()
 
     suspend fun load() = quietly { loadNow() }
@@ -202,10 +204,14 @@ class AiTalk(val app: PageAi, id0: String, title0: String, private val path: Str
             val r = app.now("go(${q(id)},${q(path)},$temp,${q(m)})")
             if (r != "here") {
                 delay(500)
-                val ok = withTimeoutOrNull(30_000) {
+                val ok = withTimeoutOrNull(35_000) {
+                    val from = System.currentTimeMillis(); var again = app.gem || id.isEmpty()
                     while (true) {
-                        app.ready(); val s = app.snap(0)
-                        if (s != null && s.optBoolean("box") && (if (id.isNotEmpty()) s.optString("id") == id && s.optInt("count") > 0 else path.isNotEmpty() || s.optInt("count") == 0)) break
+                        app.ready(); val s = app.snap(0); val waited = System.currentTimeMillis() - from
+                        // an empty conversation, or a page drawn in a way the messages are not found in, is taken after a while
+                        if (s != null && s.optBoolean("box") && (if (id.isNotEmpty()) s.optString("id") == id && (s.optInt("count") > 0 || waited > 12_000) else path.isNotEmpty() || s.optInt("count") == 0)) break
+                        // a press on the side bar does not always move a page that is not on screen: it is loaded instead
+                        if (!again && waited > 8_000) { again = true; app.now("go(${q(id)},${q(path)},$temp,${q(m)},true)") }
                         delay(350)
                     }
                     true
@@ -227,7 +233,9 @@ class AiTalk(val app: PageAi, id0: String, title0: String, private val path: Str
                 if (id.isNotEmpty()) read(true)
                 loading = false
                 // the page goes there now, so that the first message does not have to wait
-                if (!app.gem || id.isEmpty()) own { }
+                if (!app.gem || id.isEmpty()) try { own { } }
+                // the conversation is already there to read: that the hidden page did not follow is told only when something is sent
+                catch (e: CancellationException) { throw e } catch (e: Throwable) { if (items.isEmpty()) throw e }
                 if (app.models.isEmpty()) runCatching { own { app.loadModels() } }
                 if (app.tools.isEmpty()) runCatching { own { app.loadTools() } }
             } catch (e: CancellationException) { throw e } catch (e: Throwable) { problem = app.fail(e) } finally { loading = false }
@@ -237,7 +245,7 @@ class AiTalk(val app: PageAi, id0: String, title0: String, private val path: Str
 
     private suspend fun read(first: Boolean) {
         if (!app.gem) {
-            val o = runCatching { app.call("read", JSONObject().put("id", id)) as? JSONObject }.onFailure { if (it is CancellationException) throw it }.getOrNull()
+            val o = runCatching { app.call("read", JSONObject().put("id", id), 60_000) as? JSONObject }.onFailure { if (it is CancellationException) throw it }.getOrNull()
             val l = turns(o)
             if (l.isNotEmpty()) { items = l; o!!.optString("title").let { if (it.isNotBlank()) title = it }; return }
         }

@@ -91,6 +91,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
 
     /** Its screen is there. */
     private var shown = false
+    val visible get() = shown
     private val address get() = "/$kind/" + if (kind == "code") "session_" + id.removePrefix("cse_").removePrefix("session_") else id
     private var watch: Job? = null
     @Volatile private var halted = false

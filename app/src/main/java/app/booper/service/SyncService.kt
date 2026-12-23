@@ -116,7 +116,7 @@ class SyncService : Service() {
         }
         fun start(c: Context) {
             // a live location runs in the service also when background sync is off
-            if ((!Prefs.v.backgroundSync && app.booper.engine.Native.sharing.isEmpty()) || Store.accounts.value.isEmpty()) return
+            if ((!Prefs.v.backgroundSync && app.booper.engine.Native.sharing.isEmpty() && !app.booper.engine.AiQueue.busy) || Store.accounts.value.isEmpty()) return
             scheduleWake(c)
             if (QuietKeep.works(c) && runCatching { c.startService(Intent(c, SyncService::class.java)) }.getOrNull() != null) return
             runCatching { androidx.core.content.ContextCompat.startForegroundService(c, Intent(c, SyncService::class.java).putExtra("fg", true)) }
@@ -181,6 +181,7 @@ class ActionReceiver : BroadcastReceiver() {
                 Store.editMeta(key) { it.copy(reminderAt = 0) }
                 Notifier.reminder(key, Store.chat(key)?.title ?: L("Chat"))
             }
+            AI_LATER -> app.booper.engine.AiQueue.run(i.getStringExtra("x") ?: return)
             SEND_LATER -> {
                 val id = i.getStringExtra("x") ?: return
                 val s = Store.scheduled.value.firstOrNull { it.id == id } ?: return
@@ -192,7 +193,7 @@ class ActionReceiver : BroadcastReceiver() {
         const val DECLINE = "app.booper.DECLINE"
         const val HANGUP = "app.booper.HANGUP"; const val CALL_MUTE = "app.booper.CALL_MUTE"; const val REPLY = "app.booper.REPLY"; const val READ = "app.booper.READ"; const val MUTE = "app.booper.MUTE"
         const val MAIL_READ = "app.booper.MAIL_READ"; const val MAIL_REPLY = "app.booper.MAIL_REPLY"
-        const val NUDGE_OFF = "app.booper.NUDGE_OFF"; const val REMIND = "app.booper.REMIND"; const val SEND_LATER = "app.booper.SEND_LATER"
+        const val NUDGE_OFF = "app.booper.NUDGE_OFF"; const val REMIND = "app.booper.REMIND"; const val SEND_LATER = "app.booper.SEND_LATER"; const val AI_LATER = "app.booper.AI_LATER"
     }
 }
 

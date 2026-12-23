@@ -213,6 +213,10 @@ class MainActivity : FragmentActivity() {
             return
         }
         if (i?.getBooleanExtra("update", false) == true) { if (app.booper.engine.Updater.found != null) app.booper.engine.Updater.ask = true else app.booper.engine.Updater.check(true) }
+        i?.getStringExtra("gitRepo")?.takeIf { it.isNotBlank() }?.let { repo ->
+            val no = i.getIntExtra("gitNo", 0)
+            Nav.home(); Nav.push(if (no > 0) Screen.GitTalk(repo, no) else Screen.GitRepo(repo, i.getStringExtra("gitTab") ?: "code"))
+        }
         if (i?.getBooleanExtra("mail", false) == true) {
             i.getStringExtra("mailAcc")?.takeIf { it.isNotBlank() }?.let { MailStore.select(it) }
             Nav.home(); Nav.push(Screen.Mail)

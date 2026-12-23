@@ -1,5 +1,6 @@
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.ui.text.TextStyle
@@ -184,6 +185,7 @@ fun AiAllScreen() {
                     }
                 }
             }
+            SwitchRow(Icons.Outlined.Inbox, L("Show AI chats in the inbox too"), null, AiInbox.show) { v -> AiInbox.show = v }
             aiSites.forEach { n -> MenuRow(Icons.Outlined.PersonAdd, L("Add account") + ": " + aiName(n)) { settings = false; addAi(n, ctx) } }
             MenuRow(Icons.Outlined.PersonAdd, L("All accounts")) { settings = false; Nav.push(Screen.Accounts) }
         }

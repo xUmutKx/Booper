@@ -721,6 +721,7 @@ fun AppearanceScreen() {
                 BSlider(s.fontScale, { v -> set { it.copy(fontScale = v) } }, 0.8f..1.3f)
             }
         }
+        item { SwitchRow(Icons.Outlined.AutoAwesome, L("Show AI chats in the inbox too"), L("Off: Claude, ChatGPT and Gemini chats are on the AI screens only"), AiInbox.show) { v -> AiInbox.show = v } }
         item { SwitchRow(Icons.Outlined.AutoAwesome, L("AI chats look like normal chats"), L("Claude, ChatGPT and Gemini with bubbles in your colors instead of their own look"), s.aiBubbles) { v -> set { it.copy(aiBubbles = v) } } }
         item { SwitchRow(Icons.Outlined.ChatBubbleOutline, L("Bubble tails"), null, s.bubbleTails) { v -> set { it.copy(bubbleTails = v) } } }
         item { PreviewBubbles(s) }
