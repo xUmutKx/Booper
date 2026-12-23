@@ -1670,7 +1670,7 @@ fun ChatInfoScreen(key: String, from: Screen.Person? = null) {
                 if (chatPhone(c) != null) {
                     val cx = LocalContext.current
                     Column(Modifier.weight(1f).clickable { c?.let { addToContacts(cx, it) } }, horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(Icons.Outlined.PersonAdd, null, Modifier.size(24.dp)); Spacer(Modifier.height(8.dp)); Text(L("Save contact"), fontSize = 13.sp)
+                        Icon(Icons.Outlined.PersonAdd, null, Modifier.size(24.dp)); Spacer(Modifier.height(8.dp)); Text(L("Save"), fontSize = 13.sp, maxLines = 1)
                     }
                 }
             }
