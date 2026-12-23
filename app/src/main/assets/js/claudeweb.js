@@ -116,10 +116,17 @@ Object.assign(B.A, {
   const session = async (id, after) => {
     let err = null;
     for (const o of [...new Set([active(), ...await organizations()])].filter(Boolean)) {
-      const r = await fetch('/v1/sessions/' + id + '/events?limit=1000' + (after ? '&after_id=' + after : ''), { credentials: 'include', headers: {
-        accept: 'application/json', 'anthropic-version': '2023-06-01', 'anthropic-beta': 'ccr-byoc-2025-07-29', 'anthropic-client-feature': 'ccr', 'x-organization-uuid': o } });
-      if (r.ok) return r.json();
-      err = new Error(r.status + ' session ' + id);
+      // the address the page has used so far, then the newer one for the same session
+      for (const path of ['/v1/sessions/' + id, '/v1/code/sessions/' + id.replace(/^session_/, 'cse_')]) {
+        const r = await fetch(path + '/events?limit=1000' + (after ? '&after_id=' + after : ''), { credentials: 'include', headers: {
+          accept: 'application/json', 'anthropic-version': '2023-06-01', 'anthropic-beta': 'ccr-byoc-2025-07-29', 'anthropic-client-feature': 'ccr', 'x-organization-uuid': o } });
+        if (r.ok) {
+          const j = await r.json();
+          j.data = (j.data || j.events || []).map(e => e.payload ? Object.assign({ created_at: e.created_at }, e.payload) : e);
+          return j;
+        }
+        err = new Error(r.status + ' ' + path);
+      }
     }
     throw err || new Error('no organization');
   };
