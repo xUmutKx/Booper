@@ -1,5 +1,6 @@
 package app.booper.ui
 
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.material.icons.automirrored.outlined.Send
@@ -1122,10 +1123,24 @@ internal fun PostCard(p: FeedPost, covered: Boolean, reveal: () -> Unit, openSub
         }
         if (talk) {
             val title = p.caption.substringBefore("\n\n")
-            if (title.isNotBlank()) Text(title, Modifier.padding(start = 12.dp, end = 12.dp, bottom = 4.dp), fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold,
-                maxLines = if (whole) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis)
-            if (p.flair.isNotBlank()) Text(p.flair, Modifier.padding(start = 12.dp, bottom = 6.dp).clip(CircleShape).then(if (onFlair != null) Modifier.clickable { onFlair(p.flair.trim()) } else Modifier)
-                .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape).padding(horizontal = 10.dp, vertical = 3.dp), fontSize = 12.sp, maxLines = 1)
+            // the flair stands right after the last word of the title and only goes to a new line when there is no room
+            val measure = androidx.compose.ui.text.rememberTextMeasurer()
+            val wide = with(androidx.compose.ui.platform.LocalDensity.current) {
+                if (p.flair.isBlank()) 0.sp else (measure.measure(p.flair, androidx.compose.ui.text.TextStyle(fontSize = 12.sp), maxLines = 1).size.width.toDp() + 20.dp).coerceAtMost(240.dp).toSp()
+            }
+            val line = androidx.compose.ui.text.buildAnnotatedString {
+                append(title)
+                if (p.flair.isNotBlank()) { if (title.isNotBlank()) append(' '); appendInlineContent("flair", p.flair) }
+            }
+            val chip = if (p.flair.isBlank()) emptyMap() else mapOf("flair" to androidx.compose.foundation.text.InlineTextContent(
+                androidx.compose.ui.text.Placeholder(wide, 20.sp, androidx.compose.ui.text.PlaceholderVerticalAlign.TextCenter)) {
+                Box(Modifier.fillMaxSize().clip(CircleShape).then(if (onFlair != null) Modifier.clickable { onFlair(p.flair.trim()) } else Modifier)
+                    .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape), contentAlignment = Alignment.Center) {
+                    Text(p.flair, fontSize = 12.sp, lineHeight = 14.sp, fontWeight = FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            })
+            if (line.isNotEmpty()) Text(line, Modifier.padding(start = 12.dp, end = 12.dp, bottom = 6.dp), fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold,
+                maxLines = if (whole) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis, inlineContent = chip)
         }
         if (p.media.isEmpty()) caption()
         val pager = rememberPagerState { p.media.size }
