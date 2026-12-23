@@ -423,6 +423,8 @@ object Engine {
         // with two panes the next chat of this account may be open already
         if (sessions[acc]?.activeChat.let { it != null && it != key }) return
         sessions[acc]?.activeChat = null; js(acc, "__booper.close()") }
+    /** Every id and network of a merged chat goes back in time together. */
+    fun loadMoreAll(key: String, again: Boolean = false) = Store.linked(key).forEach { if (kind(it) == Kind.NATIVE) Native.loadMore(it, again) else if (!again) loadMore(it) }
     fun loadMore(key: String) { if (kind(key) == Kind.NATIVE) Native.loadMore(key) else if (kind(key) == Kind.WEB) js(key.substringBefore('|'), "__booper.loadMore()") }
     private fun loadMoreWeb(key: String) = js(key.substringBefore('|'), "__booper.loadMore()")
     fun refresh(key: String) = js(key.substringBefore('|'), "__booper.tick(true)")

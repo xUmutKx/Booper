@@ -1496,14 +1496,15 @@ func (a *dcAccount) follow(guild, channel string) {
 	a.mu.Unlock()
 }
 
-func (a *dcAccount) history(chat string, limit int) {
+// page reads the messages before the one named, or the newest.
+func (a *dcAccount) page(chat, before string, limit int) ([]jMsg, error) {
 	guild, ch := dcSplit(chat)
 	if limit <= 0 {
 		limit = 50
 	}
 	limit = min(limit, 1000)
 	var out []jMsg
-	before := ""
+	var failed error
 	for limit > 0 {
 		n := min(limit, 100)
 		path := "channels/" + url.PathEscape(ch) + "/messages?limit=" + strconv.Itoa(n)
@@ -1512,7 +1513,7 @@ func (a *dcAccount) history(chat string, limit int) {
 		}
 		var l []dcMessage
 		if err := a.post("GET", path, nil, &l); err != nil {
-			fail(a.id, "history", err)
+			failed = err
 			break
 		}
 		for _, m := range l {
@@ -1532,10 +1533,17 @@ func (a *dcAccount) history(chat string, limit int) {
 		}
 		limit -= n
 	}
+	sort.Slice(out, func(i, j int) bool { return out[i].TS < out[j].TS })
+	return out, failed
+}
+
+func (a *dcAccount) history(chat string, limit int) {
+	_, ch := dcSplit(chat)
+	out, err := a.page(chat, "", limit)
+	fail(a.id, "history", err)
 	if len(out) == 0 {
 		return
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].TS < out[j].TS })
 	emit("messages", a.id, map[string]any{"chat": chat, "msgs": out})
 	a.mu.Lock()
 	c := a.chans[ch]

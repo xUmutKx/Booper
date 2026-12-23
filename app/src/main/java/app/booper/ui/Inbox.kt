@@ -782,6 +782,8 @@ private fun BottomBar(unreadOnly: Boolean, here: String = "") {
     fun tab(name: String, s: Screen) { if (here == name) return; if (here.isEmpty()) Nav.push(s) else Nav.replace(s) }
     Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 8.dp, vertical = 10.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         var fm by remember { mutableStateOf(false) }
+        var social by remember { mutableStateOf(false) }
+        if (social) SocialSheet({ social = false }) { tab("feed", Screen.Feed) }
         Box {
             BarBtn(Icons.Outlined.FilterList, unreadOnly) { fm = true }
             DropdownMenu(fm, { fm = false }, containerColor = Color.Black, shape = RoundedCornerShape(22.dp)) {
@@ -794,7 +796,7 @@ private fun BottomBar(unreadOnly: Boolean, here: String = "") {
         BarBtn(Icons.Outlined.Inbox, here.isEmpty() && Ui.space == "inbox" && !Ui.searching) { inbox { Ui.searching = false; Ui.query = ""; Ui.selected.clear(); Ui.space = "inbox" } }
         BarBtn(Icons.Outlined.Archive, here.isEmpty() && Ui.space == "archive" && !Ui.searching) { inbox { Ui.searching = false; Ui.query = ""; Ui.selected.clear(); Ui.space = "archive" } }
         BarBtn(Icons.Outlined.Mail, here == "mail") { tab("mail", Screen.Mail) }
-        BarBtn(Icons.Outlined.DynamicFeed, here == "feed") { tab("feed", Screen.Feed) }
+        BarBtn(Icons.Outlined.DynamicFeed, here == "feed", onLong = { social = true }) { tab("feed", Screen.Feed) }
         BarBtn(Icons.Outlined.Search, here.isEmpty() && Ui.searching) { if (here.isNotEmpty()) inbox { Ui.searching = true } else { Ui.searching = !Ui.searching; if (!Ui.searching) Ui.query = "" } }
         BarBtn(Icons.Outlined.Settings, false) { Nav.push(Screen.Settings) }
     }
@@ -813,10 +815,10 @@ internal fun Tabbed(here: String, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun BarBtn(icon: ImageVector, selected: Boolean, dashed: Boolean = false, onClick: () -> Unit) {
+private fun BarBtn(icon: ImageVector, selected: Boolean, dashed: Boolean = false, onLong: (() -> Unit)? = null, onClick: () -> Unit) {
     Box(Modifier.clip(RoundedCornerShape(26.dp)).background(if (selected) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
         .let { if (dashed) it.dashedBorder(MaterialTheme.colorScheme.onSurfaceVariant, 26.dp) else it }
-        .clickable(onClick = onClick).padding(horizontal = 13.dp, vertical = 12.dp)) { Icon(icon, null, Modifier.size(28.dp)) }
+        .combinedClickable(onLongClick = onLong, onClick = onClick).padding(horizontal = 13.dp, vertical = 12.dp)) { Icon(icon, null, Modifier.size(28.dp)) }
 }
 
 fun snoozeOptions(): List<Pair<String, Long>> {

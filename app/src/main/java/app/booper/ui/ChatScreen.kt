@@ -458,20 +458,28 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     }
     var seek by remember { mutableStateOf<Message?>(null) }
     var lastSize by remember { mutableStateOf(msgs.size) }
+    var lastId by remember { mutableStateOf(msgs.lastOrNull()?.id) }
     // "continue where I left off": false until the list stands at the old place, nothing else may scroll before that
     val keep = s.keepPlace && !quick
     var placed by remember { mutableStateOf(!keep || Ui.jump.isNotEmpty()) }
     LaunchedEffect(msgs.size) {
         val added = msgs.size - lastSize; lastSize = msgs.size
+        // older ones that came in at the top move nothing
+        val newest = msgs.lastOrNull()?.id; val same = newest == lastId; lastId = newest
+        if (same) return@LaunchedEffect
         // older pages are coming in to find a quoted message: that has its own place to scroll to
         if (seek != null || !placed) return@LaunchedEffect
         if (list.firstVisibleItemIndex < 3) { newBelow = 0; list.animateScrollToItem(0) }
         else if (added in 1..3 && msgs.lastOrNull()?.out == true) { newBelow = 0; list.animateScrollToItem(0) }
         else if (added in 1..50 && msgs.lastOrNull()?.out == false) newBelow += added
     }
+    val web = acc?.network?.kind == Kind.WEB
     LaunchedEffect(list) { androidx.compose.runtime.snapshotFlow { list.firstVisibleItemIndex }.collect { if (it < 2) newBelow = 0 } }
     LaunchedEffect(mv, msgs.size, m.gallery) { if (m.gallery) withContext(Dispatchers.IO) { exportChatMedia(ctx, home) } }
-    LaunchedEffect(list.canScrollForward, msgs.size) { if (!list.canScrollForward && msgs.size >= 20) Engine.loadMore(key) }
+    // older messages are asked for some way before the top is reached, so scrolling does not stop there
+    val nearTop by remember { androidx.compose.runtime.derivedStateOf { list.layoutInfo.let { l -> l.totalItemsCount > 0 && (l.visibleItemsInfo.lastOrNull()?.index ?: 0) >= l.totalItemsCount - if (web) 1 else 15 } } }
+    val olderNow = links.map { Native.older[it] }
+    LaunchedEffect(nearTop, msgs.size, olderNow, placed) { if (nearTop && placed && msgs.size >= (if (web) 20 else 1)) { kotlinx.coroutines.delay(300); Engine.loadMoreAll(home) } }
 
     // opened from the bookmarks: go to that message
     LaunchedEffect(Ui.jump) { val id = Ui.jump; if (id.isNotEmpty()) { kotlinx.coroutines.delay(350); seek = Message("", false, "", replyId = id); Ui.jump = "" } }
@@ -749,6 +757,12 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                 val from = Store.account(sk(msg).substringBefore('|'))
                 if (channels.size > 1 && (older == null || Store.account(sk(older).substringBefore('|'))?.network != from?.network)) from?.let { a ->
                     Text(a.network.title, Modifier.fillMaxWidth().padding(vertical = 6.dp), fontSize = 11.sp, color = Color.Gray, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                }
+            }
+            if (msgs.isNotEmpty() && olderNow.any { it == 1 || it == 3 }) item(key = "older") {
+                Box(Modifier.fillMaxWidth().padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
+                    if (olderNow.any { it == 1 }) androidx.compose.material3.CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                    else TextButton({ Engine.loadMoreAll(home, true) }) { Text(if (links.any { Native.older[it] == 3 && Store.account(it.substringBefore('|'))?.network == Network.WHATSAPP }) L("Your phone did not send older messages. Open WhatsApp there and tap here") else L("Older messages did not load. Tap to try again"), textAlign = androidx.compose.ui.text.style.TextAlign.Center) }
                 }
             }
             if (msgs.isEmpty()) item {

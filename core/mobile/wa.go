@@ -20,6 +20,7 @@ import (
 
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/proto/waHistorySync"
 	"go.mau.fi/whatsmeow/store/sqlstore"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
@@ -679,6 +680,10 @@ func (a *waAccount) historySync(e *events.HistorySync) {
 				c.Time = clock(time.UnixMilli(last.TS))
 			}
 			emit("messages", a.id, map[string]any{"chat": c.ID, "msgs": msgs})
+		} else if e.Data.GetSyncType() == waHistorySync.HistorySync_ON_DEMAND {
+			// the phone has nothing older
+			emit("older", a.id, map[string]any{"chat": c.ID, "n": 0})
+			continue
 		}
 		chats = append(chats, c)
 		a.avatarLater(jid)

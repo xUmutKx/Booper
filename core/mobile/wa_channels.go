@@ -70,6 +70,19 @@ func (a *waAccount) channelHistory(jid types.JID, limit int) {
 		fail(a.id, "channel history", err)
 		return
 	}
+	msgs := a.channelMsgs(jid, list)
+	if len(msgs) == 0 {
+		return
+	}
+	sort.Slice(msgs, func(i, j int) bool { return msgs[i].TS < msgs[j].TS })
+	chat := jid.String()
+	emit("messages", a.id, map[string]any{"chat": chat, "msgs": msgs})
+	last := msgs[len(msgs)-1]
+	at := time.UnixMilli(last.TS)
+	emit("preview", a.id, map[string]any{"chat": jChat{ID: chat, Preview: preview(last), Time: clock(at), TS: last.TS}})
+}
+
+func (a *waAccount) channelMsgs(jid types.JID, list []*types.NewsletterMessage) []jMsg {
 	var msgs []jMsg
 	for _, n := range list {
 		if n.Message == nil {
@@ -81,15 +94,7 @@ func (a *waAccount) channelHistory(jid types.JID, limit int) {
 			msgs = append(msgs, m)
 		}
 	}
-	if len(msgs) == 0 {
-		return
-	}
-	sort.Slice(msgs, func(i, j int) bool { return msgs[i].TS < msgs[j].TS })
-	chat := jid.String()
-	emit("messages", a.id, map[string]any{"chat": chat, "msgs": msgs})
-	last := msgs[len(msgs)-1]
-	at := time.UnixMilli(last.TS)
-	emit("preview", a.id, map[string]any{"chat": jChat{ID: chat, Preview: preview(last), Time: clock(at), TS: last.TS}})
+	return msgs
 }
 
 // channelServerID is the number a channel message is reacted to with.

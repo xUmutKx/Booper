@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Lock
@@ -102,6 +103,58 @@ private fun useSocial(n: Network, id: String) {
     rsp().edit().putString("socialAcc_" + n.id, id).apply()
     if (n == Network.REDDIT) { mySubs = null; joinedNow.clear() }
     picks[n] = id
+}
+/** What Social can show, with the accounts of each: a tap goes there, plus signs in one more. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+internal fun SocialSheet(close: () -> Unit, open: () -> Unit) {
+    var form by remember { mutableStateOf("") }
+    fun show(page: String) {
+        close()
+        Places.enter("page:$page") {
+            FeedCache.query.value = ""; FeedCache.typed.value = ""; FeedCache.searching.value = false
+            FeedCache.src.value = page; rsp().edit().putString("feedSrc", page).apply(); open()
+        }
+    }
+    if (form == "gh") { val had = app.booper.engine.GitHub.accounts.size; app.booper.ui.GitAccounts { if (app.booper.engine.GitHub.on && had == 0) show("gh") else close() }; return }
+    if (form == "lemmy") { LemmyDialog { if (Lemmy.on) show("rd") else close() }; return }
+    val accounts by Store.accounts.collectAsState()
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    fun add(n: Network, page: String) {
+        close(); FeedCache.src.value = page; rsp().edit().putString("feedSrc", page).apply()
+        val a = Store.addAccount(n)
+        if (n.kind == app.booper.data.Kind.WEB) app.booper.engine.Engine.ensure(a)
+        app.booper.service.SyncService.start(ctx); Nav.push(Screen.Login(a.id, fresh = true))
+    }
+    @Composable fun Line(icon: @Composable () -> Unit, name: String, users: List<Triple<String, Boolean, () -> Unit>>, plus: (() -> Unit)?) {
+        Row(Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp)).clickable { (users.firstOrNull { it.second } ?: users.firstOrNull())?.third?.invoke() ?: plus?.invoke() }.padding(horizontal = 8.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(44.dp).graphicsLayer { alpha = if (users.isEmpty()) 0.55f else 1f }, contentAlignment = Alignment.Center) { icon() }
+            Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                Text(name, fontSize = 17.sp, fontWeight = FontWeight.Medium)
+                if (users.isEmpty()) Text(L("Tap to sign in"), fontSize = 13.sp, color = Color(0xFF9A9A9A))
+                else if (users.size == 1) Text(users[0].first, fontSize = 13.sp, color = Color(0xFF9A9A9A), maxLines = 1)
+                else Row(Modifier.padding(top = 6.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) { users.forEach { (u, on, go) -> Pill(u, on, go) } }
+            }
+            if (plus != null) IconButton(plus) { Icon(Icons.Outlined.Add, L("Add account")) }
+        }
+    }
+    @Composable fun Net(n: Network, page: String) {
+        val l = accounts.filter { it.enabled && it.network == n }; val on = socialAcc(n)?.id
+        // web accounts need a browser profile of their own each
+        val more = l.isEmpty() || n.kind != app.booper.data.Kind.WEB || app.booper.engine.Engine.multiProfile
+        Line({ NetBadge(n, size = 34.dp) }, n.title, l.map { a -> Triple(a.name, a.id == on, { if (n == Network.DISCORD && !a.loggedIn) { close(); Nav.push(Screen.Login(a.id)) } else { useSocial(n, a.id); show(page) } }) }, if (more) ({ add(n, page) }) else null)
+    }
+    @Composable fun Mark(id: Int) = Icon(androidx.compose.ui.res.painterResource(id), null, Modifier.size(32.dp), tint = Color.White)
+    Amoled {
+        androidx.compose.material3.ModalBottomSheet(close, containerColor = Color.Black, contentColor = Color.White, sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
+                Text(L("Social"), Modifier.padding(start = 8.dp, bottom = 6.dp), fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
+                Net(Network.INSTAGRAM, "ig"); Net(Network.REDDIT, "rd"); Net(Network.DISCORD, "dc")
+                Line({ Mark(app.booper.R.drawable.ic_net_lemmy) }, "Lemmy", Lemmy.accounts.map { a -> Triple(a.user, a.user == Lemmy.user, { if (a.user == Lemmy.user && !a.stale) show("rd") else form = "lemmy" }) }) { form = "lemmy" }
+                Line({ Mark(app.booper.R.drawable.ic_net_github) }, "GitHub", app.booper.engine.GitHub.accounts.map { a -> Triple(a.user, a.user == app.booper.engine.GitHub.me?.user, { app.booper.engine.GitHub.use(a.user); show("gh") }) }) { form = "gh" }
+            }
+        }
+    }
 }
 /** One tap from one account to the other, where there are several. */
 @Composable
@@ -641,6 +694,8 @@ fun FeedScreen() {
     var searching by FeedCache.searching
     var refreshing by remember { mutableStateOf(false) }
     var lemmyDlg by remember { mutableStateOf(false) }
+    var adding by remember { mutableStateOf(false) }
+    if (adding) SocialSheet({ adding = false }) {}
     var redditDlg by remember { mutableStateOf(false) }
     var settings by remember { mutableStateOf(false) }
     var dragging by remember { mutableStateOf(false) }
@@ -763,6 +818,7 @@ fun FeedScreen() {
                     if (Places.locked("page:$k")) Icon(Icons.Outlined.Lock, L("Locked"), Modifier.align(Alignment.BottomEnd).padding(2.dp).size(14.dp).clip(CircleShape).background(Color.Black), tint = Color.White)
                 }
             }
+            Box(Modifier.size(44.dp).clip(CircleShape).clickable { adding = true }, contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Add, L("Add account"), Modifier.graphicsLayer { alpha = 0.7f }) }
             Box(Modifier.weight(1f))
             if (src != "dc" && src != "gh" && (talk || ig != null)) IconButton({
                 searching = !searching

@@ -785,24 +785,32 @@ func (a *tgAccount) incoming(m *tg.Message) {
 }
 
 func (a *tgAccount) history(chat string, limit int) {
-	if a.waitReady() != nil {
+	out, _, err := a.page(chat, 0, limit)
+	if err != nil {
+		fail(a.id, "history", err)
 		return
+	}
+	emit("messages", a.id, map[string]any{"chat": chat, "msgs": out})
+}
+
+// page reads the messages before the one with the number before (0: the newest), and the lowest number that was looked at.
+func (a *tgAccount) page(chat string, before, limit int) ([]jMsg, int, error) {
+	if err := a.waitReady(); err != nil {
+		return nil, 0, err
 	}
 	peer, err := a.inputPeer(chat)
 	if err != nil {
 		a.loadDialogs(a.ctx)
 		if peer, err = a.inputPeer(chat); err != nil {
-			fail(a.id, "history", err)
-			return
+			return nil, 0, err
 		}
 	}
 	if limit <= 0 {
 		limit = 50
 	}
-	res, err := a.api.MessagesGetHistory(a.ctx, &tg.MessagesGetHistoryRequest{Peer: peer, Limit: limit})
+	res, err := a.api.MessagesGetHistory(a.ctx, &tg.MessagesGetHistoryRequest{Peer: peer, OffsetID: before, Limit: limit})
 	if err != nil {
-		fail(a.id, "history", err)
-		return
+		return nil, 0, err
 	}
 	var raw []tg.MessageClass
 	switch r := res.(type) {
@@ -817,7 +825,11 @@ func (a *tgAccount) history(chat string, limit int) {
 		raw = r.Messages
 	}
 	var out []jMsg
+	last := 0
 	for _, mc := range raw {
+		if id := mc.GetID(); last == 0 || id < last {
+			last = id
+		}
 		if m, ok := mc.(*tg.Message); ok {
 			out = append(out, a.toMsg(m, true))
 			if !m.Out {
@@ -830,7 +842,7 @@ func (a *tgAccount) history(chat string, limit int) {
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].TS < out[j].TS })
-	emit("messages", a.id, map[string]any{"chat": chat, "msgs": out})
+	return out, last, nil
 }
 
 func randID() int64 {

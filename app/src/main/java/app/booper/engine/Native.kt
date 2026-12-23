@@ -215,9 +215,11 @@ object Native : Listener {
 
     // ---- chat operations
     fun open(key: String) = io.launch {
+        kotlinx.coroutines.withContext(Dispatchers.Main) { Store.linked(key).forEach { if (older[it] != 1) { older.remove(it); olderFrom.remove(it) } } }
         runCatching { Mobile.checkPosting(key.substringBefore('|'), net(key), chatId(key)) }
         if (!Prefs.v.incognito) runCatching { Mobile.chatOpen(key.substringBefore('|'), net(key), chatId(key), true) }
-        runCatching { Mobile.loadHistory(key.substringBefore('|'), net(key), chatId(key), 50L) }
+        // WhatsApp has no newest page to ask for: what is new was delivered, older messages are asked for while scrolling
+        if (net(key) != "whatsapp" || key.endsWith("@newsletter")) runCatching { Mobile.loadHistory(key.substringBefore('|'), net(key), chatId(key), 50L) }
         if (!Prefs.v.incognito) markRead(key)
     }
     val typingNow = androidx.compose.runtime.mutableStateMapOf<String, Long>()
@@ -329,7 +331,25 @@ object Native : Listener {
     /** True when this WhatsApp account is linked as a phone, which is what view-once messages are handed to. */
     fun linkedAsPhone(acc: String): Boolean = runCatching { Mobile.whatsAppIsPhone(acc) }.getOrDefault(false)
     fun markRead(key: String) = io.launch { runCatching { Mobile.markRead(key.substringBefore('|'), net(key), chatId(key)) } }
-    fun loadMore(key: String) = io.launch { runCatching { Mobile.loadHistory(key.substringBefore('|'), net(key), chatId(key), 100L) } }
+    /** Older messages of a chat: 1 on their way, 2 its beginning is reached, 3 no answer; without an entry they can be asked for. */
+    val older = androidx.compose.runtime.mutableStateMapOf<String, Int>()
+    private val olderFrom = java.util.concurrent.ConcurrentHashMap<String, Message>()
+    /** [again]: asked for with a tap, after there was no answer. */
+    fun loadMore(key: String, again: Boolean = false) {
+        val now = older[key]
+        if (now == 1 || now == 2 || (now == 3 && !again)) return
+        val first = Store.messages.value[key].orEmpty().firstOrNull { it.ts > 0 && it.id.isNotEmpty() && !it.id.startsWith("pending_") }
+        if (first == null) { io.launch { runCatching { Mobile.loadHistory(key.substringBefore('|'), net(key), chatId(key), 50L) } }; return }
+        // the last answer brought nothing older
+        if (now == null && olderFrom[key]?.id == first.id) { older[key] = 2; return }
+        olderFrom[key] = first; older[key] = 1
+        io.launch {
+            runCatching { Mobile.loadOlder(key.substringBefore('|'), net(key), chatId(key), first.id, first.ts, first.out, 50L) }.onFailure { olderCame(key, 3) }
+            kotlinx.coroutines.delay(25_000)
+            if (olderFrom[key] === first) kotlinx.coroutines.withContext(Dispatchers.Main) { if (older[key] == 1) older[key] = 3 }
+        }
+    }
+    private fun olderCame(key: String, state: Int) = io.launch(Dispatchers.Main) { if (state == 0) older.remove(key) else older[key] = state }
     fun react(key: String, msg: String, emoji: String) = io.launch {
         runCatching { Mobile.react(key.substringBefore('|'), net(key), chatId(key), msg, emoji) }
         Store.editMessage(key, msg) { it.copy(reactions = emoji) }
@@ -695,6 +715,13 @@ object Native : Listener {
                     Store.messages.value[key].orEmpty().filter { it.ts > from && it.ts < to && it.id !in ids && !it.deleted && !it.id.startsWith("pending_") }.forEach { Store.revoked(key, it.id, it.out) }
                 }
                 Store.mergeMessages(key, list)
+                // WhatsApp's older messages come from the phone, maybe under the other id of the person
+                if (account.network.id == "whatsapp") Store.linked(key).forEach { k -> olderFrom[k]?.let { f -> if (older[k] != null && list.any { it.ts > 0 && it.ts <= f.ts && it.id != f.id }) olderCame(k, 0) } }
+            }
+            "older" -> {
+                val k = "$acc|${o.getString("chat")}"; val st = if (o.optBoolean("failed")) 3 else if (o.optInt("n") == 0) 2 else 0
+                // the answer may name the other id of the same person
+                (if (older[k] == null) Store.linked(k).filter { older[it] == 1 } else listOf(k)).forEach { olderCame(it, st) }
             }
             "media" -> { Engine.mediaVersion.value++; io.launch { videoCover(o.optString("key")); toGallery(o.optString("key")) } }
             "senderAvatar" -> { val n = o.optString("name"); val u = o.optString("url"); if (n.isNotBlank() && u.isNotBlank()) { senderAvatars[Contacts.name(n)] = u; senderAvatars[n] = u } }

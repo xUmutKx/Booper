@@ -67,6 +67,7 @@ type igSession struct {
 }
 
 type igAccount struct {
+	cursors map[string]string // oldest message of a page -> where the page before it begins
 	id      string
 	mu      sync.Mutex
 	s       igSession
@@ -834,6 +835,14 @@ func (a *igAccount) history(chat string, limit int) {
 	}
 	th := obj(res["thread"])
 	_, msgs, _ := a.thread(th)
+	if next := str(th["oldest_cursor"]); next != "" && len(msgs) > 0 {
+		a.mu.Lock()
+		if a.cursors == nil {
+			a.cursors = map[string]string{}
+		}
+		a.cursors[msgs[0].ID] = next
+		a.mu.Unlock()
+	}
 	emit("messages", a.id, map[string]any{"chat": chat, "msgs": msgs})
 }
 
