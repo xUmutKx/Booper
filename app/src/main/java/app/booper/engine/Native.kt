@@ -742,6 +742,10 @@ object Native : Listener {
             "message" -> {
                 val key = "$acc|${o.getString("chat")}"
                 val m = msgOf(o.getJSONObject("msg"))
+                if (m.id.startsWith("call_") && !m.out && app.booper.data.Extra.flag("callReminder") && !Store.knows(key, m.id)) {
+                    val at = System.currentTimeMillis() + 30 * 60_000L
+                    Store.editMeta(key) { it.copy(reminderAt = at) }; Notifier.alarm(at, app.booper.service.ActionReceiver.REMIND, key, key.hashCode() + 11)
+                }
                 // delivered once more after a restart: neither counted nor announced a second time
                 val again = Store.knows(key, m.id)
                 Store.mergeMessages(key, listOf(m))

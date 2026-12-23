@@ -1017,6 +1017,17 @@ fun NotificationsScreen() {
         }
         item { MenuRow(Icons.Outlined.Key, L("Notification keywords"), sub = s.keywords.ifBlank { L("None") }) { kw = true } }
         item {
+            var ask by remember { mutableStateOf(false) }
+            MenuRow(Icons.Outlined.Key, L("Ready answers in notifications"), sub = app.booper.engine.Notifier.words().joinToString(", ")) { ask = true }
+            if (ask) {
+                var t by remember { mutableStateOf(app.booper.engine.Notifier.words().joinToString(", ")) }
+                AlertDialog(onDismissRequest = { ask = false }, title = { Text(L("Ready answers in notifications")) }, text = { OutlinedTextField(t, { t = it }, singleLine = true) },
+                    confirmButton = { TextButton({ app.booper.data.Extra.put("quickWords", t.trim()); ask = false }) { Text(L("Save")) } })
+            }
+        }
+        item { SwitchRow(Icons.Outlined.Key, L("Hide content on the lock screen"), L("Only \"New message\" shows while the phone is locked"), app.booper.data.Extra.flag("hideOnLock")) { app.booper.data.Extra.set("hideOnLock", it) } }
+        item { SwitchRow(Icons.Outlined.Key, L("Missed call reminder"), L("Half an hour after a missed call"), app.booper.data.Extra.flag("callReminder")) { app.booper.data.Extra.set("callReminder", it) } }
+        item {
             var d by remember { mutableStateOf(app.booper.engine.Nudge.days) }
             var pick by remember { mutableStateOf(false) }
             fun label(n: Int) = if (n == 0) L("Off") else L("After %d days").format(n)

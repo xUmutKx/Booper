@@ -17,6 +17,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.RemoteInput
 import app.booper.R
 import app.booper.ui.L
+import app.booper.data.Extra
 import app.booper.data.Account
 import app.booper.data.glyph
 import app.booper.data.Network
@@ -116,6 +117,9 @@ object Notifier {
                 2 -> { enableVibration(true); vibrationPattern = longArrayOf(0, 900) }
                 3 -> { enableVibration(true); vibrationPattern = longArrayOf(0, 160, 130, 160, 130, 160) }
                 4 -> enableVibration(false)
+                5 -> { enableVibration(true); vibrationPattern = longArrayOf(0, 90, 90, 220, 600, 90, 90, 220) }
+                6 -> { enableVibration(true); vibrationPattern = longArrayOf(0, 90, 90, 90, 90, 90, 200, 260, 90, 260, 90, 260, 200, 90, 90, 90, 90, 90) }
+                7 -> { enableVibration(true); vibrationPattern = longArrayOf(0, 600, 150, 100) }
             }
         })
         return id
@@ -347,8 +351,9 @@ object Notifier {
         val m = Store.meta(c.key)
         if (Engine.looking(c.key)) return
         if (m.hidden || isStoryChat(c.id)) return
+        val urgent = Store.linked(c.key).any { k -> Extra.text("urgent_$k").split(',').map { it.trim() }.any { it.isNotEmpty() && c.preview.contains(it, true) } }
         // a web page only gives the text of the list: "@all" in it counts
-        if (!(named || (c.group && calledOut(c.preview)))) {
+        if (!(urgent || named || (c.group && calledOut(c.preview)))) {
             // muted or Low Priority under any of the ids of the same person (phone number / hidden id, merged chats) counts
             if ((c.mutedRemote && !m.mentions) || Store.linked(c.key).any { Store.meta(it).let { x -> x.muted || x.lowPriority } || (!m.mentions && Store.chat(it)?.mutedRemote == true) }) return
         }
@@ -356,7 +361,7 @@ object Notifier {
         if (!canPost()) return
         val s = Prefs.v
         val kws = s.keywords.split(',').map { it.trim() }.filter { it.isNotEmpty() }
-        val hit = kws.any { c.preview.contains(it, true) || c.title.contains(it, true) }
+        val hit = urgent || kws.any { c.preview.contains(it, true) || c.title.contains(it, true) }
         val body = when {
             m.locked || s.obscureAll || m.obscure -> L("New message")
             !s.notifPreview -> L("New message")
@@ -472,13 +477,9 @@ object Notifier {
             .setAutoCancel(true)
             .setContentIntent(open)
             .setGroup(acc.id)
-        // Android gives a notification three buttons: the first two quick emojis on the left, Reply on the right
-        s.emojis().take(2).forEachIndexed { i, e ->
-            val pi = PendingIntent.getBroadcast(app, id, Intent(app, ActionReceiver::class.java).setAction(ActionReceiver.REPLY)
-                .setData(android.net.Uri.parse("booper:emoji/$i/${android.net.Uri.encode(c.key)}")).putExtra("chat", c.key).putExtra("emoji", e),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-            nb.addAction(NotificationCompat.Action.Builder(0, e, pi).setShowsUserInterface(false).build())
-        }
+        // Android gives a notification three buttons: emojis and words (a tap on either shows three to choose from) and Reply
+        s.emojis().firstOrNull()?.let { nb.addAction(NotificationCompat.Action.Builder(0, it, pickPi(c.key, "emoji")).setShowsUserInterface(false).build()) }
+        words().firstOrNull()?.let { nb.addAction(NotificationCompat.Action.Builder(0, it + "…", pickPi(c.key, "words")).setShowsUserInterface(false).build()) }
         val input = RemoteInput.Builder("reply").setLabel(L("Message")).build()
         nb.addAction(if (s.inlineReply) NotificationCompat.Action.Builder(0, L("Reply"), replyPi)
             .addRemoteInput(input).setAllowGeneratedReplies(false)
@@ -486,6 +487,10 @@ object Notifier {
             else NotificationCompat.Action.Builder(0, L("Reply"), quickPi).setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
                 .setShowsUserInterface(true).build())
         nb.setAllowSystemGeneratedContextualActions(false)
+        if (Extra.flag("hideOnLock")) {
+            nb.setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            nb.setPublicVersion(NotificationCompat.Builder(app, CH_MSG).setSmallIcon(R.drawable.ic_notify).setContentTitle("Booper").setContentText(L("New message")).build())
+        }
         return nb
         }
         val nb = make(custom)
@@ -683,6 +688,26 @@ object Notifier {
 
     /** After an inline reply: keep the notification and show the sent message in the thread. */
     private val threads = HashMap<String, Pair<NotificationCompat.Builder, NotificationCompat.MessagingStyle>>()
+
+    /** The ready answers offered as words, the person's own when written in settings. */
+    fun words(): List<String> = Extra.text("quickWords").split(',').map { it.trim() }.filter { it.isNotEmpty() }.take(3)
+        .ifEmpty { listOf(L("Okay"), L("In a bit"), L("Sure")) }
+
+    private fun pickPi(key: String, set: String) = PendingIntent.getBroadcast(app, key.hashCode(), Intent(app, ActionReceiver::class.java).setAction(ActionReceiver.PICK)
+        .setData(android.net.Uri.parse("booper:pick/$set/${android.net.Uri.encode(key)}")).putExtra("chat", key).putExtra("set", set), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+
+    /** A tap on one of the two quick buttons: its three suggestions take the place of the buttons. */
+    fun pick(key: String, set: String) = runCatching {
+        val (b, _) = synchronized(threads) { threads[key] } ?: return@runCatching
+        b.clearActions()
+        (if (set == "words") words() else Prefs.v.emojis().take(3)).forEachIndexed { i, e ->
+            val pi = PendingIntent.getBroadcast(app, key.hashCode(), Intent(app, ActionReceiver::class.java).setAction(ActionReceiver.REPLY)
+                .setData(android.net.Uri.parse("booper:$set/$i/${android.net.Uri.encode(key)}")).putExtra("chat", key).putExtra("emoji", e),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            b.addAction(NotificationCompat.Action.Builder(0, e, pi).setShowsUserInterface(false).build())
+        }
+        NotificationManagerCompat.from(app).notify(key.hashCode(), b.setOnlyAlertOnce(true).setSilent(true).build())
+    }
     fun replied(key: String, text: String) = runCatching {
         val (b, st) = synchronized(threads) { threads[key] } ?: return@runCatching
         val own = synchronized(history) { history[key]?.also { it.add(L("You") + ": " + text) }?.joinToString("\n") }

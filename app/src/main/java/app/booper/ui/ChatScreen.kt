@@ -102,6 +102,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Label
 import androidx.compose.material.icons.automirrored.outlined.Reply
 import androidx.compose.material.icons.outlined.AccessTime
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.FormatQuote
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.AccountCircle
@@ -1598,7 +1599,7 @@ private fun ChatSoundDialog(key: String, m: ChatMeta, onDismiss: () -> Unit) {
             }
             Text(L("Vibration"), Modifier.padding(top = 10.dp, bottom = 6.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(L("Default"), L("Short"), L("Long"), L("Three times"), L("Off")).forEachIndexed { i, n -> Pill(n, m.vibrate == i) { save { it.copy(vibrate = i) } } }
+                listOf(L("Default"), L("Short"), L("Long"), L("Three times"), L("Off"), L("Heartbeat"), "SOS", L("Long then short")).forEachIndexed { i, n -> Pill(n, m.vibrate == i) { save { it.copy(vibrate = i) } } }
             }
         }
     })
@@ -1905,6 +1906,17 @@ fun ChatInfoScreen(key: String, from: Screen.Person? = null) {
             if (pick) LanguageDialog(L("Language of this chat"), listOf("" to L("Phone's language")) + app.booper.engine.MsgTranslate.languages(), m.lang, { pick = false }) { v -> editPerson(key) { it.copy(lang = v) }; pick = false }
         }
         row("look") { MenuRow(Icons.Outlined.FormatPaint, L("Look of this chat"), sub = L("Bubble colors and background")) { dlg = "look" } }
+        row("urgent") {
+            var ask by remember { mutableStateOf(false) }
+            val word = app.booper.data.Extra.text("urgent_$key")
+            MenuRow(Icons.Outlined.Key, L("Urgent word"), sub = word.ifBlank { L("None") }) { ask = true }
+            if (ask) {
+                var t by remember { mutableStateOf(word) }
+                AlertDialog(onDismissRequest = { ask = false }, title = { Text(L("Urgent word")) },
+                    text = { OutlinedTextField(t, { t = it }, singleLine = true, supportingText = { Text(L("A message with it rings even when muted. Several with commas.")) }) },
+                    confirmButton = { TextButton({ app.booper.data.Extra.put("urgent_$key", t.trim()); ask = false }) { Text(L("Save")) } })
+            }
+        }
         row("bubble") { MenuRow(Icons.Outlined.ChatBubbleOutline, L("Bubble"), sub = listOf(L("Default"), L("Always"), L("Never"))[m.bubble.coerceIn(0, 2)]) {
             Store.editMeta(key) { it.copy(bubble = (it.bubble + 1) % 3) }
         } }
