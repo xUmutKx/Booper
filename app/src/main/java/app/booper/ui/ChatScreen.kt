@@ -96,6 +96,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.LocalFireDepartment
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Label
 import androidx.compose.material.icons.automirrored.outlined.Reply
@@ -1655,6 +1656,19 @@ fun ChatInfoScreen(key: String) {
                 }
             }
         }
+        // merged people: the switch belongs to their TikTok chat
+        Store.linked(key).firstOrNull { k -> Store.account(k.substringBefore('|'))?.network == app.booper.data.Network.TIKTOK && Store.chat(k)?.group != true }?.let { k -> item {
+            var on by remember(k) { mutableStateOf(app.booper.engine.Streak.text(k)) }
+            var ask by remember { mutableStateOf(false) }
+            fun put(t: String) { app.booper.engine.Streak.set(k, t); on = t }
+            MenuRow(Icons.Outlined.LocalFireDepartment, L("Keep the TikTok streak"), sub = if (on.isBlank()) L("Writes once a day when you have not") else L("Every day") + ": " + on, trailing = { BSwitch(on.isNotBlank()) { v -> if (v) ask = true else put("") } }) { ask = true }
+            if (ask) {
+                var t by remember { mutableStateOf(on.ifBlank { "🔥" }) }
+                AlertDialog(onDismissRequest = { ask = false }, title = { Text(L("Keep the TikTok streak")) },
+                    text = { Column { Text(L("Sent from noon on, only on days you have not written yourself. The streak also needs an answer from the other side."), fontSize = 13.sp); OutlinedTextField(t, { t = it }, singleLine = true) } },
+                    confirmButton = { TextButton({ put(t.trim()); ask = false }) { Text(L("Save")) } }, dismissButton = { TextButton({ ask = false }) { Text(L("Cancel")) } })
+            }
+        } }
         if ("note" !in off) item { MenuRow(Icons.Outlined.Description, L("Private note"), sub = m.note.ifBlank { L("Only you see it") }.let { if (it.length > 160) it.take(160) + "…" else it }) { dlg = "note" } }
         if ("stats" !in off) item { MenuRow(Icons.Outlined.BarChart, L("Chat statistics"), sub = L("Who writes more, and when")) { Nav.push(Screen.ChatStats(key)) } }
         if (!m.hidden && app.booper.data.Prefs.v.secondChat) item {

@@ -47,6 +47,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Mail
 import androidx.compose.material.icons.outlined.Widgets
@@ -331,6 +332,8 @@ fun AccountsScreen() {
             }
         }
     }
+    var lemmy by remember { mutableStateOf(false) }
+    if (lemmy) LemmyDialog { lemmy = false; add = false }
     if (add) AlertDialog(onDismissRequest = { add = false }, confirmButton = { TextButton({ add = false }) { Text(L("Close")) } }, title = { Text(L("Choose network")) }, text = {
         var more by remember { mutableStateOf(false) }
         val main = Network.entries.filter { it.kind == Kind.NATIVE || it == Network.TIKTOK }
@@ -347,6 +350,11 @@ fun AccountsScreen() {
         }
         LazyColumn {
             items(main) { n -> NetRow(n) }
+            item {
+                Row(Modifier.fillMaxWidth().clickable { lemmy = true }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.Forum, null, Modifier.size(26.dp)); Spacer(Modifier.width(14.dp)); Text("Lemmy", fontSize = 17.sp)
+                }
+            }
             item {
                 Row(Modifier.fillMaxWidth().clickable { more = !more }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(L("More networks & AI"), Modifier.weight(1f), color = MaterialTheme.colorScheme.primary, fontSize = 14.sp)

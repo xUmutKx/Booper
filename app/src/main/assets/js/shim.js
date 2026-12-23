@@ -43,6 +43,15 @@
     if (net !== 'reddit' || !/_matrix\//.test(url) || !h) return;
     try { const v = h.get ? h.get('authorization') : Array.isArray(h) ? (h.find(x => /^authorization$/i.test(x[0])) || [])[1] : h[Object.keys(h).find(k => /^authorization$/i.test(k))]; if (v) tap.token = String(v).replace(/^Bearer /i, ''); } catch (e) {}
   };
+  // how the page itself asks TikTok's message server: the pattern for our own questions
+  const mind = (url, body, h) => {
+    if (net !== 'tiktok' || !/\/v\d\/(message|conversation)\//.test(url)) return;
+    const u8 = body instanceof ArrayBuffer ? new Uint8Array(body) : ArrayBuffer.isView(body) ? new Uint8Array(body.buffer, body.byteOffset, body.byteLength) : null;
+    if (!u8 || !u8.length) return;
+    const headers = {};
+    try { new Headers(h || {}).forEach((v, k) => { if (!/bogus|gnarly|signature/i.test(k)) headers[k] = v; }); } catch (e) {}
+    tap.sent = { url: new URL(url, location.href).href, body: u8.slice(), headers };
+  };
   const lines = async (url, body) => {
     // a stream never ends: it is handed over event by event
     const r = body.getReader(), d = new TextDecoder(); let rest = '';
@@ -58,6 +67,7 @@
     window.fetch = function (a, b) {
       const url = String((a && a.url) || a);
       auth(url, (b && b.headers) || (a && a.headers));
+      if (net === 'tiktok') try { if (b && b.body) mind(url, b.body, b.headers); else if (a && a.clone && a.method === 'POST' && want(url)) a.clone().arrayBuffer().then(x => mind(url, x, a.headers)); } catch (e) {}
       const p = f0.apply(this, arguments);
       if (want(url)) p.then(r => {
         const c = r.clone();
@@ -69,9 +79,10 @@
   } catch (e) {}
   try {
     const X = XMLHttpRequest.prototype, open = X.open, send = X.send, head = X.setRequestHeader;
-    X.open = function (m, u) { this.__bu = String(u); return open.apply(this, arguments); };
-    X.setRequestHeader = function (k, v) { if (/^authorization$/i.test(k)) auth(this.__bu || '', { authorization: v }); return head.apply(this, arguments); };
-    X.send = function () {
+    X.open = function (m, u) { this.__bu = String(u); this.__bh = {}; return open.apply(this, arguments); };
+    X.setRequestHeader = function (k, v) { if (/^authorization$/i.test(k)) auth(this.__bu || '', { authorization: v }); if (this.__bh) this.__bh[k] = v; return head.apply(this, arguments); };
+    X.send = function (d0) {
+      try { if (d0) mind(this.__bu || '', d0, this.__bh); } catch (e) {}
       if (want(this.__bu || '')) this.addEventListener('load', () => { try { const d = this.responseType === '' || this.responseType === 'text' ? this.responseText : this.response; if (d) give(this.__bu, d); } catch (e) {} });
       return send.apply(this, arguments);
     };

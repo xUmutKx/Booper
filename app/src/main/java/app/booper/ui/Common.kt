@@ -31,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.Alignment
@@ -128,7 +129,10 @@ fun Avatar(src: String?, title: String, size: Dp = 56.dp, network: Network? = nu
             contentAlignment = Alignment.Center
         ) {
             Text(initials, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = (size.value * 0.34f).sp)
-            if (model != null && v >= 0) AsyncImage(model, null, Modifier.size(size).clip(CircleShape), contentScale = ContentScale.Crop)
+            // signed addresses change all the time, the picture behind them does not: it is kept under its own name
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            val pic = remember(model) { (model as? String)?.let { u -> Engine.stableUrl(u)?.let { k -> coil.request.ImageRequest.Builder(ctx).data(u).memoryCacheKey("av:$k").diskCacheKey("av:$k").placeholderMemoryCacheKey("av:$k").build() } } ?: model }
+            if (pic != null && v >= 0) AsyncImage(pic, null, Modifier.size(size).clip(CircleShape), contentScale = ContentScale.Crop)
         }
         if (network != null && badge) NetBadge(network, Modifier.align(Alignment.BottomEnd).offset(x = 2.dp, y = 2.dp), (size * 0.414f).coerceAtLeast(18.dp), accId)
     }

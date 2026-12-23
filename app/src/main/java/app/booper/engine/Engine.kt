@@ -458,7 +458,9 @@ object Engine {
                 val ids = list.map { it.id }.toHashSet()
                 val names = if (acc.network == Network.REDDIT) list.map { it.title }.toHashSet() else emptySet()
                 val old = Store.chats.value[accId].orEmpty().filter { it.id !in ids && it.title !in names }
-                Store.setChats(accId, (list + old).take(400))
+                // the page sometimes has no picture for a moment, or the same one behind a new signed address
+                val had = Store.chats.value[accId].orEmpty().associateBy({ it.id }, { it.avatar })
+                Store.setChats(accId, (list.map { c -> val o = had[c.id]; if (o != null && (c.avatar == null || (c.avatar != o && sameFile(c.avatar, o)))) c.copy(avatar = o) else c } + old).take(400))
             }
             "messages" -> {
                 val o = JSONObject(json)
@@ -490,6 +492,9 @@ object Engine {
         }
     }
 
+    /** The address without host and signature: what stays the same when a server signs a picture anew. */
+    fun stableUrl(u: String): String? = if (Regex("https?://[^/]*(tiktokcdn|byteimg|ibyteimg|muscdn|cdninstagram|fbcdn|licdn)").containsMatchIn(u)) u.substringAfter("://").substringAfter('/').substringBefore('?').substringBefore("~") else null
+    private fun sameFile(a: String, b: String) = stableUrl(a).let { it != null && it == stableUrl(b) }
     fun hash(s: String): String = MessageDigest.getInstance("SHA-1").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }.take(16)
 
     fun profileSize(accId: String): Long {

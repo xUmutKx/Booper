@@ -1,7 +1,6 @@
 package mobile
 
 import (
-	"go.mau.fi/whatsmeow/proto/waWeb"
 	"bytes"
 	"context"
 	"database/sql"
@@ -9,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go.mau.fi/whatsmeow/proto/waWeb"
 	"os"
 	"path/filepath"
 	"sort"

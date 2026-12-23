@@ -206,16 +206,16 @@ private var igOpened: Pair<String, FeedPost>? = null
 
 /** Live results under the search field of the Social tab. */
 @Composable
-internal fun SearchResults(q: String, ig: String?, reddit: Boolean, mod: Modifier, open: (String) -> Unit) {
+internal fun SearchResults(q: String, ig: String?, reddit: Boolean, lemmy: Boolean, mod: Modifier, open: (String) -> Unit) {
     var people by remember { mutableStateOf(listOf<IgPerson>()) }
     var subs by remember { mutableStateOf(listOf<RedditHit>()) }
     var users by remember { mutableStateOf(listOf<RedditHit>()) }
     var busy by remember { mutableStateOf(true) }
     var err by remember { mutableStateOf("") }
-    LaunchedEffect(q, ig, reddit) {
+    LaunchedEffect(q, ig, reddit, lemmy) {
         busy = true; err = ""
         if (ig == null) people = emptyList()
-        if (!reddit) { subs = emptyList(); users = emptyList() }
+        if (!reddit || lemmy) { subs = emptyList(); users = emptyList() }
         delay(450) // wait until the typing stops
         val errs = ArrayList<String>()
         if (ig != null) withContext(Dispatchers.IO) { runCatching { JSONArray(Native.igSearch(ig, q.removePrefix("@"))).let { a -> (0 until a.length()).map { IgPerson(a.getJSONObject(it)) } } } }
@@ -224,11 +224,16 @@ internal fun SearchResults(q: String, ig: String?, reddit: Boolean, mod: Modifie
             runCatching { redditFind(q, false) }.onSuccess { subs = it }.onFailure { errs += it.message ?: "Reddit" }
             runCatching { redditFind(q, true) }.onSuccess { users = it }
         }
+        if (lemmy) {
+            // Reddit's hits and Lemmy's take turns
+            runCatching { Lemmy.find(q, false) }.onSuccess { l -> val a = subs; subs = (0 until maxOf(a.size, l.size)).flatMap { listOfNotNull(a.getOrNull(it), l.getOrNull(it)) } }.onFailure { errs += it.message ?: "Lemmy" }
+            runCatching { Lemmy.find(q, true) }.onSuccess { users = users + it }
+        }
         kotlinx.coroutines.yield()
         err = errs.joinToString("\n"); busy = false
     }
     LazyColumn(mod.fillMaxWidth()) {
-        if (reddit) item {
+        if (reddit || lemmy) item {
             Row(Modifier.fillMaxWidth().clickable { open(q) }.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.Search, null, Modifier.size(24.dp)); Text(L("Search posts") + ": " + q, Modifier.padding(start = 14.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
@@ -241,7 +246,7 @@ internal fun SearchResults(q: String, ig: String?, reddit: Boolean, mod: Modifie
         }
         if (subs.isNotEmpty()) item { Header(L("Subreddits")) }
         items(subs.size) { i -> val h = subs[i]; Row(verticalAlignment = Alignment.CenterVertically) { Box(Modifier.weight(1f)) { HitRow(h.icon, h.name, listOfNotNull(h.about, if (h.nsfw) "NSFW" else null).joinToString(" \u00b7 "), null) { open(h.name) } }; JoinButton(h.name, h.joined) } }
-        if (users.isNotEmpty()) item { Header(L("People on Reddit")) }
+        if (users.isNotEmpty()) item { Header(if (lemmy) L("People") else L("People on Reddit")) }
         items(users.size) { i -> val h = users[i]; HitRow(h.icon, h.name, if (h.nsfw) "NSFW" else "", null) { open(h.name) } }
         if (busy) item { Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.dp) } }
         else if (err.isBlank() && people.isEmpty() && subs.isEmpty() && users.isEmpty()) item { Text(L("No results"), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }

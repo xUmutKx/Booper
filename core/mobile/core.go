@@ -305,6 +305,8 @@ func JoinLink(acc, network, link string) (string, error) {
 		return waEnsure(acc).join(link)
 	case "telegram":
 		return tgEnsure(acc).join(link)
+	case "discord":
+		return dcEnsure(acc).join(link)
 	}
 	return "", fmt.Errorf("unsupported network %s", network)
 }

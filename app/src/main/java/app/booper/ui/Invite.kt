@@ -94,11 +94,12 @@ fun InviteSheet(link: String, onDismiss: () -> Unit) {
             val a = accs.firstOrNull { it.id == accId }
             Button({
                 if (a == null || busy) return@Button
-                if (net == Network.DISCORD) { Engine.openUrl(a.id, link); onDismiss(); Nav.push(Screen.Web(a.id, "Discord")); return@Button }
                 busy = true
                 Native.joinThen(a.id, link) { e, id ->
                     busy = false
-                    if (e != null) err = e else { onDismiss(); if (id.isNotBlank()) Nav.openChat("${a.id}|$id") }
+                    // Discord wants a person to solve its check: its own page can do that
+                    if (e != null && net == Network.DISCORD && "captcha" in e) { Engine.openUrl(a.id, link); onDismiss(); Nav.push(Screen.Web(a.id, "Discord")) }
+                    else if (e != null) err = L(e) else { onDismiss(); if (id.isNotBlank()) Nav.openChat("${a.id}|$id") }
                 }
             }, Modifier.fillMaxWidth().height(52.dp), enabled = a != null && !busy && (p != null || net == Network.DISCORD), shape = RoundedCornerShape(26.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)) {

@@ -195,5 +195,5 @@ class ActionReceiver : BroadcastReceiver() {
 }
 
 class BootReceiver : BroadcastReceiver() {
-    override fun onReceive(c: Context, i: Intent) { SyncService.start(c) }
+    override fun onReceive(c: Context, i: Intent) { SyncService.start(c); runCatching { Engine.startAll(); app.booper.engine.Streak.tick() } }
 }

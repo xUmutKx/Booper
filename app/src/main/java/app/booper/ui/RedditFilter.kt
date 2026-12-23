@@ -144,7 +144,7 @@ internal fun RedditBlockButton(p: FeedPost) {
         IconButton({ menu = true }, Modifier.size(34.dp)) { Icon(Icons.Outlined.Block, L("Block"), Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
         DropdownMenu(menu, { menu = false }) {
             val user = p.extra.removePrefix("u/")
-            if (user.isNotBlank() && user != "[deleted]") DropdownMenuItem({ Text(L("Block") + " u/" + user) }, { menu = false; RedditFilter.blockUser(user) })
+            if (user.isNotBlank() && user != "[deleted]") DropdownMenuItem({ Text(L("Block") + " u/" + user) }, { menu = false; if (p.lemmy != 0L) RedditFilter.add("user", user) else RedditFilter.blockUser(user) })
             DropdownMenuItem({ Text(L("Hide") + " " + p.user) }, { menu = false; RedditFilter.add("sub", p.user) })
             if (p.flair.isNotBlank()) DropdownMenuItem({ Text(L("Hide flair") + ": " + p.flair.take(30)) }, { menu = false; RedditFilter.add("flair", p.flair) })
             DropdownMenuItem({ Text(L("Hide a word…")) }, { menu = false; word = "" })

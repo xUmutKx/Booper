@@ -122,27 +122,27 @@ Object.assign(B.A, {
     return out;
   };
   const str = (v) => { if (!(v instanceof Uint8Array)) return ''; try { return dec.decode(v); } catch (e) { return ''; } };
-  const talk = /^\d+:\d+:\d+:\d+$/;
+  // the field numbers are those of TikTok's own message format (com.bytedance.im.core.proto)
+  const convs = {};
   const found = (f) => {
-    // a message names its conversation, holds its content as JSON, and one of the two people as its sender
-    let conv = '', body = null; const nums = [];
-    for (const k of Object.keys(f)) for (const v of f[k]) {
-      if (typeof v === 'string') { nums.push([Number(k), v]); continue; }
-      const s = v.length < 200000 ? str(v) : '';
-      if (!conv && talk.test(s)) conv = s;
-      else if (s[0] === '{' && s[s.length - 1] === '}') { try { const j = JSON.parse(s); if (!body || JSON.stringify(j).length > JSON.stringify(body).length) body = j; } catch (e) {} }
-    }
-    if (!conv || !body) return false;
-    const ids = conv.split(':').slice(2), by = nums.find(x => ids.includes(x[1]));
-    if (!by) return false;
-    const id = (nums.find(x => x[0] === 3 && x[1].length > 14) || nums.find(x => x[1].length > 17 && !ids.includes(x[1])) || [])[1];
-    // a message number starts with the second it was made in
-    let at = 0;
-    for (const x of nums) { const n = Number(x[1]); for (const d of [1, 1000]) { const ms = n / d; if (ms > 1.5e12 && ms < Date.now() + 864e5) at = at || Math.round(ms); } }
-    if (!at && id) at = Number(BigInt(id) >> 32n) * 1000;
-    if (!id || at < 1.4e12) return false;
+    const conv = f[1] && str(f[1][0]);
+    if (!conv || !/^[\d:]{6,}$/.test(conv)) return false;
+    const num = (n) => f[n] && typeof f[n][0] === 'string' ? f[n][0] : '';
+    // ConversationInfoV2: 2 short id, 3 type, 4 ticket, 50 core info
+    if (num(2).length > 9 && num(3) && f[50]) { convs[conv] = { short: num(2), type: num(3), ticket: f[4] ? str(f[4][0]) : '' }; return false; }
+    // MessageBody: 2 type of chat, 3 number, 4 place in the chat, 5 short id, 6 kind, 7 sender, 8 content, 10 time
+    const by = num(7), id = num(3), raw = f[8] ? str(f[8][0]) : '';
+    if (!by || by.length < 5 || id.length < 15 || raw[0] !== '{') return false;
+    let body; try { body = JSON.parse(raw); } catch (e) { return false; }
+    let at = Number(num(10)) || 0;
+    while (at > 1e14) at = Math.round(at / 1000);
+    if (at < 1e11) at *= 1000;
+    if (at < 1.4e12 || at > Date.now() + 864e5) at = Number(BigInt(id) >> 32n) * 1000;
+    if (at < 1.4e12) return false;
+    if (num(5).length > 9) convs[conv] = Object.assign(convs[conv] || {}, { short: num(5), type: num(2) || '1' });
     const c = chats[conv] = chats[conv] || {};
-    if (!c[id]) { c[id] = { id, by: by[1], at, body }; ids.forEach(u => { (uids[u] = uids[u] || new Set()).add(conv); }); }
+    if (!c[id]) (conv.split(':').length > 3 ? conv.split(':').slice(2) : [by]).forEach(u => { (uids[u] = uids[u] || new Set()).add(conv); });
+    c[id] = { id, by, at, body, kind: num(6), index: num(4) };
     return true;
   };
   const dig = (b, deep) => {
@@ -153,6 +153,59 @@ Object.assign(B.A, {
   };
   const hear = (url, d) => { if (d instanceof ArrayBuffer) dig(new Uint8Array(d), 0); else if (d instanceof Uint8Array) dig(d, 0); else return; if (B.active) { clearTimeout(B.ttT); B.ttT = setTimeout(() => B.tick(false), 300); } };
   if (window.__booperTap) { const t = window.__booperTap; t.on = hear; t.q.splice(0).forEach(x => { try { hear(x[0], x[1]); } catch (e) {} }); }
+  // ---- asking TikTok itself. The page's last own request serves as the pattern (device, version, token), so an
+  // answer is what the page would have got; the page's own code signs the request on its way out.
+  const vi = (n) => { n = BigInt(n); const o = []; do { const x = Number(n & 127n); n >>= 7n; o.push(n ? x | 128 : x); } while (n); return o; };
+  const put = (n, v) => { if (typeof v === 'number' || typeof v === 'bigint') return vi(BigInt(n) << 3n).concat(vi(v)); const b = typeof v === 'string' ? new TextEncoder().encode(v) : v; return vi(BigInt(n) << 3n | 2n).concat(vi(b.length), Array.from(b)); };
+  const pair = (n, k, v) => put(n, put(1, k).concat(put(2, v)));
+  const ask = async (cmd, path, body) => {
+    const t = window.__booperTap && window.__booperTap.sent; if (!t) throw new Error('no pattern');
+    const f = fields(new Uint8Array(t.body)); let out = [];
+    f[1] = [String(cmd)]; f[2] = [String(10000 + (B.ttSeq = (B.ttSeq || 0) + 1))]; f[8] = [new Uint8Array(put(cmd, body))];
+    Object.keys(f).map(Number).sort((a, b) => a - b).forEach(n => f[n].forEach(v => { out = out.concat(put(n, typeof v === 'string' ? BigInt(v) : v)); }));
+    const u = new URL(t.url, location.href); u.pathname = path;
+    ['X-Bogus', 'X-Gnarly', '_signature', 'msToken'].forEach(k => u.searchParams.delete(k));
+    const r = await fetch(u.href, { method: 'POST', credentials: 'include', headers: Object.assign({ 'content-type': 'application/x-protobuf', accept: 'application/x-protobuf' }, t.headers), body: new Uint8Array(out) });
+    if (!r.ok) throw new Error('http ' + r.status);
+    const a = fields(new Uint8Array(await r.arrayBuffer()));
+    if (a[3] && a[3][0] !== '0') throw new Error('status ' + a[3][0]);
+    const b = a[6] && fields(a[6][0]);
+    return b && b[cmd] ? fields(b[cmd][0]) : {};
+  };
+  const past = async (conv, before) => {
+    const c = convs[conv]; if (!c) return;
+    // 1 = older than, 3 = from the newest
+    const a = await ask(301, '/v1/message/get_by_conversation', [].concat(put(1, conv), put(2, BigInt(c.type)), put(3, BigInt(c.short)), put(4, before ? 1 : 3), put(5, BigInt(before || '0')), put(6, 50)));
+    (a[1] || []).forEach(m => dig(m, 0));
+    B.tick(false);
+  };
+  const uuid = () => 'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g, () => Math.floor(Math.random() * 16).toString(16));
+  const typed = B.A.send, open = B.open, more = B.loadMore;
+  B.A.send = async function (text) {
+    const conv = B.active, c = convs[conv];
+    if (!c) return typed.call(B.A, text);
+    const mine = uuid();
+    try {
+      const a = await ask(100, '/v1/message/send', [].concat(put(1, conv), put(2, BigInt(c.type)), put(3, BigInt(c.short)), put(4, JSON.stringify({ aweType: 0, text })),
+        pair(5, 's:mentioned_users', ''), pair(5, 's:client_message_id', mine), put(6, 7), put(7, c.ticket || 'deprecated'), put(8, mine)));
+      const id = a[1] && a[1][0], bad = (a[3] && a[3][0] !== '0') || (a[5] && a[5][0] !== '0');
+      if (!id || id === '0' || bad) throw new Error('refused ' + (a[6] ? str(a[6][0]) : ''));
+      const my = me(); if (my) (chats[conv] = chats[conv] || {})[id] = { id, by: my, at: Date.now(), body: { text }, kind: '7', index: '' };
+      B.tick(true);
+    } catch (e) {
+      console.log('[booper] tiktok send ' + e.message);
+      // an answer that got lost must not send the message twice: look before typing it
+      const since = Date.now() - 60000, my = me();
+      try { await past(conv); } catch (x) {}
+      if (Object.values(chats[conv] || {}).some(m => m.by === my && m.at > since && m.body.text === text)) return;
+      if (B.active === conv) typed.call(B.A, text); else B.post('sendFailed', {});
+    }
+  };
+  B.open = (id) => { open(id); [1500, 6000].forEach(t => setTimeout(() => { if (B.active === id && Object.keys(chats[id] || {}).length < 20) past(id).catch(e => console.log('[booper] tiktok past ' + e.message)); }, t)); };
+  B.loadMore = () => {
+    const l = Object.values(chats[B.active || ''] || {}).filter(m => m.index).sort((a, b) => a.at - b.at);
+    if (l.length) past(B.active, l[0].index).catch(() => more()); else more();
+  };
   const me = () => {
     if (B.ttMe) return B.ttMe;
     try { const u = JSON.parse(document.getElementById('__UNIVERSAL_DATA_FOR_REHYDRATION__').textContent).__DEFAULT_SCOPE__['webapp.app-context'].user; if (u && u.uid) return B.ttMe = String(u.uid); } catch (e) {}
@@ -162,6 +215,13 @@ Object.assign(B.A, {
   };
   const deepFind = (o, re, d) => { if (!o || d > 6) return ''; for (const k of Object.keys(o)) { const v = o[k]; if (re.test(k) && (typeof v === 'string' || typeof v === 'number') && String(v)) return String(v); if (v && typeof v === 'object') { const r = deepFind(v, re, d + 1); if (r) return r; } } return ''; };
   const pic = (o, d) => { if (!o || d > 7) return ''; if (typeof o === 'string') return /^https:\/\/.*(tiktokcdn|byteimg|ibyteimg|muscdn)/.test(o) ? o : ''; if (typeof o !== 'object') return ''; for (const k of Object.keys(o)) { const r = pic(o[k], d + 1); if (r) return r; } return ''; };
+  const rows = B.A.chats;
+  B.A.chats = () => {
+    const l = rows.call(B.A), last = (id) => Math.max(0, ...Object.values(chats[id] || {}).map(m => m.at));
+    const at = l.map(c => last(c.id));
+    if (l.length && at.every(Boolean)) l.forEach((c, i) => { c.ts = at[i]; });
+    return l;
+  };
   const two = (n) => ('0' + n).slice(-2);
   B.A.messages = () => {
     const page = base.call(B.A), c = chats[B.active || ''], my = me();

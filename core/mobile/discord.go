@@ -1921,6 +1921,44 @@ func (a *dcAccount) createGroup(name, members string) (string, error) {
 	return id, err
 }
 
+// join enters the server (or group) of an invite and returns the chat the invite points at.
+func (a *dcAccount) join(link string) (string, error) {
+	code := strings.TrimRight(strings.SplitN(link, "?", 2)[0], "/")
+	code = code[strings.LastIndex(code, "/")+1:]
+	a.mu.Lock()
+	session := a.session
+	a.mu.Unlock()
+	if session == "" {
+		return "", errors.New("Not connected yet, try again")
+	}
+	var r struct {
+		Guild *struct {
+			ID string `json:"id"`
+		} `json:"guild"`
+		Channel struct {
+			ID string `json:"id"`
+		} `json:"channel"`
+	}
+	if err := a.post("POST", "invites/"+url.PathEscape(code), map[string]any{"session_id": session}, &r); err != nil {
+		return "", err
+	}
+	if r.Guild == nil {
+		return r.Channel.ID, nil
+	}
+	// the gateway tells about the new server a moment later; a channel the account may not see is no place to go
+	for i := 0; i < 20; i++ {
+		a.mu.Lock()
+		g, c := a.guilds[r.Guild.ID], a.chans[r.Channel.ID]
+		ok := g != nil && c != nil && a.visible(g, c)
+		a.mu.Unlock()
+		if ok {
+			return DiscordOpen(a.id, r.Guild.ID, r.Channel.ID)
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+	return "", nil
+}
+
 func dcInvite(link string) (invitePreview, error) {
 	code := strings.TrimRight(strings.SplitN(link, "?", 2)[0], "/")
 	code = code[strings.LastIndex(code, "/")+1:]

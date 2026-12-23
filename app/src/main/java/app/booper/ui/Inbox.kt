@@ -389,22 +389,30 @@ fun InboxScreen() {
             }) { _, d -> dx += d }
         }.pointerInput(Ui.selected.isNotEmpty()) {
             if (Ui.selected.isEmpty()) return@pointerInput
-            val zone = 96.dp.toPx()
+            val zone = 96.dp.toPx(); val slop = viewConfiguration.touchSlop
+            val first = androidx.compose.ui.input.pointer.PointerEventPass.Initial
+            fun keyAt(y: Float) = Ui.listState.layoutInfo.visibleItemsInfo.firstOrNull { y >= it.offset && y < it.offset + it.size }?.key?.let { it as? String }?.takeIf { '|' in it }
             awaitPointerEventScope { while (true) {
-                val down = awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
-                if (down.position.x > zone) { while (true) { val e = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial); if (e.changes.none { it.pressed }) break }; continue }
-                var moved = false
+                val down = awaitFirstDown(requireUnconsumed = false, pass = first)
+                // over the pictures, in a list too short to scroll, or after a short hold the finger selects; else it scrolls
+                var select = down.position.x < zone || (!Ui.listState.canScrollForward && !Ui.listState.canScrollBackward)
+                var moving = false; var scrolls = false
+                val was = Ui.selected.toSet(); val from = keyAt(down.position.y); val add = from != null && from !in was
                 while (true) {
-                    val ev = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                    val ev = awaitPointerEvent(first)
                     val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
-                    if (!ch.pressed) break
-                    if ((ch.position - down.position).getDistance() > 24f) moved = true
-                    if (moved) {
-                        val y = ch.position.y.toInt()
-                        Ui.listState.layoutInfo.visibleItemsInfo.firstOrNull { y >= it.offset && y < it.offset + it.size }?.key?.let { k ->
-                            if (k is String && k.contains('|') && k !in Ui.selected) Ui.selected.add(k)
-                        }
-                        ev.changes.forEach { it.consume() }
+                    if (!ch.pressed) { if (moving) ch.consume(); break }
+                    if (!moving && !scrolls && (ch.position - down.position).getDistance() > slop) { if (ch.uptimeMillis - down.uptimeMillis > 180) select = true; if (select && from != null) moving = true else scrolls = true }
+                    if (!moving) continue
+                    ev.changes.forEach { it.consume() }
+                    // everything between the first row and the finger, so going back undoes it
+                    val keys = Ui.listState.layoutInfo.visibleItemsInfo.mapNotNull { (it.key as? String)?.takeIf { k -> '|' in k } }
+                    val a = keys.indexOf(from); val b = keys.indexOf(keyAt(ch.position.y) ?: keys.lastOrNull().takeIf { ch.position.y > size.height / 2 } ?: keys.firstOrNull())
+                    if (b >= 0) {
+                        val run = keys.subList(minOf(if (a < 0) b else a, b), maxOf(a, b) + 1).toSet()
+                        val now = if (add) was + run else was - run
+                        // the last one stays: without any the selection would end under the finger
+                        if (now.isNotEmpty() && now != Ui.selected.toSet()) { Ui.selected.clear(); Ui.selected.addAll(now) }
                     }
                 }
             } }
