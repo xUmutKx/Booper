@@ -544,6 +544,9 @@ func (a *tgAccount) avatars(keys []string) {
 			_ = os.Rename(p+".part", p)
 		}
 		emit("avatar", a.id, map[string]any{"chat": k, "url": "bm:" + fname})
+		if n, _ := a.peerTitle(k); k[0] == 'u' && n != "" { // the same face next to what they write in groups
+			emit("senderAvatar", a.id, map[string]any{"name": n, "url": "bm:" + fname})
+		}
 		time.Sleep(150 * time.Millisecond)
 	}
 }

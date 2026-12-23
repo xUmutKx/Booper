@@ -221,13 +221,14 @@ private fun Empty(text: String = L("Nothing here")) {
 }
 
 /** Tapping a name or picture: the person's info page, or a small profile when there is no chat with them yet. */
-fun openPerson(accId: String, name: String, id: String = "", phone: String = "", group: String = "", admin: Boolean = false, iAmAdmin: Boolean = false) {
+fun openPerson(accId: String, name: String, id: String = "", phone: String = "", group: String = "", admin: Boolean = false, iAmAdmin: Boolean = false, msg: String = "") {
     val digits = (phone.ifBlank { name.takeIf { n -> n.none { it.isLetter() } }.orEmpty() }).filter { it.isDigit() }
     val chat = Store.chats.value[accId].orEmpty().firstOrNull { c ->
         !c.group && !Store.meta(c.key).hidden && (c.id == id || (digits.length >= 10 && c.id.substringBefore('@').endsWith(digits.takeLast(10))) || Contacts.name(c.title) == Contacts.name(name))
     }
-    if (chat != null && !iAmAdmin) Nav.push(Screen.ChatInfo(chat.key))
-    else Nav.push(Screen.Person(accId, name, id, digits, group, admin, iAmAdmin, chat?.key.orEmpty()))
+    // somebody tapped inside a group gets the profile first: picture, number and a way to write to them
+    if (chat != null && !iAmAdmin && group.isEmpty()) Nav.push(Screen.ChatInfo(chat.key))
+    else Nav.push(Screen.Person(accId, name, id, digits, group, admin, iAmAdmin, chat?.key.orEmpty(), msg))
 }
 
 @Composable
@@ -243,17 +244,31 @@ fun PersonScreen(p: Screen.Person) {
     }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth().padding(4.dp)) { IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null) } }
-        // group members that WhatsApp shows by a hidden id: look up the real number
         var phone by remember(p) { mutableStateOf(p.phone) }
-        LaunchedEffect(p) { if (phone.isBlank() && acc?.network == Network.WHATSAPP) withContext(Dispatchers.IO) { Native.lidPhone(p.accId, p.id) }.takeIf { it.length >= 8 }?.let { phone = it } }
-        val pic = chat?.avatarSrc() ?: Native.senderAvatars[p.name]
-        Box(Modifier.clip(androidx.compose.foundation.shape.CircleShape).clickable { pic?.let { Nav.push(Screen.MediaView(it)) } }) { Avatar(pic, p.name, 96.dp, badge = false) }
+        var card by remember(p) { mutableStateOf<org.json.JSONObject?>(null) }
+        var looking by remember(p) { mutableStateOf(acc?.network == Network.WHATSAPP || acc?.network == Network.TELEGRAM) }
+        LaunchedEffect(p) {
+            if (looking) card = withContext(Dispatchers.IO) { runCatching { org.json.JSONObject(Native.personCard(p.accId, p.group, p.msg, p.id, p.name)) }.getOrNull() }
+            card?.optString("phone")?.takeIf { it.length >= 8 }?.let { phone = it }
+            // group members that WhatsApp shows by a hidden id: look up the real number
+            if (phone.isBlank() && acc?.network == Network.WHATSAPP) withContext(Dispatchers.IO) { Native.lidPhone(p.accId, p.id) }.takeIf { it.length >= 8 }?.let { phone = it }
+            looking = false
+        }
+        val small = chat?.avatarSrc() ?: Native.senderAvatars[p.name]
+        val large = card?.optString("pic")?.takeIf { it.isNotBlank() }
+        val pic = large ?: small
+        Box(Modifier.clip(androidx.compose.foundation.shape.CircleShape).clickable { pic?.let { Nav.push(Screen.MediaView(it)) } }) {
+            Avatar(small ?: large, p.name, 200.dp, badge = false)
+            // the small picture is there at once, the sharp one lays itself over it
+            if (large != null) (if (large.startsWith("http")) large else Engine.mediaFile(large))?.let { coil.compose.AsyncImage(it, null, Modifier.size(200.dp).clip(androidx.compose.foundation.shape.CircleShape), contentScale = androidx.compose.ui.layout.ContentScale.Crop) }
+        }
         Spacer(Modifier.height(14.dp))
         Text(p.name, fontSize = 22.sp)
         Text(acc?.network?.title.orEmpty() + if (acc != null) " · " + acc.name else "", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (phone.isNotBlank()) Text("+" + phone, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        card?.optString("about")?.takeIf { it.isNotBlank() }?.let { Text(it, Modifier.padding(start = 32.dp, end = 32.dp, top = 6.dp), fontSize = 14.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center) }
         Spacer(Modifier.height(20.dp))
-        val cid = chat?.id ?: if (acc?.network == Network.WHATSAPP && phone.length >= 10) phone + "@s.whatsapp.net" else p.id
+        val cid = chat?.id ?: card?.optString("id")?.takeIf { it.isNotBlank() } ?: if (acc?.network == Network.WHATSAPP && phone.length >= 10) phone + "@s.whatsapp.net" else p.id
         if (cid.isNotBlank()) MenuRow(Icons.Outlined.Mail, L("Message")) {
             val k = "${p.accId}|$cid"
             if (Store.chat(k) == null) Store.addChat(Chat(p.accId, cid, p.name, "", "", 0, null, false, false, System.currentTimeMillis()))
@@ -268,7 +283,8 @@ fun PersonScreen(p: Screen.Person) {
                 p.name.takeIf { n -> n.any { it.isLetter() } }?.let { i.putExtra(android.provider.ContactsContract.Intents.Insert.NAME, it) }
                 runCatching { ctx.startActivity(i) }
             }
-        } else Text(L("Number not available"), Modifier.padding(top = 4.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else if (looking) androidx.compose.material3.CircularProgressIndicator(Modifier.padding(top = 8.dp).size(22.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onSurface)
+        else if (acc?.network == Network.WHATSAPP) Text(L("Number not available"), Modifier.padding(top = 4.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (p.iAmAdmin && p.id.isNotBlank()) {
             MenuRow(Icons.Outlined.Shield, if (p.admin) L("Dismiss as admin") else L("Make group admin")) { admin(if (p.admin) "demote" else "promote") }
             MenuRow(Icons.Outlined.PersonRemove, L("Remove from group")) { admin("remove") }

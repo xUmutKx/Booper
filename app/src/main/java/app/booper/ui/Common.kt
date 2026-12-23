@@ -122,7 +122,7 @@ sealed class Screen {
     data class TextFile(val path: String, val name: String) : Screen()
     data class ChatMedia(val key: String) : Screen()
     data class PhotoStack(val items: List<GalleryItem>) : Screen()
-    data class Person(val accId: String, val name: String, val id: String, val phone: String, val group: String, val admin: Boolean, val iAmAdmin: Boolean, val chatKey: String) : Screen()
+    data class Person(val accId: String, val name: String, val id: String, val phone: String, val group: String, val admin: Boolean, val iAmAdmin: Boolean, val chatKey: String, val msg: String = "") : Screen()
 }
 
 fun Long.color() = Color(this.toInt())

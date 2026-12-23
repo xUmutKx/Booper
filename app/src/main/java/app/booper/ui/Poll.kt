@@ -1,5 +1,10 @@
 package app.booper.ui
 
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.clickable
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import androidx.compose.runtime.LaunchedEffect
 import android.widget.Toast
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -72,12 +77,19 @@ fun shortText(t: String): String = when {
 @Composable
 internal fun PollCard(key: String, msg: Message, p: PollData, bg: Color, fg: Color, shape: Shape, onLong: () -> Unit) {
     val ctx = LocalContext.current
-    // what was tapped but not sent yet; null while the poll shows the votes as they are
+    // what was tapped and is on its way; null while the poll shows the votes as they are
     var draft by remember(msg.id, msg.text) { mutableStateOf<Set<Int>?>(null) }
     var busy by remember(msg.id) { mutableStateOf(false) }
     val mine = p.options.indices.filter { p.options[it].mine }.toSet()
     val open = !p.closed && !busy && !(p.quiz && mine.isNotEmpty())
     val total = p.options.sumOf { it.votes.coerceAtLeast(0) }
+    var who by remember(msg.id) { mutableStateOf<Voters?>(null) }
+    var everyone by remember(msg.id) { mutableStateOf(false) }
+    // asked again whenever the counts or the own choice change
+    LaunchedEffect(msg.id, msg.text) {
+        if (total > 0) withContext(Dispatchers.IO) { runCatching { votersOf(Native.pollVoters(key, msg.id)) }.getOrNull() }?.let { who = it }
+        else who = null
+    }
     fun vote(picks: Set<Int>) {
         busy = true
         Native.votePoll(key, msg.id, picks.sorted()) { err -> busy = false; if (err != null) { draft = null; Toast.makeText(ctx, L(err), Toast.LENGTH_LONG).show() } }
@@ -87,9 +99,11 @@ internal fun PollCard(key: String, msg: Message, p: PollData, bg: Color, fg: Col
         Text(when { p.closed -> L("Poll closed"); p.quiz -> L("Quiz"); p.multi -> L("Choose one or more"); else -> L("Choose one") }, Modifier.padding(bottom = 6.dp), color = fg.copy(alpha = 0.6f), fontSize = 12.sp)
         p.options.forEachIndexed { i, o ->
             val on = i in (draft ?: mine)
+            val chose = who?.people?.filter { i in it.picks }.orEmpty()
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).combinedClickable(enabled = open, onClick = {
-                if (p.multi) { val now = draft ?: mine; draft = if (i in now) now - i else now + i }
-                else { val next = if (i in mine) emptySet() else setOf(i); draft = next; vote(next) }
+                // a tap is the vote, also where several may be picked
+                val next = if (p.multi) { val now = draft ?: mine; if (i in now) now - i else now + i } else if (i in mine) emptySet() else setOf(i)
+                draft = next; vote(next)
             }, onLongClick = onLong).padding(vertical = 5.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(if (p.multi) (if (on) Icons.Outlined.CheckBox else Icons.Outlined.CheckBoxOutlineBlank) else if (on) Icons.Outlined.RadioButtonChecked else Icons.Outlined.RadioButtonUnchecked,
@@ -100,11 +114,44 @@ internal fun PollCard(key: String, msg: Message, p: PollData, bg: Color, fg: Col
                 Box(Modifier.padding(start = 28.dp, top = 4.dp).fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(fg.copy(alpha = 0.15f))) {
                     if (total > 0 && o.votes > 0) Box(Modifier.fillMaxHeight().fillMaxWidth(o.votes.toFloat() / total).background(fg))
                 }
+                if (chose.isNotEmpty()) Text(chose.take(4).joinToString(", ") { it.shown() } + if (chose.size > 4) "  +" + (chose.size - 4) else "",
+                    Modifier.padding(start = 28.dp, top = 4.dp), color = fg.copy(alpha = 0.65f), fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
-        val d = draft
-        if (p.multi && open && d != null && d != mine) TextButton({ vote(d) }, Modifier.align(Alignment.CenterHorizontally)) { Text(L("Vote"), color = fg, fontWeight = FontWeight.SemiBold) }
+        if (who?.people?.isNotEmpty() == true) TextButton({ everyone = true }, Modifier.align(Alignment.CenterHorizontally)) { Text(L("Votes"), color = fg, fontWeight = FontWeight.SemiBold) }
+        else if (who?.hidden == true) Text(L("Votes are anonymous"), Modifier.padding(top = 6.dp), color = fg.copy(alpha = 0.6f), fontSize = 12.sp)
     }
+    val list = who?.people.orEmpty()
+    if (everyone) AlertDialog(onDismissRequest = { everyone = false }, containerColor = Color.Black, title = { Text(p.question, color = Color.White, fontSize = 17.sp) }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            p.options.forEachIndexed { i, o ->
+                val chose = list.filter { i in it.picks }
+                Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp)) {
+                    Text(o.name, Modifier.weight(1f), color = Color.White, fontWeight = FontWeight.SemiBold)
+                    Text(chose.size.toString(), color = Color.White)
+                }
+                chose.forEach { v ->
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(enabled = !v.me) { everyone = false; openPerson(key.substringBefore('|'), v.name, v.id, group = key) }.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Avatar(Native.senderAvatars[v.name], v.shown(), 30.dp, badge = false)
+                        Text(v.shown(), Modifier.padding(start = 10.dp), color = Color.White)
+                    }
+                }
+            }
+        }
+    }, confirmButton = { TextButton({ everyone = false }) { Text(L("Close")) } })
+}
+
+private class Voter(val id: String, val name: String, val me: Boolean, val picks: List<Int>) {
+    fun shown() = if (me) L("You") else app.booper.engine.Contacts.name(name)
+}
+private class Voters(val hidden: Boolean, val people: List<Voter>)
+
+private fun votersOf(json: String): Voters {
+    val o = org.json.JSONObject(json); val a = o.optJSONArray("people")
+    return Voters(o.optBoolean("hidden"), (0 until (a?.length() ?: 0)).map { a!!.getJSONObject(it) }.map { x ->
+        val picks = x.optJSONArray("picks")
+        Voter(x.optString("id"), x.optString("name"), x.optBoolean("me"), (0 until (picks?.length() ?: 0)).map { picks!!.getInt(it) })
+    })
 }
 
 /** Asks for the question and the options of a new poll. */

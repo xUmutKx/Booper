@@ -227,14 +227,16 @@ class GmailPage(private var n: Int, private val user: String = "") : MailBox {
     }
 
     companion object {
+        /** The time of a row, however the account's language writes it. */
+        private const val WHEN = """function atOf(e){function one(x){x=(x||'').replace(/[\u202f\u00a0\u200e\u200f]/g,' ').trim().toLowerCase();if(!x)return 0;var M={jan:0,feb:1,mar:2,apr:3,may:4,jun:5,jul:6,aug:7,sep:8,oct:9,nov:10,dec:11,oca:0,'\u015fub':1,nis:3,haz:5,tem:6,'a\u011fu':7,eyl:8,eki:9,kas:10,ara:11};var now=new Date(),y=-1,m=-1,d=0,h=0,n=0,t=false;var q=/(\d{1,2})([.\/])(\d{1,2})[.\/](\d{2,4})/.exec(x);if(q){d=+q[1];m=+q[3]-1;if(q[2]==='/'&&(m>11||d<13)){d=+q[3];m=+q[1]-1}y=+q[4];if(y<100)y+=2000;x=x.replace(q[0],' ')}var c=/(\d{1,2})[:.](\d{2})(?::\d{2})?/.exec(x);if(c){t=true;h=+c[1];n=+c[2];if(/pm|p\.m|\u00f6s/.test(x)&&h<12)h+=12;if(/am|a\.m|\u00f6\u00f6/.test(x)&&h===12)h=0;x=x.replace(c[0],' ')}if(m<0){(x.match(/[a-z\u00e7\u011f\u0131\u00f6\u015f\u00fc]+/g)||[]).forEach(function(w){var k=M[w.slice(0,3)];if(k!==undefined&&m<0)m=k});var z=/(20\d\d)/.exec(x);if(z){y=+z[1];x=x.replace(z[0],' ')}var g=/(\d{1,2})/.exec(x);if(g)d=+g[1]}if(m<0||!d){if(!t)return 0;var r=new Date(now.getFullYear(),now.getMonth(),now.getDate(),h,n).getTime();return /yesterday|d\u00fcn/.test(x)||r>now.getTime()+3600000?r-86400000:r}var v=new Date(y<0?now.getFullYear():y,m,d,h,n);if(y<0&&v.getTime()>now.getTime()+86400000)v.setFullYear(v.getFullYear()-1);return v.getTime()||0}if(!e)return 0;var s=e.querySelector('span[title]')||e;return one(s.getAttribute('title'))||one(s.getAttribute('aria-label'))||one(s.textContent)}"""
         /** The list on screen. */
-        private const val ROWS = "(function(){var rows=[].slice.call(document.querySelectorAll('tr.zA')).filter(function(r){return r.offsetParent!==null});" +
+        private const val ROWS = "(function(){" + WHEN + ";var rows=[].slice.call(document.querySelectorAll('tr.zA')).filter(function(r){return r.offsetParent!==null});" +
             "var out=rows.map(function(r){var s=r.querySelector('[data-legacy-last-message-id]')||r.querySelector('[data-legacy-thread-id]');if(!s)return null;" +
             "var seen={},who=[].slice.call(r.querySelectorAll('.yW span[email]')).filter(function(x){var k=x.getAttribute('email');if(seen[k])return false;seen[k]=1;return true});" +
-            "var d=r.querySelector('td.xW span[title],.xW span[title]'),sub=r.querySelector('.bog'),sn=r.querySelector('.y2');" +
+            "var d=r.querySelector('td.xW,.xW'),sub=r.querySelector('.bog'),sn=r.querySelector('.y2');" +
             "return {id:s.getAttribute('data-legacy-last-message-id')||s.getAttribute('data-legacy-thread-id'),th:s.getAttribute('data-legacy-thread-id')||''," +
             "from:who.map(function(x){return x.getAttribute('name')||x.textContent}).join(', ')||((r.querySelector('.yW')||{}).innerText||'').trim(),addr:who.length?who[who.length-1].getAttribute('email'):''," +
-            "sub:sub?sub.textContent.trim():'',snip:sn?sn.textContent.replace(/^[\\s\\u200c-]+/,'').trim():'',date:d?(Date.parse(d.getAttribute('title').replace(/[\\u202f\\u00a0]/g,' ').replace(' at ',' '))||0):0," +
+            "sub:sub?sub.textContent.trim():'',snip:sn?sn.textContent.replace(/^[\\s\\u200c-]+/,'').trim():'',date:atOf(d)," +
             "un:r.classList.contains('zE'),st:!!r.querySelector('.T-KT-Jp')}}).filter(Boolean);" +
             "var o=[].slice.call(document.querySelectorAll('div[role=button][data-tooltip=\"Older\"],div[role=button][aria-label=\"Older\"]')).filter(function(b){return b.offsetParent!==null})[0];" +
             "return JSON.stringify({at:location.hash.slice(1)||'inbox',rows:out,more:o?o.getAttribute('aria-disabled')!=='true':out.length>=50,empty:!rows.length&&!!document.querySelector('td.TC,.ae4')})})()"

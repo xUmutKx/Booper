@@ -1,5 +1,6 @@
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.widthIn
@@ -124,6 +125,9 @@ object MailStore {
             if (page >= 0) app.booper.engine.GmailPage(page).send(to, cc, subject, body) else MailSmtp.send(smtp, user, pass, to, cc, subject, body, replyId)
         }
     }
+    /** The round letters: black, or a color of its own for every sender. */
+    private val tinted by lazy { mutableStateOf(sp().getBoolean("mailTint", false)) }
+    var tint: Boolean get() = tinted.value; set(v) { tinted.value = v; sp().edit().putBoolean("mailTint", v).apply() }
     /** All inboxes in one list. */
     var all: Boolean get() = sp().getBoolean("mailAll", false); set(v) { sp().edit().putBoolean("mailAll", v).apply() }
     /** Mail services used through their own page. */
@@ -244,11 +248,12 @@ private fun mailTime(t: Long): String {
     else java.text.SimpleDateFormat("d MMM", java.util.Locale.getDefault()).format(java.util.Date(t))
 }
 
-private val mailColors = listOf(0xFF8E8E93, 0xFF6F7BC9, 0xFF7FA6B6, 0xFFB07F5F, 0xFF6FA67F, 0xFFA86FA6)
+private val mailColors = listOf(0xFF8E8E93, 0xFF6F7BC9, 0xFF4F93A8, 0xFFB07F5F, 0xFF5E9A70, 0xFFA86FA6, 0xFFB8606A, 0xFF9A8A3F, 0xFF5B84C4, 0xFF7C6BB0)
+private fun mailColor(name: String) = Color(mailColors[Math.floorMod(name.trim().lowercase().hashCode(), mailColors.size)])
 
 @Composable
 private fun Letter(name: String, size: Int, onClick: (() -> Unit)? = null) {
-    Box(Modifier.size(size.dp).clip(CircleShape).background(Color(mailColors[(name.firstOrNull()?.code ?: 0) % mailColors.size])).then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(size.dp).clip(CircleShape).background(if (MailStore.tint) mailColor(name) else Color.Black).then(if (MailStore.tint) Modifier else Modifier.border(edge, CircleShape)).then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier), contentAlignment = Alignment.Center) {
         Text((name.firstOrNull { it.isLetterOrDigit() } ?: '?').uppercase(), color = Color.White, fontSize = (size * 0.45f).sp)
     }
 }
@@ -382,9 +387,12 @@ private fun MailInbox(user: String, add: () -> Unit, openWeb: (String) -> Unit, 
                         Text(name, Modifier.weight(1f).padding(start = 18.dp), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (count > 0) Text(if (count > 99) "99+" else "$count", fontSize = 13.sp)
                     }
-                if (people.size > 1) {
-                    entry(all, { Icon(Icons.Outlined.AllInbox, null) }, L("All inboxes"), 0) { show(null) }
-                    people.forEach { a -> entry(!all && a.user.equals(user, true) && folder == "INBOX", { Letter(a.user, 26) }, a.user, 0) { show(a.user) } }
+                val webs = MailStore.webs
+                if (people.size + webs.size > 1) {
+                    fun unread(a: MailStore.Account) = MailBoxes.of(a.user, "INBOX").heads.value.count { it.unread }
+                    if (people.size > 1) entry(all, { Icon(Icons.Outlined.AllInbox, null) }, L("All inboxes"), people.sumOf { unread(it) }) { show(null) }
+                    people.forEach { a -> entry(!all && a.user.equals(user, true) && folder == "INBOX", { Letter(a.user, 26) }, a.user, unread(a)) { show(a.user) } }
+                    webs.forEach { u -> entry(false, { Icon(Icons.Outlined.Language, null) }, webMails.firstOrNull { it.second == u }?.first ?: u, 0) { openWeb(u) } }
                     androidx.compose.material3.HorizontalDivider(Modifier.padding(vertical = 8.dp), color = Color(0xFF2A2A2A))
                     Text(user, Modifier.padding(horizontal = 20.dp, vertical = 6.dp), fontSize = 13.sp, color = grey, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
@@ -392,6 +400,9 @@ private fun MailInbox(user: String, add: () -> Unit, openWeb: (String) -> Unit, 
                     entry(!all && f.raw == folder, { Icon(folderIcon(f), null) }, folderTitle(f), counts[f.raw] ?: 0) { show(user, f.raw) }
                 }
                 Row(Modifier.fillMaxWidth().clickable { editBar = true }.padding(horizontal = 20.dp, vertical = 14.dp)) { Icon(Icons.Outlined.Tune, null); Text(L("Edit bottom panel"), Modifier.padding(start = 20.dp), fontSize = 16.sp) }
+                Row(Modifier.fillMaxWidth().clickable { MailStore.tint = !MailStore.tint }.padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.Palette, null); Text(L("Color by sender"), Modifier.weight(1f).padding(start = 20.dp), fontSize = 16.sp); BSwitch(MailStore.tint) { MailStore.tint = it }
+                }
             }
         }
     }) {
@@ -410,22 +421,6 @@ private fun MailInbox(user: String, add: () -> Unit, openWeb: (String) -> Unit, 
                         Text(L("Search in mail"), Modifier.weight(1f).clickable { searching = true }.padding(vertical = 10.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center, fontSize = 18.sp)
                         Box(Modifier.padding(end = 6.dp)) { Letter(user, 38) { accounts = true } }
                     }
-                }
-                // every account is one tap away
-                val webs = MailStore.webs
-                if (people.size + webs.size > 1) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    @Composable fun chip(on: Boolean, name: String, unread: Int, icon: @Composable () -> Unit, click: () -> Unit) =
-                        Row(Modifier.clip(CircleShape).background(if (on) Color.White else Color.Black).then(if (on) Modifier else Modifier.border(edge, CircleShape)).clickable(onClick = click).padding(start = 5.dp, end = 14.dp, top = 5.dp, bottom = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-                            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides if (on) Color.Black else Color.White) {
-                                Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) { icon() }
-                                Text(name, Modifier.padding(start = 8.dp).widthIn(max = 150.dp), fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                if (unread > 0) Text(if (unread > 99) "99+" else "$unread", Modifier.padding(start = 6.dp), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    fun unread(a: MailStore.Account) = MailBoxes.of(a.user, "INBOX").heads.value.count { it.unread }
-                    if (people.size > 1) chip(all, L("All inboxes"), people.sumOf { unread(it) }, { Icon(Icons.Outlined.AllInbox, null, Modifier.size(20.dp)) }) { show(null) }
-                    people.forEach { a -> chip(!all && a.user.equals(user, true), a.user.substringBefore('@'), unread(a), { Letter(a.user, 28) }) { show(a.user) } }
-                    webs.forEach { u -> chip(false, webMails.firstOrNull { it.second == u }?.first ?: u, 0, { Icon(Icons.Outlined.Language, null, Modifier.size(20.dp)) }) { openWeb(u) } }
                 }
                 Row(Modifier.padding(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(if (all) L("All inboxes") else cur?.let { folderTitle(it) } ?: L("Inbox"), Modifier.weight(1f), fontSize = 16.sp, fontWeight = FontWeight.Medium)
@@ -463,7 +458,7 @@ private fun MailInbox(user: String, add: () -> Unit, openWeb: (String) -> Unit, 
                                         }, tint = if (h.starred) Color(0xFFFFC107) else grey)
                                     }
                                     // whose inbox it came to
-                                    if (all) Text(m.acc, fontSize = 12.sp, color = Color(mailColors[(m.acc.firstOrNull()?.code ?: 0) % mailColors.size]), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    if (all) Text(m.acc, fontSize = 12.sp, color = if (MailStore.tint) mailColor(m.acc) else grey, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }

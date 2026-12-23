@@ -1,5 +1,6 @@
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.VerticalSplit
 import androidx.compose.material.icons.outlined.MoreHoriz
@@ -227,6 +228,7 @@ fun SettingsScreen() {
     }
     lockedFile?.let { u -> BackupPasswordDialog({ lockedFile = null }) { p -> lockedFile = null; restore(u, p) } }
     var q by remember { mutableStateOf("") }
+    var backups by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val index = remember(s.lang) { settingsIndex() }
     SubPage(L("Settings")) {
         item {
@@ -248,11 +250,15 @@ fun SettingsScreen() {
         item { MenuRow(Icons.Outlined.Lock, L("Privacy & lock"), sub = L("App lock, chat lock, incognito")) { Nav.push(Screen.Privacy) } }
         item { MenuRow(Icons.Outlined.Storage, L("Storage"), sub = L("Per-network data, cache cleanup")) { Nav.push(Screen.Storage) } }
         item { MenuRow(Icons.Outlined.Science, L("Labs")) { Nav.push(Screen.Labs) } }
-        item { MenuRow(Icons.Outlined.Upload, L("Export settings")) { export.launch("booper-settings.json") } }
-        item { MenuRow(Icons.Outlined.Download, L("Import settings")) { importer.launch(arrayOf("application/json", "*/*")) } }
-        item { MenuRow(Icons.Outlined.Upload, L("Back up all data"), sub = L("Accounts, sessions, chats and settings (.zip)")) { backupOut.launch("booper-backup.zip") } }
-        item { AutoBackupRow() }
-        item { MenuRow(Icons.Outlined.Download, L("Restore backup")) { backupIn.launch(arrayOf("application/zip", "*/*")) } }
+        // export, backup and restore are needed once in a while: they open out of one row
+        item { MenuRow(Icons.Outlined.Backup, L("Backup and restore"), trailing = { Icon(if (backups) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null) }) { backups = !backups } }
+        if (backups) {
+            item { MenuRow(Icons.Outlined.Upload, L("Export settings")) { export.launch("booper-settings.json") } }
+            item { MenuRow(Icons.Outlined.Download, L("Import settings")) { importer.launch(arrayOf("application/json", "*/*")) } }
+            item { MenuRow(Icons.Outlined.Upload, L("Back up all data"), sub = L("Accounts, sessions, chats and settings (.zip)")) { backupOut.launch("booper-backup.zip") } }
+            item { AutoBackupRow() }
+            item { MenuRow(Icons.Outlined.Download, L("Restore backup")) { backupIn.launch(arrayOf("application/zip", "*/*")) } }
+        }
         item { MenuRow(Icons.Outlined.BugReport, L("Crash log"), sub = L("View, copy or share error logs")) { Nav.push(Screen.CrashLog) } }
         item { MenuRow(Icons.Outlined.Info, L("About"), sub = "Booper ${BuildConfig.VERSION_NAME} · GPL-3.0") { Nav.push(Screen.About) } }
     }

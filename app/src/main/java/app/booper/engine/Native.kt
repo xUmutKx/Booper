@@ -318,6 +318,11 @@ object Native : Listener {
         io.launch { runCatching { Mobile.stopLocation(key.substringBefore('|'), net(key), chatId(key)) } }
     }
 
+    /** Who voted for what: {"hidden":true} or {"people":[...]}; blocks. */
+    fun pollVoters(key: String, id: String): String = Mobile.pollVoters(key.substringBefore('|'), net(key), chatId(key), id)
+    /** A person looked up for the profile screen (large picture, number, about); blocks. */
+    fun personCard(acc: String, chat: String, msg: String, id: String, name: String): String =
+        Mobile.personCard(acc, Store.account(acc)?.network?.id.orEmpty(), chat.substringAfter('|'), msg, id, name)
     fun votePoll(key: String, id: String, picks: List<Int>, done: (String?) -> Unit) = io.launch {
         val r = runCatching { Mobile.votePoll(key.substringBefore('|'), net(key), chatId(key), id, JSONArray(picks).toString()) }
         kotlinx.coroutines.withContext(Dispatchers.Main) { done(r.exceptionOrNull()?.let { it.message ?: "Failed" }) }

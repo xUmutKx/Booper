@@ -1158,7 +1158,7 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
         Box(Modifier.padding(start = 6.dp, top = 14.dp).size(28.dp).clip(CircleShape).background(Color.Black)
             // the coloured ring only stands in for a missing picture
             .then(if (Native.senderAvatars[nm] == null) Modifier.border(1.dp, nameColor(nm).copy(alpha = 0.8f), CircleShape) else Modifier)
-            .clickable { openPerson(chatKey.substringBefore('|'), nm) }, contentAlignment = Alignment.Center) {
+            .clickable { openPerson(chatKey.substringBefore('|'), nm, group = chatKey, msg = msg.id) }, contentAlignment = Alignment.Center) {
             Text(nm.trimStart('~', '+', ' ').take(1).uppercase().ifBlank { "?" }, fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.Bold)
             Native.senderAvatars[nm]?.let { AsyncImage(it, null, Modifier.fillMaxSize().clip(CircleShape), contentScale = ContentScale.Crop) }
         }
@@ -1179,7 +1179,7 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
         },
         horizontalAlignment = if (msg.out) Alignment.End else Alignment.Start) {
         if (group && !msg.out && !grouped && msg.sender.isNotBlank() && !app.booper.engine.Contacts.isLid(msg.sender))
-            Text(msg.sender, fontSize = 14.sp, color = nameColor(msg.sender), modifier = Modifier.clickable { openPerson(chatKey.substringBefore('|'), msg.sender) }.padding(start = 16.dp, bottom = 3.dp), fontWeight = FontWeight.SemiBold)
+            Text(msg.sender, fontSize = 14.sp, color = nameColor(msg.sender), modifier = Modifier.clickable { openPerson(chatKey.substringBefore('|'), msg.sender, group = chatKey, msg = msg.id) }.padding(start = 16.dp, bottom = 3.dp), fontWeight = FontWeight.SemiBold)
         val quotedMsg = if (msg.quoted.isBlank()) null else remember(msg.quoted, msg.replyId) { Store.messages.value[chatKey].orEmpty().let { l -> l.firstOrNull { msg.replyId.isNotEmpty() && it.id == msg.replyId } ?: l.firstOrNull { it.out && it.text.trim() == msg.quoted.trim() } } }
         // what they answer of mine stands on my side, above their answer
         val quoteApart = msg.quoted.isNotBlank() && (msg.text.isBlank() || (!msg.out && quotedMsg?.out == true))
