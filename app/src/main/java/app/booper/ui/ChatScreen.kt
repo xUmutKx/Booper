@@ -658,8 +658,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                     Spacer(Modifier.width(12.dp))
                     Column {
                         Text(chat?.name()?.let { app.booper.engine.Contacts.name(it) } ?: L("Chat"), fontSize = 18.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (Native.typingNow.containsKey(key)) Text(L("typing…"), fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
-                        else if (chat?.group != true) seenText(links)?.let { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1) }
+                        if (chat?.group != true) seenText(links)?.let { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1) }
                     }
                 }
                 if (quick) IconButton(onClose) { Icon(Icons.Outlined.Close, null, Modifier.size(24.dp)) }

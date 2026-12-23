@@ -223,6 +223,9 @@ object Native : Listener {
         if (!Prefs.v.incognito) markRead(key)
     }
     val typingNow = androidx.compose.runtime.mutableStateMapOf<String, Long>()
+    private val came = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    /** The message is here, so nobody is still writing it: the dots go at once. */
+    private fun arrived(key: String) { came[key] = System.currentTimeMillis(); typingNow.remove(key) }
     /** Message id -> (delivered at, read at), as seen by this device; the last few thousand are kept across restarts. */
     val receiptTimes: java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Long>> by lazy {
         java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Long>>().also { map ->
@@ -712,6 +715,7 @@ object Native : Listener {
                 Store.mergeMessages(key, listOf(m))
                 if (again) { if (!m.out) repeated.add("$key|${m.ts}") }
                 else if (!m.out) {
+                    arrived(key)
                     AutoArchive.onIncoming(key)
                     // it is being looked at right now
                     if (Engine.looking(key)) { val told = !Prefs.v.incognito; if (told) markRead(key); Store.markSeen(listOf(key), told) }
@@ -744,6 +748,7 @@ object Native : Listener {
                     val ids = list.map { it.id }.toHashSet(); val from = list.minOf { it.ts }; val to = list.maxOf { it.ts }
                     Store.messages.value[key].orEmpty().filter { it.ts > from && it.ts < to && it.id !in ids && !it.deleted && !it.id.startsWith("pending_") }.forEach { Store.revoked(key, it.id, it.out) }
                 }
+                if (list.any { !it.out && System.currentTimeMillis() - it.ts < 60_000 && !Store.knows(key, it.id) }) arrived(key)
                 Store.mergeMessages(key, list)
                 // WhatsApp's older messages come from the phone, maybe under the other id of the person
                 if (account.network.id == "whatsapp") Store.linked(key).forEach { k -> olderFrom[k]?.let { f -> if (older[k] != null && list.any { it.ts > 0 && it.ts <= f.ts && it.id != f.id }) olderCame(k, 0) } }
@@ -768,7 +773,8 @@ object Native : Listener {
             }
             "typing" -> {
                 val ck = "$acc|${o.getString("chat")}"
-                if (o.optBoolean("on")) { typingNow[ck] = System.currentTimeMillis() + 7000
+                // a "writing" that arrives right behind the message it announced is that message's, not a new one
+                if (o.optBoolean("on") && System.currentTimeMillis() - (came[ck] ?: 0) > 1500) { typingNow[ck] = System.currentTimeMillis() + 7000
                     io.launch { kotlinx.coroutines.delay(7100); if ((typingNow[ck] ?: 0) <= System.currentTimeMillis()) typingNow.remove(ck) } }
                 else typingNow.remove(ck)
             }
