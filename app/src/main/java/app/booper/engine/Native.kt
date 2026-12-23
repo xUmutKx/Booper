@@ -252,6 +252,7 @@ object Native : Listener {
         val t = System.currentTimeMillis()
         if (on && t - lastTyping < 4000) return
         lastTyping = if (on) t else 0
+        if (app.booper.data.Extra.flag("hideTyping")) return
         io.launch { runCatching { Mobile.typing(key.substringBefore('|'), net(key), chatId(key), on) } }
     }
     /** Chats a live location is being shared with. */
@@ -793,6 +794,7 @@ object Native : Listener {
             "senderAvatar" -> { val n = o.optString("name"); val u = o.optString("url"); if (n.isNotBlank() && u.isNotBlank()) { senderAvatars[Contacts.name(n)] = u; senderAvatars[n] = u } }
             "avatar" -> Store.setChatField("$acc|${o.getString("chat")}") { it.copy(avatar = o.getString("url").ifBlank { null }) }
             "title" -> o.optString("title").takeIf { it.isNotBlank() }?.let { t -> Store.setChatField("$acc|${o.getString("chat")}") { it.copy(title = t) } }
+            "pin" -> app.booper.data.Extra.setPin("$acc|${o.getString("chat")}", o.getString("id"), o.optBoolean("on"))
             "alias" -> Store.addAlias("$acc|${o.getString("lid")}", "$acc|${o.getString("pn")}")
             "names" -> {
                 val n = o.getJSONObject("names")

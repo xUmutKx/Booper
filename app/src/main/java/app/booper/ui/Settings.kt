@@ -725,7 +725,7 @@ fun AppearanceScreen() {
             Column(Modifier.padding(horizontal = 32.dp, vertical = 8.dp)) {
                 Text(L("Background animation"))
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(L("Off"), L("Cherry blossoms"), L("Supernova"), L("Snow"), L("Hearts"), L("Stars"), L("Bubbles")).forEachIndexed { i, n ->
+                    listOf(L("Off"), L("Cherry blossoms"), L("Supernova"), L("Snow"), L("Hearts"), L("Stars"), L("Bubbles"), L("Black hole")).forEachIndexed { i, n ->
                         androidx.compose.material3.FilterChip(s.bgAnim == i, { set { it.copy(bgAnim = i) } }, { Text(n) })
                     }
                 }

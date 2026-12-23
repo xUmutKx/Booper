@@ -102,6 +102,8 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Label
 import androidx.compose.material.icons.automirrored.outlined.Reply
 import androidx.compose.material.icons.outlined.AccessTime
+import androidx.compose.material.icons.outlined.FormatQuote
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Archive
@@ -284,6 +286,7 @@ object Voice {
             mp = MediaPlayer().apply { setWakeMode(Engine.appContext(), android.os.PowerManager.PARTIAL_WAKE_LOCK); setDataSource(f.absolutePath)
                 setOnCompletionListener { lastPos = 0; paused = true; playing = null; next(id) }; prepare(); applySpeed(this); start() }
             file = f; playing = id; current = id; paused = false; chat = key
+            if (key.isNotEmpty()) { speed = app.booper.data.Extra.speed(key); mp?.let { applySpeed(it) } }
             if (app.booper.engine.Silence.skip && (mp?.duration ?: 0) > 15_000) quiet = scope.launch {
                 val left = withContext(Dispatchers.Default) { app.booper.engine.Silence.find(f) }.toMutableList()
                 // every pause is jumped over once, so going back to it still plays it
@@ -324,7 +327,12 @@ object Voice {
         }
         start(id, f, key)
     }
-    fun cycleSpeed() { speed = when (speed) { 1f -> 1.5f; 1.5f -> 2f; else -> 1f }; mp?.let { p -> if (playing != null) applySpeed(p) } }
+    fun cycleSpeed() {
+        speed = when (speed) { 1f -> 1.25f; 1.25f -> 1.5f; 1.5f -> 2f; else -> 1f }
+        if (chat.isNotEmpty()) app.booper.data.Extra.put("speed_$chat", speed)
+        mp?.let { p -> if (playing != null) applySpeed(p) }
+    }
+    val label: String get() = when (speed) { 1f -> "1x"; 1.25f -> "1.25x"; 1.5f -> "1.5x"; else -> "2x" }
     fun position(id: String): Float { val p = mp ?: return 0f; if (current != id) return 0f; return runCatching { p.currentPosition.toFloat() / p.duration.coerceAtLeast(1) }.getOrDefault(0f) }
     fun millis(id: String): Int = if (current == id) runCatching { mp?.currentPosition ?: 0 }.getOrDefault(0) else 0
     fun total(id: String): Int = if (current == id) runCatching { mp?.duration ?: 0 }.getOrDefault(0) else 0
@@ -401,6 +409,8 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     var emojis by remember { mutableStateOf(false) }
     var schedule by remember { mutableStateOf(false) }
     var holdSend by remember { mutableStateOf(false) }
+    var quotes by remember(key) { mutableStateOf(listOf<Message>()) }
+    var replyIfSilent by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<Message?>(null) }
     var reply by remember { mutableStateOf<Message?>(null) }
     // "Reply" pressed in the photo/video viewer
@@ -659,6 +669,11 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
             pending = emptyList(); text = ""; reply = null; return
         }
         if (t.isEmpty()) return
+        if (quotes.isNotEmpty()) {
+            val cited = quotes.joinToString("\n") { "> " + it.text.replace('\n', ' ').take(120) }
+            quotes = emptyList()
+            Engine.send(key, "$cited\n$t"); replied = true; text = ""; reply = null; Ui.setDraft(key, ""); return
+        }
         Engine.send(key, t, reply?.takeIf { sk(it).substringBefore('|') == key.substringBefore('|') }?.id ?: ""); replied = true
         text = ""; reply = null; Ui.setDraft(key, "")
     }
@@ -768,6 +783,26 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                 if (tries++ < 8) { Engine.loadMore(sk(from)); var w = 0; while (msgsNow.size == n && w++ < 20) kotlinx.coroutines.delay(250) }
                 if (msgsNow.size == n) { Toast.makeText(ctx, L("The original message is not on this phone"), Toast.LENGTH_SHORT).show(); break }
             } } finally { if (seek == from) { seek = null; flash = "" } }
+        }
+        if (!quick) {
+            LaunchedEffect(key) { app.booper.engine.Pins.refresh(key) }
+            var pinAt by remember(key) { mutableStateOf(0) }
+            val pins = Store.linked(key).flatMap { k -> app.booper.data.Extra.pins(k).map { k to it } }
+            if (pins.isNotEmpty()) {
+                val (pk, id) = pins[pins.size - 1 - (pinAt % pins.size)]
+                val m0 = msgs.firstOrNull { it.id == id }
+                Row(Modifier.fillMaxWidth().background(Color(0xFF101012)).clickable { if (m0 != null) seek = m0; pinAt++ }.padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.PushPin, null, Modifier.size(16.dp)); Spacer(Modifier.width(8.dp))
+                    Text(m0?.text?.ifBlank { L("Attachment") } ?: L("Pinned message"), Modifier.weight(1f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Color.White)
+                    if (pins.size > 1) Text("${pinAt % pins.size + 1}/${pins.size}", Modifier.padding(horizontal = 8.dp), fontSize = 11.sp, color = Color.Gray)
+                    Icon(Icons.Outlined.Close, L("Unpin message"), Modifier.size(18.dp).clickable { app.booper.engine.Pins.set(pk, id, m0?.out == true, false) }, tint = Color.Gray)
+                }
+            }
+            val later = app.booper.data.Extra.later(key)
+            if (later.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(L("Reply later") + " (${later.size})", Modifier.weight(1f).clickable { msgs.firstOrNull { it.id == later.first() }?.let { seek = it } }, fontSize = 12.sp, color = Color.Gray)
+                Text(L("Done"), Modifier.clickable { app.booper.data.Extra.toggle("later_$key", later.first()) }.padding(4.dp), fontSize = 12.sp, color = Color.Gray)
+            }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
         LazyColumn(Modifier.fillMaxSize().vScrollbar(list).let { if (quick) it else it.bgAnimation(s.bgAnim) }, state = list, reverseLayout = true, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
@@ -913,6 +948,11 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
         if (readOnly) Text(L("You cannot post here"), Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp).clip(RoundedCornerShape(22.dp))
             .border(1.dp, Color(0xFF3A3A3C), RoundedCornerShape(22.dp)).padding(vertical = 12.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (!readOnly && previewAt == null) TagList(key, typed) { put(it) }
+        if (!readOnly && quotes.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(L("%d messages quoted").format(quotes.size), Modifier.weight(1f), fontSize = 13.sp, color = Color.Gray)
+            IconButton({ quotes = emptyList() }, Modifier.size(28.dp)) { Icon(Icons.Outlined.Close, null) }
+        }
+        if (!readOnly && text.any { it == '*' || it == '_' || it == '~' }) Text(L("*bold*   _italic_   **italic**   ~struck~"), Modifier.padding(horizontal = 24.dp), fontSize = 10.sp, color = Color.Gray)
         if (!readOnly) reply?.let { r ->
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(RoundedCornerShape(16.dp)).background(Color.Black).border(1.dp, Color.White.copy(alpha = 0.7f), RoundedCornerShape(16.dp)).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.AutoMirrored.Outlined.Reply, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp))
@@ -1056,7 +1096,15 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                             if (!s.swipeReply) PopRow(Icons.AutoMirrored.Outlined.Reply, L("Reply")) { reply = msg; close() }
                             if (msg.out && native && acc?.network != Network.INSTAGRAM && msg.text.isNotBlank() && pollOf(msg.text) == null && placeOf(msg.text) == null) PopRow(Icons.Outlined.Edit, L("Edit")) { editing = msg; text = msg.text; close() }
                             if (msg.media.isNotEmpty()) PopRow(Icons.Outlined.Download, L("Download")) { val k = sk(msg); close(); scope.launch { saveMessageMedia(ctx, k, msg) } }
-                            if (msg.text.isNotBlank()) PopRow(Icons.Outlined.ContentCopy, L("Copy")) { clip.setText(AnnotatedString(app.booper.engine.Clean.text(msg.text))); close() }
+                            if (msg.text.isNotBlank()) PopRow(Icons.Outlined.ContentCopy, L("Copy")) {
+                                val plain = app.booper.engine.Clean.text(msg.text)
+                                val by = if (msg.out) L("You") else msg.sender.ifBlank { Store.chat(key)?.name().orEmpty() }
+                                clip.setText(AnnotatedString(if (app.booper.data.Extra.flag("copySign")) "$plain\n($by, ${if (msg.ts > 0) stamp(msg.ts) else msg.time})" else plain)); close()
+                            }
+                            val pinned = msg.id in app.booper.data.Extra.pins(sk(msg))
+                            PopRow(Icons.Outlined.PushPin, if (pinned) L("Unpin message") else L("Pin message")) { app.booper.engine.Pins.set(sk(msg), msg.id, msg.out, !pinned); close() }
+                            if (msg.text.isNotBlank()) PopRow(Icons.Outlined.FormatQuote, L("Add to reply")) { quotes = quotes + msg; close() }
+                            if (app.booper.data.Extra.flag("replyLater") && !msg.out) PopRow(Icons.Outlined.AccessTime, L("Reply later")) { app.booper.data.Extra.toggle("later_$key", msg.id); close() }
                             if (MsgTranslate.enabled && msg.text.isNotBlank() && !msg.viewOnce && placeOf(msg.text) == null) {
                                 if (msg.id in MsgTranslate.shown) PopRow(Icons.Outlined.Translate, L("Hide translation")) { MsgTranslate.shown.remove(msg.id); close() }
                                 else PopRow(Icons.Outlined.Translate, L("Translate")) { MsgTranslate.run(msg.id, msg.text); close() }
@@ -1179,7 +1227,31 @@ fun linkified(t: String, chatKey: String = ""): androidx.compose.ui.text.Annotat
                 i = mt.range.last + 1
             }
             plain(t.length)
+        }.let { marked(it) }
+    }
+}
+
+private val markRe = Regex("""(?<![\p{L}\p{N}*_~])(\*\*|\*|_|~)(?=\S)([^\n]{1,300}?)(?<=\S)\1(?![\p{L}\p{N}*_~])""")
+
+/** Text between the marks is shown in that style, the marks themselves are left out. Links keep their place. */
+internal fun marked(a: androidx.compose.ui.text.AnnotatedString): androidx.compose.ui.text.AnnotatedString {
+    val found = markRe.findAll(a.text).filter { m -> a.getLinkAnnotations(m.range.first, m.range.last + 1).isEmpty() }.toList()
+    if (found.isEmpty()) return a
+    return androidx.compose.ui.text.buildAnnotatedString {
+        var at = 0
+        found.forEach { m ->
+            append(a.subSequence(at, m.range.first))
+            val mark = m.groupValues[1]
+            pushStyle(when (mark) {
+                "*" -> androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.Bold)
+                "~" -> androidx.compose.ui.text.SpanStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough)
+                else -> androidx.compose.ui.text.SpanStyle(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)
+            })
+            append(a.subSequence(m.range.first + mark.length, m.range.last + 1 - mark.length))
+            pop()
+            at = m.range.last + 1
         }
+        append(a.subSequence(at, a.length))
     }
 }
 
@@ -1405,7 +1477,7 @@ private fun VoiceBubble(id: String, key: String, src: String, dur: String, bg: C
         Spacer(Modifier.width(8.dp))
         val left = if (active && Voice.total(id) > 0) Voice.total(id) - Voice.millis(id) else 0
         Text(if (active && left > 0) "%d:%02d".format(left / 60000, left / 1000 % 60) else dur.ifBlank { "--:--" }, color = fg, fontSize = 15.sp)
-        if (active) Text("${Voice.speed.let { if (it == 1.5f) "1.5" else it.toInt().toString() }}x", color = fg, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+        if (active) Text(Voice.label, maxLines = 1, softWrap = false, color = fg, fontSize = 13.sp, fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(start = 8.dp).clip(RoundedCornerShape(10.dp)).background(fg.copy(alpha = 0.18f)).clickable { Voice.cycleSpeed() }.padding(horizontal = 8.dp, vertical = 4.dp))
         // writes the message out as text
         if (f != null) Icon(Icons.Outlined.ClosedCaption, L("Voice to text"), Modifier.padding(start = 6.dp).clip(CircleShape).clickable { VoiceText.run(id, f) }.padding(3.dp).size(22.dp), tint = fg)
@@ -1440,7 +1512,7 @@ private fun VoiceFull(id: String, key: String, f: File, bars: List<Float>, dur: 
                 Text(t?.let { "%d:%02d".format(it / 60000, it / 1000 % 60) } ?: dur, color = Color(0xFFAAAAAA), fontSize = 13.sp)
             }
             Row(Modifier.padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                Text("${Voice.speed.let { if (it == 1.5f) "1.5" else it.toInt().toString() }}x", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp,
+                Text(Voice.label, maxLines = 1, softWrap = false, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp,
                     modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0xFF2A2A2A)).clickable { Voice.cycleSpeed() }.padding(horizontal = 14.dp, vertical = 8.dp))
                 Box(Modifier.size(64.dp).clip(CircleShape).background(Color.White).clickable { Voice.toggle(id, f, key) }, contentAlignment = Alignment.Center) {
                     Icon(if (Voice.playing == id) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, null, tint = Color.Black, modifier = Modifier.size(40.dp))

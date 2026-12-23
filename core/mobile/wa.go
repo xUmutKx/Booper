@@ -746,6 +746,14 @@ func (a *waAccount) toMsg(e *events.Message) (jMsg, bool) {
 		a.oldest[e.Info.Chat.String()] = e.Info
 	}
 	a.mu.Unlock()
+	if p := msg.GetPinInChatMessage(); p != nil {
+		alt := types.EmptyJID
+		if !e.Info.IsFromMe && !e.Info.IsGroup {
+			alt = e.Info.SenderAlt
+		}
+		emit("pin", a.id, map[string]any{"chat": a.canon(e.Info.Chat, alt).String(), "id": p.GetKey().GetID(), "on": p.GetType() == waE2E.PinInChatMessage_PIN_FOR_ALL})
+		return jMsg{}, false
+	}
 	if r := msg.GetReactionMessage(); r != nil {
 		alt := types.EmptyJID
 		if !e.Info.IsFromMe && !e.Info.IsGroup {
@@ -1346,7 +1354,7 @@ func (a *waAccount) chatOpen(chat string, on bool) {
 	}
 	ctx := context.Background()
 	if on {
-		_ = a.client.SendPresence(ctx, types.PresenceAvailable)
+		a.online(ctx)
 		if jid.Server != types.GroupServer {
 			_ = a.client.SubscribePresence(ctx, jid)
 			// WhatsApp answers for the other address of the person in newer accounts
@@ -1632,6 +1640,6 @@ func (a *waAccount) setMyName(name string) error {
 	if err := a.client.Store.Save(ctx); err != nil {
 		return err
 	}
-	_ = a.client.SendPresence(ctx, types.PresenceAvailable)
+	a.online(ctx)
 	return nil
 }

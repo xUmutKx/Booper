@@ -433,15 +433,22 @@ fun Modifier.vScrollbar(state: androidx.compose.foundation.lazy.LazyListState): 
     }
 }
 
-/** Soft animated particles behind the chat: 1 cherry blossoms, 2 supernova, 3 snow, 4 hearts, 5 stars, 6 bubbles. */
+/** Soft animated particles behind the chat: 1 cherry blossoms, 2 supernova, 3 snow, 4 hearts, 5 stars, 6 bubbles, 7 black hole. */
 @androidx.compose.runtime.Composable
 fun androidx.compose.ui.Modifier.bgAnimation(kind: Int): androidx.compose.ui.Modifier {
     if (kind == 0) return this
     val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "bga")
-    val ph = t.animateFloat(0f, 1f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(if (kind == 2) 14000 else 9000, easing = androidx.compose.animation.core.LinearEasing)), label = "ph")
+    val ph = t.animateFloat(0f, 1f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(if (kind == 2 || kind == 7) 14000 else 9000, easing = androidx.compose.animation.core.LinearEasing)), label = "ph")
     val seeds = androidx.compose.runtime.remember { List(34) { i -> floatArrayOf(((i * 37) % 100) / 100f, ((i * 53) % 100) / 100f, 0.5f + ((i * 29) % 50) / 100f, ((i * 71) % 100) / 100f) } }
     return this.drawBehind {
         val phase = ph.value
+        if (kind == 7) {
+            // the hole itself, with its ring of light
+            val core = size.minDimension * 0.09f
+            drawCircle(androidx.compose.ui.graphics.Brush.radialGradient(listOf(Color(0x66FF9A3C), Color(0x22FF5A1F), Color.Transparent), center, core * 3.4f), core * 3.4f, center)
+            drawCircle(Color.Black, core, center)
+            drawCircle(Color(0xCCFFB066), core * 1.08f, center, style = androidx.compose.ui.graphics.drawscope.Stroke(2.5f * density))
+        }
         seeds.forEach { sd ->
             val x0 = sd[0]; val y0 = sd[1]; val sz = sd[2]; val sp = sd[3]
             val p = (phase * (0.6f + sp) + y0) % 1f
@@ -452,6 +459,15 @@ fun androidx.compose.ui.Modifier.bgAnimation(kind: Int): androidx.compose.ui.Mod
                     rotate(p * 360f * (0.5f + sp), Offset(x, y)) {
                         drawOval(Color(0xFFFFB7C5).copy(alpha = 0.55f), Offset(x, y), Size(14f * sz * density, 9f * sz * density))
                     }
+                }
+                7 -> {
+                    // stars spiral inwards, faster the closer they come
+                    val far = 1f - p
+                    val ang = x0 * 6.283f + p * p * 9f + sp
+                    val r = size.minDimension * 0.09f + far * far * size.maxDimension * 0.55f
+                    val at = Offset(center.x + kotlin.math.cos(ang) * r, center.y + kotlin.math.sin(ang) * r * 0.62f)
+                    val tail = Offset(center.x + kotlin.math.cos(ang - 0.18f) * r * 1.02f, center.y + kotlin.math.sin(ang - 0.18f) * r * 0.63f)
+                    drawLine(Color(if (sp > 0.6f) 0xFFFFC27A else 0xFFBFD4FF).copy(alpha = 0.25f + 0.55f * p), tail, at, strokeWidth = 1.6f * sz * density)
                 }
                 2 -> {
                     val ang = (x0 * 6.283f) + sp
