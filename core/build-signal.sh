@@ -13,7 +13,8 @@ if [ ! -f "$out/libsignal_ffi.a" ]; then
   export ANDROID_NDK_ROOT=$ANDROID_NDK_HOME ANDROID_NDK=$ANDROID_NDK_HOME
   export CC_aarch64_linux_android=$t/bin/aarch64-linux-android26-clang CXX_aarch64_linux_android=$t/bin/aarch64-linux-android26-clang++ AR_aarch64_linux_android=$t/bin/llvm-ar
   export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$CC_aarch64_linux_android
-  export BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android="--sysroot=$t/sysroot"
+  # the headers of NDK 30 want the Android version in the target
+  export BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android="--target=aarch64-linux-android26 --sysroot=$t/sysroot"
   export CARGO_PROFILE_RELEASE_DEBUG=false CARGO_PROFILE_RELEASE_OPT_LEVEL=s CARGO_PROFILE_RELEASE_LTO=thin CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
   cargo build -p libsignal-ffi --release --target aarch64-linux-android
   cp target/aarch64-linux-android/release/libsignal_ffi.a "$out/"
