@@ -2060,7 +2060,7 @@ private fun ReceiptMenu(msg: Message, open: Boolean, onClose: () -> Unit) {
     DropdownMenu(open, onClose, shape = RoundedCornerShape(20.dp), containerColor = Color.Black, tonalElevation = 0.dp, border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF3A3A3C))) {
         val (d, r) = Native.receiptTimes[msg.id] ?: (0L to 0L)
         val f = java.text.SimpleDateFormat("dd.MM.yyyy HH:mm", java.util.Locale.getDefault())
-        fun t(x: Long, known: Boolean) = if (x > 0) f.format(java.util.Date(x)) else if (known) L("time not known") else "—"
+        fun t(x: Long, known: Boolean) = if (x > 0) f.format(java.util.Date(x)) else if (known) "N/A" else "—"
         Column(Modifier.padding(horizontal = 18.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             listOf(Triple(L("Sent at"), t(msg.ts, true), 0), Triple(L("Delivered at"), t(d, msg.delivered || msg.seen), 1), Triple(L("Read at"), t(r, msg.seen), 2)).forEach { (label, time, n) ->
                 Row(verticalAlignment = Alignment.CenterVertically) {

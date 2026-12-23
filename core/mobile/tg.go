@@ -149,6 +149,15 @@ func (a *tgAccount) start() error {
 		emit("read", a.id, map[string]any{"chat": peerKey(&tg.PeerChannel{ChannelID: u.ChannelID}), "left": u.StillUnreadCount})
 		return nil
 	})
+	// the other side read your messages: everything up to the given number
+	d.OnReadHistoryOutbox(func(ctx context.Context, e tg.Entities, u *tg.UpdateReadHistoryOutbox) error {
+		emit("receipt", a.id, map[string]any{"chat": peerKey(u.Peer), "upto": u.MaxID, "self": false, "level": "read"})
+		return nil
+	})
+	d.OnReadChannelOutbox(func(ctx context.Context, e tg.Entities, u *tg.UpdateReadChannelOutbox) error {
+		emit("receipt", a.id, map[string]any{"chat": peerKey(&tg.PeerChannel{ChannelID: u.ChannelID}), "upto": u.MaxID, "self": false, "level": "read"})
+		return nil
+	})
 	d.OnUserStatus(func(ctx context.Context, e tg.Entities, u *tg.UpdateUserStatus) error {
 		a.presence(u.UserID, u.Status)
 		return nil

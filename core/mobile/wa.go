@@ -1,6 +1,7 @@
 package mobile
 
 import (
+	"go.mau.fi/whatsmeow/proto/waWeb"
 	"bytes"
 	"context"
 	"database/sql"
@@ -382,11 +383,16 @@ func (a *waAccount) handle(evt any) {
 			emit("read", a.id, map[string]any{"chat": a.canon(e.Chat, types.EmptyJID).String(), "ids": e.MessageIDs, "ts": e.Timestamp.UnixMilli()})
 			return
 		}
+		// in a chat of two the phone number is often only known from the sender's other address
+		alt := types.EmptyJID
+		if !e.IsGroup {
+			alt = e.SenderAlt
+		}
 		switch e.Type {
-		case types.ReceiptTypeRead:
-			emit("receipt", a.id, map[string]any{"chat": a.canon(e.Chat, types.EmptyJID).String(), "ids": e.MessageIDs, "self": false, "level": "read"})
+		case types.ReceiptTypeRead, types.ReceiptTypePlayed:
+			emit("receipt", a.id, map[string]any{"chat": a.canon(e.Chat, alt).String(), "ids": e.MessageIDs, "self": false, "level": "read"})
 		case types.ReceiptTypeDelivered:
-			emit("receipt", a.id, map[string]any{"chat": a.canon(e.Chat, types.EmptyJID).String(), "ids": e.MessageIDs, "self": false, "level": "delivered"})
+			emit("receipt", a.id, map[string]any{"chat": a.canon(e.Chat, alt).String(), "ids": e.MessageIDs, "self": false, "level": "delivered"})
 		}
 	case *events.UndecryptableMessage:
 		if e.IsUnavailable && !e.Info.IsFromMe {
@@ -625,6 +631,11 @@ func (a *waAccount) historySync(e *events.HistorySync) {
 				continue
 			}
 			if m, ok := a.toMsg(evt); ok {
+				// what the phone already knows about one of your own messages
+				if st := hm.GetMessage().GetStatus(); m.Out {
+					m.Dl = st >= waWeb.WebMessageInfo_DELIVERY_ACK
+					m.Seen = st >= waWeb.WebMessageInfo_READ
+				}
 				if t := a.oldVotes(m.ID, jid, hm.GetMessage()); t != "" {
 					m.Text = t
 				}

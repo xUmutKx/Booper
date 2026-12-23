@@ -204,7 +204,7 @@ object Store {
         // a message that is fetched again keeps what is only known here: that it was deleted, and what it said before
         val fresh = list.map { n -> had[n.id]?.let { o ->
             val changed = (where == Network.INSTAGRAM || where == Network.TELEGRAM || where == Network.DISCORD) && rewritten(o, n.text)
-            n.copy(deleted = o.deleted && where != Network.INSTAGRAM, edits = if (changed) o.edits + o.text else o.edits)
+            n.copy(deleted = o.deleted && where != Network.INSTAGRAM, edits = if (changed) o.edits + o.text else o.edits, seen = n.seen || o.seen, delivered = n.delivered || o.delivered)
         } ?: n }
         val merged = Timeline.withoutLocalTwins((old.filterNot { it.id in ids } + fresh).sortedBy { it.ts }).takeLast(3000)
         messages.value = messages.value + (key to merged); save()

@@ -204,8 +204,22 @@ object Native : Listener {
         if (!Prefs.v.incognito) markRead(key)
     }
     val typingNow = androidx.compose.runtime.mutableStateMapOf<String, Long>()
-    /** Message id -> (delivered at, read at), as seen by this device. */
-    val receiptTimes = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Long>>()
+    /** Message id -> (delivered at, read at), as seen by this device; the last few thousand are kept across restarts. */
+    val receiptTimes: java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Long>> by lazy {
+        java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Long>>().also { map ->
+            appCtx.getSharedPreferences("booper_receipts", 0).all.forEach { (id, v) -> (v as? String)?.split(' ')?.let { p -> map[id] = (p[0].toLongOrNull() ?: 0L) to (p.getOrNull(1)?.toLongOrNull() ?: 0L) } }
+        }
+    }
+    private fun receipt(id: String, read: Boolean) {
+        val now = System.currentTimeMillis(); val (d, r) = receiptTimes[id] ?: (0L to 0L)
+        // the first time counts: a second receipt (another device of theirs) does not move it
+        val next = if (read) (if (d == 0L) now else d) to (if (r == 0L) now else r) else (if (d == 0L) now else d) to r
+        receiptTimes[id] = next
+        val sp = appCtx.getSharedPreferences("booper_receipts", 0)
+        val e = sp.edit().putString(id, "${next.first} ${next.second}")
+        if (receiptTimes.size > 4000) receiptTimes.entries.sortedBy { it.value.first }.take(500).forEach { receiptTimes.remove(it.key); e.remove(it.key) }
+        e.apply()
+    }
     /** Group member name -> profile photo URL. */
     val senderAvatars = androidx.compose.runtime.mutableStateMapOf<String, String>()
     private var lastTyping = 0L
@@ -448,7 +462,7 @@ object Native : Listener {
         val med = o.optJSONArray("media") ?: JSONArray()
         return Message(o.getString("id"), o.optBoolean("out"), o.optString("text").let { if (o.optString("id").startsWith("call_") || it in dcNotes) L(it) else it }, o.optString("time"), Contacts.name(o.optString("sender")),
             (0 until med.length()).map { i -> med.getJSONObject(i).let { Media(it.optString("type"), it.optString("src"), null, it.optInt("w"), it.optInt("h"), it.optString("dur")) } },
-            o.optString("react"), o.optString("quote"), o.optString("date"), o.optLong("ts"), viewOnce = o.optBoolean("vo"), replyId = o.optString("qid"), mention = o.optBoolean("me"))
+            o.optString("react"), o.optString("quote"), o.optString("date"), o.optLong("ts"), viewOnce = o.optBoolean("vo"), replyId = o.optString("qid"), mention = o.optBoolean("me"), seen = o.optBoolean("seen"), delivered = o.optBoolean("dl"))
             .also { m -> if (m.viewOnce) m.media.forEach { md -> voFiles.add(md.src.removePrefix("bm:").substringBefore('.')) } }
             .let { m -> if (m.viewOnce && m.id in voOpened()) m.copy(media = emptyList(), text = "vo:opened") else m }
     }
@@ -617,9 +631,14 @@ object Native : Listener {
             "receipt" -> if (!o.optBoolean("self")) {
                 val ids = o.optJSONArray("ids"); val ck = "$acc|${o.getString("chat")}"
                 val rd = o.optString("level") != "delivered"
+                val upto = o.optInt("upto")
+                if (upto > 0) Store.messages.value[ck].orEmpty().filter { it.out && !it.seen && (it.id.toIntOrNull() ?: Int.MAX_VALUE) <= upto }.forEach { x ->
+                    receipt(x.id, true)
+                    Store.editMessage(ck, x.id) { it.copy(seen = true, delivered = true) }
+                }
                 if (ids != null) for (i in 0 until ids.length()) {
-                    val id = ids.getString(i); val now = System.currentTimeMillis()
-                    receiptTimes[id] = (receiptTimes[id] ?: (0L to 0L)).let { (d, r) -> if (rd) (if (d == 0L) now else d) to now else now to r }
+                    val id = ids.getString(i)
+                    receipt(id, rd)
                     Store.editMessage(ck, id) { if (rd) it.copy(seen = true, delivered = true) else it.copy(delivered = true) }
                 }
             }
