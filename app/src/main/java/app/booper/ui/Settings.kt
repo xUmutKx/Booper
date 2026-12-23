@@ -1088,6 +1088,10 @@ fun PrivacyScreen() {
         item { SwitchRow(Icons.Outlined.VisibilityOff, L("Incognito mode"), L("No read receipts until you mark a chat read"), s.incognito) { v -> set { it.copy(incognito = v) } } }
         item { SwitchRow(Icons.Outlined.Contrast, L("Blur all messages"), null, s.obscureAll) { v -> set { it.copy(obscureAll = v) } } }
         item { SwitchRow(Icons.Outlined.Screenshot, L("Block screenshots"), null, s.secureScreen) { v -> set { it.copy(secureScreen = v) } } }
+        item { SwitchRow(Icons.Outlined.VisibilityOff, L("Appear offline on WhatsApp"), L("You are never shown as online. WhatsApp then does not show you who else is online either."), app.booper.data.Extra.flag("invisible")) { app.booper.data.Extra.set("invisible", it); app.booper.engine.Native.applyAutoDownload() } }
+        item { SwitchRow(Icons.Outlined.VisibilityOff, L("Hide that you are typing"), null, app.booper.data.Extra.flag("hideTyping")) { app.booper.data.Extra.set("hideTyping", it) } }
+        item { SwitchRow(Icons.Outlined.Contrast, L("Shoulder surfing filter"), L("In chats only the lines around your finger can be read"), app.booper.data.Extra.flag("shoulder")) { app.booper.data.Extra.set("shoulder", it) } }
+        item { SwitchRow(Icons.Outlined.Lock, L("Shake to lock"), L("Three hard shakes; unlocks with biometrics"), app.booper.data.Extra.flag("shakeLock")) { app.booper.data.Extra.set("shakeLock", it) } }
         item {
             var keep by remember { mutableStateOf(Store.keepDeleted) }
             SwitchRow(Icons.Outlined.Delete, L("Keep deleted messages"), L("What others take back stays here, marked as deleted"), keep) { v -> keep = v; Store.keepDeleted = v }
@@ -1323,6 +1327,9 @@ fun StorageScreen() {
         item { SwitchRow(Icons.Outlined.Mic, L("Voice messages"), null, st.autoAudio) { v -> set { it.copy(autoAudio = v) } } }
         item { SwitchRow(Icons.Outlined.Groups, L("Photos and videos in groups"), L("Off: on Wi-Fi photos you look at still load in full; on mobile data a preview, tap to load it"), st.autoGroups) { v -> set { it.copy(autoGroups = v) } } }
         item { SwitchRow(Icons.Outlined.Wifi, L("Only on Wi-Fi"), L("Don't auto-download on mobile data"), st.wifiOnly) { v -> set { it.copy(wifiOnly = v) } } }
+        item { SwitchRow(Icons.Outlined.Wifi, L("Not while roaming"), null, app.booper.data.Extra.flag("noRoaming")) { app.booper.data.Extra.set("noRoaming", it); app.booper.engine.Native.applyAutoDownload() } }
+        item { SwitchRow(Icons.Outlined.Wifi, L("Not below 20% battery"), null, app.booper.data.Extra.flag("noLowBattery")) { app.booper.data.Extra.set("noLowBattery", it); app.booper.engine.Native.applyAutoDownload() } }
+        item { SwitchRow(Icons.Outlined.Wifi, L("Sort saved files into folders"), L("Downloads/Booper/PDF, Documents, Archives and so on"), app.booper.data.Extra.flag("fileFolders")) { app.booper.data.Extra.set("fileFolders", it) } }
         item { Header(L("Media visibility")) }
         item { SwitchRow(Icons.Outlined.Image, L("Save to gallery"), L("Only what people send you on WhatsApp; groups stay out unless you turn it on in the group"), st.saveToGallery) { v -> set { it.copy(saveToGallery = v) } } }
         item { Header(L("Per account")) }
@@ -1357,6 +1364,16 @@ fun AppIconScreen() {
     val ctx = LocalContext.current
     SubPage(L("App icon")) {
         item { Text(L("Pick an icon"), Modifier.padding(start = 28.dp, bottom = 12.dp), fontSize = 22.sp) }
+        item {
+            SwitchRow(Icons.Outlined.VisibilityOff, L("Show as \"Notes\""), L("Another name and icon on the home screen"), app.booper.data.Extra.flag("asNotes")) { on ->
+                val pm = ctx.packageManager
+                (iconSpecs.map { it.first } + "Notes").forEach { n ->
+                    pm.setComponentEnabledSetting(ComponentName(ctx, "app.booper.Icon$n"),
+                        if (n == (if (on) "Notes" else s.icon.ifBlank { "Default" })) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)
+                }
+                app.booper.data.Extra.set("asNotes", on)
+            }
+        }
         iconSpecs.chunked(4).forEach { row ->
             item {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
@@ -1368,6 +1385,8 @@ fun AppIconScreen() {
                                     pm.setComponentEnabledSetting(ComponentName(ctx, "app.booper.Icon$n"),
                                         if (n == name) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)
                                 }
+                                pm.setComponentEnabledSetting(ComponentName(ctx, "app.booper.IconNotes"), PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)
+                                app.booper.data.Extra.set("asNotes", false)
                                 set { it.copy(icon = name) }
                                 Toast.makeText(ctx, L("Icon changed (the launcher updates in a few seconds)"), Toast.LENGTH_SHORT).show()
                             }, contentAlignment = Alignment.Center) {

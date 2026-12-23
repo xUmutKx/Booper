@@ -187,7 +187,8 @@ class ActionReceiver : BroadcastReceiver() {
             SEND_LATER -> {
                 val id = i.getStringExtra("x") ?: return
                 val s = Store.scheduled.value.firstOrNull { it.id == id } ?: return
-                Engine.send(s.chatKey, s.text); Store.unschedule(id)
+                if (!app.booper.engine.Later.answered(id, s.chatKey)) Engine.send(s.chatKey, s.text)
+                Store.unschedule(id)
             }
         }
     }

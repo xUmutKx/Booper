@@ -1,5 +1,6 @@
 package app.booper.ui
 
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.luminance
 import android.os.Build
 import androidx.compose.ui.graphics.graphicsLayer
@@ -558,4 +559,21 @@ fun addToContacts(ctx: android.content.Context, c: Chat) {
         .putExtra(android.provider.ContactsContract.Intents.Insert.PHONE, p)
     c.title.takeIf { it.isNotBlank() && !it.removePrefix("+").all { ch -> ch.isDigit() || ch == ' ' } }?.let { i.putExtra(android.provider.ContactsContract.Intents.Insert.NAME, it) }
     runCatching { ctx.startActivity(i) }
+}
+
+/** Against someone looking over the shoulder: only a band around the finger can be read. */
+@androidx.compose.runtime.Composable
+fun androidx.compose.ui.Modifier.shoulderFilter(): androidx.compose.ui.Modifier {
+    if (!app.booper.data.Extra.flag("shoulder")) return this
+    val at = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(-1f) }
+    return this.pointerInput(Unit) {
+        awaitPointerEventScope { while (true) { awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial).changes.firstOrNull()?.let { at.value = it.position.y } } }
+    }.drawWithContent {
+        drawContent()
+        val c = if (at.value < 0) size.height * 0.82f else at.value
+        val half = 70f * density
+        val dim = Color.Black.copy(alpha = 0.93f)
+        drawRect(dim, size = Size(size.width, (c - half).coerceAtLeast(0f)))
+        drawRect(dim, topLeft = Offset(0f, c + half), size = Size(size.width, (size.height - c - half).coerceAtLeast(0f)))
+    }
 }

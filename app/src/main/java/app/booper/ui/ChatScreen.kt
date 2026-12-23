@@ -806,7 +806,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
-        LazyColumn(Modifier.fillMaxSize().vScrollbar(list).let { if (quick) it else it.bgAnimation(s.bgAnim) }, state = list, reverseLayout = true, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
+        LazyColumn(Modifier.fillMaxSize().vScrollbar(list).let { if (quick) it else it.bgAnimation(s.bgAnim) }.shoulderFilter(), state = list, reverseLayout = true, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
             if (Native.typingNow.containsKey(key)) item(key = "typing") {
                 Box(Modifier.padding(top = 8.dp).clip(RoundedCornerShape(18.dp)).background(s.bubbleIn.color()).padding(horizontal = 16.dp, vertical = 13.dp)) { TypingDots(s.bubbleInText.color().copy(alpha = 0.8f)) }
             }
@@ -1133,6 +1133,10 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
         Column {
             @Composable fun row(t: String, go: () -> Unit) = Text(t, Modifier.fillMaxWidth().clickable { holdSend = false; go() }.padding(vertical = 11.dp), fontSize = 16.sp)
             row(L("Send later")) { schedule = true }
+            if (acc?.network?.kind == Kind.NATIVE && Store.chat(key)?.group != true) row(L("Send when they are online")) {
+                val t = text.trim()
+                if (t.isNotEmpty()) { app.booper.engine.Later.whenOnline(key, t); text = ""; Toast.makeText(ctx, L("It goes when they come online"), Toast.LENGTH_SHORT).show() }
+            }
             listOf(1L to L("Delete for everyone after 1 minute"), 60L to L("Delete for everyone after 1 hour"), 480L to L("Delete for everyone after 8 hours"),
                 1440L to L("Delete for everyone after 1 day"), 2880L to L("Delete for everyone after 2 days")).forEach { (min, label) ->
                 row(label) {
@@ -1142,9 +1146,15 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
             }
         }
     })
-    if (schedule) TimePickDialog(L("Send later"), { schedule = false }) { t ->
+    if (schedule) TimePickDialog(L("Send later"), { schedule = false }, extra = {
+        Row(Modifier.fillMaxWidth().clickable { replyIfSilent = !replyIfSilent }, verticalAlignment = Alignment.CenterVertically) {
+            androidx.compose.material3.Checkbox(replyIfSilent, { replyIfSilent = it })
+            Text(L("Cancel if they reply first"), fontSize = 14.sp)
+        }
+    }) { t ->
         val sc = Scheduled(UUID.randomUUID().toString().take(8), key, text.trim(), t)
         Store.schedule(sc); Notifier.alarm(t, ActionReceiver.SEND_LATER, sc.id, sc.id.hashCode()); text = ""
+        if (replyIfSilent) app.booper.engine.Later.unlessReply(sc.id)
         Toast.makeText(ctx, L("Scheduled"), Toast.LENGTH_SHORT).show()
     }
 }

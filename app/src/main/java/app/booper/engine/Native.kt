@@ -52,8 +52,15 @@ object Native : Listener {
             !cm.isActiveNetworkMetered
         }.getOrDefault(true)
         Mobile.setAutoGroups(Prefs.v.autoGroups)
-        Prefs.v.let { Mobile.setAutoDownload(ok && it.autoPhotos, ok && it.autoVideos, ok && it.autoAudio) }
+        Mobile.setInvisible(app.booper.data.Extra.flag("invisible"))
+        val calm = ok && !(app.booper.data.Extra.flag("noRoaming") && roaming()) && !(app.booper.data.Extra.flag("noLowBattery") && battery() < 20)
+        Prefs.v.let { Mobile.setAutoDownload(calm && it.autoPhotos, calm && it.autoVideos, calm && it.autoAudio) }
     }
+    private fun roaming() = runCatching {
+        val cm = Engine.appContext().getSystemService(android.net.ConnectivityManager::class.java)
+        android.os.Build.VERSION.SDK_INT >= 28 && cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING) == false
+    }.getOrDefault(false)
+    private fun battery() = runCatching { Engine.appContext().getSystemService(android.os.BatteryManager::class.java).getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY) }.getOrDefault(100)
     /** Not on mobile data. */
     fun freeNet() = runCatching { !Engine.appContext().getSystemService(android.net.ConnectivityManager::class.java).isActiveNetworkMetered }.getOrDefault(false)
     private var netWatch = false
@@ -182,7 +189,8 @@ object Native : Listener {
     /** Hands the chats with "tell me when online" to the core, when they changed. */
     fun watch(acc: String) = io.launch {
         val a = Store.account(acc)?.takeIf { it.network.native } ?: return@launch
-        val ids = Store.meta.value.filter { it.value.watch && it.key.startsWith("$acc|") }.keys.map { chatId(it) }.sorted().joinToString(",")
+        val ids = (Store.meta.value.filter { it.value.watch && it.key.startsWith("$acc|") }.keys + Later.waiting().filter { it.startsWith("$acc|") })
+            .map { chatId(it) }.distinct().sorted().joinToString(",")
         if (watching.getOrDefault(acc, "") == ids) return@launch
         watching[acc] = ids
         runCatching { Mobile.watch(acc, a.network.id, ids) }.onFailure { watching.remove(acc) }
@@ -192,6 +200,7 @@ object Native : Listener {
         val on = o.optBoolean("on"); val was = presence[key]; val now = System.currentTimeMillis()
         presence[key] = on to when { on -> now; o.optLong("seen") > 0 -> o.optLong("seen"); was?.first == true -> now; else -> was?.second ?: 0L }
         if (on && was?.first != true && Store.linked(key).any { Store.meta(it).watch }) Notifier.online(account, key)
+        if (on) Later.online(key)
     }
 
     fun instagram(acc: String, user: String, pw: String) = io.launch {

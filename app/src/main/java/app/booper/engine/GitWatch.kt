@@ -26,7 +26,8 @@ object GitWatch {
     val kinds = listOf("mention", "issue", "pr", "release", "build", "follow", "other")
     const val RING = 2; const val QUIET = 1; const val OFF = 0
     private var bump by androidx.compose.runtime.mutableIntStateOf(0)
-    fun mode(kind: String): Int = bump.let { sp().getInt("mode_$kind", RING) }
+    // results of checks and builds are left out until asked for; followed workflows have their own kind
+    fun mode(kind: String): Int = bump.let { sp().getInt("mode_$kind", if (kind == "build") OFF else RING) }
     fun setMode(kind: String, v: Int) { sp().edit().putInt("mode_$kind", v).apply(); bump++ }
 
     /** Followed workflows as "owner/repo|workflow id|name": each finished run of one is told of. */

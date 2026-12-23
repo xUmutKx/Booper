@@ -137,6 +137,26 @@ class MainActivity : FragmentActivity() {
         super.onResume()
         Nav.host = Nav.mainStack
         Thread { app.booper.engine.Contacts.load(applicationContext) }.start()
+        if (app.booper.data.Extra.flag("shakeLock")) sensors()?.let { sm ->
+            sm.getDefaultSensor(android.hardware.Sensor.TYPE_ACCELEROMETER)?.let { sm.registerListener(shake, it, android.hardware.SensorManager.SENSOR_DELAY_UI) }
+        }
+    }
+    override fun onPause() { sensors()?.unregisterListener(shake); super.onPause() }
+    private fun sensors() = getSystemService(android.hardware.SensorManager::class.java)
+
+    /** Three hard shakes within a second and a half lock the app. */
+    private val shake = object : android.hardware.SensorEventListener {
+        private val hits = ArrayDeque<Long>()
+        override fun onSensorChanged(e: android.hardware.SensorEvent) {
+            val g = kotlin.math.sqrt(e.values[0] * e.values[0] + e.values[1] * e.values[1] + e.values[2] * e.values[2]) / android.hardware.SensorManager.GRAVITY_EARTH
+            if (g < 2.7f) return
+            val now = SystemClock.elapsedRealtime()
+            if (hits.isNotEmpty() && now - hits.last() < 180) return
+            hits.addLast(now)
+            while (hits.isNotEmpty() && now - hits.first() > 1500) hits.removeFirst()
+            if (hits.size >= 3 && !locked) { hits.clear(); locked = true; sessionUnlocked = false }
+        }
+        override fun onAccuracyChanged(s: android.hardware.Sensor?, a: Int) {}
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {

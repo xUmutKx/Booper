@@ -613,17 +613,22 @@ fun mimeOf(name: String): String = android.webkit.MimeTypeMap.getSingleton().get
 fun saveFile(ctx: Context, f: File, name: String, mime: String = mimeOf(name)): Boolean = runCatching {
     val image = mime.startsWith("image/"); val vid = mime.startsWith("video/")
     val dir = if (image) Environment.DIRECTORY_PICTURES else if (vid) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_DOWNLOADS
+    // files sorted into folders by their kind, when that is switched on
+    val folder = if (app.booper.data.Extra.flag("fileFolders") && !image && !vid) "Booper/" + when (name.substringAfterLast('.', "").lowercase()) {
+        "pdf" -> "PDF"; "doc", "docx", "txt", "odt", "rtf", "epub" -> "Documents"; "xls", "xlsx", "csv", "ods" -> "Tables"
+        "ppt", "pptx" -> "Slides"; "zip", "rar", "7z", "tar", "gz" -> "Archives"; "mp3", "m4a", "ogg", "opus", "wav", "flac" -> "Audio"; "apk" -> "Apps"; else -> "Other"
+    } else "Booper"
     if (Build.VERSION.SDK_INT >= 29) {
         val base = if (image) MediaStore.Images.Media.EXTERNAL_CONTENT_URI else if (vid) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Downloads.EXTERNAL_CONTENT_URI
         val cv = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
             put(MediaStore.MediaColumns.MIME_TYPE, mime)
-            put(MediaStore.MediaColumns.RELATIVE_PATH, "$dir/Booper")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "$dir/$folder")
         }
         val uri = ctx.contentResolver.insert(base, cv)!!
         ctx.contentResolver.openOutputStream(uri)!!.use { o -> f.inputStream().use { it.copyTo(o) } }
     } else {
-        @Suppress("DEPRECATION") val d = File(Environment.getExternalStoragePublicDirectory(dir), "Booper").apply { mkdirs() }
+        @Suppress("DEPRECATION") val d = File(Environment.getExternalStoragePublicDirectory(dir), folder).apply { mkdirs() }
         f.copyTo(File(d, name), overwrite = true)
     }
     true
