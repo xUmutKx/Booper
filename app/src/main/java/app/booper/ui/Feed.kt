@@ -85,6 +85,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.booper.data.Network
+import app.booper.data.glyph
 import app.booper.data.Store
 import app.booper.engine.Native
 import coil.compose.AsyncImage
@@ -822,12 +823,11 @@ fun FeedScreen() {
     Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             pages.forEach { (k, n) ->
-                Box(Modifier.padding(end = 6.dp).size(44.dp).clip(CircleShape).background(if (src == k) Color(0xFF2A2A2A) else Color.Transparent)
+                Box(Modifier.padding(end = 6.dp).size(44.dp).clip(CircleShape)
                     // held: the whole page gets a lock, or loses it
                     .combinedClickable(onLongClick = { Places.flip("page:$k") }) { if (src != k) Places.enter("page:$k") { query = ""; typed = ""; searching = false; pick(k) } else scope.launch { cache.list.animateScrollToItem(0) } }, contentAlignment = Alignment.Center) {
-                    if (k == "rd" && rd == null) Icon(androidx.compose.ui.res.painterResource(app.booper.R.drawable.ic_net_lemmy), "Lemmy", Modifier.size(24.dp).graphicsLayer { alpha = if (src == k) 1f else 0.5f }, tint = Color.White)
-                    else if (n == null) Icon(androidx.compose.ui.res.painterResource(app.booper.R.drawable.ic_net_github), "GitHub", Modifier.size(24.dp).graphicsLayer { alpha = if (src == k) 1f else 0.5f }, tint = Color.White)
-                    else NetBadge(n, Modifier.graphicsLayer { alpha = if (src == k) 1f else 0.5f }, 26.dp)
+                    val mark = if (k == "rd" && rd == null) app.booper.R.drawable.ic_net_lemmy else n?.glyph ?: app.booper.R.drawable.ic_net_github
+                    Icon(androidx.compose.ui.res.painterResource(mark), if (k == "rd" && rd == null) "Lemmy" else n?.title ?: "GitHub", Modifier.size(26.dp).graphicsLayer { alpha = if (src == k) 1f else 0.45f }, tint = Color.White)
                     if (Places.locked("page:$k")) Icon(Icons.Outlined.Lock, L("Locked"), Modifier.align(Alignment.BottomEnd).padding(2.dp).size(14.dp).clip(CircleShape).background(Color.Black), tint = Color.White)
                 }
             }
@@ -1041,20 +1041,20 @@ internal fun PostCard(p: FeedPost, covered: Boolean, reveal: () -> Unit, openSub
             } else NetTile(p.net, 34.dp)
             Column(Modifier.padding(start = 10.dp).weight(1f)) {
                 Text(p.user, Modifier.clickable { if (p.net == Network.REDDIT) openSub(p.user) else igAcc()?.let { Nav.push(Screen.IgProfile(it, p.user)) } }, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (p.extra.isNotBlank()) Text(p.extra, if (p.net == Network.REDDIT) Modifier.clickable { openSub(p.extra) } else Modifier, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                if (p.extra.isNotBlank()) Text(p.extra, if (p.net == Network.REDDIT) Modifier.clickable { openSub(p.extra) } else Modifier, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            if (p.net == Network.REDDIT && !p.joined && !whole && (p.user.startsWith("r/") || p.lemmy != 0L)) JoinButton(p.user, false)
-            if (p.suggested) Text(L("Suggested"), Modifier.padding(end = 8.dp), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (p.net == Network.REDDIT && p.nsfw) RedditBlockButton(p)
             if (p.lemmy != 0L) Icon(androidx.compose.ui.res.painterResource(app.booper.R.drawable.ic_net_lemmy), "Lemmy", Modifier.padding(end = 8.dp).size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             if (p.ts > 0) Text(java.text.SimpleDateFormat("d MMM", java.util.Locale.getDefault()).format(java.util.Date(p.ts)), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Box {
                 var menu by remember { mutableStateOf(false) }
+                var word by remember { mutableStateOf(false) }
+                if (word) RedditWordDialog { word = false }
                 val ctx = androidx.compose.ui.platform.LocalContext.current
                 IconButton({ menu = true }, Modifier.size(34.dp)) { Icon(Icons.Outlined.MoreVert, L("More"), Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
                 androidx.compose.material3.DropdownMenu(menu, { menu = false }, containerColor = Color.Black, border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF333333))) {
                     @Composable fun entry(t: String, f: () -> Unit) = androidx.compose.material3.DropdownMenuItem({ Text(t) }, { menu = false; f() })
                     if (hide != null) entry(L("Hide this post")) { hide() }
+                    if (p.net == Network.REDDIT && p.nsfw) RedditBlockEntries(p, { menu = false }) { word = true }
                     if (p.link.isNotBlank()) {
                         entry(L("Copy link")) { ctx.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("link", p.link)) }
                         entry(L("Open in browser")) { runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(p.link)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } }

@@ -135,22 +135,21 @@ object RedditFilter {
     }
 }
 
-/** The small button on an NSFW post. */
+/** What can be blocked of an NSFW post, as entries of its three-dot menu. */
 @Composable
-internal fun RedditBlockButton(p: FeedPost) {
-    var menu by remember { mutableStateOf(false) }
-    var word by remember { mutableStateOf<String?>(null) }
-    Box {
-        IconButton({ menu = true }, Modifier.size(34.dp)) { Icon(Icons.Outlined.Block, L("Block"), Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
-        DropdownMenu(menu, { menu = false }) {
-            val user = p.extra.removePrefix("u/")
-            if (user.isNotBlank() && user != "[deleted]") DropdownMenuItem({ Text(L("Block") + " u/" + user) }, { menu = false; if (p.lemmy != 0L) RedditFilter.add("user", user) else RedditFilter.blockUser(user) })
-            DropdownMenuItem({ Text(L("Hide") + " " + p.user) }, { menu = false; RedditFilter.add("sub", p.user) })
-            if (p.flair.isNotBlank()) DropdownMenuItem({ Text(L("Hide flair") + ": " + p.flair.take(30)) }, { menu = false; RedditFilter.add("flair", p.flair) })
-            DropdownMenuItem({ Text(L("Hide a word…")) }, { menu = false; word = "" })
-        }
-    }
-    word?.let { w -> WordDialog(L("Hide a word…"), w, { word = it }) { ok -> if (ok) RedditFilter.add("word", w); word = null } }
+internal fun RedditBlockEntries(p: FeedPost, close: () -> Unit, askWord: () -> Unit) {
+    val user = p.extra.removePrefix("u/")
+    if (user.isNotBlank() && user != "[deleted]") DropdownMenuItem({ Text(L("Block") + " u/" + user) }, { close(); if (p.lemmy != 0L) RedditFilter.add("user", user) else RedditFilter.blockUser(user) })
+    DropdownMenuItem({ Text(L("Hide") + " " + p.user) }, { close(); RedditFilter.add("sub", p.user) })
+    if (p.flair.isNotBlank()) DropdownMenuItem({ Text(L("Hide flair") + ": " + p.flair.take(30)) }, { close(); RedditFilter.add("flair", p.flair) })
+    DropdownMenuItem({ Text(L("Hide a word…")) }, { close(); askWord() })
+}
+
+/** Asks for a word to hide. */
+@Composable
+internal fun RedditWordDialog(done: () -> Unit) {
+    var word by remember { mutableStateOf("") }
+    WordDialog(L("Hide a word…"), word, { word = it }) { ok -> if (ok) RedditFilter.add("word", word); done() }
 }
 
 @Composable
