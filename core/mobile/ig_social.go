@@ -71,3 +71,80 @@ func IgStoryReply(acc, media, text string) error {
 	})
 	return err
 }
+
+type igHighlight struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	Pic   string `json:"pic"`
+}
+
+// IgHighlights lists the stories somebody keeps on their profile.
+func IgHighlights(acc, userID string) (string, error) {
+	a := igEnsure(acc)
+	res, err := a.ask("GET", "highlights/"+url.PathEscape(userID)+"/highlights_tray/", nil)
+	if err != nil {
+		return "", err
+	}
+	out := []igHighlight{}
+	for _, t := range arr(res["tray"]) {
+		m := obj(t)
+		if id := str(m["id"]); id != "" {
+			out = append(out, igHighlight{id, str(m["title"]), str(obj(obj(m["cover_media"])["cropped_image_version"])["url"])})
+		}
+	}
+	b, err := json.Marshal(out)
+	return string(b), err
+}
+
+// IgHighlight reads the stories inside one of them: {"items":[...]}, the items as in the story tray.
+func IgHighlight(acc, id string) (string, error) {
+	a := igEnsure(acc)
+	res, err := a.ask("GET", "feed/reels_media/?"+url.Values{"reel_ids": {id}}.Encode(), nil)
+	if err != nil {
+		return "", err
+	}
+	items := igStoryItems(arr(obj(obj(res["reels"])[id])["items"]))
+	if items == nil {
+		items = []igStoryItem{}
+	}
+	b, err := json.Marshal(map[string]any{"items": items})
+	return string(b), err
+}
+
+// IgFollows is one page of somebody's followers or of those they follow (kind "followers" or "following"), each
+// marked with whether the signed-in account follows them too: {"next":"..","people":[..]}.
+func IgFollows(acc, userID, kind, maxID, query string) (string, error) {
+	if kind != "followers" && kind != "following" {
+		return "", fmt.Errorf("instagram: unknown list")
+	}
+	a := igEnsure(acc)
+	q := url.Values{"count": {"100"}}
+	if maxID != "" {
+		q.Set("max_id", maxID)
+	}
+	if query != "" {
+		q.Set("query", query)
+	}
+	res, err := a.ask("GET", "friendships/"+url.PathEscape(userID)+"/"+kind+"/?"+q.Encode(), nil)
+	if err != nil {
+		return "", err
+	}
+	people := []igPerson{}
+	ids := []string{}
+	for _, u := range arr(res["users"]) {
+		p := igPersonOf(obj(u))
+		people = append(people, p)
+		ids = append(ids, p.ID)
+	}
+	if len(ids) > 0 {
+		// without it the list still shows, only unmarked
+		if st, err := a.ask("POST", "friendships/show_many/", url.Values{"user_ids": {strings.Join(ids, ",")}, "_uuid": {a.s.UUID}}); err == nil {
+			all := obj(st["friendship_statuses"])
+			for i := range people {
+				people[i].friendship(obj(all[people[i].ID]))
+			}
+		}
+	}
+	b, err := json.Marshal(map[string]any{"next": str(res["next_max_id"]), "people": people})
+	return string(b), err
+}

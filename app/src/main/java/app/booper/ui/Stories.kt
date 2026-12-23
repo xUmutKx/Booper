@@ -120,18 +120,18 @@ fun igStoryGroups(): List<StoryGroup> = Store.accounts.value.filter { it.enabled
 }
 
 /** The running stories of one Instagram account, null when all of them ran out. */
-fun igStoryGroup(accId: String, o: org.json.JSONObject): StoryGroup? {
+fun igStoryGroup(accId: String, o: org.json.JSONObject, kept: String = ""): StoryGroup? {
             val its = o.getJSONArray("items"); val who = o.optString("user")
             // Instagram also hands out stories that already ran out: only the last 24 hours are shown
-            val live = (0 until its.length()).filter { its.getJSONObject(it).optLong("ts").let { t -> t == 0L || t > System.currentTimeMillis() - 24 * 3600_000L } }
+            val live = (0 until its.length()).filter { its.getJSONObject(it).optLong("ts").let { t -> kept.isNotEmpty() || t == 0L || t > System.currentTimeMillis() - 24 * 3600_000L } }
             if (live.isEmpty()) return null
             return StoryGroup(who, "Instagram", live.map { k ->
                 val it = its.getJSONObject(k); val ts = it.optLong("ts")
-                val mid = "ig_${who}_$k"
+                val mid = "ig_${who}_${kept}_$k"
                 val pk = it.optString("id")
                 storyExtra[mid] = StoryExtra(accId, if (pk.isBlank()) "" else "https://www.instagram.com/stories/$who/$pk/", it.optString("post"), it.optString("media"))
                 it.optString("media").let { m -> if (m.isNotBlank() && it.optBoolean("liked") && m !in storyLikes) storyLikes[m] = true }
-                Message(mid, false, "", java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(ts)), who,
+                Message(mid, false, "", java.text.SimpleDateFormat(if (kept.isEmpty()) "HH:mm" else "d MMM yyyy", java.util.Locale.getDefault()).format(java.util.Date(ts)), who,
                     media = listOf(app.booper.data.Media(it.optString("type"), it.optString("url"))), ts = ts)
             }, o.optString("pic").ifBlank { null }, o.optBoolean("close"))
 }

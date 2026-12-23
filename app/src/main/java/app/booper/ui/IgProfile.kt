@@ -1,5 +1,8 @@
 package app.booper.ui
 
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -94,11 +97,23 @@ private class ProfilePage {
     var person by mutableStateOf<IgPerson?>(null)
     var story by mutableStateOf<StoryGroup?>(null)
     val posts = mutableStateListOf<FeedPost>()
+    /** Kept stories: id, title, cover. */
+    var kept by mutableStateOf(listOf<Triple<String, String, String>>())
     var next = ""
     var more by mutableStateOf(true)
     var err by mutableStateOf("")
     val at = System.currentTimeMillis()
     val grid = LazyGridState()
+}
+/** The next posts of this profile. */
+private suspend fun ProfilePage.older(accId: String) {
+    val p = person ?: return
+    withContext(Dispatchers.IO) { runCatching { JSONObject(Native.igUserPosts(accId, p.id, next)) } }.onSuccess { o ->
+        val a = o.optJSONArray("posts") ?: JSONArray()
+        val l = (0 until a.length()).map { igFeedPost(a.getJSONObject(it)) }.filter { n -> posts.none { it.id == n.id } }
+        next = o.optString("next"); more = next.isNotBlank() && l.isNotEmpty()
+        posts.addAll(l)
+    }.onFailure { more = false; if (!p.private || p.following) err = it.message ?: "Instagram" }
 }
 private val pages = object : LinkedHashMap<String, ProfilePage>(8, 0.75f, true) {
     override fun removeEldestEntry(e: MutableMap.MutableEntry<String, ProfilePage>?) = size > 6
@@ -112,6 +127,9 @@ fun IgProfileScreen(accId: String, user: String) {
         pages[k]?.takeIf { it.err.isBlank() && System.currentTimeMillis() - it.at < 10 * 60_000L } ?: ProfilePage().also { pages[k] = it }
     }
     var showStory by remember { mutableStateOf(false) }
+    var opened by remember { mutableStateOf<StoryGroup?>(null) }
+    var follows by remember { mutableStateOf<String?>(null) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     val closed = page.person?.let { it.private && !it.following && it.user != Store.account(accId)?.name } == true
     LaunchedEffect(page) {
         if (page.person == null) withContext(Dispatchers.IO) { runCatching {
@@ -119,15 +137,14 @@ fun IgProfileScreen(accId: String, user: String) {
             IgPerson(o.getJSONObject("person")) to o.optJSONObject("story")?.let { igStoryGroup(accId, it) }
         } }.onSuccess { (p, st) -> page.person = p; page.story = st }.onFailure { page.err = it.message ?: "Instagram" }
         val p = page.person ?: return@LaunchedEffect
+        if (page.kept.isEmpty()) launch(Dispatchers.IO) { runCatching {
+            val a = JSONArray(Native.igHighlights(accId, p.id))
+            page.kept = (0 until a.length()).map { a.getJSONObject(it).let { o -> Triple(o.optString("id"), o.optString("title"), o.optString("pic")) } }
+        } }
         // the first page at once, the following ones when the end comes near
         snapshotFlow { ((page.grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= page.grid.layoutInfo.totalItemsCount - 9) to page.posts.size }.collect { (near, _) ->
             if (!near || !page.more) return@collect
-            withContext(Dispatchers.IO) { runCatching { JSONObject(Native.igUserPosts(accId, p.id, page.next)) } }.onSuccess { o ->
-                val a = o.optJSONArray("posts") ?: JSONArray()
-                val l = (0 until a.length()).map { igFeedPost(a.getJSONObject(it)) }.filter { n -> page.posts.none { it.id == n.id } }
-                page.next = o.optString("next"); page.more = page.next.isNotBlank() && l.isNotEmpty()
-                page.posts.addAll(l)
-            }.onFailure { page.more = false; if (!p.private || p.following) page.err = it.message ?: "Instagram" }
+            page.older(accId)
         }
     }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()) {
@@ -146,18 +163,36 @@ fun IgProfileScreen(accId: String, user: String) {
                                 if (page.story != null) StoryRing(p.user, 88, p.pic, close = page.story?.close == true)
                                 else AsyncImage(p.pic, null, Modifier.size(88.dp).clip(CircleShape).background(Color.Black), contentScale = ContentScale.Crop)
                             }
-                            listOf(p.posts to L("posts"), p.followers to L("followers"), p.follows to L("following")).forEach { (n, t) ->
-                                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                            listOf(Triple(p.posts, L("posts"), ""), Triple(p.followers, L("followers"), "followers"), Triple(p.follows, L("following"), "following")).forEach { (n, t, kind) ->
+                                // a private account that is not followed keeps its lists to itself
+                                Column(Modifier.weight(1f).clickable(enabled = kind.isNotEmpty() && !closed) { follows = kind }, horizontalAlignment = Alignment.CenterHorizontally) {
                                     Text(shortNumber(n), fontSize = 17.sp, fontWeight = FontWeight.Bold)
                                     Text(t, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                         }
-                        if (p.name.isNotBlank()) Text(p.name, Modifier.padding(top = 10.dp), fontWeight = FontWeight.SemiBold)
+                        Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(p.name, Modifier.weight(1f), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(p.relation(), Modifier.padding(start = 8.dp).border(1.dp, MaterialTheme.colorScheme.outline, CircleShape).padding(horizontal = 8.dp, vertical = 1.dp), fontSize = 11.sp, maxLines = 1)
+                        }
                         if (p.bio.isNotBlank()) Text(p.bio, fontSize = 14.sp)
                         if (p.link.isNotBlank()) Text(linkified(p.link), fontSize = 14.sp)
-                        Text(p.relation(), Modifier.padding(top = 10.dp).border(1.dp, MaterialTheme.colorScheme.outline, CircleShape).padding(horizontal = 14.dp, vertical = 6.dp), fontSize = 13.sp)
                     } else if (page.err.isBlank()) Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                    if (page.kept.isNotEmpty()) androidx.compose.foundation.lazy.LazyRow(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(page.kept.size) { i ->
+                            val (id, title, cover) = page.kept[i]
+                            Column(Modifier.width(64.dp).clickable {
+                                scope.launch {
+                                    withContext(Dispatchers.IO) { runCatching { JSONObject(Native.igHighlight(accId, id)).put("user", user).put("pic", cover) } }
+                                        .mapCatching { igStoryGroup(accId, it, id) ?: error(L("Nothing here")) }
+                                        .onSuccess { opened = it }.onFailure { android.widget.Toast.makeText(app.booper.engine.Engine.appContext(), it.message, android.widget.Toast.LENGTH_SHORT).show() }
+                                }
+                            }, horizontalAlignment = Alignment.CenterHorizontally) {
+                                AsyncImage(cover, null, Modifier.size(58.dp).clip(CircleShape).background(Color.Black).border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape).padding(3.dp).clip(CircleShape), contentScale = ContentScale.Crop)
+                                Text(title, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
                     if (page.err.isNotBlank()) Text(page.err, Modifier.padding(top = 10.dp), color = MaterialTheme.colorScheme.error)
                     if (closed && page.posts.isEmpty()) Row(Modifier.fillMaxWidth().padding(vertical = 30.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Outlined.Lock, null, Modifier.size(20.dp)); Text(L("This account is private"), Modifier.padding(start = 8.dp))
@@ -176,6 +211,60 @@ fun IgProfileScreen(accId: String, user: String) {
     }
     val st = page.story
     if (showStory && st != null) StoryViewer(listOf(st), 0) { showStory = false }
+    opened?.let { g -> StoryViewer(listOf(g), 0) { opened = null } }
+    val who = page.person
+    follows?.let { kind -> if (who != null) FollowSheet(accId, who.id, kind) { follows = null } }
+}
+
+/** Followers or followed people: those you follow too come first, and there is a search over them. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun FollowSheet(accId: String, userId: String, kind: String, close: () -> Unit) {
+    val all = remember(kind) { mutableStateListOf<IgPerson>() }
+    var found by remember(kind) { mutableStateOf<List<IgPerson>?>(null) }
+    var typed by remember(kind) { mutableStateOf("") }
+    var busy by remember(kind) { mutableStateOf(true) }
+    var err by remember(kind) { mutableStateOf("") }
+    suspend fun ask(max: String, q: String): Pair<List<IgPerson>, String> = withContext(Dispatchers.IO) {
+        val o = JSONObject(Native.igFollows(accId, userId, kind, max, q)); val a = o.optJSONArray("people") ?: JSONArray()
+        (0 until a.length()).map { IgPerson(a.getJSONObject(it)) } to o.optString("next")
+    }
+    LaunchedEffect(kind) {
+        var max = ""
+        runCatching {
+            // a thousand at most; asking for much more gets an account limited
+            for (i in 0 until 10) {
+                val (l, next) = ask(max, "")
+                all.addAll(l.filter { n -> all.none { it.id == n.id } }); max = next
+                if (next.isBlank()) break
+                delay(700)
+            }
+        }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; err = it.message ?: "Instagram" }
+        busy = false
+    }
+    LaunchedEffect(typed) {
+        val q = typed.trim()
+        if (q.isEmpty()) { found = null; return@LaunchedEffect }
+        delay(400)
+        runCatching { ask("", q).first }.onSuccess { found = it }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; err = it.message ?: "Instagram" }
+    }
+    androidx.compose.material3.ModalBottomSheet(close, containerColor = Color.Black, contentColor = Color.White, sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        val q = typed.trim()
+        // what is already here answers at once, Instagram's own search adds the ones further down
+        val shown = (if (q.isEmpty()) all.toList() else (all.filter { it.user.contains(q, true) || it.name.contains(q, true) } + found.orEmpty()).distinctBy { it.id }).sortedByDescending { it.following }
+        Column(Modifier.fillMaxWidth().height((androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.8f).dp)) {
+            Text(if (kind == "followers") L("Followers") else L("Following"), Modifier.padding(horizontal = 16.dp), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            androidx.compose.material3.OutlinedTextField(typed, { typed = it }, Modifier.fillMaxWidth().padding(12.dp), singleLine = true, shape = CircleShape, placeholder = { Text(L("Search")) }, leadingIcon = { Icon(Icons.Outlined.Search, null) })
+            if (err.isNotBlank()) Text(err, Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.error)
+            LazyColumn(Modifier.fillMaxSize()) {
+                items(shown.size, key = { shown[it].id }) { i ->
+                    val p = shown[i]
+                    HitRow(p.pic, p.user, listOf(p.name, if (p.following) L("You follow") else "").filter { it.isNotBlank() }.joinToString(" \u00b7 "), if (p.verified) Icons.Outlined.Verified else null) { close(); Nav.push(Screen.IgProfile(accId, p.user)) }
+                }
+                if (busy) item { Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.dp) } }
+            }
+        }
+    }
 }
 
 /** One Instagram post on a page of its own: from a profile, or one shared into a story. */
@@ -192,12 +281,23 @@ fun IgPostScreen(accId: String, id: String) {
             IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, L("Back")) }
             Text(L("Post"), fontSize = 20.sp, fontWeight = FontWeight.Medium)
         }
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
+        val from = remember(id) { pages.entries.firstOrNull { (k, v) -> k.startsWith("$accId|") && v.posts.any { it.id == id } }?.value }
+        val open: (FeedPost, String) -> Unit = { p, url ->
+            val all = p.media.map { GalleryItem(it.url, it.video, link = p.link) }
+            Nav.push(Screen.Gallery(all, all.indexOfFirst { it.src == url }.coerceAtLeast(0)))
+        }
+        if (from != null) {
+            val list = androidx.compose.foundation.lazy.rememberLazyListState(from.posts.indexOfFirst { it.id == id }.coerceAtLeast(0))
+            LaunchedEffect(from) {
+                snapshotFlow { ((list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= list.layoutInfo.totalItemsCount - 4) to from.posts.size }.collect { (near, _) -> if (near && from.more) from.older(accId) }
+            }
+            LazyColumn(Modifier.fillMaxSize().navigationBarsPadding(), state = list) {
+                items(from.posts.size, key = { from.posts[it].id }) { i -> val p = from.posts[i]; PostCard(p, false, {}, {}, whole = false) { url -> open(p, url) } }
+            }
+        } else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
             val p = post
-            if (p != null) PostCard(p, false, {}, {}, whole = true) { url ->
-                val all = p.media.map { GalleryItem(it.url, it.video, link = p.link) }
-                Nav.push(Screen.Gallery(all, all.indexOfFirst { it.src == url }.coerceAtLeast(0)))
-            } else if (err.isNotBlank()) Text(err, Modifier.padding(20.dp), color = MaterialTheme.colorScheme.error)
+            if (p != null) PostCard(p, false, {}, {}, whole = true) { url -> open(p, url) }
+            else if (err.isNotBlank()) Text(err, Modifier.padding(20.dp), color = MaterialTheme.colorScheme.error)
             else Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         }
     }
