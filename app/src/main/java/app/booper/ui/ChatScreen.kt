@@ -1618,7 +1618,7 @@ fun ChatInfoScreen(key: String) {
                 Box(Modifier.clip(CircleShape).clickable {
                     // all photos: the ones chosen here, then the network's own
                     val l = (Engine.photos(key) + listOfNotNull(c?.avatar)).distinct().map { GalleryItem(it, Engine.mediaFile(it)?.let { x -> Engine.isClip(x) } == true) }
-                    if (l.isNotEmpty()) Nav.push(Screen.Gallery(l, 0)) else if (c?.group == true) dlg = "icon"
+                    if (l.isNotEmpty()) Nav.push(Screen.Gallery(l, 0)) else dlg = if (c?.group == true) "icon" else "face"
                 }) { if (c?.group == true && avs == null) GroupHead(c.key, 88.dp) else Avatar(avs, c?.name() ?: "", 88.dp, badge = false) }
                 if (c?.group != true) OnlineDot(Store.linked(key), 20.dp, Modifier.align(Alignment.TopEnd))
                 Box(Modifier.align(Alignment.BottomEnd).offset(x = 4.dp, y = 4.dp).size(30.dp).clip(CircleShape).background(Color.White)
@@ -1794,9 +1794,10 @@ fun ChatInfoScreen(key: String) {
         "merge" -> MergePicker(key) { dlg = "" }
         "sound" -> ChatSoundDialog(key, m) { dlg = "" }
         "icon" -> GroupIconPicker(key) { dlg = "" }
+        "face" -> FacePicker(key, c?.name().orEmpty()) { dlg = "" }
         "look" -> LookSheet(key, m) { dlg = "" }
         "note" -> NoteSheet(key, m.note) { dlg = "" }
-        "photos" -> PhotosSheet(key, if (c?.group == true) ({ dlg = "icon" }) else null) { dlg = "" }
+        "photos" -> PhotosSheet(key, if (c?.group == true) ({ dlg = "icon" }) else null, if (c?.group == true) null else ({ dlg = "face" })) { dlg = "" }
         "nick" -> NickSheet(key, m.nick, c?.title ?: "") { dlg = "" }
         "info" -> AlertDialog(onDismissRequest = { dlg = "" }, confirmButton = { TextButton({ dlg = "" }) { Text(L("Close")) } }, title = { Text(c?.title ?: "") }, text = {
             Text("${acc?.network?.title} · ${acc?.name}\nID: ${c?.id}\n${L("Messages stored")}: ${Store.messages.value[key]?.size ?: 0}")

@@ -132,7 +132,7 @@ fun NoteSheet(key: String, current: String, onDismiss: () -> Unit) {
 
 /** Several photos for one person: one is in use, the others are seen by swiping when the photo is opened. */
 @Composable
-fun PhotosSheet(key: String, groupIcon: (() -> Unit)? = null, onDismiss: () -> Unit) {
+fun PhotosSheet(key: String, groupIcon: (() -> Unit)? = null, face: (() -> Unit)? = null, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val mv by Engine.mediaVersion.collectAsState()
@@ -155,6 +155,7 @@ fun PhotosSheet(key: String, groupIcon: (() -> Unit)? = null, onDismiss: () -> U
         }
         Text(if (mine.isEmpty()) L("Choose photos, GIFs or short videos. Only you see them.") else L("The first one is in use. Open the photo to swipe through all of them."), Modifier.padding(top = 14.dp), fontSize = 13.sp, color = Color(0xFFAAAAAA))
         if (groupIcon != null) Row(Modifier.padding(top = 16.dp)) { Pill(L("Group icon"), false, groupIcon) }
+        if (face != null) Row(Modifier.padding(top = 16.dp)) { Pill(L("Avatar"), false, face) }
         if (chosen.isNotEmpty()) Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (chosen != mine.first()) Pill(L("Use this one"), true) { val x = chosen; pick = ""; scope.launch(Dispatchers.IO) { runCatching { Engine.usePhoto(key, x) } } }
             Pill(L("Remove"), false) { val x = chosen; pick = ""; scope.launch(Dispatchers.IO) { runCatching { Engine.dropPhoto(key, x) } } }
