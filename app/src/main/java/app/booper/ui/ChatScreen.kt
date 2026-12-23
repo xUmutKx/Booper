@@ -2172,10 +2172,16 @@ private fun QuoteBox(text: String, orig: Message?, mv: Int, modifier: Modifier, 
 private fun ReceiptMenu(msg: Message, open: Boolean, onClose: () -> Unit) {
     DropdownMenu(open, onClose, shape = RoundedCornerShape(20.dp), containerColor = Color.Black, tonalElevation = 0.dp, border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF3A3A3C))) {
         val (d, r) = Native.receiptTimes[msg.id] ?: (0L to 0L)
-        val f = java.text.SimpleDateFormat("dd.MM.yyyy HH:mm", java.util.Locale.getDefault())
+        // today only the time is told, with the seconds while it is within the last hour
+        fun told(x: Long): String {
+            val today = java.util.Calendar.getInstance(); val then = java.util.Calendar.getInstance().apply { timeInMillis = x }
+            val same = today.get(java.util.Calendar.YEAR) == then.get(java.util.Calendar.YEAR) && today.get(java.util.Calendar.DAY_OF_YEAR) == then.get(java.util.Calendar.DAY_OF_YEAR)
+            val pattern = if (!same) "dd.MM.yyyy HH:mm" else if (today.timeInMillis - x < 3_600_000L) "HH:mm:ss" else "HH:mm"
+            return java.text.SimpleDateFormat(pattern, java.util.Locale.getDefault()).format(java.util.Date(x))
+        }
         // an unknown time is before their next message: they had it on the screen by then
         val next = remember(msg.id) { if (r > 0 && d > 0) 0L else Store.messages.value.values.firstOrNull { l -> l.any { it.id == msg.id } }.orEmpty().filter { !it.out && it.ts > msg.ts }.minOfOrNull { it.ts } ?: 0L }
-        fun t(x: Long, known: Boolean) = if (x > 0) f.format(java.util.Date(x)) else if (known && next > 0) "≤ " + f.format(java.util.Date(next)) else if (known) "N/A" else "—"
+        fun t(x: Long, known: Boolean) = if (x > 0) told(x) else if (known && next > 0) "≤ " + told(next) else if (known) "N/A" else "—"
         Column(Modifier.padding(horizontal = 18.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             listOf(Triple(L("Sent at"), t(msg.ts, true), 0), Triple(L("Delivered at"), t(d, msg.delivered || msg.seen), 1), Triple(L("Read at"), t(r, msg.seen), 2)).forEach { (label, time, n) ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
