@@ -481,9 +481,10 @@ private fun MailInbox(user: String, add: () -> Unit, openWeb: (String) -> Unit, 
                 }
             }
             val lift = if (!all && barKeys.size > 1) 66.dp else 14.dp
-            Row(Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = lift).clip(RoundedCornerShape(18.dp)).background(Color.White)
-                .clickable { Nav.push(Screen.MailCompose("", "", "", "")) }.padding(horizontal = 20.dp, vertical = 15.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.Edit, null, tint = Color.Black); Text(L("Compose"), Modifier.padding(start = 10.dp), fontSize = 16.sp, color = Color.Black)
+            // only the pencil, black like the rest: the white button with its word was far too loud
+            Box(Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = lift).size(52.dp).clip(CircleShape).background(Color.Black).border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
+                .clickable { Nav.push(Screen.MailCompose("", "", "", "")) }, contentAlignment = Alignment.Center) {
+                Icon(Icons.Outlined.Edit, L("Compose"), Modifier.size(22.dp), tint = Color.White)
             }
         }
     }
