@@ -606,7 +606,9 @@ object Notifier {
 
     private fun avatarBitmap(src: String?): android.graphics.Bitmap? {
         if (src.isNullOrBlank()) return null
-        synchronized(avatarCache) { avatarCache[src] }?.let { return it }
+        // a picture that was changed keeps its name: the file's time tells them apart
+        val at = src + "@" + (Engine.mediaFile(src)?.lastModified() ?: 0L)
+        synchronized(avatarCache) { avatarCache[at] }?.let { return it }
         val bmp = runCatching {
             val f = Engine.mediaFile(src)?.let { if (src.startsWith("av:") && Engine.isClip(it)) Engine.still(it) else it }
             val raw = if (f != null) android.graphics.BitmapFactory.decodeFile(f.absolutePath)
@@ -615,7 +617,7 @@ object Notifier {
             else null
             raw?.let { circle(it) }
         }.getOrNull()
-        if (bmp != null) synchronized(avatarCache) { if (avatarCache.size > 300) avatarCache.clear(); avatarCache[src] = bmp }
+        if (bmp != null) synchronized(avatarCache) { if (avatarCache.size > 300) avatarCache.clear(); avatarCache[at] = bmp }
         return bmp
     }
     /** AMOLED black circle with a white mark in its middle. */
@@ -669,6 +671,14 @@ object Notifier {
     /** Puts the latest chats (inbox and archive) into Android's share menu; locked and hidden ones stay out. */
     fun publishShare() = worker.execute {
         runCatching {
+            // Android keeps the pictures of conversations it was given once; earlier versions drew a network mark into them
+            val sp = app.getSharedPreferences("booper", 0)
+            if (!sp.getBoolean("shortcutsClean", false)) {
+                val sm = androidx.core.content.pm.ShortcutManagerCompat
+                val old = sm.getShortcuts(app, sm.FLAG_MATCH_CACHED or sm.FLAG_MATCH_DYNAMIC).map { it.id }.filterNot { it.startsWith("home_") }
+                if (old.isNotEmpty()) sm.removeLongLivedShortcuts(app, old)
+                sp.edit().putBoolean("shortcutsClean", true).apply()
+            }
             val enabled = Store.accounts.value.filter { it.enabled }.associateBy { it.id }
             // ones offered earlier that may not be any more
             val gone = androidx.core.content.pm.ShortcutManagerCompat.getDynamicShortcuts(app).map { it.id }

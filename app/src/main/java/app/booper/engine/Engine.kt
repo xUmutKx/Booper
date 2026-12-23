@@ -129,7 +129,7 @@ object Engine {
     private fun photoKey(key: String): String =
         if (key.startsWith("acc|") || File(avatarDir(), hash(key)).exists()) key else Store.linked(key).firstOrNull { File(avatarDir(), hash(it)).exists() } ?: key
     fun setAvatarOverride(key: String, bytes: ByteArray?) {
-        val f = File(avatarDir(), hash(photoKey(key))); if (bytes == null) f.delete() else f.writeBytes(bytes); mediaVersion.value++
+        val f = File(avatarDir(), hash(photoKey(key))); if (bytes == null) f.delete() else f.writeBytes(bytes); mediaVersion.value++; Notifier.publishShare()
     }
     private val clips = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
     /** A profile picture may be a short video too; it is told by its first bytes. */
