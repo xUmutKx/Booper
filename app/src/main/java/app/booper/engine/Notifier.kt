@@ -674,9 +674,9 @@ object Notifier {
             // Android keeps the pictures of conversations it was given once; earlier versions drew a network mark into them
             val sp = app.getSharedPreferences("booper", 0)
             if (!sp.getBoolean("shortcutsClean", false)) {
-                val sm = androidx.core.content.pm.ShortcutManagerCompat
-                val old = sm.getShortcuts(app, sm.FLAG_MATCH_CACHED or sm.FLAG_MATCH_DYNAMIC).map { it.id }.filterNot { it.startsWith("home_") }
-                if (old.isNotEmpty()) sm.removeLongLivedShortcuts(app, old)
+                val flags = androidx.core.content.pm.ShortcutManagerCompat.FLAG_MATCH_CACHED or androidx.core.content.pm.ShortcutManagerCompat.FLAG_MATCH_DYNAMIC
+                val old = androidx.core.content.pm.ShortcutManagerCompat.getShortcuts(app, flags).map { it.id }.filterNot { it.startsWith("home_") }
+                if (old.isNotEmpty()) androidx.core.content.pm.ShortcutManagerCompat.removeLongLivedShortcuts(app, old)
                 sp.edit().putBoolean("shortcutsClean", true).apply()
             }
             val enabled = Store.accounts.value.filter { it.enabled }.associateBy { it.id }
