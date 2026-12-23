@@ -1,5 +1,9 @@
 package app.booper.ui
 
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.material.icons.automirrored.outlined.Send
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Favorite
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.collectAsState
@@ -718,6 +722,7 @@ fun FeedScreen() {
     fun pick(k: String) { picked = k; rsp().edit().putString("feedSrc", k).apply() }
     // posts from subreddits you do not follow, mixed in like on Reddit's own home page
     var suggest by remember { mutableStateOf(sp.getBoolean("feedSuggest", true)) }
+    var igSuggest by remember { mutableStateOf(sp.getBoolean("igSuggest", true)) }
     var spoilers by remember { mutableStateOf(sp.getBoolean("feedSpoilers", false)) }
     var blur by remember { mutableStateOf(sp.getBoolean("feedBlur", true)) }
     val revealed = FeedCache.revealed
@@ -751,7 +756,7 @@ fun FeedScreen() {
     val person = asked.startsWith("u/", true)
     val sub = asked.startsWith("r/", true) || asked.startsWith("c/", true)
     val opened = person || sub
-    fun fits(p: FeedPost) = (opened || if (nsfwOnly) p.nsfw else s.feedNsfwMix || !p.nsfw) && (suggest || !p.suggested) && (person || !RedditFilter.hides(p)) && (opened || src != "rd" || !Places.closed(p.user)) &&
+    fun fits(p: FeedPost) = (opened || if (nsfwOnly) p.nsfw else s.feedNsfwMix || !p.nsfw) && ((if (p.net == Network.INSTAGRAM) igSuggest else suggest) || !p.suggested) && (person || !RedditFilter.hides(p)) && (opened || src != "rd" || !Places.closed(p.user)) &&
         when (src) { "ig" -> p.net == Network.INSTAGRAM; "rd" -> p.net == Network.REDDIT; else -> true } &&
         when (kind) { "pic" -> p.media.any { !it.video }; "video" -> p.media.any { it.video }; "text" -> p.media.isEmpty(); else -> true }
     fun visible(p: FeedPost) = p.id !in cache.hiddenSeen.value && fits(p)
@@ -841,7 +846,8 @@ fun FeedScreen() {
         }
         if (redditDlg) RedditKeyDialog { redditDlg = false; if (it) { rToken = ""; mySubs = null; scope.launch { load(true) } } }
         if (settings) FeedSettings({ settings = false }) {
-            if (talk) {
+            if (src == "ig") SwitchRow(Icons.Outlined.AutoAwesome, L("Suggested posts"), null, igSuggest) { igSuggest = it; sp.edit().putBoolean("igSuggest", it).apply() }
+            if (talk && src == "rd") {
                 SwitchRow(Icons.Outlined.NoAdultContent, L("Only NSFW"), L("Reddit shows only the NSFW subreddits you joined"), nsfwPicked) { revealed.clear(); setNsfw(it) }
                 SwitchRow(Icons.Outlined.BlurOn, L("Blur NSFW"), null, blur) { blur = it; revealed.clear(); sp.edit().putBoolean("feedBlur", it).apply() }
                 SwitchRow(Icons.Outlined.Visibility, L("Show spoilers"), null, spoilers) { spoilers = it; revealed.clear(); sp.edit().putBoolean("feedSpoilers", it).apply() }
@@ -851,11 +857,11 @@ fun FeedScreen() {
             Header(L("Kind of posts"))
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("" to L("All"), "pic" to L("Photos"), "video" to L("Videos"), "text" to L("Only text")).forEach { (k, name) ->
-                    if (k != "text" || talk) FilterChip(kind == k, { kind = k; rsp().edit().putString("feedKind", k).apply() }, { Text(name) }, colors = orange)
+                    if (k != "text" || src == "rd") FilterChip(kind == k, { kind = k; rsp().edit().putString("feedKind", k).apply() }, { Text(name) }, colors = orange)
                 }
             }
             SwitchRow(Icons.Outlined.VisibilityOff, L("Don't show seen posts again"), null, s.feedHideSeen) { v -> app.booper.data.Prefs.update { it.copy(feedHideSeen = v) }; cache.hiddenSeen.value = if (v) SeenPosts.all() else emptySet() }
-            if (talk) {
+            if (talk && src == "rd") {
                 Header(L("Reddit order"))
                 Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("best" to "Best", "hot" to "Hot", "new" to "New", "top" to "Top", "rising" to "Rising").forEach { (k, name) ->
@@ -870,14 +876,16 @@ fun FeedScreen() {
                 MenuRow(Icons.Outlined.Block, L("Reddit filter"), sub = L("Blocked words and people; opens with your lock")) { settings = false; Nav.auth(L("Reddit filter")) { Nav.push(Screen.RedditFilter) } }
             }
             // several Lemmy accounts: one tap changes between them
-            if (Lemmy.accounts.size > 1) {
+            if (src == "rd" && Lemmy.accounts.size > 1) {
                 Header("Lemmy")
                 Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Lemmy.accounts.sortedBy { it.user }.forEach { a -> FilterChip(a.user == Lemmy.user, { Lemmy.use(a.user) }, { Text(a.user) }, colors = orange) }
                 }
             }
+            if (src == "rd") {
             MenuRow(androidx.compose.ui.graphics.vector.ImageVector.vectorResource(app.booper.R.drawable.ic_net_lemmy), "Lemmy", sub = Lemmy.user.ifBlank { L("Sign in; its posts appear together with Reddit") }) { settings = false; lemmyDlg = true }
             MenuRow(Icons.Outlined.Key, "Reddit API") { settings = false; redditDlg = true }
+            }
         }
         if (pages.isEmpty()) Text(L("Add an Instagram or Reddit account to see posts here."), Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         // a locked page that was the last one open shows nothing until it is unlocked
@@ -905,7 +913,8 @@ fun FeedScreen() {
                 return@Column
             }
         }
-        val shown = posts.filter { visible(it) }
+        // pinned people stand in front
+        val shown = posts.filter { visible(it) }.let { l -> if (query.isBlank()) l.sortedByDescending { isPinnedPerson(it.user) } else l }
         if (sub) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(asked, Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             IconButton({ Places.flip(asked) }) { Icon(if (Places.locked(asked)) Icons.Outlined.Lock else Icons.Outlined.LockOpen, L("Lock"), Modifier.size(20.dp)) }
@@ -1029,6 +1038,9 @@ private fun ScrollThumb(state: androidx.compose.foundation.lazy.LazyListState, m
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun PostCard(p: FeedPost, covered: Boolean, reveal: () -> Unit, openSub: (String) -> Unit, whole: Boolean = false, hide: (() -> Unit)? = null, onFlair: ((String) -> Unit)? = null, onOpen: (String) -> Unit) {
+    var talking by remember { mutableStateOf(false) }
+    if (talking) IgCommentSheet(p.id) { talking = false }
+    val likes = androidx.compose.runtime.rememberCoroutineScope()
     var comments by remember { mutableStateOf(false) }
     if (comments) RedditComments(p.link, p.lemmy) { comments = false }
     var sharing by remember { mutableStateOf<GalleryItem?>(null) }
@@ -1040,7 +1052,8 @@ internal fun PostCard(p: FeedPost, covered: Boolean, reveal: () -> Unit, openSub
                 Text(p.user.removePrefix("r/").removePrefix("c/").take(1).uppercase(), color = Color.White, fontWeight = FontWeight.Bold)
             } else NetTile(p.net, 34.dp)
             Column(Modifier.padding(start = 10.dp).weight(1f)) {
-                Text(p.user, Modifier.clickable { if (p.net == Network.REDDIT) openSub(p.user) else igAcc()?.let { Nav.push(Screen.IgProfile(it, p.user)) } }, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                // held: the person is pinned to the front, or let go again
+                Text(p.user, Modifier.combinedClickable(onLongClick = { pinPost(p.user) }) { if (p.net == Network.REDDIT) openSub(p.user) else igAcc()?.let { Nav.push(Screen.IgProfile(it, p.user)) } }, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (p.extra.isNotBlank()) Text(p.extra, if (p.net == Network.REDDIT) Modifier.clickable { openSub(p.extra) } else Modifier, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (p.lemmy != 0L) Icon(androidx.compose.ui.res.painterResource(app.booper.R.drawable.ic_net_lemmy), "Lemmy", Modifier.padding(end = 8.dp).size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1054,6 +1067,7 @@ internal fun PostCard(p: FeedPost, covered: Boolean, reveal: () -> Unit, openSub
                 androidx.compose.material3.DropdownMenu(menu, { menu = false }, containerColor = Color.Black, border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF333333))) {
                     @Composable fun entry(t: String, f: () -> Unit) = androidx.compose.material3.DropdownMenuItem({ Text(t) }, { menu = false; f() })
                     if (hide != null) entry(L("Hide this post")) { hide() }
+                    entry((if (isPinnedPerson(p.user)) L("Unpin") else L("Pin")) + " " + p.user) { pinPost(p.user) }
                     if (p.net == Network.REDDIT && p.nsfw) RedditBlockEntries(p, { menu = false }) { word = true }
                     if (p.link.isNotBlank()) {
                         entry(L("Copy link")) { ctx.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("link", p.link)) }
@@ -1083,7 +1097,8 @@ internal fun PostCard(p: FeedPost, covered: Boolean, reveal: () -> Unit, openSub
         // the pictures turn only on a clearly sideways swipe, so scrolling down the list does not move them
         val base = androidx.compose.ui.platform.LocalViewConfiguration.current
         val firm = remember(base) { object : androidx.compose.ui.platform.ViewConfiguration by base { override val touchSlop: Float get() = base.touchSlop * 4f } }
-        if (p.media.isNotEmpty()) androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalViewConfiguration provides firm) { HorizontalPager(pager, Modifier.fillMaxWidth().aspectRatio(ratio).background(Color.Black)) { i ->
+        if (p.media.isNotEmpty()) Box {
+        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalViewConfiguration provides firm) { HorizontalPager(pager, Modifier.fillMaxWidth().aspectRatio(ratio).background(Color.Black)) { i ->
             val m = p.media[i]
             Box(Modifier.fillMaxSize().clickable { if (covered) reveal() else onOpen(m.url) }, contentAlignment = Alignment.Center) {
                 // system blur needs Android 12; older phones get a plain black cover
@@ -1097,15 +1112,81 @@ internal fun PostCard(p: FeedPost, covered: Boolean, reveal: () -> Unit, openSub
                 }
             }
         } }
-        if (p.media.size > 1) Text("${pager.currentPage + 1}/${p.media.size}", Modifier.padding(start = 12.dp, top = 6.dp), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (p.media.size > 1) Text("${pager.currentPage + 1}/${p.media.size}", Modifier.align(Alignment.TopEnd).padding(10.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 10.dp, vertical = 3.dp), color = Color.White, fontSize = 12.sp)
+        }
         Row(Modifier.padding(horizontal = 12.dp).height(40.dp), verticalAlignment = Alignment.CenterVertically) {
             if (p.net == Network.INSTAGRAM && p.likes != 0L) Text(p.likes.toString() + " likes", Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold) else Box(Modifier.weight(1f))
             val m = p.media.getOrNull(pager.currentPage)
+            if (p.net == Network.INSTAGRAM) {
+                val liked = igLiked[p.id] == true
+                IconButton({
+                    val acc = igAcc() ?: return@IconButton
+                    igLiked[p.id] = !liked
+                    likes.launch {
+                        withContext(Dispatchers.IO) { runCatching { Native.igLike(acc, p.id, !liked) } }
+                            .onFailure { igLiked[p.id] = liked; android.widget.Toast.makeText(app.booper.engine.Engine.appContext(), it.message, android.widget.Toast.LENGTH_SHORT).show() }
+                    }
+                }) { Icon(if (liked) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder, L("Like"), Modifier.size(22.dp), tint = if (liked) Color(0xFFFF3B5C) else Color.White) }
+                IconButton({ talking = true }) { Icon(Icons.Outlined.ModeComment, L("Comments"), Modifier.size(22.dp)) }
+            }
             if (p.net == Network.REDDIT) IconButton({ comments = true }) { Icon(Icons.Outlined.ModeComment, L("Comments"), Modifier.size(22.dp)) }
             if (m != null || p.link.isNotBlank()) IconButton({ sharing = GalleryItem(m?.url.orEmpty(), m?.video == true, link = p.link) }) { Icon(Icons.Outlined.Share, L("Share"), Modifier.size(22.dp)) }
         }
         if (p.media.isNotEmpty()) caption()
         if (!talk && p.flair.isNotBlank()) Text(p.flair, Modifier.padding(start = 12.dp, top = 6.dp).border(1.dp, MaterialTheme.colorScheme.outline, CircleShape).padding(horizontal = 10.dp, vertical = 3.dp), fontSize = 12.sp, maxLines = 1)
+    }
+}
+
+/** Hearts on Instagram posts, by post id. */
+internal val igLiked = androidx.compose.runtime.mutableStateMapOf<String, Boolean>()
+
+private fun pinPost(who: String) {
+    togglePinnedPerson(who)
+    android.widget.Toast.makeText(app.booper.engine.Engine.appContext(), if (isPinnedPerson(who)) L("Pinned") else L("Unpinned"), android.widget.Toast.LENGTH_SHORT).show()
+}
+
+/** The comments of an Instagram post, and a field to write one. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun IgCommentSheet(post: String, close: () -> Unit) {
+    val acc = igAcc() ?: return
+    var list by remember(post) { mutableStateOf<List<Pair<String, String>>?>(null) }
+    var err by remember(post) { mutableStateOf("") }
+    var typed by remember(post) { mutableStateOf("") }
+    var round by remember(post) { mutableStateOf(0) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    LaunchedEffect(post, round) {
+        withContext(Dispatchers.IO) { runCatching { val a = org.json.JSONArray(Native.igComments(acc, post)); (0 until a.length()).map { a.getJSONObject(it).let { o -> o.optString("user") to o.optString("text") } } } }
+            .onSuccess { list = it }.onFailure { err = it.message ?: "Instagram"; if (list == null) list = emptyList() }
+    }
+    Amoled {
+    androidx.compose.material3.ModalBottomSheet(close, containerColor = Color.Black, contentColor = Color.White, sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        val most = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.62f).dp
+        val l = list
+        if (l == null) Text("…", Modifier.fillMaxWidth().padding(30.dp))
+        else if (l.isEmpty()) Text(err.ifBlank { L("No comments") }, Modifier.fillMaxWidth().padding(30.dp))
+        else androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxWidth().heightIn(max = most)) {
+            items(l.size) { i ->
+                val (user, text) = l[i]
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                    Text(user, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = nameColor(user))
+                    Text(text, Modifier.padding(top = 2.dp), fontSize = 14.sp)
+                }
+            }
+        }
+        fun send() {
+            val t = typed.trim(); if (t.isEmpty()) return
+            typed = ""
+            scope.launch {
+                withContext(Dispatchers.IO) { runCatching { Native.igComment(acc, post, t) } }
+                    .onSuccess { round++ }.onFailure { typed = t; android.widget.Toast.makeText(app.booper.engine.Engine.appContext(), it.message, android.widget.Toast.LENGTH_SHORT).show() }
+            }
+        }
+        Row(Modifier.fillMaxWidth().imePadding().navigationBarsPadding().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            androidx.compose.material3.OutlinedTextField(typed, { typed = it }, Modifier.weight(1f), maxLines = 4, shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp), placeholder = { Text(L("Add a comment")) })
+            IconButton({ send() }, enabled = typed.isNotBlank()) { Icon(Icons.AutoMirrored.Outlined.Send, L("Send")) }
+        }
+    }
     }
 }
 

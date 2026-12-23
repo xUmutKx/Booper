@@ -376,6 +376,10 @@ object Native : Listener {
     fun igProfile(acc: String, user: String): String = Mobile.igProfile(acc, user)
     fun igUserPosts(acc: String, id: String, maxId: String): String = Mobile.igUserPosts(acc, id, maxId)
     fun igStoryLike(acc: String, media: String, on: Boolean) = Mobile.igStoryLike(acc, media, on)
+    fun igLike(acc: String, media: String, on: Boolean) = Mobile.igLike(acc, media, on)
+    fun igComments(acc: String, media: String): String = Mobile.igComments(acc, media)
+    fun igComment(acc: String, media: String, text: String) = Mobile.igComment(acc, media, text)
+    fun igStoryReply(acc: String, media: String, text: String) = Mobile.igStoryReply(acc, media, text)
     fun communities(acc: String): String = runCatching { Mobile.communities(acc, Store.account(acc)?.network?.id ?: "") }.getOrDefault("[]")
     fun groupDetails(key: String): String = runCatching { Mobile.groupDetails(key.substringBefore('|'), net(key), chatId(key)) }.getOrDefault("{}")
     /** Group management; returns "ok"/invite link, or throws with the network's error. */

@@ -84,8 +84,9 @@ internal class IgPerson(o: JSONObject) {
 
 internal fun igFeedPost(p: JSONObject): FeedPost {
     val m = p.optJSONArray("media") ?: JSONArray()
+    if (p.optBoolean("liked")) igLiked[p.optString("id")] = true
     return FeedPost(p.optString("id"), p.optString("user"), p.optString("pic"), p.optString("caption"), p.optLong("likes"), p.optLong("ts"),
-        (0 until m.length()).map { FeedMedia(m.getJSONObject(it).optString("url"), m.getJSONObject(it).optString("type") == "video") }, link = p.optString("link"))
+        (0 until m.length()).map { FeedMedia(m.getJSONObject(it).optString("url"), m.getJSONObject(it).optString("type") == "video") }, link = p.optString("link"), suggested = p.optBoolean("suggested"))
 }
 
 /** What a profile page has loaded; kept for a few people, so coming back from a picture does not load it again. */

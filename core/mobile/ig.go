@@ -1111,6 +1111,8 @@ type igPost struct {
 	Pic     string        `json:"pic"`
 	Caption string        `json:"caption"`
 	Likes   int64         `json:"likes"`
+	Liked   bool          `json:"liked"`
+	Suggest bool          `json:"suggested"`
 	TS      int64         `json:"ts"`
 	Media   []igPostMedia `json:"media"`
 	Link    string        `json:"link"`
@@ -1135,6 +1137,10 @@ func igPostOf(m map[string]any) (igPost, bool) {
 	p := igPost{ID: str(m["pk"]), User: str(u["username"]), Pic: str(u["profile_pic_url"]), Likes: num(m["like_count"]), TS: num(m["taken_at"]) * 1000}
 	if p.ID == "" {
 		p.ID = str(m["id"])
+	}
+	p.Liked = igYes(m["has_liked"])
+	if fs := obj(u["friendship_status"]); fs != nil && fs["following"] != nil {
+		p.Suggest = !igYes(fs["following"])
 	}
 	p.Caption = str(obj(m["caption"])["text"])
 	if code := str(m["code"]); code != "" {

@@ -1,5 +1,9 @@
 package app.booper.ui
 
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.material.icons.automirrored.outlined.Send
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Download
 import kotlinx.coroutines.launch
 import androidx.compose.material.icons.outlined.Share
@@ -96,6 +100,17 @@ private fun storyPrefs() = app.booper.engine.Engine.appContext().getSharedPrefer
 fun hiddenStories(): Set<String> = storyPrefs().getStringSet("hiddenStories", emptySet()) ?: emptySet()
 fun toggleHiddenStory(who: String) { val s = hiddenStories(); storyPrefs().edit().putStringSet("hiddenStories", if (who in s) s - who else s + who).apply() }
 
+/** People pinned to the front: their stories and their posts come first. */
+private val pinned = mutableStateOf<Set<String>?>(null)
+private fun pinnedSet(): Set<String> = pinned.value ?: (storyPrefs().getStringSet("pinnedPeople", emptySet())?.toSet() ?: emptySet())
+fun isPinnedPerson(who: String) = who.lowercase() in pinnedSet()
+fun togglePinnedPerson(who: String) {
+    val s = pinnedSet(); val k = who.lowercase()
+    val new = if (k in s) s - k else s + k
+    storyPrefs().edit().putStringSet("pinnedPeople", new).apply()
+    pinned.value = new
+}
+
 /** Instagram story tray, fetched without sending "seen". */
 fun igStoryGroups(): List<StoryGroup> = Store.accounts.value.filter { it.enabled && it.network == app.booper.data.Network.INSTAGRAM }.flatMap { a ->
     runCatching {
@@ -132,7 +147,7 @@ fun storyGroups(): List<StoryGroup> {
     return out.sortedByDescending { it.last }
 }
 
-fun sortStories(l: List<StoryGroup>) = l.sortedWith(compareBy<StoryGroup> { it.hidden }.thenByDescending { it.last })
+fun sortStories(l: List<StoryGroup>) = l.sortedWith(compareBy<StoryGroup> { it.hidden }.thenByDescending { isPinnedPerson(it.who) }.thenByDescending { it.last })
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
@@ -141,7 +156,7 @@ fun StoriesScreen() {
     var ig by remember { mutableStateOf(listOf<StoryGroup>()) }
     var hv by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) { ig = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { igStoryGroups() } }
-    val groups = remember(msgs, ig, hv) { sortStories(storyGroups() + ig) }
+    val groups = remember(msgs, ig, hv, pinned.value) { sortStories(storyGroups() + ig) }
     var open by remember { mutableStateOf<Int?>(null) }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -195,13 +210,16 @@ fun StoryViewer(groups: List<StoryGroup>, start: Int, onClose: () -> Unit) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     var held by remember { mutableStateOf(false) }
     var sharing by remember { mutableStateOf(false) }
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
     val video = remember(gi, ii) { VideoState() }
     val progress = remember(gi, ii) { Animatable(0f) }
     val md = m.media.firstOrNull()
     val isVideo = md != null && (md.type == "video" || "#v=" in md.src)
     val vsrc = md?.src?.let { if (!isVideo) null else if ("#v=" in it) it.substringAfter("#v=") else Engine.mediaFile(it.replace(".thumb.jpg", ".mp4"))?.absolutePath }
     val extra = storyExtra[m.id]
-    val paused = held || sharing
+    var typing by remember(gi) { mutableStateOf(false) }
+    var reply by remember(gi, ii) { mutableStateOf("") }
+    val paused = held || sharing || typing
     var clean by remember { mutableStateOf(false) }
     LaunchedEffect(held) { if (held) kotlinx.coroutines.delay(220); clean = held }
     LaunchedEffect(gi, ii, paused) {
@@ -240,18 +258,22 @@ fun StoryViewer(groups: List<StoryGroup>, start: Int, onClose: () -> Unit) {
             // holding pauses and clears the screen
             if (!clean) {
                 Column(Modifier.fillMaxWidth().padding(10.dp)) {
+                    val many = g.items.size > 15
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        g.items.indices.forEach { k ->
+                        (if (many) listOf(ii) else g.items.indices.toList()).forEach { k ->
                             Box(Modifier.weight(1f).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.3f))) {
                                 Box(Modifier.fillMaxHeight().fillMaxWidth(if (k < ii) 1f else if (k == ii) progress.value.coerceIn(0f, 1f) else 0f).background(Color.White))
                             }
                         }
                     }
+                    fun tm(ms: Int) = "%d:%02d".format(ms / 60000, (ms / 1000) % 60)
+                    val told = listOfNotNull(if (many) "${ii + 1}/${g.items.size}" else null, if (vsrc != null && video.dur > 0) tm(video.pos) + " / " + tm(video.dur) else null)
+                    if (told.isNotEmpty()) Text(told.joinToString("   "), Modifier.align(Alignment.End).padding(top = 6.dp).clip(RoundedCornerShape(10.dp)).background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 8.dp, vertical = 2.dp), color = Color.White, fontSize = 12.sp)
                     Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                         // the picture and the name open the person's profile
                         val person = if (extra != null) Modifier.clickable { onClose(); Nav.push(Screen.IgProfile(extra.acc, g.who)) } else Modifier
                         Box(person) { StoryRing(g.who, 34, g.pic, false, g.network, g.close) }; Spacer(Modifier.width(10.dp))
-                        Column(Modifier.weight(1f).then(person)) { Text(g.who, color = Color.White, fontWeight = FontWeight.SemiBold); Text(m.time + " · " + L("they are not told"), color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp, maxLines = 1) }
+                        Column(Modifier.weight(1f).then(person)) { Text(g.who, color = Color.White, fontWeight = FontWeight.SemiBold); Text(m.time, color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp, maxLines = 1) }
                         if (extra != null && extra.media.isNotBlank()) {
                             val liked = storyLikes[extra.media] == true
                             IconButton({
@@ -269,8 +291,26 @@ fun StoryViewer(groups: List<StoryGroup>, start: Int, onClose: () -> Unit) {
                         IconButton(onClose) { Icon(Icons.Outlined.Close, null, tint = Color.White) }
                     }
                 }
+                if (extra != null && extra.media.isNotBlank()) Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().imePadding().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    fun answer() {
+                        val t = reply.trim(); if (t.isEmpty()) return
+                        reply = ""; focus.clearFocus()
+                        scope.launch {
+                            val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { app.booper.engine.Native.igStoryReply(extra.acc, extra.media, t) } }
+                            r.onFailure { reply = t }
+                            android.widget.Toast.makeText(ctx, r.exceptionOrNull()?.message ?: L("Sent"), android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    androidx.compose.material3.OutlinedTextField(reply, { reply = it }, Modifier.weight(1f).onFocusChanged { typing = it.isFocused }, singleLine = true, shape = RoundedCornerShape(28.dp),
+                        placeholder = { Text(L("Send message"), color = Color.White.copy(alpha = 0.7f)) },
+                        colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White, cursorColor = Color.White,
+                            focusedBorderColor = Color.White, unfocusedBorderColor = Color.White.copy(alpha = 0.5f), focusedContainerColor = Color.Black.copy(alpha = 0.6f), unfocusedContainerColor = Color.Black.copy(alpha = 0.35f)),
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Send),
+                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSend = { answer() }))
+                    if (reply.isNotBlank()) IconButton({ answer() }) { Icon(Icons.AutoMirrored.Outlined.Send, L("Send"), tint = Color.White) }
+                }
                 if (extra != null && extra.post.isNotBlank()) Text(L("View post"), color = Color.Black, fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp).clip(RoundedCornerShape(22.dp)).background(Color.White)
+                    modifier = Modifier.align(Alignment.BottomCenter).imePadding().padding(bottom = 84.dp).clip(RoundedCornerShape(22.dp)).background(Color.White)
                         .clickable { onClose(); Nav.push(Screen.IgPost(extra.acc, extra.post)) }.padding(horizontal = 22.dp, vertical = 11.dp))
             }
         }
@@ -306,23 +346,34 @@ fun StoriesRow() {
     var ig by igStoryCache
     LaunchedEffect(Unit) { val new = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { igStoryGroups() }; if (new.isNotEmpty()) ig = new }
     var hv by remember { mutableIntStateOf(0) }
-    val groups = remember(msgs, ig, hv) { sortStories(storyGroups() + ig) }
-    var open by remember { mutableStateOf<Int?>(null) }
+    val groups = remember(msgs, ig, hv, pinned.value) { sortStories(storyGroups() + ig) }
+    var open by remember { mutableStateOf<Pair<List<StoryGroup>, Int>?>(null) }
     var menu by remember { mutableStateOf<StoryGroup?>(null) }
     if (groups.isEmpty()) return
-    androidx.compose.foundation.lazy.LazyRow(Modifier.fillMaxWidth().padding(vertical = 6.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        items(groups.size) { i ->
-            Column(Modifier.width(64.dp).combinedClickable(onClick = { open = i }, onLongClick = { menu = groups[i] }), horizontalAlignment = Alignment.CenterHorizontally) {
-                StoryRing(groups[i].who, 58, groups[i].pic, groups[i].hidden, groups[i].network, groups[i].close)
-                Text(groups[i].who, fontSize = 11.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+    // Instagram on one line, WhatsApp and the others on the next
+    Column {
+    listOf(groups.filter { it.network == app.booper.data.Network.INSTAGRAM }, groups.filter { it.network != app.booper.data.Network.INSTAGRAM }).filter { it.isNotEmpty() }.forEach { line ->
+        androidx.compose.foundation.lazy.LazyRow(Modifier.fillMaxWidth().padding(vertical = 6.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(line.size) { i ->
+                Column(Modifier.width(64.dp).combinedClickable(onClick = { open = line to i }, onLongClick = { menu = line[i] }), horizontalAlignment = Alignment.CenterHorizontally) {
+                    StoryRing(line[i].who, 58, line[i].pic, line[i].hidden, line[i].network, line[i].close)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (isPinnedPerson(line[i].who)) Icon(Icons.Outlined.PushPin, L("Pinned"), Modifier.padding(end = 2.dp).size(11.dp))
+                        Text(line[i].who, fontSize = 11.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    }
+                }
             }
         }
     }
-    open?.let { i -> StoryViewer(groups, i) { open = null } }
+    }
+    open?.let { (line, i) -> StoryViewer(line, i) { open = null } }
     menu?.let { g ->
         androidx.compose.material3.AlertDialog(onDismissRequest = { menu = null }, confirmButton = { androidx.compose.material3.TextButton({ menu = null }) { Text(L("Close")) } },
             title = { Text(g.who) }, text = {
-                MenuRow(if (g.hidden) Icons.Outlined.Notifications else Icons.Outlined.NotificationsOff, if (g.hidden) L("Unmute stories") else L("Mute stories")) { toggleHiddenStory(g.who); hv++; menu = null }
+                Column {
+                    MenuRow(Icons.Outlined.PushPin, if (isPinnedPerson(g.who)) L("Unpin") else L("Pin")) { togglePinnedPerson(g.who); menu = null }
+                    MenuRow(if (g.hidden) Icons.Outlined.Notifications else Icons.Outlined.NotificationsOff, if (g.hidden) L("Unmute stories") else L("Mute stories")) { toggleHiddenStory(g.who); hv++; menu = null }
+                }
             })
     }
 }
