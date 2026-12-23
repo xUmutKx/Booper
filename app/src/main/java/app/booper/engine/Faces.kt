@@ -18,13 +18,17 @@ object Faces {
     const val LETTERS = 0
     const val SIMPLE = 1
     const val DRAWN = 2
+    const val COLOUR = 3
     private var read: Int? by mutableStateOf(null)
     /** What people without a photo are shown as. */
     var style: Int
-        get() = read ?: sp().getInt("faceStyle", LETTERS)
+        get() = read ?: sp().getInt("faceStyle", SIMPLE)
         set(v) { read = v; sp().edit().putInt("faceStyle", v).apply() }
 
-    private val grounds = intArrayOf(0xFF000000.toInt(), 0xFF1C1C1E.toInt(), 0xFF3A3A3C.toInt(), 0xFF636366.toInt(), 0xFFAEAEB2.toInt(), 0xFFF2F2F7.toInt())
+    private val grounds = intArrayOf(0xFF000000.toInt(), 0xFF1C1C1E.toInt(), 0xFF3A3A3C.toInt(), 0xFF636366.toInt(), 0xFFAEAEB2.toInt(), 0xFFF2F2F7.toInt(),
+        0xFFE5484D.toInt(), 0xFFF76808.toInt(), 0xFFD9A400.toInt(), 0xFF30A46C.toInt(), 0xFF12A594.toInt(), 0xFF0090FF.toInt(), 0xFF6E56CF.toInt(), 0xFFD6409F.toInt())
+    /** From here on the backgrounds are colours; before it greys. */
+    private const val GREYS = 6
     private const val SHOULDERS = "M17 100 C19 74 35 65 50 65 C65 65 81 74 83 100 Z"
     private const val HEAD = "M32 40 a18 19 0 1 0 36 0 a18 19 0 1 0 -36 0 Z"
     /** Neither, short hair, long hair, a bun, curls: drawn behind the head, then on it. */
@@ -74,23 +78,27 @@ object Faces {
         "M18 100 C20 74 34 68 42 66 L50 72 L58 66 C66 68 80 74 82 100 M50 72 L46 78 L50 96 L54 78 Z")
 
     /** How many there are of each part. Simple: background, person, extra. Drawn: head, hair or hat, glasses, mouth, clothes. */
-    fun counts(style: Int) = if (style == SIMPLE) listOf(grounds.size, behind.size, extras.size) else listOf(heads.size, tops.size, glasses.size, mouths.size, clothes.size)
+    fun counts(style: Int) = if (style != DRAWN) listOf(grounds.size, behind.size, extras.size) else listOf(heads.size, tops.size, glasses.size, mouths.size, clothes.size)
 
     /** The face a name gets by itself, the same every time. */
     fun of(name: String, style: Int = this.style): IntArray {
         var h = Engine.hash(name.trim().lowercase()).hashCode().toLong() and 0xffffffffL
         val n = counts(style)
-        // by itself a simple figure stays on the darker greys
-        return IntArray(n.size) { i -> (h % n[i]).toInt().also { h /= n[i] } }.also { if (style == SIMPLE) it[0] %= 4 }
+        val f = IntArray(n.size) { i -> (h % n[i]).toInt().also { h /= n[i] } }
+        // by itself a figure stays on the darker greys, or on a colour
+        if (style == SIMPLE) f[0] %= 4
+        if (style == COLOUR) f[0] = GREYS + f[0] % (grounds.size - GREYS)
+        return f
     }
 
     private fun simple(c: Canvas, face: IntArray) {
         val ground = Math.floorMod(face[0], grounds.size)
-        val dark = ground < 4
+        val colour = ground >= GREYS
+        val dark = ground < 4 || colour
         fun paint(v: Int) = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = v }
         val back = paint(grounds[ground])
         val skin = paint(if (dark) 0xFFF2F2F7.toInt() else 0xFF1C1C1E.toInt())
-        val soft = paint(if (dark) 0xFF8E8E93.toInt() else 0xFF48484A.toInt())
+        val soft = paint(if (colour) 0xFF1C1C1E.toInt() else if (dark) 0xFF8E8E93.toInt() else 0xFF48484A.toInt())
         val gap = Paint(back).apply { style = Paint.Style.STROKE; strokeWidth = 2.4f; strokeJoin = Paint.Join.ROUND }
         fun part(d: String, p: Paint) {
             if (d.isEmpty()) return

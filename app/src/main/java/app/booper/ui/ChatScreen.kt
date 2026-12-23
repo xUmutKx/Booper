@@ -529,14 +529,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
         Native.sendPoll(key, q, o, multi) { err -> if (err != null) Toast.makeText(ctx, err, Toast.LENGTH_LONG).show() }
     }
     var locSheet by remember { mutableStateOf(false) }
-    var pendingLive by remember { mutableStateOf<Boolean?>(null) }
-    val locPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r ->
-        val live = pendingLive; pendingLive = null
-        if (live != null && r.values.any { it }) Native.shareLocation(key, live) else if (live != null) Toast.makeText(ctx, L("Location unavailable (allow location permission)"), Toast.LENGTH_SHORT).show()
-    }
-    if (locSheet) AlertDialog(onDismissRequest = { locSheet = false }, title = { Text(L("Location")) }, text = { Text(L("Share your location")) },
-        confirmButton = { TextButton({ locSheet = false; pendingLive = true; locPerm.launch(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION)) }) { Text(L("Live (15 min)")) } },
-        dismissButton = { TextButton({ locSheet = false; pendingLive = false; locPerm.launch(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION)) }) { Text(L("Current location")) } })
+    if (locSheet) LocationSheet(key, acc?.network == Network.WHATSAPP || acc?.network == Network.TELEGRAM) { locSheet = false }
     val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(30)) { l ->
         if (l.isNotEmpty()) {
             // skip pictures that cannot be opened (broken files, unsupported formats) instead of queueing a black preview

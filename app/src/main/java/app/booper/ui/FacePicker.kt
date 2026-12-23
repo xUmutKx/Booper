@@ -41,15 +41,20 @@ import app.booper.engine.Faces
 internal fun DrawnFace(face: IntArray, size: Dp) =
     Canvas(Modifier.size(size).clip(CircleShape)) { drawIntoCanvas { Faces.draw(it.nativeCanvas, this.size.width, face) } }
 
-/** A picture for someone: suggestions in the two styles, put together part by part, or one from the gallery. */
+/** A picture for someone: suggestions in three styles, put together part by part, or one from the gallery. */
 @Composable
 fun FacePicker(key: String, name: String, gallery: () -> Unit, onDismiss: () -> Unit) {
     val had = remember(key) { Faces.chosen(key) }
-    var style by remember(key) { mutableStateOf(if (had?.size == 5 || had == null && Faces.style == Faces.DRAWN) Faces.DRAWN else Faces.SIMPLE) }
+    var style by remember(key) { mutableStateOf(when {
+        had == null -> if (Faces.style == Faces.LETTERS) Faces.SIMPLE else Faces.style
+        had.size == 5 -> Faces.DRAWN
+        had[0] >= 6 -> Faces.COLOUR
+        else -> Faces.SIMPLE
+    }) }
     var face by remember(key) { mutableStateOf(had ?: Faces.of(name, style)) }
     var round by remember(key) { mutableStateOf(0) }
     val ideas = remember(style, round) { (0 until 8).map { Faces.of("$name $round $it", style) } }
-    val parts = if (style == Faces.SIMPLE) listOf(L("Background"), L("Person"), L("Extra")) else listOf(L("Head"), L("Hair and hat"), L("Glasses"), L("Mouth"), L("Clothes"))
+    val parts = if (style != Faces.DRAWN) listOf(L("Background"), L("Person"), L("Extra")) else listOf(L("Head"), L("Hair and hat"), L("Glasses"), L("Mouth"), L("Clothes"))
     fun step(i: Int, by: Int) { face = face.copyOf().also { it[i] = Math.floorMod(it[i] + by, Faces.counts(style)[i]) } }
     fun kind(s: Int) { if (s != style) { style = s; face = Faces.of(name, s) } }
     AlertDialog(onDismissRequest = onDismiss, containerColor = Color.Black, title = { Text(L("Set profile picture")) },
@@ -60,6 +65,7 @@ fun FacePicker(key: String, name: String, gallery: () -> Unit, onDismiss: () -> 
                 Box(Modifier.border(1.dp, Color.White.copy(alpha = 0.3f), CircleShape)) { DrawnFace(face, 120.dp) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Pill(L("Simple"), style == Faces.SIMPLE) { kind(Faces.SIMPLE) }
+                    Pill(L("Colour"), style == Faces.COLOUR) { kind(Faces.COLOUR) }
                     Pill(L("Drawn"), style == Faces.DRAWN) { kind(Faces.DRAWN) }
                 }
                 ideas.chunked(4).forEach { line ->

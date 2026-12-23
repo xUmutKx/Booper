@@ -1379,7 +1379,7 @@ func (a *waAccount) typing(chat string, on bool) {
 var liveIDs = map[string]string{}
 
 // sendLocation sends a static location, or starts/updates a live location (same message id, rising sequence).
-func (a *waAccount) sendLocation(chat string, lat, lng float64, live bool, seq int64) error {
+func (a *waAccount) sendLocation(chat string, lat, lng float64, live bool, seq int64, period int) error {
 	if err := a.init(); err != nil {
 		return err
 	}
@@ -1414,7 +1414,7 @@ func (a *waAccount) sendLocation(chat string, lat, lng float64, live bool, seq i
 	if err == nil {
 		// every update is the same message, so it moves in place; it keeps the time it was first sent
 		first := a.liveFrom
-		m := jMsg{ID: resp.ID, Out: true, Text: liveText(lat, lng, resp.Timestamp, 15*60), Time: hm(first), Date: dmy(first), TS: first.UnixMilli()}
+		m := jMsg{ID: resp.ID, Out: true, Text: liveText(lat, lng, resp.Timestamp, period), Time: hm(first), Date: dmy(first), TS: first.UnixMilli()}
 		emit("message", a.id, map[string]any{"chat": chat, "msg": m})
 	}
 	return err

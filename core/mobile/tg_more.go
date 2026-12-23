@@ -196,7 +196,7 @@ func (a *tgAccount) edited(m *tg.Message) {
 }
 
 // sendLocation sends a location; a live one is started with seq 1 and moved by editing its message.
-func (a *tgAccount) sendLocation(chat string, lat, lng float64, live bool, seq int64) error {
+func (a *tgAccount) sendLocation(chat string, lat, lng float64, live bool, seq int64, period int) error {
 	if err := a.waitReady(); err != nil {
 		return err
 	}
@@ -205,7 +205,12 @@ func (a *tgAccount) sendLocation(chat string, lat, lng float64, live bool, seq i
 		return err
 	}
 	at := &tg.InputGeoPoint{Lat: lat, Long: lng}
-	const period = 15 * 60
+	if period < 60 {
+		period = 15 * 60 // Telegram takes nothing shorter than a minute
+	}
+	if period > 86400 {
+		period = 86400
+	}
 	a.mu.Lock()
 	id := a.liveMsg[chat]
 	a.mu.Unlock()

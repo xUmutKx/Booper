@@ -115,7 +115,8 @@ class SyncService : Service() {
             c.getSystemService(AlarmManager::class.java).setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + 15 * 60_000L, wakeIntent(c))
         }
         fun start(c: Context) {
-            if (!Prefs.v.backgroundSync || Store.accounts.value.isEmpty()) return
+            // a live location runs in the service also when background sync is off
+            if ((!Prefs.v.backgroundSync && app.booper.engine.Native.sharing.isEmpty()) || Store.accounts.value.isEmpty()) return
             scheduleWake(c)
             if (QuietKeep.works(c) && runCatching { c.startService(Intent(c, SyncService::class.java)) }.getOrNull() != null) return
             runCatching { androidx.core.content.ContextCompat.startForegroundService(c, Intent(c, SyncService::class.java).putExtra("fg", true)) }

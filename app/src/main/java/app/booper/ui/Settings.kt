@@ -825,8 +825,9 @@ fun CustomizeScreen() {
         item {
             Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp)) {
                 Text(L("People without a photo"), fontSize = 16.sp)
-                Row(Modifier.padding(top = 8.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
-                    listOf(L("Letters"), L("Simple"), L("Drawn")).forEachIndexed { i, n -> Pill(n, app.booper.engine.Faces.style == i) { app.booper.engine.Faces.style = i } }
+                Row(Modifier.padding(top = 8.dp).horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+                    listOf(L("Simple") to app.booper.engine.Faces.SIMPLE, L("Colour") to app.booper.engine.Faces.COLOUR, L("Drawn") to app.booper.engine.Faces.DRAWN, L("Letters") to app.booper.engine.Faces.LETTERS)
+                        .forEach { (n, v) -> Pill(n, app.booper.engine.Faces.style == v) { app.booper.engine.Faces.style = v } }
                 }
             }
         }

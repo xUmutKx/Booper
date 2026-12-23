@@ -51,6 +51,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -88,11 +90,18 @@ private fun my(lat: Double) = Math.toRadians(lat).let { r -> (1 - Math.log(Math.
 
 private const val TILE = 180
 
+/** OpenStreetMap turned AMOLED black: grey is inverted so that the land, its lightest large area, ends up black. */
+private val night = ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(
+    -0.34f, -0.68f, -0.13f, 0f, 275f,
+    -0.34f, -0.68f, -0.13f, 0f, 275f,
+    -0.34f, -0.68f, -0.13f, 0f, 275f,
+    0f, 0f, 0f, 1f, 0f)))
+
 /** OpenStreetMap around ([x], [y]) in map units, with the pin at ([px], [py]). */
 @Composable
 private fun TileMap(x: Double, y: Double, px: Double, py: Double, zoom: Int, live: Boolean, modifier: Modifier) {
     val ctx = LocalContext.current
-    BoxWithConstraints(modifier.clipToBounds().background(Color(0xFFD9D9D9))) {
+    BoxWithConstraints(modifier.clipToBounds().background(Color.Black)) {
         val ts = with(LocalDensity.current) { TILE.dp.toPx() }.roundToInt()
         val n = 1 shl zoom
         val w = constraints.maxWidth; val h = constraints.maxHeight
@@ -102,13 +111,13 @@ private fun TileMap(x: Double, y: Double, px: Double, py: Double, zoom: Int, liv
             if (ty < 0 || ty >= n) continue
             androidx.compose.runtime.key(zoom, tx, ty) {
                 val req = remember { ImageRequest.Builder(ctx).data("https://tile.openstreetmap.org/$zoom/${Math.floorMod(tx, n)}/$ty.png").setHeader("User-Agent", "BooperAndroid/0.2").build() }
-                AsyncImage(req, null, Modifier.offset { IntOffset((tx.toLong() * ts - left).roundToInt(), (ty.toLong() * ts - top).roundToInt()) }.size(size))
+                AsyncImage(req, null, colorFilter = night, modifier = Modifier.offset { IntOffset((tx.toLong() * ts - left).roundToInt(), (ty.toLong() * ts - top).roundToInt()) }.size(size))
             }
         }
         val half = with(LocalDensity.current) { 11.dp.toPx() }
         Box(Modifier.offset { IntOffset((px * n * ts - left - half).roundToInt(), (py * n * ts - top - half).roundToInt()) }.size(22.dp).clip(CircleShape)
             .background(if (live) Color(0xFF1FA855) else Color(0xFFE5484D)).border(3.dp, Color.White, CircleShape))
-        Text("© OpenStreetMap", Modifier.align(Alignment.BottomEnd).background(Color.White.copy(alpha = 0.7f)).padding(horizontal = 4.dp), color = Color.Black, fontSize = 9.sp, lineHeight = 12.sp)
+        Text("© OpenStreetMap", Modifier.align(Alignment.BottomEnd).background(Color.Black.copy(alpha = 0.7f)).padding(horizontal = 4.dp), color = Color.LightGray, fontSize = 9.sp, lineHeight = 12.sp)
     }
 }
 

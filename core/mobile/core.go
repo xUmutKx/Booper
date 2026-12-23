@@ -505,12 +505,12 @@ func Typing(acc, network, chat string, on bool) {
 }
 
 // SendLocation sends coordinates (WhatsApp). live=true streams a live location; seq starts at 1.
-func SendLocation(acc, network, chat string, lat, lng float64, live bool, seq int64) error {
+func SendLocation(acc, network, chat string, lat, lng float64, live bool, seq int64, period int) error {
 	if network == "whatsapp" {
-		return waEnsure(acc).sendLocation(chat, lat, lng, live, seq)
+		return waEnsure(acc).sendLocation(chat, lat, lng, live, seq, period)
 	}
 	if network == "telegram" {
-		return tgEnsure(acc).sendLocation(chat, lat, lng, live, seq)
+		return tgEnsure(acc).sendLocation(chat, lat, lng, live, seq, period)
 	}
 	return fmt.Errorf("not supported")
 }

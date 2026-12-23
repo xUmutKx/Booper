@@ -262,7 +262,7 @@ object Native : Listener {
     @android.annotation.SuppressLint("MissingPermission")
     private fun fixes(everyMs: Long) = kotlinx.coroutines.flow.callbackFlow<android.location.Location> {
         val lm = appCtx.getSystemService(android.location.LocationManager::class.java)
-        val on = lm.getProviders(true).filter { it == android.location.LocationManager.GPS_PROVIDER || it == android.location.LocationManager.NETWORK_PROVIDER }
+        val on = lm.getProviders(true).filter { it == android.location.LocationManager.GPS_PROVIDER || it == android.location.LocationManager.NETWORK_PROVIDER || it == "fused" }
         on.mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }.filter { System.currentTimeMillis() - it.time < 60_000 }.minByOrNull { it.accuracy }?.let { trySend(it) }
         var best: android.location.Location? = null
         val l = object : android.location.LocationListener {
@@ -277,34 +277,54 @@ object Native : Listener {
             @Deprecated("old Android") override fun onStatusChanged(p: String?, s: Int, e: android.os.Bundle?) {}
         }
         on.forEach { p -> runCatching { lm.requestLocationUpdates(p, everyMs, 0f, l, android.os.Looper.getMainLooper()) } }
-        awaitClose { lm.removeUpdates(l) }
+        // indoors a new fix can take very long or never come: after a few seconds the newest known one stands in
+        val h = android.os.Handler(android.os.Looper.getMainLooper())
+        val old = Runnable {
+            if (best == null) (on + android.location.LocationManager.PASSIVE_PROVIDER).mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }
+                .filter { System.currentTimeMillis() - it.time < 10 * 60_000 }.maxByOrNull { it.time }?.let { trySend(it) }
+        }
+        h.postDelayed(old, 6000)
+        awaitClose { h.removeCallbacks(old); lm.removeUpdates(l) }
     }
 
-    fun shareLocation(key: String, live: Boolean) {
+    /** Sends where the phone is once, or with [seconds] > 0 keeps sending it for that long. */
+    fun shareLocation(key: String, seconds: Int) {
         val acc = key.substringBefore('|'); val n = net(key); val cid = chatId(key)
         val native = n == "whatsapp" || n == "telegram"
         shareJobs.remove(key)?.cancel()
-        val on = live && native
+        val on = seconds > 0 && native
         if (on) { sharing[key] = true; app.booper.service.SyncService.start(appCtx) }
         fun note(t: String) = android.os.Handler(android.os.Looper.getMainLooper()).post { android.widget.Toast.makeText(appCtx, t, android.widget.Toast.LENGTH_LONG).show() }
+        note(L("Finding your position…"))
         val job = io.launch {
             try {
+                val lm = appCtx.getSystemService(android.location.LocationManager::class.java)
+                if (android.os.Build.VERSION.SDK_INT >= 28 && !lm.isLocationEnabled) {
+                    note(L("Location is off on this phone. Turn it on and send again."))
+                    runCatching { appCtx.startActivity(android.content.Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    return@launch
+                }
                 if (!on) {
-                    val l = kotlinx.coroutines.withTimeoutOrNull(30_000) { fixes(1000).first() }
+                    // no fix at all: the last place the phone knows, however old, beats sending nothing
+                    @android.annotation.SuppressLint("MissingPermission")
+                    val l = kotlinx.coroutines.withTimeoutOrNull(15_000) { fixes(1000).first() }
+                        ?: lm.allProviders.mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }.maxByOrNull { it.time }
                     if (l == null) { note(L("Your position could not be found. Is location turned on?")); return@launch }
-                    if (!native) Engine.send(key, "https://maps.google.com/?q=${l.latitude},${l.longitude}")
-                    else runCatching { Mobile.sendLocation(acc, n, cid, l.latitude, l.longitude, false, 0L) }.onFailure { note(sendErr(key, it)) }
+                    runCatching {
+                        if (!native) Engine.send(key, "https://maps.google.com/?q=${l.latitude},${l.longitude}")
+                        else Mobile.sendLocation(acc, n, cid, l.latitude, l.longitude, false, 0L, 0L)
+                    }.onSuccess { note(L("Location sent")) }.onFailure { note(sendErr(key, it)) }
                     return@launch
                 }
                 var seq = 1L; var last = 0L; var sent: android.location.Location? = null
-                kotlinx.coroutines.withTimeoutOrNull(15 * 60_000L) {
+                kotlinx.coroutines.withTimeoutOrNull(seconds * 1000L) {
                     fixes(5000).collect { l ->
                         val now = System.currentTimeMillis()
                         // moving: at most every 10 seconds; standing still: once a minute
                         val moved = sent?.distanceTo(l) ?: Float.MAX_VALUE
                         if (now - last < 10_000 || (moved < 8f && now - last < 60_000)) return@collect
-                        runCatching { Mobile.sendLocation(acc, n, cid, l.latitude, l.longitude, true, seq) }
-                            .onSuccess { seq++; sent = l; last = now }
+                        runCatching { Mobile.sendLocation(acc, n, cid, l.latitude, l.longitude, true, seq, seconds.toLong()) }
+                            .onSuccess { if (seq == 1L) note(L("Live location started")); seq++; sent = l; last = now }
                             .onFailure { if (seq == 1L) { note(sendErr(key, it)); throw kotlinx.coroutines.CancellationException() } else last = now }
                     }
                 }
