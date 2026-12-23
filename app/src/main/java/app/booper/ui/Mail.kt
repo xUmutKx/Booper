@@ -100,11 +100,31 @@ object MailStore {
     var bar: List<String> get() = sp().getString("mailBar", "INBOX").orEmpty().split('\u0001').filter { it.isNotBlank() }; set(v) { sp().edit().putString("mailBar", v.joinToString("\u0001")).apply() }
     /** Start page of the mail service whose own site is used instead; "" for IMAP. */
     var web: String get() = sp().getString("mailWeb", "").orEmpty(); set(v) { sp().edit().putString("mailWeb", v).apply() }
-    val configured get() = user.isNotBlank() && pass.isNotBlank()
+    val configured get() = user.isNotBlank() && (pass.isNotBlank() || imap.startsWith("gmail:"))
     /** The user chose to see the mail service's own page rather than the app's screens. */
     var keepWeb: Boolean get() = sp().getBoolean("mailWebKeep", false); set(v) { sp().edit().putBoolean("mailWebKeep", v).apply() }
 
-    data class Account(val user: String, val pass: String, val imap: String, val smtp: String)
+    data class Account(val user: String, val pass: String, val imap: String, val smtp: String) {
+        /** The account's place on Gmail's own page when it uses the ordinary Google sign-in, else -1. */
+        val page: Int get() = if (imap.startsWith("gmail:")) imap.substringAfter(':').toIntOrNull() ?: 0 else -1
+        fun open(): app.booper.engine.MailBox = if (page >= 0) app.booper.engine.GmailPage(page) else ImapSession(imap, user, pass)
+        /** Blocks; not on the main thread. */
+        fun send(to: String, cc: String, subject: String, body: String, replyId: String) {
+            if (page >= 0) app.booper.engine.GmailPage(page).send(to, cc, subject, body) else MailSmtp.send(smtp, user, pass, to, cc, subject, body, replyId)
+        }
+    }
+    /** Google accounts signed in on the mail page become accounts of the app; true when there is one. */
+    suspend fun adopt(): Boolean {
+        val found = app.booper.engine.GmailPage.accounts()
+        if (found.isEmpty()) return false
+        val old = accounts().map { it.user.lowercase() }.toSet()
+        val fresh = found.filter { it.second.lowercase() !in old }
+        // known ones may have moved to another place
+        keep(accounts().map { a -> found.firstOrNull { a.page >= 0 && it.second.equals(a.user, true) }?.let { a.copy(imap = "gmail:${it.first}") } ?: a })
+        account(user)?.let { if (it.imap != imap) use(it) }
+        fresh.reversed().forEach { add(Account(it.second, "", "gmail:${it.first}", "gmail")) }
+        return true
+    }
     /** Every signed-in address; the one in use is also kept in [user], [pass], [imap] and [smtp]. */
     fun accounts(): List<Account> {
         val saved = runCatching { org.json.JSONArray(sp().getString("mailAccounts", "[]")) }.getOrNull()?.let { a ->
@@ -119,22 +139,24 @@ object MailStore {
     private fun use(a: Account?) { user = a?.user.orEmpty(); pass = a?.pass.orEmpty(); if (a != null) { imap = a.imap; smtp = a.smtp }; reset() }
     fun select(name: String) { val a = account(name) ?: return; if (!a.user.equals(user, true)) { keep(accounts()); use(a) } }
     fun add(a: Account) { keep(accounts().filterNot { it.user.equals(a.user, true) } + a); web = ""; keepWeb = false; use(a) }
-    fun signOut() { val rest = accounts().filterNot { it.user.equals(user, true) }; keep(rest); use(rest.firstOrNull()) }
+    fun signOut() { val rest = accounts().filterNot { it.user.equals(user, true) }; val google = imap.startsWith("gmail:"); keep(rest); use(rest.firstOrNull())
+        // the Google session is shared by its accounts and goes with the last one
+        if (google && rest.none { it.page >= 0 }) android.os.Handler(android.os.Looper.getMainLooper()).post { runCatching { Engine.cookies(MAIL_PROFILE).removeAllCookies(null) } } }
     /** Signs in once to see that the address and password work, then keeps them. */
     suspend fun tryAdd(a: Account) = withContext(Dispatchers.IO) {
         val s = ImapSession(a.imap, a.user, a.pass)
         try { s.connect() } finally { s.close() }
         add(a)
     }
-    private var session: ImapSession? = null
-    fun session(): ImapSession = session ?: ImapSession(imap, user, pass).also { session = it }
+    private var session: app.booper.engine.MailBox? = null
+    fun session(): app.booper.engine.MailBox = session ?: Account(user, pass, imap, smtp).open().also { session = it }
     fun reset() { session?.close(); session = null }
     /** Runs [f] on the shared connection, reconnecting once if it went stale. */
-    suspend fun <T> run(f: (ImapSession) -> T): T = withContext(Dispatchers.IO) {
+    suspend fun <T> run(f: (app.booper.engine.MailBox) -> T): T = withContext(Dispatchers.IO) {
         val s = session()
         try { f(s) } catch (e: Exception) { runCatching { s.connect(); f(s) }.getOrElse { throw it } }
     }
-    suspend fun <T> first(f: (ImapSession) -> T): T = withContext(Dispatchers.IO) { val s = session(); s.connect(); f(s) }
+    suspend fun <T> first(f: (app.booper.engine.MailBox) -> T): T = withContext(Dispatchers.IO) { val s = session(); s.connect(); f(s) }
 }
 
 private fun folderIcon(f: MailFolder): ImageVector = when (f.use) {
@@ -168,8 +190,12 @@ fun MailScreen() {
     fun refresh() { web = MailStore.web; user = if (MailStore.configured) MailStore.user else ""; adding = false }
     // a Google page that was open before gives way to the app's own screens, unless the page was chosen on purpose
     if (web.isNotBlank() && !adding && (MailStore.keepWeb || "google" !in web)) { WebMailScreen(web) { MailStore.web = ""; MailStore.keepWeb = false; refresh() }; return }
+    // a Google sign-in made earlier on the mail page is enough: nothing to set up
+    var looking by remember { mutableStateOf(user.isBlank()) }
+    LaunchedEffect(Unit) { if (looking) { runCatching { MailStore.adopt() }; looking = false; refresh() } }
     Amoled {
-        if (user.isBlank() || adding) {
+        if (looking) Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp) }
+        else if (user.isBlank() || adding) {
             androidx.activity.compose.BackHandler(adding) { adding = false }
             MailSetup({ MailStore.web = it; MailStore.keepWeb = true; refresh() }) { refresh() }
         } else androidx.compose.runtime.key(user) { MailInbox({ adding = true }) { refresh() } }
@@ -342,66 +368,52 @@ private fun MailInbox(add: () -> Unit, changed: () -> Unit) {
         dismissButton = { TextButton({ editBar = false }) { Text(L("Cancel")) } })
 }
 
-/**
- * Google's own app-password page. Once you have created one there, the password it shows is read and
- * the app's mail screens are signed in with it.
- */
+/** Google's ordinary sign-in. Once it lands on Gmail, the signed-in accounts are taken over and the app shows their mail itself. */
 @android.annotation.SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun GmailConnect(close: () -> Unit, done: () -> Unit) {
     var web by remember { mutableStateOf<android.webkit.WebView?>(null) }
-    var found by remember { mutableStateOf("") }
-    var address by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    var err by remember { mutableStateOf("") }
-    val scope = rememberCoroutineScope()
-    fun connect() {
-        busy = true; err = ""
-        scope.launch {
-            runCatching { MailStore.tryAdd(MailStore.Account(address.trim(), found, "imap.gmail.com", "smtp.gmail.com")) }.onSuccess { done() }.onFailure { err = it.message ?: "Error" }
-            busy = false
-        }
-    }
+    var refused by remember { mutableStateOf(false) }
+    var landed by remember { mutableStateOf(false) }
     androidx.activity.compose.BackHandler { if (web?.canGoBack() == true) web?.goBack() else close() }
     LaunchedEffect(web) {
         val w = web ?: return@LaunchedEffect
-        while (found.isBlank()) {
-            kotlinx.coroutines.delay(1000)
-            if (android.net.Uri.parse(w.url.orEmpty()).host != "myaccount.google.com") continue
-            w.evaluateJavascript(READ_PASSWORD) { r ->
-                val o = runCatching { org.json.JSONObject(org.json.JSONTokener(r).nextValue() as String) }.getOrNull() ?: return@evaluateJavascript
-                if (o.optString("e").isNotBlank()) address = o.optString("e")
-                if (o.optString("p").length == 16) { found = o.optString("p"); if (address.isNotBlank()) connect() }
+        val known = MailStore.accounts().map { it.user.lowercase() }.toSet()
+        while (true) {
+            kotlinx.coroutines.delay(700)
+            val u = android.net.Uri.parse(w.url.orEmpty())
+            refused = u.host == "accounts.google.com" && ("/rejected" in u.path.orEmpty() || "disallowed_useragent" in u.toString())
+            if (u.host != "mail.google.com") { landed = false; continue }
+            landed = true
+            Engine.cookies(MAIL_PROFILE).flush()
+            if (runCatching { MailStore.adopt() }.getOrDefault(false)) {
+                // the account just added is the one to look at
+                MailStore.accounts().firstOrNull { it.user.lowercase() !in known }?.let { MailStore.select(it.user) }
+                done(); break
             }
+            kotlinx.coroutines.delay(1500)
         }
     }
     Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().imePadding()) {
         Row(verticalAlignment = Alignment.CenterVertically) { IconButton(close) { Icon(Icons.Outlined.Close, null) }; Text(L("Connect Gmail"), fontSize = 20.sp) }
-        Text(L("Sign in, then type the name Booper and press Create. Booper reads the password Google shows and keeps it only on this phone."), Modifier.padding(horizontal = 16.dp, vertical = 6.dp), fontSize = 14.sp)
-        if (found.isNotBlank()) Column(Modifier.padding(horizontal = 16.dp)) {
-            OutlinedTextField(address, { address = it }, label = { Text(L("Your address")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            TextButton({ if (!busy && "@" in address) connect() }) { Text(if (busy) "…" else L("Connect")) }
+        if (refused) Text(L("Google does not accept a sign-in inside this app. Use an app password instead."), Modifier.padding(horizontal = 16.dp, vertical = 6.dp), color = MaterialTheme.colorScheme.error)
+        Box(Modifier.weight(1f).fillMaxWidth().navigationBarsPadding(), contentAlignment = Alignment.Center) {
+            AndroidView(factory = { c ->
+                android.webkit.WebView(c).also { w ->
+                    Engine.useProfile(w, MAIL_PROFILE)
+                    w.settings.javaScriptEnabled = true; w.settings.domStorageEnabled = true
+                    w.settings.userAgentString = Engine.MOBILE_UA
+                    w.setBackgroundColor(android.graphics.Color.BLACK)
+                    w.webViewClient = android.webkit.WebViewClient()
+                    val go = "continue=" + android.net.Uri.encode("https://mail.google.com/mail/")
+                    w.loadUrl("https://accounts.google.com/" + if (MailStore.accounts().any { it.page >= 0 }) "AddSession?$go" else "ServiceLogin?service=mail&$go")
+                    web = w
+                }
+            }, onRelease = { it.destroy() }, modifier = Modifier.fillMaxSize())
+            if (landed) Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp) }
         }
-        if (err.isNotBlank()) Text(err, Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.error)
-        AndroidView(factory = { c ->
-            android.webkit.WebView(c).also { w ->
-                Engine.useProfile(w, MAIL_PROFILE)
-                w.settings.javaScriptEnabled = true; w.settings.domStorageEnabled = true
-                w.settings.userAgentString = Engine.MOBILE_UA
-                w.setBackgroundColor(android.graphics.Color.BLACK)
-                w.webViewClient = android.webkit.WebViewClient()
-                w.loadUrl("https://myaccount.google.com/apppasswords")
-                web = w
-            }
-        }, onRelease = { it.destroy() }, modifier = Modifier.weight(1f).fillMaxWidth().navigationBarsPadding())
     }
 }
-
-/** The new app password as Google's dialog shows it (four groups of four letters), and the address signed in. */
-private const val READ_PASSWORD = "(function(){var p='',e='';var all=document.querySelectorAll('[role=dialog] *');" +
-    "for(var i=0;i<all.length;i++){var t=(all[i].textContent||'').trim();if(/^[a-z]{4}(\\s?[a-z]{4}){3}$/.test(t)){p=t.replace(/\\s/g,'');break;}}" +
-    "var a=document.querySelectorAll('[aria-label]');for(var j=0;j<a.length;j++){var m=/[\\w.+-]+@[\\w-]+(\\.[\\w-]+)+/.exec(a[j].getAttribute('aria-label'));if(m){e=m[0];break;}}" +
-    "return JSON.stringify({p:p,e:e});})()"
 
 @Composable
 private fun MailSetup(openWeb: (String) -> Unit, done: () -> Unit) {
@@ -457,7 +469,7 @@ fun MailViewScreen(folder: String, uid: Long, from: String, subject: String, dat
     LaunchedEffect(uid) {
         runCatching { MailStore.run { s -> val b = s.body(folder, uid); s.flag(folder, uid, "Seen", true); b } }.onSuccess { body = it; if (folder == "INBOX") app.booper.engine.Notifier.mailGone("i${MailStore.user}:$uid") }.onFailure { err = it.message ?: "Error" }
     }
-    fun act(f: (ImapSession) -> Unit) { scope.launch { runCatching { MailStore.run(f) }; Nav.pop() } }
+    fun act(f: (app.booper.engine.MailBox) -> Unit) { scope.launch { runCatching { MailStore.run(f) }; Nav.pop() } }
     Amoled {
     Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -529,7 +541,7 @@ fun MailComposeScreen(to0: String, cc0: String, subject0: String, body0: String,
                 if (busy || !to.contains("@")) return@IconButton
                 busy = true; err = ""
                 scope.launch {
-                    runCatching { withContext(Dispatchers.IO) { MailSmtp.send(MailStore.smtp, MailStore.user, MailStore.pass, to.trim(), cc0, subject, body, replyId) } }
+                    runCatching { withContext(Dispatchers.IO) { MailStore.Account(MailStore.user, MailStore.pass, MailStore.imap, MailStore.smtp).send(to.trim(), cc0, subject, body, replyId) } }
                         .onSuccess { android.widget.Toast.makeText(ctx, L("Sent"), android.widget.Toast.LENGTH_SHORT).show(); Nav.pop() }
                         .onFailure { err = it.message ?: "Error" }
                     busy = false

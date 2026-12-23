@@ -71,7 +71,7 @@ Object.assign(B.A, {
   B.A.loggedIn = () => pageIn.call(B.A) || !!(orgs && orgs.length);
   B.A.chats = () => {
     const rows = pageChats.call(B.A), have = new Set(rows.map(r => r.id));
-    return rows.concat(listed.filter(c => !have.has(c.id)).map(c => ({ id: c.id, title: c.title, preview: '', time: '', unread: 0, avatar: '', muted: false })));
+    return rows.concat(listed.filter(c => !have.has(c.id)).map(c => ({ id: c.id, title: c.title, preview: '', ts: Date.parse(c.at) || 0, time: '', unread: 0, avatar: '', muted: false })));
   };
   B.A.open = (id) => {
     const m = /^\/chat\/([0-9a-f-]{36})/.exec(id), o = m && known(m[1]);
@@ -167,6 +167,30 @@ Object.assign(B.A, {
     });
     return out.slice(-200);
   };
+  // the same events as the page itself receives them, whatever address they come from
+  const heard = {};
+  const hear = (url, data) => {
+    if (typeof data !== 'string' || !/"(user|assistant)"/.test(data)) return;
+    let j; try { j = JSON.parse(data); } catch (e) { return; }
+    const id = (/(?:session|cse)_([A-Za-z0-9]+)/.exec(url) || /^\/code\/session_([A-Za-z0-9]+)/.exec(location.pathname) || [])[1]; if (!id) return;
+    const box = heard[id] = heard[id] || { ids: new Set(), events: [] };
+    const walk = (o, at, deep) => {
+      if (!o || typeof o !== 'object' || deep > 6) return;
+      if (Array.isArray(o)) { o.forEach(x => walk(x, at, deep + 1)); return; }
+      const when = o.created_at || o.timestamp || at;
+      if ((o.type === 'user' || o.type === 'assistant') && o.message && o.message.content) {
+        const u = o.uuid || B.hash(JSON.stringify(o.message).slice(0, 4000));
+        if (!box.ids.has(u)) { box.ids.add(u); box.events.push(Object.assign({}, o, { uuid: u, created_at: when })); }
+        return;
+      }
+      Object.values(o).forEach(x => { if (x && typeof x === 'object') walk(x, when, deep + 1); });
+    };
+    walk(j, '', 0);
+    // pages of history may arrive newest first
+    if (box.events.every(e => e.created_at)) box.events.sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
+    if (B.active) { clearTimeout(box.t); box.t = setTimeout(() => B.tick(false), 300); }
+  };
+  if (window.__booperTap) { const t = window.__booperTap; t.on = hear; t.q.splice(0).forEach(x => hear(x[0], x[1])); }
   const follow = (id) => {
     if (code.id !== id) code = { id, events: [], after: '', msgs: [], busy: false, last: 0 };
     const c = code;
@@ -187,7 +211,9 @@ Object.assign(B.A, {
     const task = /^\/code\/(session_[A-Za-z0-9]+)/.exec(B.active || '');
     if (task) {
       follow(task[1]);
-      if (code.id === task[1] && code.msgs.length) return code.msgs.map(m => Object.assign({}, m, { media: [] }));
+      const box = heard[task[1].replace(/^session_/, '')], own = code.id === task[1] ? code.msgs : [], live = box ? turns(box.events) : [];
+      const best = live.length > own.length ? live : own;
+      if (best.length) return best.map(m => Object.assign({}, m, { media: [] }));
     }
     const chat = /^\/chat\/([0-9a-f-]{36})/.exec(B.active || '');
     if (chat) {

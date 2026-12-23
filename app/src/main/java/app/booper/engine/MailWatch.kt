@@ -2,7 +2,6 @@ package app.booper.engine
 
 import android.text.Html
 import app.booper.data.Prefs
-import app.booper.ui.MAIL_PROFILE
 import app.booper.ui.MailStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -11,9 +10,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.net.HttpURLConnection
-import java.net.URL
 
 /** Looks for new mail every few minutes while the background connection runs, and shows a notification for it. */
 object MailWatch {
@@ -37,8 +33,8 @@ object MailWatch {
             last = now
         }
         val accounts = MailStore.accounts()
-        accounts.forEach { runCatching { imap(it) } }
-        if (accounts.isEmpty() && "mail.google.com" in MailStore.web) runCatching { gmail() }
+        accounts.forEach { runCatching { if (it.page >= 0) gmail(it.page, it.user) else imap(it) } }
+        if (accounts.isEmpty()) runCatching { gmail(0, "") }
     }
 
     /** The newest number already dealt with; null the first time, when nothing may ring yet. */
@@ -61,21 +57,19 @@ object MailWatch {
     }
 
     /** Gmail's own list of unread mails, read with the sign-in of the mail page. */
-    private suspend fun gmail() {
-        val url = "https://mail.google.com/mail/u/0/feed/atom"
-        val cookie = withContext(Dispatchers.Main) { Engine.cookies(MAIL_PROFILE).getCookie(url) } ?: return
-        val cn = URL(url).openConnection() as HttpURLConnection
-        cn.connectTimeout = 12_000; cn.readTimeout = 15_000; cn.instanceFollowRedirects = false
-        cn.setRequestProperty("Cookie", cookie); cn.setRequestProperty("User-Agent", Engine.MOBILE_UA)
-        val xml = try { if (cn.responseCode != 200) return; cn.inputStream.bufferedReader().readText() } finally { cn.disconnect() }
-        if ("<feed" !in xml) return
+    private suspend fun gmail(n: Int, user: String) {
+        val feed = GmailPage.unread(n) ?: return
+        // the places move when an account signs out: never tell about one account's mail under the name of another
+        if (user.isNotBlank() && !feed.user.equals(user, true)) return
         fun tag(s: String, n: String) = Regex("<$n>(.*?)</$n>", RegexOption.DOT_MATCHES_ALL).find(s)?.groupValues?.get(1)?.let { Html.fromHtml(it, Html.FROM_HTML_MODE_LEGACY).toString().trim() }.orEmpty()
-        val list = Regex("<entry>(.*?)</entry>", RegexOption.DOT_MATCHES_ALL).findAll(xml).map { it.groupValues[1] }
-            .mapNotNull { e -> tag(e, "id").substringAfterLast(':').toLongOrNull()?.let { it to e } }.sortedBy { it.first }.toList()
-        val who = "gmail"
+        val list = feed.entries.mapNotNull { e ->
+            (Regex("message_id=([0-9a-f]+)").find(e)?.groupValues?.get(1)?.toLongOrNull(16) ?: tag(e, "id").substringAfterLast(':').toLongOrNull())?.let { it to e }
+        }.sortedBy { it.first }
+        val who = "gmail:" + feed.user
         val seen = mark(who)
         if (seen != null) list.filter { it.first > seen }.takeLast(8).forEach { (id, e) ->
-            Notifier.mail("g$id", tag(e.substringAfter("<author>", ""), "name"), tag(e, "title"), tag(e, "summary"), 0, 0)
+            val at = runCatching { java.time.Instant.parse(tag(e, "issued")).toEpochMilli() }.getOrDefault(0L)
+            Notifier.mail("i${feed.user}:$id", tag(e.substringAfter("<author>", ""), "name"), tag(e, "title"), tag(e, "summary"), if (user.isBlank()) 0 else id, at, user)
         }
         mark(who, maxOf(seen ?: 0L, list.lastOrNull()?.first ?: 0L))
     }

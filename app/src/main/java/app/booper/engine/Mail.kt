@@ -17,7 +17,7 @@ data class MailBody(val text: String, val html: String, val attachments: List<St
 
 private class Untagged { val parts = ArrayList<Any>(); val line get() = parts.filterIsInstance<String>().joinToString(" ") }
 
-class ImapSession(private val host: String, private val user: String, private val pass: String) {
+class ImapSession(private val host: String, private val user: String, private val pass: String) : MailBox {
     private var sock: java.net.Socket? = null
     private var ins: BufferedInputStream? = null
     private var out: OutputStream? = null
@@ -35,7 +35,7 @@ class ImapSession(private val host: String, private val user: String, private va
         return b.toString("ISO-8859-1")
     }
 
-    @Synchronized fun connect() {
+    @Synchronized override fun connect() {
         close()
         val s = SSLSocketFactory.getDefault().createSocket(host, 993)
         s.soTimeout = 30000
@@ -46,7 +46,7 @@ class ImapSession(private val host: String, private val user: String, private va
         selected = ""
     }
 
-    fun close() { runCatching { sock?.close() }; sock = null; ins = null; out = null; selected = "" }
+    override fun close() { runCatching { sock?.close() }; sock = null; ins = null; out = null; selected = "" }
     private fun q(s: String) = "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
     private fun cmd(c: String): Pair<Boolean, List<Untagged>> {
@@ -71,7 +71,7 @@ class ImapSession(private val host: String, private val user: String, private va
         }
     }
 
-    @Synchronized fun folders(): List<MailFolder> {
+    @Synchronized override fun folders(): List<MailFolder> {
         val (ok, res) = cmd("LIST \"\" \"*\""); if (!ok) return emptyList()
         return res.mapNotNull { u ->
             val m = Regex("""\* LIST \(([^)]*)\) (?:"(?:[^"\\]|\\.)*"|NIL) (.+)""").find(u.parts.filterIsInstance<String>().joinToString(" ")) ?: return@mapNotNull null
@@ -91,7 +91,8 @@ class ImapSession(private val host: String, private val user: String, private va
     }
 
     /** Newest-first page of headers; [before] = lowest sequence number already shown (0 = start from the newest). */
-    @Synchronized fun page(folder: String, before: Int, size: Int = 30): Pair<List<MailHead>, Int> {
+    override fun page(folder: String, before: Int) = page(folder, before, 30)
+    @Synchronized fun page(folder: String, before: Int, size: Int): Pair<List<MailHead>, Int> {
         selected = ""; select(folder)
         val top = if (before <= 0) exists else before - 1
         if (top < 1) return emptyList<MailHead>() to 1
@@ -123,7 +124,7 @@ class ImapSession(private val host: String, private val user: String, private va
     }.sortedByDescending { it.date }
 
     /** The newest mails of [folder] that hold [text] anywhere. */
-    @Synchronized fun search(folder: String, text: String): List<MailHead> {
+    @Synchronized override fun search(folder: String, text: String): List<MailHead> {
         select(folder)
         val bytes = text.toByteArray(Charsets.UTF_8)
         val t = "A${++tag}"
@@ -142,23 +143,23 @@ class ImapSession(private val host: String, private val user: String, private va
         return heads(res)
     }
 
-    @Synchronized fun body(folder: String, uid: Long): MailBody {
+    @Synchronized override fun body(folder: String, uid: Long): MailBody {
         select(folder)
         val (ok, res) = cmd("UID FETCH $uid BODY.PEEK[]"); if (!ok) throw java.io.IOException("Fetch failed")
         val raw = res.firstNotNullOfOrNull { u -> u.parts.firstOrNull { it is ByteArray } as? ByteArray } ?: throw java.io.IOException("Empty message")
         return parseMessage(raw)
     }
 
-    @Synchronized fun flag(folder: String, uid: Long, flag: String, on: Boolean) { select(folder); cmd("UID STORE $uid ${if (on) "+" else "-"}FLAGS.SILENT (\\$flag)") }
+    @Synchronized override fun flag(folder: String, uid: Long, flag: String, on: Boolean) { select(folder); cmd("UID STORE $uid ${if (on) "+" else "-"}FLAGS.SILENT (\\$flag)") }
 
     /** Moves a message to [dest] (null = just remove from this folder, which archives it in Gmail). */
-    @Synchronized fun move(folder: String, uid: Long, dest: String?) {
+    @Synchronized override fun move(folder: String, uid: Long, dest: String?) {
         select(folder)
         if (dest != null) { val (ok, _) = cmd("UID COPY $uid ${q(dest)}"); if (!ok) throw java.io.IOException("Move failed") }
         cmd("UID STORE $uid +FLAGS.SILENT (\\Deleted)"); cmd("EXPUNGE"); selected = ""
     }
 
-    @Synchronized fun unseenCount(folder: String): Int {
+    @Synchronized override fun unseenCount(folder: String): Int {
         val (ok, res) = cmd("STATUS ${q(folder)} (UNSEEN)"); if (!ok) return 0
         return res.firstNotNullOfOrNull { Regex("""UNSEEN (\d+)""").find(it.line)?.groupValues?.get(1)?.toInt() } ?: 0
     }

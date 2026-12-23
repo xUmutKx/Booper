@@ -394,9 +394,9 @@ func (a *waAccount) handle(evt any) {
 		}
 		switch e.Type {
 		case types.ReceiptTypeRead, types.ReceiptTypePlayed:
-			emit("receipt", a.id, map[string]any{"chat": a.canon(e.Chat, alt).String(), "ids": e.MessageIDs, "self": false, "level": "read"})
+			emit("receipt", a.id, map[string]any{"chat": a.canon(e.Chat, alt).String(), "ids": e.MessageIDs, "self": false, "level": "read", "ts": e.Timestamp.UnixMilli()})
 		case types.ReceiptTypeDelivered:
-			emit("receipt", a.id, map[string]any{"chat": a.canon(e.Chat, alt).String(), "ids": e.MessageIDs, "self": false, "level": "delivered"})
+			emit("receipt", a.id, map[string]any{"chat": a.canon(e.Chat, alt).String(), "ids": e.MessageIDs, "self": false, "level": "delivered", "ts": e.Timestamp.UnixMilli()})
 		}
 	case *events.UndecryptableMessage:
 		if e.IsUnavailable && !e.Info.IsFromMe {
@@ -639,6 +639,14 @@ func (a *waAccount) historySync(e *events.HistorySync) {
 				if st := hm.GetMessage().GetStatus(); m.Out {
 					m.Dl = st >= waWeb.WebMessageInfo_DELIVERY_ACK
 					m.Seen = st >= waWeb.WebMessageInfo_READ
+					for _, r := range hm.GetMessage().GetUserReceipt() {
+						if t := r.GetReceiptTimestamp() * 1000; t > 0 && (m.DlAt == 0 || t < m.DlAt) {
+							m.DlAt = t
+						}
+						if t := r.GetReadTimestamp() * 1000; t > 0 && (m.SeenAt == 0 || t < m.SeenAt) {
+							m.SeenAt = t
+						}
+					}
 				}
 				if t := a.oldVotes(m.ID, jid, hm.GetMessage()); t != "" {
 					m.Text = t

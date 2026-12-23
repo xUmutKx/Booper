@@ -210,10 +210,13 @@ object Native : Listener {
             appCtx.getSharedPreferences("booper_receipts", 0).all.forEach { (id, v) -> (v as? String)?.split(' ')?.let { p -> map[id] = (p[0].toLongOrNull() ?: 0L) to (p.getOrNull(1)?.toLongOrNull() ?: 0L) } }
         }
     }
-    private fun receipt(id: String, read: Boolean) {
-        val now = System.currentTimeMillis(); val (d, r) = receiptTimes[id] ?: (0L to 0L)
+    private fun receipt(id: String, read: Boolean, at: Long = 0) {
+        // the network tells when it happened: that may have been while this phone was offline
+        val now = if (at > 0) at else System.currentTimeMillis(); val (d, r) = receiptTimes[id] ?: (0L to 0L)
         // the first time counts: a second receipt (another device of theirs) does not move it
-        val next = if (read) (if (d == 0L) now else d) to (if (r == 0L) now else r) else (if (d == 0L) now else d) to r
+        fun first(old: Long) = if (old == 0L) now else minOf(old, now)
+        val next = first(d) to (if (read) first(r) else r)
+        if (next == d to r) return
         receiptTimes[id] = next
         val sp = appCtx.getSharedPreferences("booper_receipts", 0)
         val e = sp.edit().putString(id, "${next.first} ${next.second}")
@@ -463,6 +466,7 @@ object Native : Listener {
         return Message(o.getString("id"), o.optBoolean("out"), o.optString("text").let { if (o.optString("id").startsWith("call_") || it in dcNotes) L(it) else it }, o.optString("time"), Contacts.name(o.optString("sender")),
             (0 until med.length()).map { i -> med.getJSONObject(i).let { Media(it.optString("type"), it.optString("src"), null, it.optInt("w"), it.optInt("h"), it.optString("dur")) } },
             o.optString("react"), o.optString("quote"), o.optString("date"), o.optLong("ts"), viewOnce = o.optBoolean("vo"), replyId = o.optString("qid"), mention = o.optBoolean("me"), seen = o.optBoolean("seen"), delivered = o.optBoolean("dl"))
+            .also { m -> if (o.optLong("dlAt") > 0) receipt(m.id, false, o.optLong("dlAt")); if (o.optLong("seenAt") > 0) receipt(m.id, true, o.optLong("seenAt")) }
             .also { m -> if (m.viewOnce) m.media.forEach { md -> voFiles.add(md.src.removePrefix("bm:").substringBefore('.')) } }
             .let { m -> if (m.viewOnce && m.id in voOpened()) m.copy(media = emptyList(), text = "vo:opened") else m }
     }
@@ -646,7 +650,7 @@ object Native : Listener {
                 }
                 if (ids != null) for (i in 0 until ids.length()) {
                     val id = ids.getString(i)
-                    receipt(id, rd)
+                    receipt(id, rd, o.optLong("ts"))
                     Store.editMessage(ck, id) { if (rd) it.copy(seen = true, delivered = true) else it.copy(delivered = true) }
                 }
             }

@@ -240,7 +240,7 @@ internal fun SearchResults(q: String, ig: String?, reddit: Boolean, mod: Modifie
             HitRow(p.pic, p.user, listOf(p.name, p.relation()).filter { it.isNotBlank() }.joinToString(" \u00b7 "), if (p.verified) Icons.Outlined.Verified else if (p.private) Icons.Outlined.Lock else null) { Nav.push(Screen.IgProfile(ig ?: return@HitRow, p.user)) }
         }
         if (subs.isNotEmpty()) item { Header(L("Subreddits")) }
-        items(subs.size) { i -> val h = subs[i]; HitRow(h.icon, h.name, listOfNotNull(h.about, if (h.joined) L("Joined") else null, if (h.nsfw) "NSFW" else null).joinToString(" \u00b7 "), null) { open(h.name) } }
+        items(subs.size) { i -> val h = subs[i]; Row(verticalAlignment = Alignment.CenterVertically) { Box(Modifier.weight(1f)) { HitRow(h.icon, h.name, listOfNotNull(h.about, if (h.nsfw) "NSFW" else null).joinToString(" \u00b7 "), null) { open(h.name) } }; JoinButton(h.name, h.joined) } }
         if (users.isNotEmpty()) item { Header(L("People on Reddit")) }
         items(users.size) { i -> val h = users[i]; HitRow(h.icon, h.name, if (h.nsfw) "NSFW" else "", null) { open(h.name) } }
         if (busy) item { Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.dp) } }

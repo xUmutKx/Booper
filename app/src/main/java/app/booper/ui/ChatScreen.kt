@@ -418,15 +418,6 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     var voicePart by remember { mutableStateOf(0f to 1f) }
     var voiceCut by remember { mutableStateOf<Pair<Pair<Float, Float>, File>?>(null) }
 
-    // a Claude chat that could not be read after a while: show Claude's own page instead of an empty screen
-    LaunchedEffect(key) {
-        val a = Store.account(key.substringBefore('|'))
-        if (bubble || quick || a?.network != app.booper.data.Network.CLAUDE_WEB) return@LaunchedEffect
-        // a Code session loads its whole history first, so it gets longer
-        kotlinx.coroutines.delay(if (key.substringAfter('|').startsWith("/code/")) 15000L else 7000L)
-        if (Store.messages.value[key].isNullOrEmpty()) { Nav.pop(); Nav.openWebChat(key, a.id) }
-    }
-
     // beside the open list the words of the whole app would change: only the keyboard follows there
     if (!quick && !split && !Nav.wide) DisposableEffect(m.lang) { chatLang = m.lang; onDispose { chatLang = "" } }
     DisposableEffect(key) {
@@ -1146,8 +1137,10 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
         horizontalAlignment = if (msg.out) Alignment.End else Alignment.Start) {
         if (group && !msg.out && !grouped && msg.sender.isNotBlank() && !app.booper.engine.Contacts.isLid(msg.sender))
             Text(msg.sender, fontSize = 14.sp, color = nameColor(msg.sender), modifier = Modifier.clickable { openPerson(chatKey.substringBefore('|'), msg.sender) }.padding(start = 16.dp, bottom = 3.dp), fontWeight = FontWeight.SemiBold)
-        if (msg.quoted.isNotBlank() && msg.text.isBlank()) Text(msg.quoted, fontSize = 14.sp, maxLines = 2, color = Color.White,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp).widthIn(max = 300.dp).clip(RoundedCornerShape(12.dp)).background(Color.Black).border(1.dp, Color.White.copy(alpha = 0.7f), RoundedCornerShape(12.dp)).clickable { onQuote() }.padding(10.dp))
+        val quotedMsg = if (msg.quoted.isBlank()) null else remember(msg.quoted, msg.replyId) { Store.messages.value[chatKey].orEmpty().let { l -> l.firstOrNull { msg.replyId.isNotEmpty() && it.id == msg.replyId } ?: l.firstOrNull { it.out && it.text.trim() == msg.quoted.trim() } } }
+        // what they answer of mine stands on my side, above their answer
+        val quoteApart = msg.quoted.isNotBlank() && (msg.text.isBlank() || (!msg.out && quotedMsg?.out == true))
+        if (quoteApart) QuoteBox(msg.quoted, quotedMsg, mv, Modifier.align(if (msg.out || quotedMsg?.out == true) Alignment.End else Alignment.Start).padding(horizontal = 8.dp, vertical = 2.dp).widthIn(max = 300.dp), onQuote)
         val upl = msg.id.startsWith("pending_") && !msg.text.startsWith("⚠")
         Box(contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = if (msg.out) Alignment.End else Alignment.Start) {
@@ -1216,14 +1209,8 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.widthIn(max = 330.dp).clip(shape).background(bg).let { if (s.bubbleBorder) it.border(0.8.dp, Color.White.copy(alpha = 0.28f), shape) else it }
                     .combinedClickable(onClick = { if (obscure) reveal = !reveal }, onLongClick = { if (s.haptics) hap.performHapticFeedback(HapticFeedbackType.LongPress); onLong() })) {
-                    if (msg.quoted.isNotBlank()) {
-                        // the replied-to message sits inside the bubble; mine is labelled "You"
-                        val orig = remember(msg.quoted, msg.replyId) { Store.messages.value[chatKey].orEmpty().let { l -> l.firstOrNull { msg.replyId.isNotEmpty() && it.id == msg.replyId } ?: l.firstOrNull { it.out && it.text.trim() == msg.quoted.trim() } } }
-                        Column(Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp).clip(RoundedCornerShape(10.dp)).background(Color.Black).border(1.dp, Color.White.copy(alpha = 0.7f), RoundedCornerShape(10.dp)).clickable { onQuote() }.padding(horizontal = 10.dp, vertical = 6.dp)) {
-                            Text(if (orig?.out == true) L("You") else orig?.sender.orEmpty().ifBlank { L("Reply") }, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
-                            Text(msg.quoted, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, color = Color.White.copy(alpha = 0.9f))
-                        }
-                    }
+                    // the replied-to message sits inside the bubble; mine is labelled "You"
+                    if (msg.quoted.isNotBlank() && !quoteApart) QuoteBox(msg.quoted, quotedMsg, mv, Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp), onQuote)
                     if (url != null) LinkCard(url)
                     var expanded by remember(msg.id) { mutableStateOf(false) }
                     var overflow by remember(msg.id) { mutableStateOf(false) }
@@ -2070,17 +2057,37 @@ internal fun openFile(ctx: Context, f: File, name: String) {
 
 /** WhatsApp-style drawn check marks: one for sent, two overlapping for delivered/read. */
 /** Black popup at the ticks: when a message was sent, delivered and read. */
+/** The message an answer belongs to; a photo, video or sticker shows itself instead of its name. */
+@Composable
+private fun QuoteBox(text: String, orig: Message?, mv: Int, modifier: Modifier, onQuote: () -> Unit) {
+    val md = orig?.takeIf { !it.viewOnce && !it.deleted }?.media?.firstOrNull { it.type == "image" || it.type == "video" || it.type == "sticker" }
+    val pic = remember(md?.src, mv) { md?.let { mediaModel(it.src) } }
+    Row(modifier.clip(RoundedCornerShape(10.dp)).background(Color.Black).border(1.dp, Color.White.copy(alpha = 0.7f), RoundedCornerShape(10.dp)).clickable { onQuote() }.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f, fill = false)) {
+            Text(if (orig?.out == true) L("You") else orig?.sender.orEmpty().ifBlank { L("Reply") }, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+            val words = if (pic != null) orig?.text.orEmpty() else text
+            if (words.isNotBlank()) Text(words, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, color = Color.White.copy(alpha = 0.9f))
+        }
+        if (pic != null) Box(Modifier.padding(start = 10.dp).size(56.dp).clip(RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
+            AsyncImage(pic, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            if (md?.type == "video") Icon(Icons.Outlined.PlayArrow, null, tint = Color.White)
+        }
+    }
+}
+
 @Composable
 private fun ReceiptMenu(msg: Message, open: Boolean, onClose: () -> Unit) {
     DropdownMenu(open, onClose, shape = RoundedCornerShape(20.dp), containerColor = Color.Black, tonalElevation = 0.dp, border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF3A3A3C))) {
         val (d, r) = Native.receiptTimes[msg.id] ?: (0L to 0L)
         val f = java.text.SimpleDateFormat("dd.MM.yyyy HH:mm", java.util.Locale.getDefault())
-        fun t(x: Long, known: Boolean) = if (x > 0) f.format(java.util.Date(x)) else if (known) "N/A" else "—"
+        // an unknown time is before their next message: they had it on the screen by then
+        val next = remember(msg.id) { if (r > 0 && d > 0) 0L else Store.messages.value.values.firstOrNull { l -> l.any { it.id == msg.id } }.orEmpty().filter { !it.out && it.ts > msg.ts }.minOfOrNull { it.ts } ?: 0L }
+        fun t(x: Long, known: Boolean) = if (x > 0) f.format(java.util.Date(x)) else if (known && next > 0) "≤ " + f.format(java.util.Date(next)) else if (known) "N/A" else "—"
         Column(Modifier.padding(horizontal = 18.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             listOf(Triple(L("Sent at"), t(msg.ts, true), 0), Triple(L("Delivered at"), t(d, msg.delivered || msg.seen), 1), Triple(L("Read at"), t(r, msg.seen), 2)).forEach { (label, time, n) ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.width(26.dp)) { Ticks(n > 0, if (n == 2) Color.White else Color(0xFF8E8E93)) }
-                    Text(label, Modifier.width(92.dp), fontSize = 14.sp, color = Color(0xFFB0B0B4)); Text(time, fontSize = 14.sp, color = Color.White)
+                    Text(label, Modifier.width(116.dp), fontSize = 14.sp, color = Color(0xFFB0B0B4)); Text(time, fontSize = 14.sp, color = Color.White)
                 }
             }
         }

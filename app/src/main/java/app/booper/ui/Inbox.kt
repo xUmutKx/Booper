@@ -87,6 +87,7 @@ import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.OpenInBrowser
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
@@ -714,7 +715,7 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
                         val thumb = if (pic != null && mv >= 0) Engine.mediaFile(pic) ?: pic.takeIf { it.startsWith("http") } else null
                         if (pic != null && md?.type != "video" && thumb == null && s.autoPhotos && !Engine.tapToLoad(c.key)) LaunchedEffect(pic) { app.booper.engine.Native.downloadMedia(c.key, pic) }
                         if (draft != null && !typing && !m.locked) Text(androidx.compose.ui.text.buildAnnotatedString {
-                            pushStyle(androidx.compose.ui.text.SpanStyle(color = Color(0xFF25D366), fontWeight = FontWeight.Medium)); append(L("Draft") + ": "); pop(); append(draft.trim())
+                            pushStyle(androidx.compose.ui.text.SpanStyle(color = Color.White, fontWeight = FontWeight.Medium)); append(L("Draft") + ": "); pop(); append(draft.trim())
                         }, fontSize = 14.sp, lineHeight = 19.sp, maxLines = if (s.compact) 1 else 2, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.82f))
                         else PreviewText(if (app.booper.engine.Native.typingNow.containsKey(c.key)) L("typing…") else if (mm != null) "${mm.groupValues[1].trim()}: ${mm.groupValues[2]}" else if (reacted && thumb != null && about?.text.isNullOrBlank()) shownPreview.substringBeforeLast(" · ") else shownPreview,
                             m.locked, if (s.compact) 1 else 2, MaterialTheme.colorScheme.onSurface.copy(alpha = if (unread) 1f else 0.82f), thumb = thumb, video = md?.type == "video", after = reacted)
@@ -822,6 +823,24 @@ val chatMenuItems: List<Triple<String, String, ImageVector>> = listOf(
     Triple("lock", "Lock chat", Icons.Outlined.Lock), Triple("vault", "Move to hidden vault", Icons.Outlined.VisibilityOff), Triple("unmerge", "Unmerge", Icons.AutoMirrored.Outlined.CallSplit),
     Triple("label", "Label", Icons.AutoMirrored.Outlined.Label))
 
+/** Which actions the long-press menu of a chat has. */
+@Composable
+fun MenuPicker(close: () -> Unit) {
+    val s by Prefs.s.collectAsState()
+    AlertDialog(onDismissRequest = close, confirmButton = { TextButton(close) { Text(L("Done")) } }, title = { Text(L("Long-press menu")) }, text = {
+        Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+            val hidden = s.menuHidden.split(',').filter { it.isNotBlank() }.toSet()
+            chatMenuItems.forEach { (id, name, icon) ->
+                fun flip() = Prefs.update { it.copy(menuHidden = (if (id in hidden) hidden - id else hidden + id).joinToString(",")) }
+                Row(Modifier.fillMaxWidth().clickable { flip() }.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(icon, null); Spacer(Modifier.width(14.dp)); Text(L(name), Modifier.weight(1f), fontSize = 16.sp)
+                    androidx.compose.material3.Checkbox(id !in hidden, { flip() })
+                }
+            }
+        }
+    })
+}
+
 @Composable
 private fun MenuIcon(name: String, icon: ImageVector, filled: Boolean = false, onClick: () -> Unit) {
     IconButton(onClick, Modifier.size(56.dp)) {
@@ -861,6 +880,8 @@ fun ChatActions(key: String) {
                     if (on("read")) MenuIcon(if (unread) L("Mark as Read") else L("Mark as Unread"), if (unread) Icons.Outlined.MarkEmailRead else Icons.Outlined.MarkEmailUnread) { runAction("read", c); close() }
                     if (on("delete")) MenuIcon(L("Delete chat"), Icons.Outlined.Delete) { dlg = "delete" }
                 }
+                var pick by remember { mutableStateOf(false) }
+                if (pick) MenuPicker { pick = false }
                 val rows = listOf("contact", "lowp", "remind", "snooze", "lock", "vault", "unmerge", "label").any { on(it) && (it != "contact" || unsavedPhone(c) != null) && (it != "unmerge" || Store.channels(key).size > 1) }
                 if (rows) {
                     Spacer(Modifier.height(10.dp))
@@ -881,6 +902,8 @@ fun ChatActions(key: String) {
                         if (on("label")) MenuItem(L("Label"), Icons.AutoMirrored.Outlined.Label, chevron = true) { dlg = "labels" }
                     }
                 }
+                Spacer(Modifier.height(10.dp))
+                Column(Modifier.fillMaxWidth(0.7f).clip(RoundedCornerShape(30.dp)).background(Color.Black)) { MenuItem(L("Edit this menu"), Icons.Outlined.Tune) { pick = true } }
             }
         }
     }

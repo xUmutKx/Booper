@@ -152,22 +152,26 @@ class ActionReceiver : BroadcastReceiver() {
                     try {
                         val a = MailStore.account(i.getStringExtra("mailAcc").orEmpty()) ?: MailStore.accounts().firstOrNull()
                         if (a != null) runCatching {
-                            val s = app.booper.engine.ImapSession(a.imap, a.user, a.pass)
+                            // Gmail's page takes longer to open than a receiver may live
+                            if (a.page >= 0) pr.finish()
+                            val s = a.open()
                             val b = try { s.connect(); s.body("INBOX", uid).also { s.flag("INBOX", uid, "Seen", true) } } finally { s.close() }
-                            app.booper.engine.MailSmtp.send(a.smtp, a.user, a.pass, app.booper.engine.splitAddr(b.replyTo).second, "",
+                            a.send(app.booper.engine.splitAddr(b.replyTo).second, "",
                                 if (subject.startsWith("Re:", true)) subject else "Re: $subject", text, b.messageId)
                         }.onFailure { e -> android.os.Handler(android.os.Looper.getMainLooper()).post { android.widget.Toast.makeText(c, L("Not sent") + ": " + e.message, android.widget.Toast.LENGTH_LONG).show() } }
                         Notifier.mailGone("i${a?.user}:$uid")
-                    } finally { pr.finish() }
+                    } finally { runCatching { pr.finish() } }
                 }.start()
             }
             MAIL_READ -> {
                 val uid = i.getLongExtra("uid", 0); val pr = goAsync()
-                Notifier.mailGone("i$uid")
-                Thread { try { runCatching {
-                    val s = app.booper.engine.ImapSession(MailStore.imap, MailStore.user, MailStore.pass)
-                    try { s.connect(); s.flag("INBOX", uid, "Seen", true) } finally { s.close() }
-                } } finally { pr.finish() } }.start()
+                val a = MailStore.account(i.getStringExtra("mailAcc").orEmpty()) ?: MailStore.accounts().firstOrNull()
+                Notifier.mailGone("i${a?.user}:$uid")
+                if (a == null || a.page >= 0) pr.finish()
+                if (a != null) Thread { try { runCatching {
+                    val s = a.open()
+                    try { s.connect(); s.flag("INBOX", uid, "Seen", true); if (a.page >= 0) Thread.sleep(2500) } finally { s.close() }
+                } } finally { runCatching { pr.finish() } } }.start()
             }
             NUDGE_OFF -> { val key = i.getStringExtra("x") ?: return; app.booper.engine.Nudge.never(key); Notifier.nudgeGone(key) }
             REMIND -> {

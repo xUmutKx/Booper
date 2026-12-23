@@ -123,7 +123,7 @@ private val tiktokId = Regex("tiktok\\.com/(?:embed/v2|player/v1)/(\\d+)")
 
 private const val TT_UA = "Mozilla/5.0 (Linux; Android 14; SM-S911B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
 
-private class TT(val url: String, val cookies: String, val images: List<String>)
+private class TT(val url: String, val cookies: String, val images: List<String>, val agent: String = TT_UA)
 /** Addresses read a moment ago (also ahead of time, for the next videos). They expire, so they are kept briefly. */
 private val ttReady = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, TT>>()
 private fun ttCached(id: String): TT? = ttReady[id]?.takeIf { System.currentTimeMillis() - it.first < 10 * 60_000L }?.second
@@ -135,7 +135,10 @@ private suspend fun tiktokResolve(id: String): TT? = ttCached(id) ?: ttAsking.ge
     // it starts with the first one who waits, so it is on the list before it can end
     ttScope.async(start = kotlinx.coroutines.CoroutineStart.LAZY) {
         try {
-            val plain = ttScope.async { tiktokDirect(id) }
+            val plain = ttScope.async {
+                // as a visitor on a phone, as one on a computer, and then as yourself: a video only friends may see needs your sign-in
+                tiktokDirect(id, TT_UA) ?: tiktokDirect(id, Engine.DESKTOP_UA) ?: tiktokCookie().takeIf { "sessionid" in it }?.let { tiktokDirect(id, Engine.DESKTOP_UA, it) }
+            }
             var r = kotlinx.coroutines.withTimeoutOrNull(2500) { plain.await() }
             if (r == null) {
                 val page = ttScope.async { runCatching { tiktokWeb(id) }.getOrNull() }
@@ -174,7 +177,7 @@ private class TtLoad(val file: File) {
         val ok = runCatching {
             val cn = URL(tt.url).openConnection() as HttpURLConnection
             cn.connectTimeout = 12_000; cn.readTimeout = 20_000
-            cn.setRequestProperty("Cookie", tt.cookies); cn.setRequestProperty("Referer", "https://www.tiktok.com/"); cn.setRequestProperty("User-Agent", TT_UA)
+            cn.setRequestProperty("Cookie", tt.cookies); cn.setRequestProperty("Referer", "https://www.tiktok.com/"); cn.setRequestProperty("User-Agent", tt.agent)
             cn.inputStream.use { i -> part.outputStream().use { o ->
                 total = cn.getHeaderField("Content-Length")?.toLongOrNull() ?: -1
                 synchronized(lock) { begun = true; lock.notifyAll() }
@@ -238,12 +241,20 @@ private suspend fun preload(ctx: Context, items: List<GalleryItem>, from: Int) {
 }
 
 /** Direct mp4 (or slideshow pictures) of a TikTok id, read from the public page's embedded JSON; null if blocked. */
-private fun tiktokDirect(id: String): TT? = runCatching {
+/** The sign-in of the TikTok account's own page. */
+private suspend fun tiktokCookie(): String = withContext(Dispatchers.Main) {
+    app.booper.data.Store.accounts.value.firstOrNull { it.enabled && it.network == app.booper.data.Network.TIKTOK }?.let { a -> runCatching { Engine.cookies(a.id).getCookie("https://www.tiktok.com") }.getOrNull() }.orEmpty()
+}
+
+private fun tiktokDirect(id: String, agent: String, signIn: String = ""): TT? = runCatching {
     val cn = URL("https://www.tiktok.com/@_/video/$id").openConnection() as HttpURLConnection
-    cn.setRequestProperty("User-Agent", TT_UA); cn.connectTimeout = 9000; cn.readTimeout = 12000; cn.instanceFollowRedirects = true
+    cn.setRequestProperty("User-Agent", agent); if (signIn.isNotBlank()) cn.setRequestProperty("Cookie", signIn); cn.connectTimeout = 9000; cn.readTimeout = 12000; cn.instanceFollowRedirects = true
     val html = cn.inputStream.bufferedReader().readText()
-    val cookies = (cn.headerFields["Set-Cookie"] ?: emptyList()).joinToString("; ") { it.substringBefore(';') }
-    val json = Regex("""<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__"[^>]*>(.*?)</script>""", RegexOption.DOT_MATCHES_ALL).find(html)?.groupValues?.get(1) ?: return null
+    val cookies = (cn.headerFields["Set-Cookie"] ?: emptyList()).map { it.substringBefore(';') }.let { new ->
+        val names = new.map { it.substringBefore('=') }.toSet()
+        (signIn.split(';').map { it.trim() }.filter { it.isNotBlank() && it.substringBefore('=') !in names } + new).joinToString("; ")
+    }
+    val json = Regex("""<script[^>]*id="__UNIVERSAL_DATA_FOR_REHYDRATION__"[^>]*>(.*?)</script>""", RegexOption.DOT_MATCHES_ALL).find(html)?.groupValues?.get(1) ?: return null
     val scope = org.json.JSONObject(json).optJSONObject("__DEFAULT_SCOPE__") ?: return null
     val detail = scope.optJSONObject("webapp.reflow.video.detail") ?: scope.optJSONObject("webapp.video-detail")
     val item = detail?.optJSONObject("itemInfo")?.optJSONObject("itemStruct") ?: return null
@@ -251,7 +262,7 @@ private fun tiktokDirect(id: String): TT? = runCatching {
     if (imgs.isNotEmpty()) return TT("", cookies, imgs)
     val v = item.optJSONObject("video") ?: return null
     val url = v.optString("playAddr").ifBlank { v.optJSONArray("bitrateInfo")?.optJSONObject(0)?.optJSONObject("PlayAddr")?.optJSONArray("UrlList")?.optString(0).orEmpty() }
-    if (url.isBlank()) null else TT(url, cookies, emptyList())
+    if (url.isBlank()) null else TT(url, cookies, emptyList(), agent)
 }.getOrNull()
 
 /** Turns the video of a TikTok page into the whole screen and keeps it playing or paused. */

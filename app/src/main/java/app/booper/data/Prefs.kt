@@ -101,7 +101,7 @@ data class Settings(
     val webSaver: Boolean = true,     // hidden pages rest while the app is in the background
     val feedHideSeen: Boolean = true, // Social: a post that was on the screen once is not shown again
     val feedNsfwMix: Boolean = true,  // Social: NSFW posts appear in the normal feed too
-    val menuHidden: String = "",      // actions left out of the long-press menu of a chat (ids, comma separated)
+    val menuHidden: String = "remind,snooze",      // actions left out of the long-press menu of a chat (ids, comma separated)
     val secondChat: Boolean = false,  // "open beside another chat"
     val mentionAlways: Boolean = true,// being named in a group rings through mute and Low Priority
     val infoHidden: String = "note,stats,bookmarks,online,lang,low,sysnotif,remind,labels,vault,pdf", // rows left off the chat info page
@@ -142,7 +142,7 @@ data class Settings(
                 o.optBoolean("bt"), o.optInt("mfs", 15).let { if (it == 18 || it == 16) 15 else it }, o.optBoolean("cam2", false), o.optBoolean("lp", true), o.optBoolean("qr2", false),
                 o.optInt("sst", 0), o.optBoolean("sd", true), o.optBoolean("ts", true), o.optBoolean("swrp", true), o.optInt("cll", 5), o.optBoolean("laf", true), o.optString("igua"),
                 o.optBoolean("stg"), o.optInt("kmd"), o.optBoolean("adp", true), o.optBoolean("adv", true), o.optBoolean("ada", true), o.optBoolean("psn"), o.optInt("lkm", 1), o.optBoolean("lkb"), o.optBoolean("bub", true), o.optBoolean("irp2", true), o.optInt("bga", 0),
-                o.optBoolean("wfo"), o.optInt("aar"), o.optInt("aam"), o.optString("nv"), o.optBoolean("bbd"), o.optBoolean("ncl"), o.optString("wpi"), o.optInt("gst"), o.optInt("gpl"), o.optBoolean("amg"), o.optInt("fvr"), o.optBoolean("cnf2"), o.optBoolean("nrg"), o.optBoolean("stk", true), o.optString("emj").ifBlank { d.quickEmojis }, o.optBoolean("swp"), o.optBoolean("agr"), o.optString("rwr", d.rowRight), o.optString("fvu", d.favUp), o.optString("fvd", d.favDown), o.optBoolean("kpl"), o.optBoolean("fbr"), o.optBoolean("wsv", true), o.optBoolean("fhs", true), o.optBoolean("fnm", true), o.optString("mnh"), o.optBoolean("sec"), o.optBoolean("mna", true), o.optString("ifh", d.infoHidden)
+                o.optBoolean("wfo"), o.optInt("aar"), o.optInt("aam"), o.optString("nv"), o.optBoolean("bbd"), o.optBoolean("ncl"), o.optString("wpi"), o.optInt("gst"), o.optInt("gpl"), o.optBoolean("amg"), o.optInt("fvr"), o.optBoolean("cnf2"), o.optBoolean("nrg"), o.optBoolean("stk", true), o.optString("emj").ifBlank { d.quickEmojis }, o.optBoolean("swp"), o.optBoolean("agr"), o.optString("rwr", d.rowRight), o.optString("fvu", d.favUp), o.optString("fvd", d.favDown), o.optBoolean("kpl"), o.optBoolean("fbr"), o.optBoolean("wsv", true), o.optBoolean("fhs", true), o.optBoolean("fnm", true), o.optString("mnh", d.menuHidden), o.optBoolean("sec"), o.optBoolean("mna", true), o.optString("ifh", d.infoHidden)
             )
         }
     }
@@ -163,6 +163,11 @@ object Prefs {
         if (read && !sp.getBoolean("inboxPlain", false)) {
             if (raw != null) _s.value = _s.value.copy(folderBar = false, swipePages = false, swipeRight = "archive", swipeLeft = "mute")
             sp.edit().putBoolean("inboxPlain", true).putString("settings", _s.value.toJson().toString()).apply()
+        }
+        // once: "Remind me" and "Snooze" leave the long-press menu
+        if (read && !sp.getBoolean("menuShort", false)) {
+            _s.value = _s.value.copy(menuHidden = (_s.value.menuHidden.split(',').filter { it.isNotBlank() } + listOf("remind", "snooze")).distinct().joinToString(","))
+            sp.edit().putBoolean("menuShort", true).putString("settings", _s.value.toJson().toString()).apply()
         }
         // once: the lock asks after a minute away (and after a restart of the phone)
         if (read && !sp.getBoolean("lockMinute", false)) {

@@ -664,19 +664,7 @@ fun CustomizeScreen() {
                 }
             }
         })
-    if (menuPick) AlertDialog(onDismissRequest = { menuPick = false }, confirmButton = { TextButton({ menuPick = false }) { Text(L("Done")) } },
-        title = { Text(L("Long-press menu")) }, text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                val hidden = s.menuHidden.split(',').filter { it.isNotBlank() }.toSet()
-                chatMenuItems.forEach { (id, name, icon) ->
-                    fun flip() = set { it.copy(menuHidden = (if (id in hidden) hidden - id else hidden + id).joinToString(",")) }
-                    Row(Modifier.fillMaxWidth().clickable { flip() }.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(icon, null); Spacer(Modifier.width(14.dp)); Text(L(name), Modifier.weight(1f), fontSize = 16.sp)
-                        androidx.compose.material3.Checkbox(id !in hidden, { flip() })
-                    }
-                }
-            }
-        })
+    if (menuPick) MenuPicker { menuPick = false }
     SubPage(L("Customize")) {
         item { Header(L("Swipe actions")) }
         item { SwitchRow(Icons.Outlined.Swipe, L("Swipe between Inbox and Archive"), L("Off: a chat has an action on both sides"), s.swipePages) { v -> Prefs.update { it.copy(swipePages = v) } } }

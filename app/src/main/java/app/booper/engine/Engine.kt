@@ -439,6 +439,8 @@ object Engine {
                 w.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_ENTER))
                 w.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_ENTER))
             } }
+            // what a keyboard app does: the page cannot tell it from real typing
+            "typeText" -> { val t = JSONObject(json).optString("text"); main.post { sessions[accId]?.web?.let { w -> w.requestFocus(); w.onCreateInputConnection(android.view.inputmethod.EditorInfo())?.commitText(t, 1) } } }
             "sendFailed" -> main.post { android.widget.Toast.makeText(app, acc.network.title + ": " + L("Not sent"), android.widget.Toast.LENGTH_LONG).show() }
             "chats" -> {
                 val a = JSONArray(json)
@@ -446,7 +448,7 @@ object Engine {
                 val list = (0 until a.length()).map { i ->
                     val o = a.getJSONObject(i)
                     Chat(accId, o.getString("id"), o.optString("title"), o.optString("preview"), o.optString("time"), o.optInt("unread"),
-                        o.optString("avatar").ifBlank { null }, o.optBoolean("muted"), o.optBoolean("group"), now - i)
+                        o.optString("avatar").ifBlank { null }, o.optBoolean("muted"), o.optBoolean("group"), o.optLong("ts").takeIf { it > 0 } ?: (now - i))
                 }.distinctBy { it.id }
                 val s = sessions[accId]
                 val prev = s?.lastChats ?: emptyMap()
@@ -454,7 +456,8 @@ object Engine {
                 if (prev.isNotEmpty()) Notifier.diff(acc, prev, list)
                 // web lists are virtualised: keep chats that scrolled out of the DOM
                 val ids = list.map { it.id }.toHashSet()
-                val old = Store.chats.value[accId].orEmpty().filter { it.id !in ids }
+                val names = if (acc.network == Network.REDDIT) list.map { it.title }.toHashSet() else emptySet()
+                val old = Store.chats.value[accId].orEmpty().filter { it.id !in ids && it.title !in names }
                 Store.setChats(accId, (list + old).take(400))
             }
             "messages" -> {
@@ -467,7 +470,7 @@ object Engine {
                     Message(m.getString("id"), m.optBoolean("out"), m.optString("text"), m.optString("time"), m.optString("sender"),
                         if (med == null) emptyList() else (0 until med.length()).map { j ->
                             val x = med.getJSONObject(j); Media(x.optString("type", "image"), x.optString("src"), null, x.optInt("w"), x.optInt("h"), x.optString("dur"))
-                        }, m.optString("react"), m.optString("quote"), m.optString("date"))
+                        }, m.optString("react"), m.optString("quote"), m.optString("date"), m.optLong("ts"), replyId = m.optString("qid"))
                 }
                 Store.setMessages(key, list)
             }

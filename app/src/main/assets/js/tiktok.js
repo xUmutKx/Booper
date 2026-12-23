@@ -35,7 +35,14 @@ Object.assign(B.A, {
     let f = key && el[key];
     for (let up = 0; f && up < 14; up++, f = f.return) {
       let json = '';
-      try { json = JSON.stringify(f.memoizedProps, (k, v) => (k === 'children' || k.startsWith('_') || (v && v.nodeType)) ? undefined : v); } catch (e) {}
+      // the data points back at itself in places, which must not stop the search
+      const met = new WeakSet();
+      try { json = JSON.stringify(f.memoizedProps, (k, v) => {
+        if (k === 'children' || k.startsWith('_') || typeof v === 'function' || (v && v.nodeType)) return undefined;
+        if (typeof v === 'bigint') return String(v);
+        if (v && typeof v === 'object') { if (met.has(v)) return undefined; met.add(v); }
+        return v;
+      }); } catch (e) {}
       // the card's data is often JSON kept as a string: its quotes arrive escaped
       json = (json || '').replace(/\\/g, '');
       const m = /"(?:itemId|item_id|aweme_id|videoId|awemeId)":"?(\d{15,21})/.exec(json || '') || /\/(?:video|photo)\/(\d{15,21})/.exec(json || '');
@@ -65,11 +72,8 @@ Object.assign(B.A, {
     const c = box(); if (!c) { B.post('sendFailed', {}); return; }
     B.typeInto(c, text);
     setTimeout(() => {
-      if (left()) {
-        // the editor did not take the typed text: paste it instead
-        const dt = new DataTransfer(); dt.setData('text/plain', text); c.focus();
-        c.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
-      }
+      // the editor did not take the typed text: let the phone's own text input write it
+      if (left()) { c.focus(); B.post('typeText', { text }); }
       setTimeout(() => {
         const b = document.querySelector('[data-e2e="message-send"], [data-e2e="chat-send"], [data-e2e="dm-new-send-button"], [data-e2e="message-input-area"] [aria-label*="Send" i], [data-e2e="message-input-area"] [data-e2e*="send" i]');
         if (b) B.fire(b.closest('button,[role="button"]') || b); else B.enter(c);
@@ -78,7 +82,7 @@ Object.assign(B.A, {
           c.focus(); B.post('pressEnter', {});
           setTimeout(() => { if (!left()) B.post('sendFailed', {}); }, 1200);
         }, 900);
-      }, 250);
+      }, 600);
     }, 250);
   }
 });
@@ -94,5 +98,83 @@ Object.assign(B.A, {
       setTimeout(() => { if (!/^\/messages/.test(location.pathname)) location.href = 'https://www.tiktok.com/messages'; }, 2500);
     }
     return list;
+  };
+})();
+// TikTok's chat client talks protobuf. Its answers and live messages are decoded as the page receives them:
+// who wrote what and when, and the exact video behind every shared post.
+(function () {
+  const base = B.A.messages, chats = {}, uids = {};
+  const dec = new TextDecoder('utf-8', { fatal: true });
+  // one level of a protobuf message: field -> values (numbers as strings, the rest as bytes)
+  const fields = (b) => {
+    const out = {}; let i = 0;
+    const varint = () => { let r = 0n, s = 0n; for (;;) { if (i >= b.length || s > 63n) throw 0; const x = b[i++]; r |= BigInt(x & 127) << s; if (x < 128) return r; s += 7n; } };
+    while (i < b.length) {
+      const key = varint(), n = Number(key >> 3n), w = Number(key & 7n); let v;
+      if (n < 1 || n > 100000) throw 0;
+      if (w === 0) v = varint().toString();
+      else if (w === 2) { const l = Number(varint()); if (l < 0 || i + l > b.length) throw 0; v = b.subarray(i, i += l); }
+      else if (w === 1) { i += 8; if (i > b.length) throw 0; continue; }
+      else if (w === 5) { i += 4; if (i > b.length) throw 0; continue; }
+      else throw 0;
+      (out[n] = out[n] || []).push(v);
+    }
+    return out;
+  };
+  const str = (v) => { if (!(v instanceof Uint8Array)) return ''; try { return dec.decode(v); } catch (e) { return ''; } };
+  const talk = /^\d+:\d+:\d+:\d+$/;
+  const found = (f) => {
+    // a message names its conversation, holds its content as JSON, and one of the two people as its sender
+    let conv = '', body = null; const nums = [];
+    for (const k of Object.keys(f)) for (const v of f[k]) {
+      if (typeof v === 'string') { nums.push([Number(k), v]); continue; }
+      const s = v.length < 200000 ? str(v) : '';
+      if (!conv && talk.test(s)) conv = s;
+      else if (s[0] === '{' && s[s.length - 1] === '}') { try { const j = JSON.parse(s); if (!body || JSON.stringify(j).length > JSON.stringify(body).length) body = j; } catch (e) {} }
+    }
+    if (!conv || !body) return false;
+    const ids = conv.split(':').slice(2), by = nums.find(x => ids.includes(x[1]));
+    if (!by) return false;
+    const id = (nums.find(x => x[0] === 3 && x[1].length > 14) || nums.find(x => x[1].length > 17 && !ids.includes(x[1])) || [])[1];
+    // a message number starts with the second it was made in
+    let at = 0;
+    for (const x of nums) { const n = Number(x[1]); for (const d of [1, 1000]) { const ms = n / d; if (ms > 1.5e12 && ms < Date.now() + 864e5) at = at || Math.round(ms); } }
+    if (!at && id) at = Number(BigInt(id) >> 32n) * 1000;
+    if (!id || at < 1.4e12) return false;
+    const c = chats[conv] = chats[conv] || {};
+    if (!c[id]) { c[id] = { id, by: by[1], at, body }; ids.forEach(u => { (uids[u] = uids[u] || new Set()).add(conv); }); }
+    return true;
+  };
+  const dig = (b, deep) => {
+    if (deep > 9 || b.length < 8) return;
+    let f; try { f = fields(b); } catch (e) { return; }
+    if (found(f)) return;
+    for (const k of Object.keys(f)) for (const v of f[k]) if (v instanceof Uint8Array && v.length > 8) dig(v, deep + 1);
+  };
+  const hear = (url, d) => { if (d instanceof ArrayBuffer) dig(new Uint8Array(d), 0); else if (d instanceof Uint8Array) dig(d, 0); else return; if (B.active) { clearTimeout(B.ttT); B.ttT = setTimeout(() => B.tick(false), 300); } };
+  if (window.__booperTap) { const t = window.__booperTap; t.on = hear; t.q.splice(0).forEach(x => { try { hear(x[0], x[1]); } catch (e) {} }); }
+  const me = () => {
+    if (B.ttMe) return B.ttMe;
+    try { const u = JSON.parse(document.getElementById('__UNIVERSAL_DATA_FOR_REHYDRATION__').textContent).__DEFAULT_SCOPE__['webapp.app-context'].user; if (u && u.uid) return B.ttMe = String(u.uid); } catch (e) {}
+    // the one person who is in every conversation
+    const n = Object.keys(chats).length, l = Object.keys(uids).filter(u => uids[u].size === n);
+    return n > 1 && l.length === 1 ? l[0] : '';
+  };
+  const deepFind = (o, re, d) => { if (!o || d > 6) return ''; for (const k of Object.keys(o)) { const v = o[k]; if (re.test(k) && (typeof v === 'string' || typeof v === 'number') && String(v)) return String(v); if (v && typeof v === 'object') { const r = deepFind(v, re, d + 1); if (r) return r; } } return ''; };
+  const pic = (o, d) => { if (!o || d > 7) return ''; if (typeof o === 'string') return /^https:\/\/.*(tiktokcdn|byteimg|ibyteimg|muscdn)/.test(o) ? o : ''; if (typeof o !== 'object') return ''; for (const k of Object.keys(o)) { const r = pic(o[k], d + 1); if (r) return r; } return ''; };
+  const two = (n) => ('0' + n).slice(-2);
+  B.A.messages = () => {
+    const page = base.call(B.A), c = chats[B.active || ''], my = me();
+    if (!c || !my) return page;
+    const list = Object.values(c).sort((a, b) => a.at - b.at).map(m => {
+      const j = m.body, d = new Date(m.at), vid = deepFind(j, /^(itemId|item_id|aweme_id|awemeId|video_id|videoId)$/, 0);
+      const media = [], cover = pic(j, 0);
+      if (/^\d{15,21}$/.test(vid)) media.push({ type: 'video', src: cover + '#v=https://www.tiktok.com/embed/v2/' + vid });
+      else if (cover) media.push({ type: 'image', src: cover });
+      const text = typeof j.text === 'string' ? j.text : media.length ? '' : (deepFind(j, /^(text|content_title|title|desc)$/, 0));
+      return { id: m.id, out: m.by === my, text, sender: '', time: two(d.getHours()) + ':' + two(d.getMinutes()), date: two(d.getDate()) + '.' + two(d.getMonth() + 1) + '.' + d.getFullYear(), ts: m.at, media };
+    }).filter(m => m.text || m.media.length);
+    // the page may show more than was heard so far
+    return list.length >= page.length ? list : page;
   };
 })();

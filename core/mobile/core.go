@@ -81,6 +81,8 @@ type jMsg struct {
 	Me     bool     `json:"me,omitempty"`  // names the user or answers one of their messages
 	Seen   bool     `json:"seen,omitempty"`
 	Dl     bool     `json:"dl,omitempty"`
+	SeenAt int64    `json:"seenAt,omitempty"`
+	DlAt   int64    `json:"dlAt,omitempty"`
 }
 
 func emit(typ, acc string, payload map[string]any) {
