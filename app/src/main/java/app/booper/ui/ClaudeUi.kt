@@ -261,6 +261,16 @@ fun ClaudeHome(accId: String) {
             if (shelf) item { Small(L("Archived")) }
             if (pinned.isNotEmpty()) { item { Small(L("Pinned")) }; items(pinned, key = { "p" + it.id }) { Entry(it) }; item { Small(L("Recents")) } }
             items(rows.filter { !it.star }, key = { it.id }) { Entry(it) }
+            // the other accounts' below, so that both are in one list with the chosen one first
+            if (!shelf && (tab == "chat" || tab == "code")) others.forEach { a ->
+                val o = ClaudeApp.of(a.id)
+                val theirs = (if (tab == "chat") o.chats.filter { it.id !in o.away } else o.sessions).filter { r -> find.isNullOrBlank() || r.title.contains(find!!, true) || r.sub.contains(find!!, true) }
+                if (theirs.isNotEmpty()) item(key = "who" + a.id) { Row(Modifier.padding(start = 12.dp, top = 18.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) { AccountFace(a.id, 22); Spacer(Modifier.width(8.dp)); Text(ClaudeJoin.name(a.id), color = Dim, fontSize = 13.5.sp) } }
+                items(theirs, key = { a.id + it.id }) { r -> Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).clickable { Nav.push(Screen.ClaudeTalk(a.id, r.kind, r.id, r.org)) }.padding(horizontal = 14.dp, vertical = 11.dp)) {
+                    Text(r.title.ifBlank { "Claude" }, color = Color.White, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (r.sub.isNotBlank()) Text(r.sub, color = Dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                } }
+            }
             if (shelf || putAway.isNotEmpty()) item {
                 TextButton({ shelf = !shelf; menu = null }, Modifier.fillMaxWidth()) { Text(if (shelf) L("Back to the list") else L("Archived") + " (" + putAway.size + ")", color = Dim) }
             }
@@ -452,6 +462,29 @@ internal fun keepBytes(ctx: android.content.Context, name: String, bytes: ByteAr
         val f = java.io.File(java.io.File(ctx.cacheDir, "media/claude").apply { mkdirs() }, name.replace('/', '_').take(80)); f.writeBytes(bytes); saveToDownloads(ctx, f, f.name)
     }.getOrDefault(false)
     Toast.makeText(ctx, if (ok) L("Saved to Download") else L("Couldn't save"), Toast.LENGTH_SHORT).show()
+}
+
+/** A file Claude handed over: a tap fetches it into Download and opens it. */
+@Composable
+private fun SentCard(x: ClaudeItem.Sent, app: ClaudeApp) {
+    val ctx = LocalContext.current; val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(16.dp)).clickable(enabled = !busy) {
+        busy = true
+        scope.launch {
+            val got = runCatching {
+                val bytes = app.file(x.file)
+                withContext(Dispatchers.IO) { val f = java.io.File(java.io.File(ctx.cacheDir, "media/claude").apply { mkdirs() }, x.name); f.writeBytes(bytes); f to saveToDownloads(ctx, f, x.name) }
+            }
+            busy = false
+            got.onSuccess { (f, kept) -> if (kept) Toast.makeText(ctx, L("Saved to Download"), Toast.LENGTH_SHORT).show(); runCatching { openFile(ctx, f, x.name) } }
+                .onFailure { Toast.makeText(ctx, it.message ?: L("Did not work"), Toast.LENGTH_LONG).show() }
+        }
+    }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (busy) CircularProgressIndicator(Modifier.size(22.dp), color = Clay, strokeWidth = 2.dp) else Icon(Icons.Outlined.Download, null, tint = Color.White)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) { Text(x.name, color = Color.White, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis); Text(if (busy) L("Downloading…") else L("Tap to download"), color = Dim, fontSize = 12.5.sp) }
+    }
 }
 
 /** Bars that move while the microphone is on. */
@@ -814,6 +847,10 @@ private fun ItemView(t: ClaudeTalk, x: ClaudeItem, app: ClaudeApp, quote: (Strin
                 if (open && x.text.isNotBlank()) Text(x.text, Modifier.padding(start = 26.dp, top = 6.dp), color = Dim, fontSize = 14.sp, lineHeight = 20.sp, fontStyle = FontStyle.Italic)
             } }
         is ClaudeItem.Doc -> ArtifactCard(x.title, x.kind, x.body)
+        is ClaudeItem.Sent -> SentCard(x, t.app)
+        is ClaudeItem.Page -> { val ctx = LocalContext.current
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(16.dp)).clickable { runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(x.url))) } }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.Description, null, tint = Color.White); Spacer(Modifier.width(12.dp)); Text(L("Open artifact"), color = Color.White, fontSize = 15.sp) } }
         is ClaudeItem.Seen -> Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) { x.files.forEach { FileThumb(it, 120) } }
         is ClaudeItem.Work -> WorkView(x, t.working && t.items.lastOrNull { it !is ClaudeItem.Said || !it.waiting }?.id == x.id)
         is ClaudeItem.Note -> Text(x.text, Modifier.fillMaxWidth().padding(vertical = 2.dp), color = if (x.bad) Color(0xFFFF9C9C) else Dim, fontSize = 13.5.sp)

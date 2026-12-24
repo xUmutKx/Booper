@@ -34,10 +34,23 @@ sealed class ClaudeItem { abstract val id: String
     data class Doc(override val id: String, val title: String, val kind: String, val body: String) : ClaudeItem()
     /** Pictures a step brought back: what Claude looked at. */
     data class Seen(override val id: String, val files: List<ClaudeFile>) : ClaudeItem()
+    /** A file Claude handed over; [file]: its number on the server. */
+    data class Sent(override val id: String, val name: String, val file: String) : ClaudeItem()
+    /** A page that was published for the person. */
+    data class Page(override val id: String, val url: String) : ClaudeItem()
     data class Note(override val id: String, val text: String, val bad: Boolean = false) : ClaudeItem()
     /** Claude waits for a yes or no. [raw] is the request as it came. */
     data class Ask(override val id: String, val tool: String, val title: String, val about: String, val raw: JSONObject) : ClaudeItem()
     data class Choose(override val id: String, val questions: List<ClaudeQuestion>, val raw: JSONObject) : ClaudeItem()
+}
+
+private val SENT = Regex("(?m)^\\s*(.+?)\\s*(?:→|->)\\s*file_uuid:\\s*([0-9a-fA-F-]{36})")
+private val PAGE = Regex("https://claude\\.ai/(?:code/)?artifacts?/[A-Za-z0-9_-]{8,}")
+/** What a finished step handed to the person: files, or the address of a published page. */
+internal fun claudeGiven(id: String, tool: String, said: String): List<ClaudeItem> = when {
+    tool.endsWith("SendUserFile") || tool.endsWith("present_files") -> SENT.findAll(said).map { ClaudeItem.Sent("$id-${it.groupValues[2]}", it.groupValues[1].substringAfterLast('/'), it.groupValues[2]) }.toList()
+    tool.contains("publish") || tool.endsWith("edit_version") || tool.endsWith("Artifact") -> listOfNotNull(PAGE.find(said)?.let { ClaudeItem.Page("$id-page", it.value) })
+    else -> emptyList()
 }
 
 /** The artifact or file a tool call writes, when it is one to open. */
@@ -197,6 +210,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
                     claudeDoc(s.id, b.str("name"), b.optJSONObject("input") ?: JSONObject())?.let { d -> flush(); out += d }
                     steps += if (r == null) s.copy(done = !live) else s.copy(done = true, failed = r.optBoolean("is_error"), output = said(r.opt("content")).take(8000))
                     seen(s.id, r).takeIf { it.isNotEmpty() }?.let { flush(); out += ClaudeItem.Seen("${s.id}-seen", it) }
+                    if (r != null) claudeGiven(s.id, b.str("name"), said(r.opt("content"))).takeIf { it.isNotEmpty() }?.let { flush(); out += it }
                 }
             }
         }
@@ -541,6 +555,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
                             steps[s.id] = if (r == null) s else s.copy(done = true, failed = r.optBoolean("is_error"), output = said(r.opt("content")).take(8000))
                             claudeDoc(s.id, name, i)?.let { d -> flush(); out += d }
                             seen(s.id, r).takeIf { it.isNotEmpty() }?.let { flush(); out += ClaudeItem.Seen("${s.id}-seen", it) }
+                            if (r != null) claudeGiven(s.id, name, said(r.opt("content"))).takeIf { it.isNotEmpty() }?.let { flush(); out += it }
                         }
                     } }
                 }

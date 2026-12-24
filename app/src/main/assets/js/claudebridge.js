@@ -86,5 +86,20 @@
     },
     left: () => { const c = box(); return c && !words(c) ? 'y' : ''; }
   };
-  window.__booperAsk = { ver: 1, ask: (...a) => { ask(...a); }, stop: (id) => { if (running[id]) running[id].abort(); } };
+  // a file is handed to the app in pieces
+  const file = async (id, path) => {
+    try {
+      const r = await (window.__booperFetch || window.fetch)(path, { credentials: 'include' });
+      if (!r.ok) { say({ id, end: 1, status: r.status, body: '' }); return; }
+      const u8 = new Uint8Array(await r.arrayBuffer());
+      // pieces of whole groups of three bytes, so each decodes by itself
+      for (let at = 0; at < u8.length; at += 393216) {
+        let s = ''; const part = u8.subarray(at, at + 393216);
+        for (let i = 0; i < part.length; i += 32768) s += String.fromCharCode.apply(null, part.subarray(i, i + 32768));
+        say({ id, data: [btoa(s)] });
+      }
+      say({ id, end: 1, status: r.status, body: '' });
+    } catch (e) { say({ id, end: 1, status: 0, body: String(e) }); }
+  };
+  window.__booperAsk = { ver: 1, file: (id, path) => { file(id, path); }, ask: (...a) => { ask(...a); }, stop: (id) => { if (running[id]) running[id].abort(); } };
 })();
