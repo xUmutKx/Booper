@@ -418,7 +418,7 @@ private fun ResetRow(app: ClaudeApp) {
 @Composable
 private fun ModelSheet(app: ClaudeApp, t: ClaudeTalk, done: () -> Unit) {
     LaunchedEffect(Unit) { app.run { } }
-    Sheet(done) { ModelBody(app, t) }
+    Sheet(done) { ModelBody(app, t, done) }
 }
 @Composable
 private fun Choice(name: String, sub: String, on: Boolean, enabled: Boolean = true, onClick: () -> Unit) = Row(Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick).padding(horizontal = 24.dp, vertical = 11.dp).graphicsLayer { alpha = if (enabled) 1f else 0.4f }, verticalAlignment = Alignment.CenterVertically) {
@@ -432,7 +432,7 @@ private fun Chips(l: List<ClaudeOption>, on: String, pick: (String) -> Unit) = R
 private fun permissions() = listOf(ClaudeOption("default", L("Ask first"), L("Asks before commands and changes")), ClaudeOption("acceptEdits", L("Accept edits"), L("Changes files without asking, asks before commands")), ClaudeOption("plan", L("Plan"), L("Reads and plans, changes nothing")), ClaudeOption("auto", L("Auto"), L("Decides by itself what needs a question")))
 
 @Composable
-private fun ModelBody(app: ClaudeApp, t: ClaudeTalk) {
+private fun ModelBody(app: ClaudeApp, t: ClaudeTalk, picked: () -> Unit = {}) {
     val s = if (t.kind == "chat") "chat" else "code"
     val all = app.models[s].orEmpty(); val now = t.model.ifEmpty { app.model[s].orEmpty() }
     var more by remember { mutableStateOf(false) }
@@ -441,7 +441,7 @@ private fun ModelBody(app: ClaudeApp, t: ClaudeTalk) {
     all.filter { !it.more || more || it.id == now }.forEach { m: ClaudeModel -> Choice(m.name, m.about, m.id == now, !m.off) { t.useModel(m.id) } }
     if (!more && all.any { it.more && it.id != now }) Choice(L("More models"), "", false) { more = true }
     val m = all.firstOrNull { it.id == now }
-    if (m != null && m.efforts.isNotEmpty()) { Small("   " + L("Thinking effort")); val e = (if (t.kind == "chat") app.effort["chat"] else t.effort.ifEmpty { app.effort["code"] }).orEmpty().ifEmpty { m.efforts.firstOrNull { it.best }?.id.orEmpty() }; Chips(m.efforts, e) { t.useEffort(it) }
+    if (m != null && m.efforts.isNotEmpty()) { Small("   " + L("Thinking effort")); val e = (if (t.kind == "chat") app.effort["chat"] else t.effort.ifEmpty { app.effort["code"] }).orEmpty().ifEmpty { m.efforts.firstOrNull { it.best }?.id.orEmpty() }; Chips(m.efforts, e) { t.useEffort(it); picked() }
         m.efforts.firstOrNull { it.id == e }?.about?.takeIf { it.isNotBlank() }?.let { Text(it, Modifier.padding(horizontal = 24.dp), color = Dim, fontSize = 13.sp) } }
     if (s == "chat" && m != null && m.modes.isNotEmpty()) { Small("   " + L("Thinking")); Chips(m.modes, app.mode) { app.pickMode(it) } }
     if (t.kind == "code") { Small("   " + L("What it may do")); val p = t.permission.ifEmpty { app.permission.ifEmpty { "default" } }; permissions().forEach { o -> Choice(o.name, o.about, o.id == p) { t.usePermission(o.id) } } }
@@ -805,6 +805,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                 val s = if (kind == "chat") "chat" else "code"
                 if (kind != "duet") {
                     val m = to.model.ifEmpty { to.app.model[s].orEmpty() }; val e = (if (kind == "chat") to.app.effort["chat"] else to.effort.ifEmpty { to.app.effort["code"] }).orEmpty()
+                        .ifEmpty { to.app.find(s, m)?.efforts?.firstOrNull { it.best }?.id.orEmpty() }
                     // the box takes all that is left, so that sending stands at the right edge
                     Box(Modifier.weight(1f)) { Row(Modifier.height(44.dp).clip(CircleShape).background(Color(0xFF161616)).clickable { sheet = "model" }.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(if (m.isEmpty()) L("Model") else to.app.modelName(s, m), color = Color.White, fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
