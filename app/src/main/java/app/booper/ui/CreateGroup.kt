@@ -235,7 +235,7 @@ private fun MemberList(acc: Account, picked: List<String>, modifier: Modifier, t
                             else -> ""
                         }
                         phone.takeIf { it.length >= 8 }?.let { p ->
-                            val who = Contacts.name(Store.meta(c.key).nick.ifBlank { c.title }).let { n -> if (n == L("Unknown number")) Contacts.name("+$p") else n }
+                            val who = Contacts.name(Store.meta(c.key).nick.ifBlank { c.title }).let { n -> if (n.startsWith(L("Hidden number"))) Contacts.name("+$p") else n }
                             Member(p, who, "+$p", c.avatar)
                         }
                     }

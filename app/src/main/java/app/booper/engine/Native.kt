@@ -530,6 +530,22 @@ object Native : Listener {
         l.forEach { tag(key, it) }
         io.launch(kotlinx.coroutines.Dispatchers.Main) { people[key] = l }
     }
+    /** WhatsApp chats without a name to show, also those that were saved as "Unknown number": asked for once more. */
+    fun nameUnnamed(acc: String) {
+        if (Store.account(acc)?.network != app.booper.data.Network.WHATSAPP) return
+        io.launch {
+            val bad = Store.chats.value[acc].orEmpty().filter { Contacts.unnamed(it.title, it.id) }.map { it.id }
+            if (bad.isEmpty()) return@launch
+            val found = runCatching { JSONObject(Mobile.chatNames(acc, bad.joinToString(","))) }.getOrNull() ?: return@launch
+            Store.editChats(acc) { l -> l.map { c ->
+                if (c.id !in bad) return@map c
+                val now = found.optString(c.id).takeIf { it.isNotBlank() }?.let { Contacts.name(it) }
+                    // nothing to be had: at least not the same words for all of them
+                    ?: if (c.id.endsWith("@g.us")) L("Group") else Contacts.clean(c.id.substringBefore('@') + "@lid").takeIf { c.id.endsWith("@lid") } ?: Contacts.name("+" + c.id.substringBefore('@'))
+                c.copy(title = now)
+            } }
+        }
+    }
     private val idTag = Regex("""@\d{6,20}""")
     /** Messages kept from before with "@137112972214290" in them get the names. */
     fun nameOld(acc: String, only: String? = null) {
@@ -801,7 +817,7 @@ object Native : Listener {
                         val stale = p != null && account.network.id == "whatsapp" && c.order > 0 && p.order > c.order
                         val n = if (Engine.looking(c.key)) 0 else if (stale) p!!.unread else Store.unreadOf(c.key, c.unread, c.order)
                         if (p == null) c.copy(unread = n)
-                        else c.copy(unread = n, avatar = c.avatar ?: p.avatar, title = c.title.ifBlank { p.title }, preview = if (stale) p.preview else c.preview.ifBlank { p.preview },
+                        else c.copy(unread = n, avatar = c.avatar ?: p.avatar, title = if (Contacts.unnamed(c.title, c.id) && !Contacts.unnamed(p.title, p.id)) p.title else c.title.ifBlank { p.title }, preview = if (stale) p.preview else c.preview.ifBlank { p.preview },
                             time = if (stale) p.time else c.time.ifBlank { p.time }, order = if (stale || c.order <= 0) p.order else c.order, readOnly = p.readOnly)
                     } + l.filter { it.id !in ids }
                 }
@@ -903,10 +919,11 @@ object Native : Listener {
             "names" -> {
                 val n = o.getJSONObject("names")
                 Store.editChats(acc) { l ->
-                    l.map { c -> if (n.has(c.id) && (c.title.startsWith("+") || c.title == c.id || c.title.all { ch -> ch.isDigit() })) c.copy(title = n.getString(c.id)) else c }
+                    l.map { c -> if (n.has(c.id) && (c.title.startsWith("+") || Contacts.unnamed(c.title, c.id))) c.copy(title = Contacts.name(n.getString(c.id))) else c }
                 }
                 resolveLids(acc)
                 nameOld(acc)
+                nameUnnamed(acc)
             }
             "typing" -> {
                 val ck = "$acc|${o.getString("chat")}"

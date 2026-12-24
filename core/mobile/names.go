@@ -218,3 +218,60 @@ func sgTag(acc, chat string, m *signalpb.DataMessage) {
 		m.RequiredProtocolVersion = proto.Uint32(max(m.GetRequiredProtocolVersion(), uint32(signalpb.DataMessage_MENTIONS)))
 	}
 }
+
+// ChatNames finds the name of WhatsApp chats that have none to show; [ids] is comma separated, the answer a JSON map.
+// What is not known is left out.
+func ChatNames(acc, ids string) string {
+	a := waEnsure(acc)
+	out := map[string]string{}
+	if a.client == nil || a.client.Store.ID == nil {
+		return "{}"
+	}
+	ctx := context.Background()
+	groups := map[string]string{}
+	if strings.Contains(ids, "@g.us") {
+		if gs, err := a.client.GetJoinedGroups(ctx); err == nil {
+			for _, g := range gs {
+				groups[g.JID.String()] = g.Name
+			}
+		}
+	}
+	for _, id := range strings.Split(ids, ",") {
+		jid, err := types.ParseJID(strings.TrimSpace(id))
+		if err != nil || jid.User == "" {
+			continue
+		}
+		name := ""
+		switch jid.Server {
+		case types.GroupServer:
+			name = groups[jid.String()]
+			if name == "" {
+				// also one that was left: its name may still be told
+				if info, err := a.client.GetGroupInfo(ctx, jid); err == nil {
+					name = info.Name
+				}
+			}
+		case types.NewsletterServer:
+			name = a.chatName(jid, "", true)
+		case types.DefaultUserServer, types.HiddenUserServer:
+			to := a.canon(jid, types.EmptyJID)
+			for _, j := range []types.JID{to, jid} {
+				if c, err := a.client.Store.Contacts.GetContact(ctx, j); name == "" && err == nil && c.Found {
+					for _, n := range []string{c.FullName, c.FirstName, c.BusinessName, c.PushName} {
+						if name == "" {
+							name = n
+						}
+					}
+				}
+			}
+			if name == "" && to.Server == types.DefaultUserServer {
+				name = "+" + to.User
+			}
+		}
+		if name != "" {
+			out[id] = name
+		}
+	}
+	b, _ := json.Marshal(out)
+	return string(b)
+}

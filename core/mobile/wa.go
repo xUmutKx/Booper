@@ -602,7 +602,7 @@ func (a *waAccount) chatName(jid types.JID, pushName string, fromMe bool) string
 			a.learnParticipants(info)
 			return info.Name
 		}
-		return jid.User
+		return "" // not its id: that would be read as somebody's hidden number
 	}
 	// a hidden id is not a phone number: the person behind it is looked up first
 	if jid.Server == types.HiddenUserServer {
