@@ -10,7 +10,7 @@ android {
         applicationId = "app.booper"
         minSdk = 26
         targetSdk = 35
-        versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
+        versionCode = (System.getenv("BUILD_NUMBER") ?: "1").toInt()
         versionName = "0.4.1"
         ndk { abiFilters += "arm64-v8a" }
         // Telegram app credentials from repo secrets (TG_API_ID / TG_API_HASH); 0 = user enters own
