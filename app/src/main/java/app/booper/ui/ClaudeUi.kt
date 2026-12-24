@@ -431,7 +431,7 @@ internal fun readFile(ctx: Context, u: Uri): ClaudeFile? = runCatching {
     var name = "file"; cr.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) name = it.getString(0) ?: name }
     val mime = cr.getType(u) ?: android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.').lowercase()) ?: "application/octet-stream"
     val raw = cr.openInputStream(u)!!.use { it.readBytes() }
-    if (raw.size > 30_000_000) return null
+    if (raw.size > PART) return null
     if (mime.startsWith("image/") && (raw.size > 3_000_000 || mime !in setOf("image/jpeg", "image/png", "image/webp", "image/gif"))) {
         val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }; BitmapFactory.decodeByteArray(raw, 0, raw.size, o)
         o.inSampleSize = 1; while (maxOf(o.outWidth, o.outHeight) / (o.inSampleSize * 2) >= 1800) o.inSampleSize *= 2
@@ -440,6 +440,23 @@ internal fun readFile(ctx: Context, u: Uri): ClaudeFile? = runCatching {
         val out = java.io.ByteArrayOutputStream(); b.compress(Bitmap.CompressFormat.JPEG, 88, out); ClaudeFile(name.substringBeforeLast('.') + ".jpg", "image/jpeg", out.toByteArray())
     } else ClaudeFile(name, mime, raw)
 }.getOrNull()
+
+private const val PART = 30_000_000
+
+/** Like [readFile]; a file over Claude's limit for one file comes as several, in order. Empty when it can not be had. */
+internal fun readFiles(ctx: Context, u: Uri): List<ClaudeFile> {
+    readFile(ctx, u)?.let { return listOf(it) }
+    return runCatching {
+        val cr = ctx.contentResolver
+        var name = "file"; var size = 0L
+        cr.query(u, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { if (it.moveToFirst()) { name = it.getString(0) ?: name; size = it.getLong(1) } }
+        // all of it is in memory until it is sent
+        if (size <= PART || size > 4L * PART) return emptyList()
+        val all = cr.openInputStream(u)!!.use { it.readBytes() }
+        val n = (all.size + PART - 1) / PART
+        (0 until n).map { i -> ClaudeFile("$name.part${i + 1}of$n", "application/octet-stream", all.copyOfRange(i * PART, minOf(all.size, (i + 1) * PART))) }
+    }.getOrDefault(emptyList())
+}
 
 /** An attached file as a small picture of itself; a tap opens it. */
 @Composable
@@ -459,6 +476,7 @@ internal fun FileThumb(f: ClaudeFile, size: Int, remove: (() -> Unit)? = null) {
                 Text(f.name, color = Color.White, fontSize = 10.sp, lineHeight = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
+        if (remove != null && picture) Text(f.name, Modifier.align(Alignment.BottomCenter).width(size.dp).background(Color(0xB3000000)).padding(horizontal = 6.dp, vertical = 1.dp), color = Color.White, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (remove != null) Box(Modifier.align(Alignment.TopEnd).padding(3.dp).size(22.dp).clip(CircleShape).background(Color(0xCC000000)).clickable(onClick = remove), contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Close, L("Remove"), Modifier.size(14.dp), tint = Color.White) }
     }
     if (big) androidx.compose.ui.window.Dialog({ big = false }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
@@ -550,7 +568,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
     val fresh = t.id.isEmpty()
     LaunchedEffect(kind, fresh) { if (kind == "code" && fresh) app.run { app.loadPlaces() } }
     LaunchedEffect(app.environments) { if (env.isEmpty()) env = app.environments.firstOrNull()?.id.orEmpty() }
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { l -> scope.launch(Dispatchers.IO) { l.take(10).forEach { u -> val f = readFile(ctx, u); withContext(Dispatchers.Main) { if (f != null) files += f else Toast.makeText(ctx, L("This file is too big"), Toast.LENGTH_SHORT).show() } } } }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { l -> scope.launch(Dispatchers.IO) { l.take(10).forEach { u -> val f = readFiles(ctx, u); withContext(Dispatchers.Main) { if (f.isNotEmpty()) files.addAll(f) else Toast.makeText(ctx, L("This file is too big"), Toast.LENGTH_SHORT).show() } } } }
     // the phone's own speech typing, when Claude's can not be had
     val speak = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         val heard = r.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()
@@ -597,7 +615,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
         val sh = Ui.share ?: return@LaunchedEffect
         Ui.share = null
         if (sh.text.isNotBlank()) text = sh.text
-        sh.uris.take(10).forEach { u -> withContext(Dispatchers.IO) { runCatching { readFile(ctx, u) }.getOrNull() }?.let { files.add(it) } }
+        sh.uris.take(10).forEach { u -> files.addAll(withContext(Dispatchers.IO) { readFiles(ctx, u) }) }
     }
     val toEnd = stickToEnd(list, listOf(shown.size, shown.lastOrNull()?.second, to.working))
     val row = ClaudeRow(t.id, kind, t.title, "", 0, org = t.org)
@@ -640,7 +658,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                     if (full > 0) ring(9.5.dp.toPx(), 1.5.dp.toPx(), full, if (full > 0.75f) Warn else Dim)
                 }, contentAlignment = Alignment.Center) {
                     if (used == null) Icon(Icons.Outlined.DataUsage, L("Usage"), Modifier.size(20.dp), tint = Color.White)
-                    else Text("${(if (left) 100 - used else used).coerceIn(0, 100)}", color = Color.White, fontSize = 11.sp)
+                    else Text("${(if (left) 100 - used else used).coerceIn(0, 100)}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
             }
             // only a chat that has not begun can be made one that leaves no trace
@@ -671,14 +689,16 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
         Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(Modifier.fillMaxSize(), state = list, reverseLayout = true, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 if (to.working) item(key = "doing") { Doing(to) }
+                // a message taken back returns to the box, with its files
+                val taken = { m: ClaudeItem.Said -> text = if (text.isBlank()) m.text else m.text + "\n" + text; files.addAll(m.data); Unit }
                 items(shown.asReversed(), key = { it.first.app.accId + "|" + it.second.id }) { (who, x) ->
                     // two accounts in one conversation: under every message stands whose it is
                     if (mate != null && mate !== t && (x is ClaudeItem.Said || x is ClaudeItem.Answer) && !Extra.flag("claude_nomarks")) Column(Modifier.fillMaxWidth()) {
-                        ItemView(who, x, who.app) { q -> text = quoted(q, text) }
+                        ItemView(who, x, who.app, taken) { q -> text = quoted(q, text) }
                         Row(Modifier.align(if (x is ClaudeItem.Said) Alignment.End else Alignment.Start).padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                             AccountFace(who.app.accId, 16); Spacer(Modifier.width(5.dp)); Text(ClaudeJoin.name(who.app.accId), color = Dim, fontSize = 11.sp)
                         }
-                    } else ItemView(who, x, who.app) { q -> text = quoted(q, text) }
+                    } else ItemView(who, x, who.app, taken) { q -> text = quoted(q, text) }
                 }
                 if (t.older) item(key = "older") { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { TextButton({ t.more() }, enabled = !t.loading) { Text(L("Earlier messages"), color = Dim) } } }
                 if (shown.isEmpty()) item(key = "none") { Box(Modifier.fillMaxWidth().padding(vertical = 60.dp), contentAlignment = Alignment.Center) {
@@ -743,7 +763,8 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
             }) { ClaudeJoin.cut(accId, kind, t.id); join = null; toMate = false }
             if (files.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { files.toList().forEach { f -> FileThumb(f, 72) { files.remove(f) } } }
             if (app.hearing) Listening()
-            PasteTarget({ u, _ -> scope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { readFile(ctx, u) }.getOrNull()?.let { f -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { files.add(f) } } } }, Modifier.fillMaxWidth()) {
+            if (text.length > 4000 && kind != "duet" && !app.hearing) TextButton({ files.add(ClaudeFile("message-${files.size + 1}.txt", "text/plain", text.toByteArray())); text = "" }) { Text(L("Send as a .txt file"), color = Color.White) }
+            PasteTarget({ u, _ -> scope.launch(kotlinx.coroutines.Dispatchers.IO) { val f = readFiles(ctx, u); kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { files.addAll(f) } } }, Modifier.weight(1f, fill = false).fillMaxWidth()) {
                 val box = rememberScrollState()
                 // what is being said stands in grey and comes in letter by letter
                 val there by androidx.compose.animation.core.animateIntAsState(text.length, androidx.compose.animation.core.tween(if (app.hearing) 350 else 0), label = "said")
@@ -752,7 +773,10 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                     androidx.compose.ui.text.input.TransformedText(androidx.compose.ui.text.buildAnnotatedString { append(t0.text)
                         addStyle(androidx.compose.ui.text.SpanStyle(color = Color(0xFF9A9AA0)), from, to0); addStyle(androidx.compose.ui.text.SpanStyle(color = Color.Transparent), to0, t0.length) }, androidx.compose.ui.text.input.OffsetMapping.Identity)
                 }
-                LaunchedEffect(app.hearing) { if (app.hearing) androidx.compose.runtime.snapshotFlow { box.maxValue }.collect { box.scrollTo(it) } }
+                LaunchedEffect(Unit) {
+                    var end = 0
+                    androidx.compose.runtime.snapshotFlow { box.maxValue }.collect { m -> if (m != Int.MAX_VALUE) { if (app.hearing || box.value >= end - 60) box.scrollTo(m); end = m } }
+                }
                 Box(Modifier.fillMaxWidth().heightIn(max = 190.dp).verticalScroll(box)) { BasicTextField(text, { text = it }, visualTransformation = coming, modifier = Modifier.fillMaxWidth().heightIn(min = 26.dp).padding(horizontal = 12.dp, vertical = 8.dp), textStyle = TextStyle(color = Color.White, fontSize = 16.5.sp, lineHeight = 22.sp), cursorBrush = SolidColor(Clay),
                     decorationBox = { inner -> Box { if (text.isEmpty()) Text(if (kind == "code") (if (t.working) L("Add something while it works") else L("Tell Claude what to do")) else if (kind == "duet") L("Write to Duet") else L("Ask Claude"), color = Dim, fontSize = 16.5.sp); inner() } }) }
             }
@@ -896,7 +920,7 @@ private fun WorkView(w: ClaudeItem.Work, live: Boolean) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ItemView(t: ClaudeTalk, x: ClaudeItem, app: ClaudeApp, quote: (String) -> Unit) {
+private fun ItemView(t: ClaudeTalk, x: ClaudeItem, app: ClaudeApp, back: (ClaudeItem.Said) -> Unit, quote: (String) -> Unit) {
     val clip = LocalClipboardManager.current; val ctx = LocalContext.current
     fun copy(s: String) { clip.setText(AnnotatedString(s)); Toast.makeText(ctx, L("Copied"), Toast.LENGTH_SHORT).show() }
     when (x) {
@@ -909,7 +933,10 @@ private fun ItemView(t: ClaudeTalk, x: ClaudeItem, app: ClaudeApp, quote: (Strin
                 if (x.text.isNotBlank()) Text(remember(x.text) { markdownInline(x.text, Color(0xFF7FB2FF)) }, color = look.ink, fontSize = 16.sp, lineHeight = 22.sp, maxLines = if (all) Int.MAX_VALUE else 14, overflow = TextOverflow.Ellipsis)
                 if (!all && (x.text.length > 700 || x.text.count { it == '\n' } > 13)) Text(L("Show more"), Modifier.clickable { all = true }.padding(top = 6.dp), color = Dim, fontSize = 14.sp)
             }
-            if (x.waiting && !x.failed) Text(if (x.sent) L("Sent, waiting for Claude…") else L("Sending…"), Modifier.padding(top = 3.dp, end = 6.dp), color = Dim, fontSize = 12.sp)
+            if (x.waiting && !x.failed) Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(if (t.uploading == x.id) L("Uploading files…") else if (x.sent) L("Sent, waiting for Claude…") else L("Sending…"), Modifier.padding(top = 3.dp, end = 6.dp), color = Dim, fontSize = 12.sp)
+                if (t.uploading == x.id) TextButton({ if (t.takeBack(x)) back(x) }) { Text(L("Cancel"), color = Color.White) }
+            }
             if (x.failed) Row(verticalAlignment = Alignment.CenterVertically) { Text(L("Not sent"), color = Minus, fontSize = 13.sp); TextButton({ t.retry(x) }) { Text(L("Try again"), color = Color.White) } }
         }
         is ClaudeItem.Answer -> Column(Modifier.fillMaxWidth()) {

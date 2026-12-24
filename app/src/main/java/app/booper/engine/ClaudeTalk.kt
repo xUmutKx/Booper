@@ -128,6 +128,14 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
     private val scope get() = app.scope
     private var follow: Job? = null
     private var answer: Job? = null
+    /** The message whose files are still going up: until they are, nothing has reached Claude and it can be taken back. */
+    var uploading by mutableStateOf("")
+        private set
+    fun takeBack(s: ClaudeItem.Said): Boolean {
+        if (uploading != s.id) return false
+        answer?.cancel(); answer = null; uploading = ""; items = items.filter { it.id != s.id }
+        return true
+    }
     private val surface = if (kind == "chat") "chat" else "code"
 
     /** Its screen is there. */
@@ -249,7 +257,9 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
                 app.start(); if (org.isEmpty()) org = app.org
                 val fresh = id.isEmpty(); if (fresh) id = app.newChat(temp, project, org)
                 val att = JSONArray(); val up = JSONArray()
+                if (files.isNotEmpty()) uploading = mine.id
                 files.forEach { f -> if (isText(f)) att.put(JSONObject().put("file_name", f.name).put("file_type", f.mime).put("file_size", f.bytes.size).put("extracted_content", String(f.bytes))) else up.put(app.upload(id, org, f)) }
+                uploading = ""
                 val b = JSONObject().put("prompt", text).put("parent_message_uuid", leaf.ifEmpty { ClaudeApp.ROOT }).put("timezone", app.zone()).put("rendering_mode", "messages").put("attachments", att).put("files", up)
                     .put("tools", JSONArray().put(JSONObject().put("type", "web_search_v0").put("name", "web_search")))
                 model.ifEmpty { app.model["chat"].orEmpty() }.let { if (it.isNotEmpty()) b.put("model", it) }
@@ -297,7 +307,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
                 val refused = e is ClaudeApp.Failed && (e.code in 400..499 && e.code != 401 && e.code != 429 || "new Claude experience" in e.message.orEmpty())
                 if (!begun && refused && id.isNotEmpty() && !temp && onPage(text, files)) { good = true; begun = true; problem = ""; moved = false }
                 else { fail(e); if (!begun) items = items.map { if (it.id == mine.id) mine.copy(waiting = false, failed = true) else it } }
-            } finally { working = false; doing = "" }
+            } finally { working = false; doing = ""; if (uploading == mine.id) uploading = "" }
             answer = null
             if (begun) runCatching { loadChat() }
             if (good) ended()
