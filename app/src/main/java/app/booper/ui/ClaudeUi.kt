@@ -495,7 +495,18 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                 }
             }
         }
-        if (t.problem.isNotBlank()) Problem(t.problem, { t.problem = ""; t.close(); t.open() }) { Nav.push(Screen.Login(accId)) }
+        if (t.moved && kind == "chat") Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFF1A0D0D)).padding(14.dp)) {
+            Text(L("Claude moved this chat to its new form and does not take messages for it here. You can go on in a new chat that gets this one as a file."), color = Color(0xFFFFB4B4), fontSize = 13.5.sp)
+            TextButton({
+                val last = t.items.lastOrNull { it is ClaudeItem.Said && it.failed } as? ClaudeItem.Said
+                val past = t.items.filter { it !== last }.mapNotNull { x -> when (x) { is ClaudeItem.Said -> "Me: " + x.text; is ClaudeItem.Answer -> "Claude: " + x.text; else -> null } }.joinToString("\n\n")
+                val next = "cl|$accId|chat|new"
+                AiDrafts.setText(next, last?.text.orEmpty())
+                AiDrafts.setFiles(next, listOf(ClaudeFile("previous-chat.txt", "text/plain", past.takeLast(150_000).toByteArray())) + last?.data.orEmpty())
+                Nav.replace(Screen.ClaudeTalk(accId, "chat", "", ""))
+            }) { Text(L("Go on in a new chat"), color = Color.White) }
+        }
+        else if (t.problem.isNotBlank()) Problem(t.problem, { t.problem = ""; t.close(); t.open() }) { Nav.push(Screen.Login(accId)) }
         else if (fresh && app.problem.isNotBlank()) Problem(app.problem, { app.run { if (kind == "code") app.loadPlaces() } }) { Nav.push(Screen.Login(accId)) }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(Modifier.fillMaxSize(), state = list, reverseLayout = true, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {

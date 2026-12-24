@@ -678,6 +678,8 @@ private val TR: Map<String, String> = hashMapOf(
     "Unstar" to "Yıldızı kaldır",
     "Message menu" to "Mesaj menüsü",
     "Show all" to "Tümünü göster",
+    "Claude moved this chat to its new form and does not take messages for it here. You can go on in a new chat that gets this one as a file." to "Claude bu sohbeti yeni biçimine taşımış, buradan mesaj kabul etmiyor. Bu sohbeti dosya olarak alan yeni bir sohbette devam edebilirsin.",
+    "Go on in a new chat" to "Yeni sohbette devam et",
     "Votes" to "Oylar",
     "Votes are anonymous" to "Oylar gizli",
     "Color by sender" to "Gönderene göre renk",

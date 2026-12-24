@@ -2,6 +2,11 @@ package app.booper.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -70,11 +75,19 @@ internal fun AccountPills(accId: String, mate: String?, toMate: Boolean, onSelf:
     val others = ClaudeJoin.others(accId)
     if (others.isEmpty()) return
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        @Composable fun One(t: String, on: Boolean, click: () -> Unit) = Text(t, Modifier.clip(CircleShape).background(if (on) Color.White else Color(0xFF161616)).clickable(onClick = click)
+        // a long press names the account
+        var naming by remember { mutableStateOf<String?>(null) }
+        naming?.let { id ->
+            var typed by remember(id) { mutableStateOf(ClaudeJoin.name(id)) }
+            AlertDialog({ naming = null }, { TextButton({ Store.account(id)?.let { a -> if (typed.isNotBlank()) Store.updateAccount(a.copy(name = typed.trim(), custom = true)) }; naming = null }) { Text(L("Save")) } },
+                dismissButton = { TextButton({ naming = null }) { Text(L("Cancel")) } }, title = { Text(L("Rename")) }, text = { androidx.compose.material3.OutlinedTextField(typed, { typed = it }, singleLine = true) })
+        }
+        @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+        @Composable fun One(t: String, on: Boolean, id: String?, click: () -> Unit) = Text(t, Modifier.clip(CircleShape).background(if (on) Color.White else Color(0xFF161616)).combinedClickable(onLongClick = { naming = id }, onClick = click)
             .padding(horizontal = 12.dp, vertical = 6.dp), color = if (on) Color.Black else Color.White, fontSize = 12.5.sp, maxLines = 1)
-        One(ClaudeJoin.name(accId), !toMate, onSelf)
-        others.forEach { a -> One(ClaudeJoin.name(a.id), toMate && a.id == mate) { onOther(a.id) } }
-        if (mate != null) One(L("Unmerge"), false, onUnlink)
+        One(ClaudeJoin.name(accId), !toMate, accId, onSelf)
+        others.forEach { a -> One(ClaudeJoin.name(a.id), toMate && a.id == mate, a.id) { onOther(a.id) } }
+        if (mate != null) One(L("Unmerge"), false, null, onUnlink)
     }
 }
 

@@ -139,7 +139,9 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
     }
     /** The conversation was read since the last failure. */
     private var fine = false
-    private fun fail(e: Throwable) { problem = e.message ?: L("Did not work") }
+    /** Claude no longer takes messages for this chat from here: it was moved to its new form. */
+    var moved by mutableStateOf(false)
+    private fun fail(e: Throwable) { problem = e.message ?: L("Did not work"); if ("new Claude experience" in problem) moved = true }
     private fun act(f: suspend () -> Unit) = scope.launch { try { app.start(); f() } catch (e: CancellationException) { throw e } catch (e: Throwable) { fail(e) } }
 
     // ---------- chats
@@ -186,7 +188,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
                 data = (x.optJSONArray("attachments").objects() + x.optJSONArray("files").objects()).mapNotNull { local[it.str("file_name")] }.distinct()))
             else blocks(x.str("uuid"), cont, at, false)
         }
-        items = spoken; working = false; doing = ""
+        items = spoken + items.filter { it is ClaudeItem.Said && it.failed }; working = false; doing = ""
     }
 
     private fun sendChat(text: String, files: List<ClaudeFile>) {
