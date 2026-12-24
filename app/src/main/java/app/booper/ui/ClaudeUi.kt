@@ -79,6 +79,7 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Difference
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
@@ -348,6 +349,8 @@ private fun UsageSheet(app: ClaudeApp, talk: ClaudeTalk?, done: () -> Unit) {
     Sheet(done) {
         if (ClaudeJoin.others(app.accId).isNotEmpty()) Row(Modifier.padding(start = 24.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) { AccountFace(app.accId, 28); Spacer(Modifier.width(10.dp)); Text(ClaudeJoin.name(app.accId), color = Color.White, fontSize = 16.sp) }
         UsageBody(app, talk)
+        var marks by remember { mutableStateOf(!Extra.flag("claude_nomarks")) }
+        if (ClaudeJoin.others(app.accId).isNotEmpty()) SwitchRow(Icons.Outlined.Group, L("Show whose message is whose"), L("In a merged conversation"), marks) { v -> marks = v; Extra.set("claude_nomarks", !v) }
         var left by remember { mutableStateOf(Extra.flag("claude_left")) }
         SwitchRow(Icons.Outlined.DataUsage, L("The ring shows what is left"), L("Off: it shows what is used up"), left) { v -> left = v; Extra.set("claude_left", v) }
         if (ClaudeJoin.others(app.accId).isNotEmpty()) SwitchRow(Icons.Outlined.Sync, L("Change account when the limit is used up"), L("Goes on in the other account; you only tap send"), !stay) { v -> stay = !v; Extra.set("claude_stay", stay) }
@@ -668,7 +671,15 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
         Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(Modifier.fillMaxSize(), state = list, reverseLayout = true, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 if (to.working) item(key = "doing") { Doing(to) }
-                items(shown.asReversed(), key = { it.first.app.accId + "|" + it.second.id }) { (who, x) -> ItemView(who, x, who.app) { q -> text = quoted(q, text) } }
+                items(shown.asReversed(), key = { it.first.app.accId + "|" + it.second.id }) { (who, x) ->
+                    // two accounts in one conversation: under every message stands whose it is
+                    if (mate != null && mate !== t && (x is ClaudeItem.Said || x is ClaudeItem.Answer) && !Extra.flag("claude_nomarks")) Column(Modifier.fillMaxWidth()) {
+                        ItemView(who, x, who.app) { q -> text = quoted(q, text) }
+                        Row(Modifier.align(if (x is ClaudeItem.Said) Alignment.End else Alignment.Start).padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                            AccountFace(who.app.accId, 16); Spacer(Modifier.width(5.dp)); Text(ClaudeJoin.name(who.app.accId), color = Dim, fontSize = 11.sp)
+                        }
+                    } else ItemView(who, x, who.app) { q -> text = quoted(q, text) }
+                }
                 if (t.older) item(key = "older") { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { TextButton({ t.more() }, enabled = !t.loading) { Text(L("Earlier messages"), color = Dim) } } }
                 if (shown.isEmpty()) item(key = "none") { Box(Modifier.fillMaxWidth().padding(vertical = 60.dp), contentAlignment = Alignment.Center) {
                     if (t.loading && t.problem.isBlank()) CircularProgressIndicator(Modifier.size(26.dp), color = Clay, strokeWidth = 2.dp) else Text(if (kind == "code") L("What should Claude build?") else if (fresh) L("What can I help with?") else L("No messages yet"), color = Dim, fontSize = 20.sp) } }
