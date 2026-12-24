@@ -187,6 +187,7 @@ object Engine {
         var visible = false
         var lastChats: Map<String, Chat> = emptyMap()
         var mobile = false
+        val born = android.os.SystemClock.uptimeMillis()
     }
 
     fun init(c: Context) {
@@ -202,7 +203,17 @@ object Engine {
     private const val WEB_EVERY = 3 * 60_000L
     private var awakeUntil = 0L
     private val rest: Runnable = Runnable { restWeb() }
-    private val round = Runnable { wakeWeb(25_000) }
+    private val round = Runnable { renew(); wakeWeb(25_000) }
+    /** A page of a chat site grows the longer it lives, to hundreds of MB: out of sight, an old one is made anew, one per round. */
+    private fun renew() {
+        if (front.value > 0) return
+        val now = android.os.SystemClock.uptimeMillis()
+        // ChatGPT's page would be asked again whether a person is there
+        val old = sessions.values.firstOrNull { now - it.born > 2 * 3600_000L && it.web.parent == null && it.activeChat == null && it.account.network != Network.CHATGPT_WEB } ?: return
+        sessions.remove(old.account.id)
+        runCatching { old.web.destroy() }
+        Store.account(old.account.id)?.takeIf { it.enabled && !it.network.native }?.let { ensure(it) }
+    }
     private fun restWeb() {
         if (front.value > 0 || !Prefs.v.webSaver) return
         val left = awakeUntil - android.os.SystemClock.uptimeMillis()
