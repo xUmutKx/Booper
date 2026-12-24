@@ -81,6 +81,9 @@ internal object ClaudeJoin {
     fun others(accId: String) = Store.accounts.value.filter { it.network == Network.CLAUDE_WEB && it.enabled && it.loggedIn && it.id != accId }
     fun name(accId: String) = Store.account(accId)?.name?.substringAfter("· ")?.ifBlank { null } ?: "Claude"
 
+    /** How much of an account's fullest limit is used, in percent. */
+    fun spent(accId: String) = ClaudeApp.of(accId).limits.maxOfOrNull { it.percent } ?: 0
+
     /** Both conversations in the order things were said; what carries no time stays behind what it followed. */
     fun merged(a: ClaudeTalk, b: ClaudeTalk?): List<Pair<ClaudeTalk, ClaudeItem>> {
         if (b == null) return a.items.map { a to it }
@@ -109,6 +112,10 @@ internal fun AccountFace(accId: String, size: Int) {
 internal fun AccountPills(accId: String, mate: String?, toMate: Boolean, onSelf: () -> Unit, onOther: (String) -> Unit, onUnlink: () -> Unit) {
     val others = ClaudeJoin.others(accId)
     if (others.isEmpty()) return
+    // what each has used, kept fresh while this is on the screen; asking also brings the account's name
+    androidx.compose.runtime.LaunchedEffect(accId) {
+        while (true) { (others.map { it.id } + accId).forEach { id -> val o = ClaudeApp.of(id); o.run { o.loadUsage() } }; kotlinx.coroutines.delay(120_000) }
+    }
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         // a long press: its picture and name
         var naming by remember { mutableStateOf<String?>(null) }
@@ -135,7 +142,10 @@ internal fun AccountPills(accId: String, mate: String?, toMate: Boolean, onSelf:
         val named = Extra.flag("claude_names")
         @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
         @Composable fun One(t: String, on: Boolean, id: String?, click: () -> Unit) = if (id != null && !named) {
-            Box(Modifier.clip(CircleShape).border(2.dp, if (on) Color.White else Color.Transparent, CircleShape).combinedClickable(onLongClick = { naming = id }, onClick = click).padding(4.dp)) { AccountFace(id, 30) }
+            Row(Modifier.clip(CircleShape).border(2.dp, if (on) Color.White else Color.Transparent, CircleShape).combinedClickable(onLongClick = { naming = id }, onClick = click).padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                AccountFace(id, 30)
+                if (ClaudeApp.of(id).limits.isNotEmpty()) { val p = ClaudeJoin.spent(id); Text("$p%", Modifier.padding(start = 6.dp, end = 6.dp), color = if (p >= 80) Color(0xFFFFB057) else Color.White, fontSize = 12.5.sp) }
+            }
         } else Row(Modifier.clip(CircleShape).background(if (on) Color.White else Color(0xFF161616)).combinedClickable(onLongClick = { naming = id }, onClick = click)
             .padding(start = if (id != null) 4.dp else 12.dp, end = 12.dp, top = 4.dp, bottom = 4.dp).heightIn(min = 26.dp), verticalAlignment = Alignment.CenterVertically) {
             if (id != null) { AccountFace(id, 26); Text(" ") }

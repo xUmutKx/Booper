@@ -205,7 +205,7 @@ fun LookSheet(key: String, m: ChatMeta, onDismiss: () -> Unit) {
         ChatPreview(s, m, Modifier.fillMaxWidth().height(230.dp))
         Text(L("Background animation"), Modifier.padding(top = 14.dp), fontSize = 16.sp)
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            (listOf(L("Default")) + bgNames()).forEachIndexed { i, n -> androidx.compose.material3.FilterChip(m.anim == i, { editPerson(key) { it.copy(anim = i) } }, { Text(n) }) }
+            (listOf(L("Default")) + bgNames()).forEachIndexed { i, n -> if (n.isNotEmpty()) androidx.compose.material3.FilterChip(m.anim == i || (i == 3 && m.anim == 8), { editPerson(key) { it.copy(anim = i) } }, { Text(n) }) }
         }
         LookRow(L("My bubbles"), m.bubbleColor) { pick = "out" }
         LookRow(L("Their bubbles"), m.bubbleIn) { pick = "in" }

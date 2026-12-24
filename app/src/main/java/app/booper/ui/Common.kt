@@ -442,13 +442,14 @@ fun Modifier.vScrollbar(state: androidx.compose.foundation.lazy.LazyListState): 
 @androidx.compose.runtime.Composable
 fun androidx.compose.ui.Modifier.bgAnimation(kind: Int): androidx.compose.ui.Modifier {
     if (kind == 0) return this
+    if (kind == 2 || kind == 7) return blackHole()
     val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "bga")
-    val ph = t.animateFloat(0f, 1f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(if (kind == 2 || kind == 7) 14000 else 9000, easing = androidx.compose.animation.core.LinearEasing)), label = "ph")
+    val ph = t.animateFloat(0f, 1f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(if (kind == 5 || kind == 9) 14000 else 9000, easing = androidx.compose.animation.core.LinearEasing)), label = "ph")
     val seeds = androidx.compose.runtime.remember { List(34) { i -> floatArrayOf(((i * 37) % 100) / 100f, ((i * 53) % 100) / 100f, 0.5f + ((i * 29) % 50) / 100f, ((i * 71) % 100) / 100f) } }
     return this.drawBehind {
         val phase = ph.value
-        if (kind == 2) { supernova(phase); return@drawBehind }
-        if (kind == 7) { blackHole(phase); return@drawBehind }
+        if (kind == 9) { shootingStars(phase); return@drawBehind }
+        if (kind == 5) { stars(phase); return@drawBehind }
         if (kind == 8) {
             // a tree leaning in from the right, in bloom
             val w = size.width; val h = size.height
@@ -485,14 +486,6 @@ fun androidx.compose.ui.Modifier.bgAnimation(kind: Int): androidx.compose.ui.Mod
                         close()
                     }
                     drawPath(path, Color(if (sp > 0.5f) 0xFFFF6B8A else 0xFFFF9EB5).copy(alpha = 0.45f * (1f - kotlin.math.abs(p - 0.5f) * 1.2f)))
-                }
-                5 -> {
-                    val x = ((x0 + kotlin.math.sin(p * 6.28f) * 0.02f).mod(1f)) * size.width
-                    val y = y0 * size.height
-                    val tw = (0.5f + 0.5f * kotlin.math.sin(p * 12.56f + sp * 9f))
-                    val r = 4f * sz * density * (0.6f + tw)
-                    drawLine(Color.White.copy(alpha = 0.25f + 0.55f * tw), Offset(x - r, y), Offset(x + r, y), strokeWidth = 1.6f * density)
-                    drawLine(Color.White.copy(alpha = 0.25f + 0.55f * tw), Offset(x, y - r), Offset(x, y + r), strokeWidth = 1.6f * density)
                 }
                 6 -> {
                     val x = ((x0 + kotlin.math.sin((p * 6.28f) + sp * 6f) * 0.04f).mod(1f)) * size.width

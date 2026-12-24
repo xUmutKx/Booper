@@ -1,106 +1,143 @@
 package app.booper.ui
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.PI
-import kotlin.math.abs
-import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.pow
 import kotlin.math.sin
 
-/** The two space backgrounds. [ph] runs 0..1 and each scene meets itself again at the end. */
+/** The space backgrounds. [ph] runs 0..1 and a scene meets itself again at the end. */
 
 private const val TURN = (PI * 2).toFloat()
 /** The same number for the same [i] on every frame. */
 private fun rnd(i: Int): Float { val x = sin(i * 127.1 + 311.7) * 43758.5453; return (x - floor(x)).toFloat() }
 private fun ink(rgb: Long, a: Float) = Color(0xFF000000 or rgb).copy(alpha = a.coerceIn(0f, 1f))
 
-private fun DrawScope.arc(at: Offset, rx: Float, ry: Float, from: Float, sweep: Float, color: Color, width: Float) =
-    drawArc(color, from * 360f / TURN, sweep * 360f / TURN, false, Offset(at.x - rx, at.y - ry), Size(rx * 2, ry * 2), style = Stroke(width, cap = StrokeCap.Round), blendMode = BlendMode.Plus)
-
-private fun DrawScope.glow(at: Offset, r: Float, vararg stops: Pair<Float, Color>) {
-    if (r > 1f) drawCircle(Brush.radialGradient(*stops, center = at, radius = r), r, at, blendMode = BlendMode.Plus)
+/** Small stars that breathe, and a few that flash into a cross. */
+internal fun DrawScope.stars(ph: Float) {
+    for (i in 0 until 90) {
+        val tw = 0.5f + 0.5f * sin(ph * TURN * (2 + i % 3) + i * 2.4f)
+        drawCircle(ink(0xFFFFFF, (0.15f + 0.5f * rnd(i + 3)) * (0.35f + 0.65f * tw)), (0.5f + rnd(i + 7) * 0.8f) * density, Offset(rnd(i) * size.width, rnd(i + 999) * size.height))
+    }
+    for (i in 0 until 9) {
+        val x = rnd(i + 501) * size.width; val y = rnd(i + 777) * size.height
+        val tw = (0.5f + 0.5f * sin(ph * TURN * (1 + i % 3) + i * 1.9f)).pow(3); val l = (3 + 6 * tw) * density
+        drawLine(ink(0xFFF4E0, 0.15f + 0.7f * tw), Offset(x - l, y), Offset(x + l, y), 0.8f * density)
+        drawLine(ink(0xFFF4E0, 0.15f + 0.7f * tw), Offset(x, y - l), Offset(x, y + l), 0.8f * density)
+    }
 }
 
-private fun DrawScope.stars(ph: Float) {
-    for (i in 0 until 110) drawCircle(ink(0xFFFFFF, (0.2f + 0.6f * rnd(i + 3) * (0.6f + 0.4f * sin(ph * TURN * 2 + i))) * 0.7f),
-        (0.4f + rnd(i + 7) * 0.9f) * density, Offset(rnd(i) * size.width, rnd(i + 999) * size.height))
-}
-
-/** A black hole with its disk seen nearly edge on; the far side of the disk is bent over and under the shadow. */
-internal fun DrawScope.blackHole(ph: Float) {
+/** Stars with one now and then falling across. */
+internal fun DrawScope.shootingStars(ph: Float) {
     stars(ph)
-    val c = Offset(size.width / 2, size.height * 0.42f); val r0 = size.minDimension * 0.17f; val pi = PI.toFloat()
-    glow(c, r0 * 3.6f, 0f to ink(0xFF8A2A, 0.20f), 0.45f to ink(0xC2410C, 0.09f), 1f to Color.Transparent)
-    for (i in 0 until 26) {
-        val f = i / 25f; val r = r0 * (1.07f + f * 0.68f)
-        arc(c, r, r * (1 - 0.06f * f), pi, pi, ink(if (f < 0.18f) 0xFFF3DA else if (f < 0.5f) 0xFFC064 else 0xE0631C, (1 - f * 0.85f) * 0.30f + 0.02f), r0 * 0.055f)
-    }
-    for (i in 0 until 10) { val f = i / 9f; val r = r0 * (1.05f + f * 0.36f); arc(c, r, r, 0f, pi, ink(if (f < 0.3f) 0xFFE2B0 else 0xD9601A, (1 - f) * 0.22f + 0.02f), r0 * 0.045f) }
-    drawCircle(Color.Black, r0, c)
-    arc(c, r0 * 1.015f, r0 * 1.015f, 0f, TURN, ink(0xFFF1D6, 0.95f), 1.6f * density)
-    arc(c, r0 * 1.03f, r0 * 1.03f, 0f, TURN, ink(0xFFB35C, 0.35f), 5f * density)
-    fun flat(f: Float) = 0.09f + 0.10f * f
-    // the near side of the disk passes in front of the shadow
-    for (i in 0 until 34) {
-        val f = i / 33f; val rx = r0 * (1.18f + f * 1.95f); val ry = rx * flat(f)
-        val rgb = if (f < 0.14f) 0xFFF6E4L else if (f < 0.34f) 0xFFD592L else if (f < 0.62f) 0xFF9A3CL else if (f < 0.82f) 0xD9601AL else 0x7C2D12L
-        val a = (1 - f) * 0.42f + 0.05f
-        arc(c, rx, ry, 0f, pi, ink(rgb, a), r0 * 0.075f)
-        // the side coming towards us is the brighter one
-        arc(c, rx, ry, pi * 0.55f, pi * 0.55f, ink(rgb, a * 0.45f), r0 * 0.06f)
-    }
-    // matter going round, the inner part faster
-    for (i in 0 until 220) {
-        val f = rnd(i + 11).pow(1.6f); val rx = r0 * (1.18f + f * 1.95f); val ry = rx * flat(f)
-        val laps = if (f < 0.25f) 3 else if (f < 0.6f) 2 else 1
-        val a = rnd(i + 29) * TURN + ph * TURN * laps
-        if (sin(a) <= 0 && abs(cos(a) * rx) < r0 * 1.02f) continue
-        arc(c, rx, ry, a % TURN, 0.10f + 0.16f * (1 - f), ink(if (f < 0.3f) 0xFFFFFF else if (f < 0.65f) 0xFFD9A0 else 0xFF8A3C, 0.25f + 0.55f * (if (cos(a) < 0) 1f else 0.45f) * (1 - f * 0.6f)), (0.8f + rnd(i) * 1.4f) * density)
+    for (i in 0 until 4) {
+        val t = (ph * 2 + i * 0.27f + rnd(i + 90) * 0.1f) % 1f
+        if (t > 0.3f) continue
+        val s = t / 0.3f; val m = size.minDimension
+        val from = Offset(size.width * (0.35f + 0.6f * rnd(i + 40)), size.height * (0.05f + 0.5f * rnd(i + 60)))
+        val head = Offset(from.x - m * 0.55f * s, from.y + m * 0.3f * s)
+        val tail = Offset(head.x + m * 0.16f, head.y - m * 0.087f)
+        val a = sin(s * PI.toFloat())
+        drawLine(Brush.linearGradient(listOf(ink(0xFFFFFF, a * 0.85f), ink(0x93C5FD, 0f)), start = head, end = tail), head, tail, 1.4f * density, StrokeCap.Round)
+        drawCircle(ink(0xFFFFFF, a), 1.3f * density, head)
     }
 }
 
-/** A star that swells, bursts and leaves a glowing cloud of threads behind. */
-internal fun DrawScope.supernova(ph: Float) {
-    stars(ph)
-    val c = Offset(size.width / 2, size.height * 0.42f); val m = size.minDimension
-    val boom = 0.16f
-    if (ph < boom) {
-        val s = ph / boom; val beat = 0.85f + 0.15f * sin(s * s * 60)
-        glow(c, m * (0.06f + 0.12f * s * s) * beat, 0f to Color.White, 0.25f to ink(0xBFDBFE, 0.9f * s + 0.1f), 1f to Color.Transparent)
-        for (i in 0 until 4) {
-            val a = i * PI.toFloat() / 2; val l = m * 0.3f * s * s
-            drawLine(ink(0xDBEAFE, 0.6f * s), Offset(c.x - cos(a) * l, c.y - sin(a) * l), Offset(c.x + cos(a) * l, c.y + sin(a) * l), 1.4f * density, blendMode = BlendMode.Plus)
+private const val WIDE = 440
+private const val TALL = 660
+/** One hole for all screens that show it: working out the bent light takes about a second. */
+private object Hole {
+    private var kept = java.lang.ref.SoftReference<HoleRender>(null)
+    @Synchronized fun draw(sec: Double, into: android.graphics.Bitmap) {
+        val r = kept.get() ?: HoleRender(WIDE, TALL, WIDE * 0.64f, WIDE * 0.76f, WIDE * 0.23f, -20f).also { kept = java.lang.ref.SoftReference(it) }
+        r.frame(sec); into.copyPixelsFromBuffer(java.nio.IntBuffer.wrap(r.out))
+    }
+}
+
+/** A tilted black hole with its disk turning, stars behind it and now and then a ship passing. */
+@Composable
+internal fun Modifier.blackHole(): Modifier {
+    val sec = remember { mutableFloatStateOf(0f) }
+    var shown by remember { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(Unit) {
+        // one is drawn into while the other is on the screen
+        val two = List(2) { android.graphics.Bitmap.createBitmap(WIDE, TALL, android.graphics.Bitmap.Config.ARGB_8888) }
+        val start = withFrameNanos { it }; var last = 0L; var n = 0
+        while (true) {
+            // about twenty a second is enough for something this slow
+            val now = withFrameNanos { it }
+            if (now - last < 45_000_000) continue
+            last = now; val t = (now - start) / 1e9
+            val b = two[n++ % 2]
+            withContext(Dispatchers.Default) { Hole.draw(t, b) }
+            shown = b.asImageBitmap(); sec.floatValue = t.toFloat()
         }
-        return
     }
-    val t = (ph - boom) / (1 - boom); val out = 1 - (1 - t).pow(2.4f); val fade = if (t < 0.6f) 1f else 1 - (t - 0.6f) / 0.4f
-    val r = m * (0.05f + 0.62f * out)
-    val clouds = longArrayOf(0x22D3EE, 0xF97316, 0xDB2777, 0x7C3AED, 0xFBBF24)
-    for (i in 0 until 46) {
-        val a = rnd(i + 5) * TURN; val d = r * (0.3f + 0.7f * rnd(i + 61))
-        glow(Offset(c.x + cos(a) * d, c.y + sin(a) * d), m * (0.04f + 0.09f * rnd(i + 8)) * (0.4f + out), 0f to ink(clouds[i % 5], 0.17f * fade), 1f to Color.Transparent)
+    return drawBehind {
+        val t = sec.floatValue
+        stars(t / 14f % 1f)
+        val w = size.width; val high = w * TALL / WIDE
+        // on a low screen, as in a preview, the middle of it is what is seen
+        val top = ((size.height - high) / 2).coerceIn(-high * 0.3f, 0f)
+        shown?.let { drawImage(it, dstOffset = IntOffset(0, top.toInt()), dstSize = IntSize(w.toInt(), high.toInt()), filterQuality = FilterQuality.Medium) } ?: return@drawBehind
+        // a small world far off, lit from the side of the disk
+        val p = Offset(w * 0.16f, top + w * 0.36f); val pr = w * 0.014f
+        drawCircle(Color(0xFF0E0B0A), pr, p)
+        drawArc(ink(0xFFD6AA, 0.75f), -35f, 130f, false, Offset(p.x - pr, p.y - pr), Size(pr * 2, pr * 2), style = Stroke(density, cap = StrokeCap.Round))
+        val s = ((t + 40f) % 46f) / 15f
+        if (s < 1f) ship(s, w, top)
     }
-    val threads = longArrayOf(0xFDE68A, 0xFB923C, 0xF472B6, 0x67E8F9)
-    val path = Path()
-    for (i in 0 until 150) {
-        val a = rnd(i + 71) * TURN; val r1 = r * (0.55f + 0.5f * rnd(i + 19)); val r2 = r1 * (0.55f + 0.3f * rnd(i + 23)); val b = a + (rnd(i + 41) - 0.5f) * 0.35f
-        path.reset(); path.moveTo(c.x + cos(a) * r2, c.y + sin(a) * r2)
-        path.quadraticBezierTo(c.x + cos(b) * (r1 + r2) / 2, c.y + sin(b) * (r1 + r2) / 2, c.x + cos(a) * r1, c.y + sin(a) * r1)
-        drawPath(path, ink(threads[i % 4], (0.25f + 0.5f * rnd(i)) * fade), style = Stroke((0.6f + rnd(i + 2) * 1.3f) * density, cap = StrokeCap.Round), blendMode = BlendMode.Plus)
+}
+
+/** A ship on its way past the hole: near and large at first, small when it leaves. */
+private fun DrawScope.ship(s: Float, w: Float, top: Float) {
+    fun at(k: Float) = Offset(w * (-0.08f + 0.95f * k), top + w * (1.32f - 1.02f * k + 0.22f * sin(k * PI.toFloat())))
+    val here = at(s); val next = at(s + 0.01f)
+    val turn = kotlin.math.atan2(next.y - here.y, next.x - here.x) * 360f / TURN
+    val u = density * (2.1f - 1.5f * s); val a = minOf(1f, s * 12, (1 - s) * 6)
+    // the light it leaves behind
+    for (i in 0 until 14) drawLine(ink(0x9CCBFF, a * 0.32f * (1 - i / 14f)), at(s - i * 0.006f), at(s - (i + 1) * 0.006f), u * (1.1f - i * 0.06f), StrokeCap.Round)
+    rotate(turn, here) {
+        fun q(x: Float, y: Float) = Offset(here.x + x * u, here.y + y * u)
+        val hull = Path().apply {
+            moveTo(q(11f, 0f).x, q(11f, 0f).y)
+            for ((x, y) in listOf(5f to -1.9f, -5f to -2.2f, -7f to -1.2f, -7f to 1.2f, -5f to 2.2f, 5f to 1.9f)) q(x, y).let { lineTo(it.x, it.y) }
+            close()
+        }
+        val wings = Path().apply {
+            for ((i, v) in listOf(1f to -1.5f, -5f to -6f, -8f to -6f, -6f to 0f, -8f to 6f, -5f to 6f, 1f to 1.5f).withIndex()) q(v.first, v.second).let { if (i == 0) moveTo(it.x, it.y) else lineTo(it.x, it.y) }
+            close()
+        }
+        drawPath(wings, Color(0xFF4A4E57).copy(alpha = a)); drawPath(hull, Color(0xFFB9BEC8).copy(alpha = a))
+        // the side towards the disk is lit
+        drawLine(ink(0xFFE2BD, a), q(10f, -0.4f), q(-5f, -1.9f), u * 0.6f)
+        drawCircle(ink(0xBFE3FF, a), u * 0.8f, q(5f, 0f))
+        drawCircle(Brush.radialGradient(listOf(ink(0xE8F4FF, a), ink(0x5AA9FF, a * 0.5f), Color.Transparent), q(-8f, 0f), u * 5), u * 5, q(-8f, 0f), blendMode = BlendMode.Plus)
     }
-    val shock = m * (0.05f + 0.95f * out)
-    drawCircle(ink(0x93C5FD, 0.55f * (1 - t)), shock, c, style = Stroke(2.5f * density), blendMode = BlendMode.Plus)
-    drawCircle(ink(0x93C5FD, 0.14f * (1 - t)), shock, c, style = Stroke(14f * density), blendMode = BlendMode.Plus)
-    val flash = 1 - t * 7
-    if (flash > 0) glow(c, m * (0.2f + 0.9f * (1 - flash)), 0f to ink(0xFFFFFF, flash), 0.4f to ink(0xFED7AA, flash * 0.6f), 1f to Color.Transparent)
-    glow(c, m * 0.07f, 0f to ink(0xFFFFFF, 0.9f * fade), 0.3f to ink(0xBAE6FD, 0.6f * fade), 1f to Color.Transparent)
 }

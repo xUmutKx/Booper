@@ -1846,6 +1846,8 @@ fun ChatInfoScreen(key: String, from: Screen.Person? = null) {
                 }
             }
         }
+        // near the top, so that it is found
+        row("look") { MenuRow(Icons.Outlined.FormatPaint, L("Look of this chat"), sub = L("Bubble colors and background")) { dlg = "look" } }
         if (from != null && from.iAmAdmin && from.id.isNotBlank()) {
             fun member(action: String) = scope.launch {
                 withContext(Dispatchers.IO) { runCatching { Native.groupAction(from.group, action, from.id) } }
@@ -1956,7 +1958,6 @@ fun ChatInfoScreen(key: String, from: Screen.Person? = null) {
             MenuRow(Icons.Outlined.Translate, L("Language of this chat"), sub = if (m.lang.isEmpty()) L("Phone's language") else app.booper.engine.MsgTranslate.name(m.lang)) { pick = true }
             if (pick) LanguageDialog(L("Language of this chat"), listOf("" to L("Phone's language")) + app.booper.engine.MsgTranslate.languages(), m.lang, { pick = false }) { v -> editPerson(key) { it.copy(lang = v) }; pick = false }
         }
-        row("look") { MenuRow(Icons.Outlined.FormatPaint, L("Look of this chat"), sub = L("Bubble colors and background")) { dlg = "look" } }
         row("countdown") {
             var ask by remember { mutableStateOf(false) }
             MenuRow(Icons.Outlined.AccessTime, L("Countdown"), sub = countdownLine(key).ifEmpty { L("None") }) { ask = true }

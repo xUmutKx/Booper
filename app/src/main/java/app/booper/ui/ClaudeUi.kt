@@ -1,5 +1,6 @@
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Schedule
 import app.booper.data.Extra
 import androidx.compose.material.icons.outlined.Download
@@ -340,7 +341,12 @@ private fun Meter(name: String, percent: Int, sub: String, hot: Boolean) = Colum
 @Composable
 private fun UsageSheet(app: ClaudeApp, talk: ClaudeTalk?, done: () -> Unit) {
     LaunchedEffect(Unit) { app.run { app.loadUsage() } }
-    Sheet(done) { UsageBody(app, talk) }
+    var stay by remember { mutableStateOf(Extra.flag("claude_stay")) }
+    Sheet(done) {
+        if (ClaudeJoin.others(app.accId).isNotEmpty()) Row(Modifier.padding(start = 24.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) { AccountFace(app.accId, 28); Spacer(Modifier.width(10.dp)); Text(ClaudeJoin.name(app.accId), color = Color.White, fontSize = 16.sp) }
+        UsageBody(app, talk)
+        if (ClaudeJoin.others(app.accId).isNotEmpty()) SwitchRow(Icons.Outlined.Sync, L("Change account when the limit is used up"), L("Goes on in the other account; you only tap send"), !stay) { v -> stay = !v; Extra.set("claude_stay", stay) }
+    }
 }
 @Composable
 private fun UsageBody(app: ClaudeApp, talk: ClaudeTalk?) {
@@ -595,11 +601,11 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                 if (temp) Text(L("Not kept in your history"), color = Dim, fontSize = 12.sp, maxLines = 1)
                 else if (sub.isNotBlank()) Text(sub, color = Dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            if (t.room > 0 && t.used * 10 > t.room * 6) { val part = t.used.toFloat() / t.room; Box(Modifier.size(44.dp).clip(CircleShape).background(Card).clickable { sheet = "usage" }.drawBehind {
+            if (to.room > 0 && to.used * 10 > to.room * 6) { val part = to.used.toFloat() / to.room; Box(Modifier.size(44.dp).clip(CircleShape).background(Card).clickable { sheet = "usage" }.drawBehind {
                 val w = 3.dp.toPx(); val i = 7.dp.toPx(); val sz = androidx.compose.ui.geometry.Size(size.width - 2 * i, size.height - 2 * i); val o = androidx.compose.ui.geometry.Offset(i, i)
                 drawArc(Color(0xFF2A2A2A), 0f, 360f, false, o, sz, style = Stroke(w)); drawArc(if (part > 0.75f) Warn else Blue, -90f, 360f * part.coerceAtMost(1f), false, o, sz, style = Stroke(w, cap = StrokeCap.Round))
             }, contentAlignment = Alignment.Center) { Text("${(part * 100).toInt()}", color = Color.White, fontSize = 11.sp) } }
-            if (kind != "duet" && !(t.room > 0 && t.used * 10 > t.room * 6)) Round(Icons.Outlined.DataUsage, L("Usage")) { sheet = "usage" }
+            if (kind != "duet" && !(to.room > 0 && to.used * 10 > to.room * 6)) Round(Icons.Outlined.DataUsage, L("Usage")) { sheet = "usage" }
             if (kind == "code" && !fresh) Round(Icons.Outlined.Archive, L("Archive")) {
                 app.run { app.archive(row); withContext(Dispatchers.Main) { Nav.pop() } }
             }
@@ -639,7 +645,18 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
             if (away) Box(Modifier.align(Alignment.BottomCenter).padding(8.dp)) { Round(Icons.Outlined.ArrowDownward, L("To the end")) { scope.launch { list.animateScrollToItem(0) } } }
         }
         // a used-up limit: one tap goes on elsewhere, or the next message waits for the reset
-        val stuck = (t.items.lastOrNull() as? ClaudeItem.Note)?.let { it.bad && it.text.contains("limit", true) } == true
+        val stuck = (to.items.lastOrNull() as? ClaudeItem.Note)?.let { it.bad && it.text.contains("limit", true) } == true
+        // reached while this is open: over to the account with the most left; the message there waits for a tap
+        var went by remember(to) { mutableStateOf(false) }
+        LaunchedEffect(to, stuck, to.working) {
+            if (to.working) went = true
+            else if (stuck && went && !fresh && !Extra.flag("claude_stay")) {
+                went = false
+                val free = ClaudeJoin.others(to.app.accId).map { it.id }.filter { ClaudeJoin.spent(it) < 100 }.minByOrNull { ClaudeJoin.spent(it) } ?: return@LaunchedEffect
+                Toast.makeText(ctx, L("The limit is used up, going on with %s").format(ClaudeJoin.name(free)), Toast.LENGTH_LONG).show()
+                if (free == join?.acc) toMate = true else if (free == accId) toMate = false else carry(free)
+            }
+        }
         if (stuck && !fresh) Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp).clip(RoundedCornerShape(18.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(18.dp)).padding(horizontal = 14.dp, vertical = 6.dp)) {
             ClaudeJoin.others(accId).forEach { a -> Row(Modifier.fillMaxWidth().clickable { carry(a.id) }.padding(vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
                 AccountFace(a.id, 26); Spacer(Modifier.width(10.dp)); Text(L("Go on with this account"), color = Color.White, fontSize = 14.5.sp) } }
@@ -685,11 +702,11 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                 if (kind != "duet") Round(Icons.Outlined.Add, L("Attach")) { pick.launch("*/*") }
                 val s = if (kind == "chat") "chat" else "code"
                 if (kind != "duet") {
-                    val m = t.model.ifEmpty { app.model[s].orEmpty() }; val e = (if (kind == "chat") app.effort["chat"] else t.effort.ifEmpty { app.effort["code"] }).orEmpty()
+                    val m = to.model.ifEmpty { to.app.model[s].orEmpty() }; val e = (if (kind == "chat") to.app.effort["chat"] else to.effort.ifEmpty { to.app.effort["code"] }).orEmpty()
                     // the box takes all that is left, so that sending stands at the right edge
                     Box(Modifier.weight(1f)) { Row(Modifier.height(44.dp).clip(CircleShape).background(Color(0xFF161616)).clickable { sheet = "model" }.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (m.isEmpty()) L("Model") else app.modelName(s, m), color = Color.White, fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        app.find(s, m)?.efforts?.firstOrNull { it.id == e }?.let { Text("  " + it.name, color = Dim, fontSize = 14.5.sp, maxLines = 1) }
+                        Text(if (m.isEmpty()) L("Model") else to.app.modelName(s, m), color = Color.White, fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        to.app.find(s, m)?.efforts?.firstOrNull { it.id == e }?.let { Text("  " + it.name, color = Dim, fontSize = 14.5.sp, maxLines = 1) }
                     } }
                 } else Spacer(Modifier.weight(1f))
                 // tap to speak and tap again to end; a long press chooses the language
@@ -713,8 +730,8 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
         ClaudeJoin.set(accId, kind, t.id, t.org, with); join = with; toMate = true; joining = ""
     }, { val o = joining; joining = ""; carry(o) }) { joining = "" }
     when (sheet) {
-        "model" -> ModelSheet(app, t) { sheet = "" }
-        "usage" -> UsageSheet(app, t) { sheet = "" }
+        "model" -> ModelSheet(to.app, to) { sheet = "" }
+        "usage" -> UsageSheet(to.app, to) { sheet = "" }
         "changes" -> ChangesSheet(t) { sheet = "" }
         "info" -> TalkInfo(app, t, row, chatKey) { sheet = "" }
         "env" -> PickSheet(L("Environment"), app.environments, env, { sheet = "" }) { env = it }
