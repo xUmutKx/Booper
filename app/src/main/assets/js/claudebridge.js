@@ -59,15 +59,20 @@
   // When claude.ai refuses a message sent from outside its own screen, it is written into the page's box, as by hand.
   const box = () => document.querySelector('div[contenteditable="true"].ProseMirror, [data-testid="chat-input"], div[contenteditable="true"], textarea');
   const words = (c) => String((c.tagName === 'TEXTAREA' ? c.value : c.innerText) || '').replace(/\s+/g, ' ').trim();
+  // files come over in pieces: one string with all of a large file would not get through
+  let held = [];
   window.__booperPage = {
+    begin: (i, name, mime) => { if (i === 0) held = []; held[i] = { name, mime, parts: [] }; return 'y'; },
+    add: (i, b64) => { const raw = atob(b64), u = new Uint8Array(raw.length); for (let k = 0; k < raw.length; k++) u[k] = raw.charCodeAt(k); held[i].parts.push(u); return 'y'; },
     at: (path) => location.pathname === path && box() ? 'y' : '',
-    write: (text, files) => {
+    write: (text, count) => {
       const c = box(); if (!c) return '';
       c.focus();
-      if (files.length) {
+      if (count) {
         const i = document.querySelector('input[type="file"]'); if (!i) return 'nofile';
         const dt = new DataTransfer();
-        files.forEach(f => { const raw = atob(f.data), u = new Uint8Array(raw.length); for (let k = 0; k < raw.length; k++) u[k] = raw.charCodeAt(k); dt.items.add(new File([u], f.name, { type: f.mime })); });
+        held.slice(0, count).forEach(f => dt.items.add(new File(f.parts, f.name, { type: f.mime })));
+        held = [];
         i.files = dt.files; i.dispatchEvent(new Event('change', { bubbles: true }));
       }
       if (!text) return 'y';

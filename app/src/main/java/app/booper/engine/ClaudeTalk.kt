@@ -314,27 +314,37 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
             if (follow?.isActive != true) return@launch
         }
     }
+    /** Writes the message and its files into claude.ai's own box and sends it there; the page does the uploading. */
+    private suspend fun typeOnPage(path: String, text: String, files: List<ClaudeFile>): Boolean {
+        fun q(s: String) = JSONObject.quote(s)
+        Engine.openPage(app.accId, path)
+        delay(2000)
+        if (withTimeoutOrNull(30_000) { while (app.page("at(${q(path)})") != "y") delay(500); true } != true) return false
+        delay(1200)
+        for ((i, f) in files.withIndex()) {
+            if (app.page("begin($i,${q(f.name)},${q(f.mime)})") != "y") return false
+            var at = 0
+            while (at < f.bytes.size) {
+                val n = minOf(786_432, f.bytes.size - at)
+                if (app.page("add($i,'${Base64.encodeToString(f.bytes, at, n, Base64.NO_WRAP)}')") != "y") return false
+                at += n
+            }
+        }
+        if (app.page("write(${q(text)},${files.size})") != "y") return false
+        // files go up first: the button waits for them
+        for (i in 0 until if (files.isEmpty()) 12 else 150) {
+            delay(1000)
+            val pressed = app.page("press()") == "y"
+            delay(700)
+            if (if (text.isBlank()) pressed else app.page("left()") == "y") return true
+        }
+        return false
+    }
     /** Sends through claude.ai's own screen and follows the answer by reading the chat. False when it did not go. */
     private suspend fun onPage(text: String, files: List<ClaudeFile>): Boolean {
         try {
             working = true; doing = L("Sending through Claude's page…")
-            val path = "/chat/$id"
-            fun q(s: String) = JSONObject.quote(s)
-            Engine.openPage(app.accId, path)
-            delay(2000)
-            if (withTimeoutOrNull(30_000) { while (app.page("at(${q(path)})") != "y") delay(500); true } != true) return false
-            delay(1200)
-            val f = JSONArray(); files.forEach { f.put(JSONObject().put("name", it.name).put("mime", it.mime).put("data", Base64.encodeToString(it.bytes, Base64.NO_WRAP))) }
-            if (app.page("write(${q(text)},$f)") != "y") return false
-            // files go up first: the button waits for them
-            var gone = false
-            for (i in 0 until if (files.isEmpty()) 12 else 60) {
-                delay(1000)
-                val pressed = app.page("press()") == "y"
-                delay(700)
-                if (if (text.isBlank()) pressed else app.page("left()") == "y") { gone = true; break }
-            }
-            if (!gone) return false
+            if (!typeOnPage("/chat/$id", text, files)) return false
             doing = L("Thinking…")
             var last = ""; var same = 0
             for (i in 0 until 100) {
@@ -351,6 +361,8 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         } catch (e: CancellationException) { throw e } catch (e: Throwable) { return false }
     }
     @Volatile private var throwLater: String? = null
+    /** What a Code message can hold itself: pictures, and text of a modest size. Anything else would arrive as noise, or not at all. */
+    private fun carried(f: ClaudeFile) = f.mime.startsWith("image/") || isText(f) && f.bytes.size <= 400_000
     private fun isText(f: ClaudeFile) = f.mime.startsWith("text/") || f.mime in setOf("application/json", "application/xml", "application/javascript") || f.name.substringAfterLast('.').lowercase() in setOf("kt", "java", "go", "py", "js", "ts", "md", "csv", "yml", "yaml", "toml", "sh", "c", "cpp", "h", "rs", "gradle")
 
     // ---------- Code
@@ -693,7 +705,19 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         when (kind) {
             "chat" -> { if (answer?.isActive == true) return false; sendChat(text, files) }
             "duet" -> sendDuet(text)
-            else -> if (id.isEmpty()) {
+            else -> if (id.isNotEmpty() && !files.all { carried(it) }) {
+                if (answer?.isActive == true) return false
+                val mine = ClaudeItem.Said("me" + System.nanoTime(), text, files.map { it.name }, System.currentTimeMillis(), true, data = files)
+                synchronized(waiting) { waiting[mine.id] = mine }; items = items + mine; uploading = mine.id
+                answer = scope.launch {
+                    val gone = try { typeOnPage("/code/session_" + id.removePrefix("cse_").removePrefix("session_"), text, files) } catch (e: CancellationException) { synchronized(waiting) { waiting.remove(mine.id) }; throw e } catch (e: Throwable) { false }
+                    uploading = ""; answer = null
+                    synchronized(waiting) { if (gone) waiting.remove(mine.id) else waiting[mine.id] = mine.copy(waiting = false, failed = true) }
+                    if (!gone) problem = L("The files did not go to Claude")
+                    ClaudeWatch.poke(); draw()
+                }
+            } else if (id.isEmpty()) {
+                if (files.any { !carried(it) }) { problem = L("Send a first message to start the session, then attach these files"); return false }
                 if (loading) return false
                 loading = true
                 items = listOf(ClaudeItem.Said("me", text, files.map { it.name }, System.currentTimeMillis(), true, data = files))
@@ -731,7 +755,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
             @Suppress("UNREACHABLE_CODE") false
         } ?: false
     }.getOrDefault(false)
-    fun retry(s: ClaudeItem.Said) { synchronized(waiting) { waiting.remove(s.id) }; items = items.filter { it.id != s.id }; send(s.text) }
+    fun retry(s: ClaudeItem.Said) { synchronized(waiting) { waiting.remove(s.id) }; items = items.filter { it.id != s.id }; send(s.text, s.data) }
 
     // ---------- Duet and projects
     private val posts = LinkedHashMap<String, JSONObject>()
