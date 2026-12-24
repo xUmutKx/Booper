@@ -72,7 +72,7 @@ internal fun markdownParts(src: String): List<MdPart> {
             l.isBlank() -> flush()
             picture.matches(t.trimEnd()) -> { flush(); val m = picture.find(t.trimEnd())!!; out += MdPart("img", m.groupValues[2], m.groupValues[1]) }
             rule.matches(l) -> { flush(); out += MdPart("hr", "") }
-            head.matches(t) -> { flush(); val m = head.find(t)!!; out += MdPart("h" + m.groupValues[1].length, m.groupValues[2]) }
+            head.matches(t) -> { flush(); val m = head.find(t)!!; out += MdPart("h" + m.groupValues[1].length, m.groupValues[2].replace(cellPicture, "").trim()) }
             '|' in l && i + 1 < lines.size && '|' in lines[i + 1] && sep.matches(lines[i + 1]) -> {
                 flush(); val rows = arrayListOf(cells(l)); i += 2
                 while (i < lines.size && '|' in lines[i] && lines[i].isNotBlank()) rows += cells(lines[i++])
@@ -89,13 +89,14 @@ internal fun markdownParts(src: String): List<MdPart> {
     flush(); return out
 }
 
+private val cellPicture = Regex("!\\[([^\\]\\n]*)]\\((https?://[^)\\s]+)[^)]*\\)")
 private val inline = Regex("(`+)(.+?)\\1|\\*\\*(.+?)\\*\\*|__(.+?)__|~~(.+?)~~|\\[([^\\]\\n]+)]\\((https?://[^)\\s]+)[^)]*\\)|(https?://[^\\s<>)\\]]+)|(?<![\\w*])\\*([^*\\s][^*\\n]*?)\\*(?!\\w)|(?<!\\w)_([^_\\s][^_\\n]*?)_(?!\\w)", RegexOption.DOT_MATCHES_ALL)
 
 /** A screen that opens some links itself says so here. */
 internal val LocalLink = androidx.compose.runtime.staticCompositionLocalOf<((String) -> Unit)?> { null }
 
 /** [open] takes a tapped link instead of the browser. */
-internal fun markdownInline(t: String, link: Color, open: ((String) -> Unit)? = null): AnnotatedString = buildAnnotatedString { marks(t, link, 0, open) }
+internal fun markdownInline(t: String, link: Color, open: ((String) -> Unit)? = null): AnnotatedString = buildAnnotatedString { marks(t.replace(cellPicture) { "[" + it.groupValues[1] + "](" + it.groupValues[2] + ")" }, link, 0, open) }
 private fun AnnotatedString.Builder.marks(t: String, link: Color, deep: Int, open: ((String) -> Unit)? = null) {
     var at = 0
     fun url(u: String, name: AnnotatedString.Builder.() -> Unit) = withLink(LinkAnnotation.Clickable(u, TextLinkStyles(SpanStyle(color = link, textDecoration = TextDecoration.Underline))) {
@@ -107,7 +108,7 @@ private fun AnnotatedString.Builder.marks(t: String, link: Color, deep: Int, ope
             g[2] != null -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = Color(0xFF1C1C1C), color = Color(0xFFE8B49F), fontSize = 14.sp)) { append(g[2]!!.value.trim()) }
             g[3] != null || g[4] != null -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { marks((g[3] ?: g[4])!!.value, link, deep + 1, open) }
             g[5] != null -> withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) { marks(g[5]!!.value, link, deep + 1, open) }
-            g[6] != null -> url(g[7]!!.value) { append(g[6]!!.value) }
+            g[6] != null -> url(g[7]!!.value) { val name = g[6]!!.value; if ('`' in name) withStyle(SpanStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp)) { append(name.replace("`", "")) } else append(name) }
             g[8] != null -> { val u = g[8]!!.value.trimEnd('.', ',', ';', ':', '!', '?'); url(u) { append(u) }; append(g[8]!!.value.substring(u.length)) }
             else -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { marks((g[9] ?: g[10])!!.value, link, deep + 1, open) }
         }
@@ -116,7 +117,7 @@ private fun AnnotatedString.Builder.marks(t: String, link: Color, deep: Int, ope
 }
 
 @Composable
-private fun MdPicture(url: String, about: String) {
+private fun MdPicture(url: String, about: String, modifier: Modifier = Modifier.fillMaxWidth().heightIn(max = 520.dp), place: Alignment = Alignment.CenterStart) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     var bad by remember(url) { mutableStateOf(false) }
     if (bad) { Text(markdownInline("[" + about.ifBlank { url.substringAfterLast('/') } + "](" + url + ")", Color(0xFF7FB2FF)), fontSize = 14.sp); return }
@@ -126,8 +127,8 @@ private fun MdPicture(url: String, about: String) {
         if (url.startsWith("https://raw.githubusercontent.com/")) app.booper.engine.GitHub.me?.let { b.addHeader("Authorization", "token " + it.token) }
         b.build()
     }
-    coil.compose.AsyncImage(request, about, Modifier.fillMaxWidth().heightIn(max = 520.dp), contentScale = androidx.compose.ui.layout.ContentScale.Inside,
-        alignment = Alignment.CenterStart, onError = { bad = true })
+    coil.compose.AsyncImage(request, about, modifier, contentScale = androidx.compose.ui.layout.ContentScale.Inside,
+        alignment = place, onError = { bad = true })
 }
 
 /**
@@ -154,7 +155,8 @@ internal fun githubText(src: String, repo: String, ref: String, dir: String = ""
         }
         s = s.replace(Regex("<h([1-6])\\b[^>]*>(.*?)</h\\1>", setOf(i, RegexOption.DOT_MATCHES_ALL))) { m -> "\n\n" + "#".repeat(m.groupValues[1].toInt()) + " " + m.groupValues[2].trim().replace('\n', ' ') + "\n\n" }
         s = s.replace(Regex("<summary\\b[^>]*>(.*?)</summary>", setOf(i, RegexOption.DOT_MATCHES_ALL))) { "\n**" + it.groupValues[1].trim() + "**\n" }
-        s = s.replace(Regex("<br\\s*/?>", i), "\n").replace(Regex("<li\\b[^>]*>", i), "\n- ").replace(Regex("<hr\\b[^>]*>", i), "\n---\n")
+        s = s.lines().joinToString("\n") { l -> l.replace(Regex("<br\\s*/?>", i), if (l.trimStart().startsWith("|")) "\u2028" else "\n") }
+        s = s.replace(Regex("<li\\b[^>]*>", i), "\n- ").replace(Regex("<hr\\b[^>]*>", i), "\n---\n")
         s = s.replace(Regex("</?(b|strong)>", i), "**").replace(Regex("</?(i|em)>", i), "*").replace(Regex("</?(code|kbd|tt)>", i), "`")
         s = s.replace(Regex("</(p|div|tr|ul|ol|table|details|blockquote)>", i), "\n\n").replace(Regex("</(td|th)>", i), "\n")
         s = s.replace(Regex("</?(p|div|span|a|sub|sup|picture|source|table|thead|tbody|tr|td|th|ul|ol|li|details|blockquote|center|font|video)\\b[^>]*>", i), "")
@@ -163,7 +165,7 @@ internal fun githubText(src: String, repo: String, ref: String, dir: String = ""
         s = s.replace(Regex("(!?)\\[([^\\]\\n]*)]\\(\\s*<?([^)\\s>]+)>?([^)]*)\\)")) { m -> val pic = m.groupValues[1] == "!"; "${m.groupValues[1]}[${m.groupValues[2]}](${whole(m.groupValues[3], pic)})" }
         // every picture gets a line of its own, and HTML's indentation is not a code block
         return s.lines().joinToString("\n") { l ->
-            if (l.trimStart().startsWith("|")) l else l.replace(Regex("!\\[[^\\]]*]\\(https?://[^)\\s]+\\)")) { "\n" + it.value + "\n" }.let { x -> if (x.trimStart().startsWith("![") || x.trimStart().startsWith("#")) x.trimStart() else x }
+            if (l.trimStart().startsWith("|") || l.trimStart().startsWith("#")) l else l.replace(Regex("!\\[[^\\]]*]\\(https?://[^)\\s]+\\)")) { "\n" + it.value + "\n" }.let { x -> if (x.trimStart().startsWith("![") || x.trimStart().startsWith("#")) x.trimStart() else x }
         }
     }
     val out = StringBuilder(); val normal = StringBuilder(); var fence = ""
@@ -207,17 +209,33 @@ fun MarkdownText(src: String, size: Float = 16f, color: Color = Color.White) {
                     Pickable { Text(t, color = color, fontSize = size.sp, lineHeight = (size * 1.45f).sp) }
                 }
                 "q" -> Text(t, Modifier.border(0.dp, Color.Transparent).padding(start = 14.dp), color = Color(0xFFB5B5B9), fontStyle = FontStyle.Italic, fontSize = size.sp, lineHeight = (size * 1.45f).sp)
-                "table" -> Column(Modifier.horizontalScroll(rememberScrollState()).clip(RoundedCornerShape(12.dp)).border(1.dp, Color(0xFF2A2A2A), RoundedCornerShape(12.dp))) {
+                "table" -> {
                     val n = p.rows.maxOf { it.size }
-                    val wide = (0 until n).map { c -> (p.rows.maxOf { it.getOrElse(c) { "" }.length } * 8 + 24).coerceIn(60, 220) }
-                    p.rows.forEachIndexed { r, row -> Row(Modifier.background(if (r == 0) Color.Black else Color.Transparent)) {
-                        (0 until n).forEach { c -> Text(markdownInline(row.getOrElse(c) { "" }, link, open), Modifier.width(wide[c].dp).padding(horizontal = 12.dp, vertical = 8.dp), color = color, fontSize = 14.sp, fontWeight = if (r == 0) FontWeight.SemiBold else FontWeight.Normal) }
-                    } }
+                    // how wide each column's words are, without the addresses behind them
+                    val long = (0 until n).map { c -> p.rows.maxOf { it.getOrElse(c) { "" }.replace(cellPicture, "").replace(Regex("]\\([^)]*\\)"), "").split('\u2028').maxOf { x -> x.length } } }
+                    // up to three columns share the screen and wrap; more of them are pushed sideways
+                    val fit = n <= 3
+                    Column((if (fit) Modifier.fillMaxWidth() else Modifier.horizontalScroll(rememberScrollState())).clip(RoundedCornerShape(12.dp)).border(1.dp, Color(0xFF2A2A2A), RoundedCornerShape(12.dp))) {
+                        p.rows.forEachIndexed { r, row -> if (row.any { it.isNotBlank() }) Row((if (fit) Modifier.fillMaxWidth() else Modifier).background(if (r == 0) Color.Black else Color.Transparent), verticalAlignment = Alignment.CenterVertically) {
+                            (0 until n).forEach { c -> MdCell(row.getOrElse(c) { "" }, if (fit) Modifier.weight(long[c].coerceIn(9, 30).toFloat()) else Modifier.width((long[c] * 8 + 24).coerceIn(120, 220).dp), link, open, color, r == 0) }
+                        } }
+                    }
                 }
                 "p" -> Pickable { Text(t, color = color, fontSize = size.sp, lineHeight = (size * 1.45f).sp) }
                 else -> { val big = when (p.kind) { "h1" -> 1.45f; "h2" -> 1.28f; "h3" -> 1.14f; else -> 1.04f }; Text(t, Modifier.padding(top = 4.dp), color = color, fontWeight = FontWeight.Bold, fontSize = (size * big).sp, lineHeight = (size * big * 1.3f).sp) }
             }
         }
+    }
+}
+
+/** One cell of a table: its pictures above its words; a picture that has words with it is an icon. */
+@Composable
+private fun MdCell(src: String, modifier: Modifier, link: Color, open: ((String) -> Unit)?, color: Color, head: Boolean) {
+    val pictures = remember(src) { cellPicture.findAll(src).toList() }
+    val words = remember(src) { src.replace(cellPicture, "").split('\u2028').map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n") }
+    Column(modifier.padding(horizontal = 8.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(5.dp), horizontalAlignment = if (pictures.isEmpty()) Alignment.Start else Alignment.CenterHorizontally) {
+        pictures.forEach { m -> MdPicture(m.groupValues[2], m.groupValues[1], if (words.isEmpty()) Modifier.fillMaxWidth().heightIn(max = 320.dp) else Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)), Alignment.Center) }
+        if (words.isNotEmpty()) Text(markdownInline(words, link, open), color = color, fontSize = 14.sp, fontWeight = if (head) FontWeight.SemiBold else FontWeight.Normal)
     }
 }
 

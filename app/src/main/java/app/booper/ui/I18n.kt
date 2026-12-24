@@ -746,6 +746,7 @@ private val TR: Map<String, String> = hashMapOf(
     "Animation speed" to "Animasyon hızı",
     "Last change" to "Son değişiklik",
     "Size" to "Boyut",
+    "Black hole brightness" to "Kara delik parlaklığı",
     "Votes" to "Oylar",
     "Votes are anonymous" to "Oylar gizli",
     "Color by sender" to "Gönderene göre renk",

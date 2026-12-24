@@ -136,7 +136,7 @@ private object Hole {
 
 /** A tilted black hole with its disk turning, stars behind it and now and then a ship passing. */
 @Composable
-internal fun Modifier.blackHole(speed: Float = 1f): Modifier {
+internal fun Modifier.blackHole(speed: Float = 1f, light: Float = 1f): Modifier {
     val sec = remember { mutableFloatStateOf(0f) }
     var shown by remember { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(speed) {
@@ -160,7 +160,7 @@ internal fun Modifier.blackHole(speed: Float = 1f): Modifier {
         val w = size.width; val high = w * TALL / WIDE
         // on a low screen, as in a preview, the middle of it is what is seen
         val top = (size.height * 0.5f - w * 1.02f).coerceIn(-w * 0.6f, 0f)
-        shown?.let { drawImage(it, dstOffset = IntOffset(0, top.toInt()), dstSize = IntSize(w.toInt(), high.toInt()), filterQuality = FilterQuality.Medium) } ?: return@drawBehind
+        shown?.let { drawImage(it, dstOffset = IntOffset(0, top.toInt()), dstSize = IntSize(w.toInt(), high.toInt()), filterQuality = FilterQuality.Medium, alpha = light) } ?: return@drawBehind
         // a small world far off, lit from the side of the disk
         val p = Offset(w * 0.16f, top + w * 0.6f); val pr = w * 0.014f
         drawCircle(Color(0xFF0E0B0A), pr, p)

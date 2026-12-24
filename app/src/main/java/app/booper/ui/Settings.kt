@@ -745,6 +745,8 @@ fun AppearanceScreen() {
                 }
                 Text(L("Animation speed") + ": " + "%.2f".format(s.bgSpeed) + "x")
                 BSlider(s.bgSpeed, { v -> set { it.copy(bgSpeed = v) } }, 0.25f..2f)
+                Text(L("Black hole brightness") + ": " + (s.bgLight * 100).toInt() + "%")
+                BSlider(s.bgLight, { v -> set { it.copy(bgLight = v) } }, 0.2f..1f)
             }
         }
         item {

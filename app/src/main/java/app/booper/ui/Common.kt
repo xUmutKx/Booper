@@ -449,7 +449,8 @@ fun Modifier.vScrollbar(state: androidx.compose.foundation.lazy.LazyListState): 
 fun androidx.compose.ui.Modifier.bgAnimation(kind: Int): androidx.compose.ui.Modifier {
     if (kind == 0) return this
     val speed = app.booper.data.Prefs.s.collectAsState().value.bgSpeed.coerceIn(0.25f, 2f)
-    if (kind == 2 || kind == 7) return blackHole(speed)
+    val light = app.booper.data.Prefs.s.collectAsState().value.bgLight.coerceIn(0.2f, 1f)
+    if (kind == 2 || kind == 7) return blackHole(speed, light)
     val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "bga")
     val ph = t.animateFloat(0f, 1f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(((if (kind == 12) 72000 else if (kind == 5 || kind >= 9) 18000 else 12000) / speed).toInt(), easing = androidx.compose.animation.core.LinearEasing)), label = "ph")
     val seeds = androidx.compose.runtime.remember { List(34) { i -> floatArrayOf(((i * 37) % 100) / 100f, ((i * 53) % 100) / 100f, 0.5f + ((i * 29) % 50) / 100f, ((i * 71) % 100) / 100f) } }
