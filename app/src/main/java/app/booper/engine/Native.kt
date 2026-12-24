@@ -403,7 +403,8 @@ object Native : Listener {
     fun declineCall(acc: String, id: String) = io.launch { runCatching { Mobile.declineCall(acc, id) } }
     /** True when this WhatsApp account is linked as a phone, which is what view-once messages are handed to. */
     fun linkedAsPhone(acc: String): Boolean = runCatching { Mobile.whatsAppIsPhone(acc) }.getOrDefault(false)
-    fun markRead(key: String) = io.launch { runCatching { Mobile.markRead(key.substringBefore('|'), net(key), chatId(key)) } }
+    /** Instagram is never told what was read here, unless that is switched on. */
+    fun markRead(key: String) = io.launch { if (net(key) == "instagram" && !app.booper.data.Extra.flag("ig_seen")) return@launch; runCatching { Mobile.markRead(key.substringBefore('|'), net(key), chatId(key)) } }
     /** Older messages of a chat: 1 on their way, 2 its beginning is reached, 3 no answer; without an entry they can be asked for. */
     val older = androidx.compose.runtime.mutableStateMapOf<String, Int>()
     private val olderFrom = java.util.concurrent.ConcurrentHashMap<String, Message>()

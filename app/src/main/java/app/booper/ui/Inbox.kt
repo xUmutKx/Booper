@@ -822,6 +822,8 @@ private fun BottomBar(unreadOnly: Boolean, here: String = "") {
         var fm by remember { mutableStateOf(false) }
         var social by remember { mutableStateOf(false) }
         var ais by remember { mutableStateOf(false) }
+        var choose by remember { mutableStateOf(false) }
+        if (choose) BarDialog { choose = false }
         val ctx = androidx.compose.ui.platform.LocalContext.current
         if (social) SocialSheet({ social = false }) { tab("feed", Screen.Feed) }
         barOrder().forEach { id -> when (id) {
@@ -836,7 +838,7 @@ private fun BottomBar(unreadOnly: Boolean, here: String = "") {
             }
             "inbox" -> BarBtn(Icons.Outlined.Inbox, here.isEmpty() && Ui.space == "inbox" && !Ui.searching) { inbox { Ui.searching = false; Ui.query = ""; Ui.selected.clear(); Ui.space = "inbox" } }
             "archive" -> BarBtn(Icons.Outlined.Archive, here.isEmpty() && Ui.space == "archive" && !Ui.searching) { inbox { Ui.searching = false; Ui.query = ""; Ui.selected.clear(); Ui.space = "archive" } }
-            "mail" -> BarBtn(Icons.Outlined.Mail, here == "mail") { tab("mail", Screen.Mail) }
+            "mail" -> BarBtn(Icons.Outlined.Mail, here == "mail", onLong = { choose = true }) { tab("mail", Screen.Mail) }
             "feed" -> BarBtn(Icons.Outlined.DynamicFeed, here == "feed", onLong = { social = true }) { tab("feed", Screen.Feed) }
             "search" -> BarBtn(Icons.Outlined.Search, here.isEmpty() && Ui.searching) { if (here.isNotEmpty()) inbox { Ui.searching = true } else { Ui.searching = !Ui.searching; if (!Ui.searching) Ui.query = "" } }
             // a tap opens all of them; held, each by its own mark

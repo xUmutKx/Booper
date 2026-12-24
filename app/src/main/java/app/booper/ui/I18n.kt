@@ -845,6 +845,8 @@ private val TR: Map<String, String> = hashMapOf(
     "Comments" to "Yorumlar",
     "Add another account" to "Başka hesap ekle",
     "Close mail" to "Postayı kapat",
+    "Tell Instagram what I read" to "Instagram'a okuduğumu bildir",
+    "Off: they do not see \"seen\" from you" to "Kapalıyken karşı taraf \"görüldü\" görmez",
     "Forget the chosen account" to "Seçilen hesabı unut",
     "A merged conversation starts with its own account again each time" to "Birleşik sohbet her açılışta yine kendi hesabıyla başlar",
     "Search everything" to "Her yerde ara",

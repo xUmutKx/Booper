@@ -1,7 +1,5 @@
 package app.booper.ui
 
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -150,11 +148,8 @@ private object Hole {
 }
 
 /** A tilted black hole with its disk turning, stars behind it and now and then a ship passing. */
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 internal fun Modifier.blackHole(speed: Float = 1f, light: Float = 1f, tint: Long = 0, big: Float = 1f): Modifier {
-    // with the keyboard up it stays where it is; put away, it sits lower
-    val typing = androidx.compose.foundation.layout.WindowInsets.isImeVisible
     // in steps, so that sliding does not work the light out anew at every hair
     val grown = (big * 20).toInt() / 20f
     // whatever the disk's own colours are, the chosen one takes their brightness
@@ -190,23 +185,13 @@ internal fun Modifier.blackHole(speed: Float = 1f, light: Float = 1f, tint: Long
             shown = b.asImageBitmap(); sec.floatValue = t.toFloat()
         }
     }
-    // where it stands: it glides there when the keyboard comes or goes, never jumps
-    var room by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
-    val drop = app.booper.data.Extra.number("hole_drop", 0.1f)
-    val aim = room.width.toFloat().let { w -> (room.height * 0.5f - w * 1.02f).coerceIn(-w * 0.6f, 0f) + if (typing) 0f else room.height * drop }
-    val high0 = remember { androidx.compose.animation.core.Animatable(0f) }
-    var placed by remember { mutableStateOf(false) }
-    LaunchedEffect(aim, room) {
-        if (room.height == 0) return@LaunchedEffect
-        if (!placed) { high0.snapTo(aim); placed = true }
-        else high0.animateTo(aim, androidx.compose.animation.core.tween(1600, easing = androidx.compose.animation.core.FastOutSlowInEasing))
-    }
-    return onSizeChanged { room = it }.drawBehind {
+    return drawBehind {
         val t = sec.floatValue
         stars(t / 14f % 1f)
         val w = size.width; val high = w * TALL / WIDE
         // on a low screen, as in a preview, the middle of it is what is seen
-        val top = high0.value
+        // the same place with the keyboard and without it
+        val top = -w * 0.6f
         shown?.let { drawImage(it, dstOffset = IntOffset(0, top.toInt()), dstSize = IntSize(w.toInt(), high.toInt()), filterQuality = FilterQuality.Medium, alpha = light, colorFilter = paint) } ?: return@drawBehind
         // a small world far off, lit from the side of the disk
         val p = Offset(w * 0.16f, top + w * 0.6f); val pr = w * 0.014f

@@ -756,9 +756,6 @@ fun AppearanceScreen() {
                     }
                     Text(L("Black hole size") + ": " + (s.holeSize * 100).toInt() + "%")
                     BSlider(s.holeSize, { v -> set { it.copy(holeSize = v) } }, 0.4f..1.2f)
-                    val drop = app.booper.data.Extra.number("hole_drop", 0.1f)
-                    Text(L("Black hole height, keyboard closed") + ": " + (drop * 100).toInt() + "%")
-                    BSlider(drop, { v -> app.booper.data.Extra.put("hole_drop", v) }, -0.2f..0.4f)
                     Text(L("Black hole brightness") + ": " + (s.bgLight * 100).toInt() + "%")
                     BSlider(s.bgLight, { v -> set { it.copy(bgLight = v) } }, 0.2f..1f)
                 }
@@ -1172,6 +1169,7 @@ fun PrivacyScreen() {
             }
         }
         item { SwitchRow(Icons.Outlined.Lock, L("Chat lock"), L("Open locked chats with biometrics"), s.chatLock) { v -> set { it.copy(chatLock = v) } } }
+        item { SwitchRow(Icons.Outlined.VisibilityOff, L("Tell Instagram what I read"), L("Off: they do not see \"seen\" from you"), app.booper.data.Extra.flag("ig_seen")) { v -> app.booper.data.Extra.set("ig_seen", v) } }
         item { SwitchRow(Icons.Outlined.VisibilityOff, L("Incognito mode"), L("No read receipts until you mark a chat read"), s.incognito) { v -> set { it.copy(incognito = v) } } }
         item { SwitchRow(Icons.Outlined.Contrast, L("Blur all messages"), null, s.obscureAll) { v -> set { it.copy(obscureAll = v) } } }
         item { SwitchRow(Icons.Outlined.Screenshot, L("Block screenshots"), null, s.secureScreen) { v -> set { it.copy(secureScreen = v) } } }
