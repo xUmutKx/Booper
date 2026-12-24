@@ -366,6 +366,12 @@ fun InboxScreen() {
                     colors = TextFieldDefaults.colors(focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent))
                 IconButton({ Ui.searching = false; Ui.query = "" }) { Icon(Icons.Outlined.Close, null) }
             } else {
+                val corner = app.booper.data.Extra.text("corner")
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                if (corner.isNotEmpty()) Box(Modifier.padding(end = 12.dp).clip(CircleShape).clickable { goShortcut(corner, ctx) { Nav.push(it) } }.padding(4.dp)) {
+                    if (corner == "claude") NetBadge(app.booper.data.Network.CLAUDE_WEB, size = 28.dp)
+                    else Icon(if (corner == "mail") Icons.Outlined.Mail else if (corner == "feed") Icons.Outlined.DynamicFeed else Icons.Outlined.AutoAwesome, L(barItems.first { it.first == corner }.second), Modifier.size(28.dp))
+                }
                 Row(Modifier.weight(1f).clickable { Nav.push(Screen.Spaces) }, verticalAlignment = Alignment.CenterVertically) {
                     Text(spaceTitle(Ui.space), fontSize = 27.sp)
                     Spacer(Modifier.width(4.dp))
@@ -813,6 +819,8 @@ private fun BottomBar(unreadOnly: Boolean, here: String = "") {
     Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 8.dp, vertical = 10.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         var fm by remember { mutableStateOf(false) }
         var social by remember { mutableStateOf(false) }
+        var ais by remember { mutableStateOf(false) }
+        val ctx = androidx.compose.ui.platform.LocalContext.current
         if (social) SocialSheet({ social = false }) { tab("feed", Screen.Feed) }
         barOrder().forEach { id -> when (id) {
             "filter" -> Box {
@@ -829,6 +837,14 @@ private fun BottomBar(unreadOnly: Boolean, here: String = "") {
             "mail" -> BarBtn(Icons.Outlined.Mail, here == "mail") { tab("mail", Screen.Mail) }
             "feed" -> BarBtn(Icons.Outlined.DynamicFeed, here == "feed", onLong = { social = true }) { tab("feed", Screen.Feed) }
             "search" -> BarBtn(Icons.Outlined.Search, here.isEmpty() && Ui.searching) { if (here.isNotEmpty()) inbox { Ui.searching = true } else { Ui.searching = !Ui.searching; if (!Ui.searching) Ui.query = "" } }
+            // a tap opens all of them; held, each by its own mark
+            "ai" -> Box {
+                BarBtn(Icons.Outlined.AutoAwesome, false, onLong = { ais = true }) { Nav.push(Screen.AiAll) }
+                DropdownMenu(ais, { ais = false }, containerColor = Color.Black, shape = RoundedCornerShape(22.dp)) {
+                    aiSites.forEach { n -> DropdownMenuItem(leadingIcon = { NetBadge(n, size = 24.dp) }, text = { Text(aiName(n), fontSize = 17.sp) }, onClick = { ais = false; openAi(n, ctx) }) }
+                }
+            }
+            "claude" -> Box(Modifier.clip(RoundedCornerShape(26.dp)).clickable { goShortcut("claude", ctx) { Nav.push(it) } }.padding(horizontal = 13.dp, vertical = 12.dp)) { NetBadge(app.booper.data.Network.CLAUDE_WEB, size = 28.dp) }
             "settings" -> BarBtn(Icons.Outlined.Settings, false) { Nav.push(Screen.Settings) }
         } }
     }

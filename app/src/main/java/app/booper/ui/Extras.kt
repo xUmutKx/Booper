@@ -1,5 +1,6 @@
 package app.booper.ui
 
+import androidx.compose.foundation.horizontalScroll
 import android.widget.Toast
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -375,11 +376,11 @@ fun AskDialog(text: String, draft: Boolean, use: (String) -> Unit, close: () -> 
 
 // ---------- bottom bar
 
-val barItems = listOf("filter" to "Filters", "inbox" to "Inbox", "archive" to "Archive", "mail" to "Mail", "feed" to "Social", "search" to "Search", "settings" to "Settings")
+val barItems = listOf("filter" to "Filters", "inbox" to "Inbox", "archive" to "Archive", "mail" to "Mail", "feed" to "Social", "search" to "Search", "ai" to "All AI chats", "claude" to "Claude", "settings" to "Settings")
 
 fun barOrder(): List<String> {
     val v = Extra.text("bar")
-    if (v.isEmpty()) return barItems.map { it.first }
+    if (v.isEmpty()) return barItems.map { it.first }.filter { it != "ai" && it != "claude" }
     val l = v.split(',').filter { id -> barItems.any { it.first == id } }
     return if ("settings" in l) l else l + "settings"
 }
@@ -389,7 +390,14 @@ fun BarDialog(close: () -> Unit) {
     var order by remember { mutableStateOf(barOrder().let { on -> on + barItems.map { it.first }.filter { it !in on } }) }
     var on by remember { mutableStateOf(barOrder().toSet()) }
     AlertDialog(onDismissRequest = close, title = { Text(L("Bottom bar")) }, text = {
-        Column {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            // one of them can stand at the top left of the inbox as well
+            Text(L("Top left"))
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                (listOf("" to "Off") + barItems.filter { it.first in setOf("mail", "feed", "ai", "claude") }).forEach { (id, n) ->
+                    androidx.compose.material3.FilterChip(Extra.text("corner") == id, { Extra.put("corner", id) }, { Text(L(n)) })
+                }
+            }
             order.forEachIndexed { i, id ->
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(id in on, { v -> if (id != "settings") on = if (v) on + id else on - id })
@@ -425,4 +433,13 @@ fun ExtraRows(part: String) {
         SwitchRow(Icons.Outlined.ContentCopy, L("Copy with sender and time"), null, Extra.flag("copySign")) { Extra.set("copySign", it) }
     }
     if (dlg == "bar") BarDialog { dlg = "" }
+}
+
+/** Where a shortcut of the bottom bar or of the corner leads. */
+internal fun goShortcut(id: String, ctx: android.content.Context, open: (Screen) -> Unit) = when (id) {
+    "mail" -> open(Screen.Mail)
+    "feed" -> open(Screen.Feed)
+    "ai" -> open(Screen.AiAll)
+    "claude" -> aiAccount(app.booper.data.Network.CLAUDE_WEB, Store.accounts.value)?.let { open(aiHome(app.booper.data.Network.CLAUDE_WEB, it.id)) } ?: openAi(app.booper.data.Network.CLAUDE_WEB, ctx)
+    else -> Unit
 }

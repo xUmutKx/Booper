@@ -254,6 +254,20 @@ object Native : Listener {
         if (receiptTimes.size > 4000) receiptTimes.entries.sortedBy { it.value.first }.take(500).forEach { receiptTimes.remove(it.key); e.remove(it.key) }
         e.apply()
     }
+    private fun group(key: String) = Store.chat(key)?.group == true && net(key).let { it == "whatsapp" || it == "signal" || it == "telegram" }
+    /** In a group a message counts as read once everyone has read it. [older]: newest first, and what is read through makes the ones before read too. */
+    private fun seenByAll(key: String, ids: List<String>, older: Boolean) {
+        io.launch {
+            var all = false
+            for ((i, id) in ids.withIndex()) {
+                if (!all) all = readers(key, id)?.first.let { l -> !l.isNullOrEmpty() && l.all { it.read > 0 } }
+                val seen = all
+                Store.editMessage(key, id) { it.copy(seen = it.seen || seen, delivered = true) }
+                // asking costs a call: only the newest few are looked at
+                if (!all && (!older || i >= 5)) break
+            }
+        }
+    }
     /** Goes up when somebody received or read something: an open list of readers is read again. */
     val receiptTurn = androidx.compose.runtime.mutableIntStateOf(0)
     class Reader(val id: String, val name: String, val delivered: Long, val read: Long)
@@ -896,12 +910,14 @@ object Native : Listener {
                 io.launch(Dispatchers.Main) { receiptTurn.intValue++ }
                 if (upto > 0) Store.messages.value[ck].orEmpty().filter { it.out && !it.seen && (it.id.toIntOrNull() ?: Int.MAX_VALUE) <= upto }.forEach { x ->
                     receipt(x.id, true)
-                    Store.editMessage(ck, x.id) { it.copy(seen = true, delivered = true) }
+                    if (!group(ck)) Store.editMessage(ck, x.id) { it.copy(seen = true, delivered = true) }
                 }
+                if (upto > 0 && group(ck)) seenByAll(ck, Store.messages.value[ck].orEmpty().filter { it.out && !it.seen && (it.id.toIntOrNull() ?: Int.MAX_VALUE) <= upto }.sortedByDescending { it.ts }.map { it.id }, true)
                 if (ids != null) for (i in 0 until ids.length()) {
                     val id = ids.getString(i)
                     receipt(id, rd, o.optLong("ts"))
-                    Store.editMessage(ck, id) { if (rd) it.copy(seen = true, delivered = true) else it.copy(delivered = true) }
+                    if (rd && group(ck)) seenByAll(ck, listOf(id), false)
+                    else Store.editMessage(ck, id) { if (rd) it.copy(seen = true, delivered = true) else it.copy(delivered = true) }
                 }
             }
             "reaction" -> {

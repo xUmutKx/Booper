@@ -1349,10 +1349,11 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
                    onLong: () -> Unit, onReply: () -> Unit, net: Network? = null, chatKey: String = LocalChat.current.ifEmpty { Ui.chatKey }, onQuote: () -> Unit = {}) {
     val hap = LocalHapticFeedback.current
     val solid = if (msg.out) (if (m.bubbleColor != 0L) m.bubbleColor else if (s.nativeColors && net != null) nativeBubble(net) else s.bubbleOut).color() else (if (m.bubbleIn != 0L) m.bubbleIn else s.bubbleIn).color()
-    val bg = solid.copy(alpha = s.bubbleAlpha.coerceIn(0.1f, 1f))
+    val glass = app.booper.data.Extra.flag("glass")
+    val bg = solid.copy(alpha = if (glass) 0f else s.bubbleAlpha.coerceIn(0.1f, 1f))
     // a bubble that is seen through has its writing picked against what shows behind it
     val behind = bg.compositeOver(if (m.wall != 0L) m.wall.color() else if (s.chatWallpaper != 0L) s.chatWallpaper.color() else MaterialTheme.colorScheme.background)
-    val fg = (if (msg.out) s.bubbleOutText else s.bubbleInText).color().let { if ((if (msg.out) m.bubbleColor else m.bubbleIn) != 0L) readable(it, behind) else if (s.bubbleAlpha < 0.7f) readable(it, behind) else it }
+    val fg = (if (msg.out) s.bubbleOutText else s.bubbleInText).color().let { if ((if (msg.out) m.bubbleColor else m.bubbleIn) != 0L) readable(it, behind) else if (glass || s.bubbleAlpha < 0.7f) readable(it, behind) else it }
     val shape = bubbleShape(msg.out, s.bubbleRadius, s.bubbleTails, grouped)
     val obscure = s.obscureAll || m.obscure
     var reveal by remember { mutableStateOf(false) }
@@ -1472,7 +1473,7 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
         else if (!msg.viewOnce && msg.text.isNotBlank()) {
             val url = if (s.linkPreviews) urlRe.find(msg.text)?.value else null
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.widthIn(max = 330.dp).clip(shape).background(bg).bubbleFx(s, shape).let { if (s.bubbleBorder) it.border(0.8.dp, Color.White.copy(alpha = 0.28f), shape) else it }
+                Column(Modifier.widthIn(max = 330.dp).clip(shape).background(bg).bubbleFx(s, shape).glassEdge(shape).let { if (s.bubbleBorder) it.border(0.8.dp, Color.White.copy(alpha = 0.28f), shape) else it }
                     .combinedClickable(onClick = { if (obscure) reveal = !reveal }, onDoubleClick = doubleTap(msg, chatKey, onReply), onLongClick = { if (s.haptics) hap.performHapticFeedback(HapticFeedbackType.LongPress); onLong() })) {
                     // the replied-to message sits inside the bubble; mine is labelled "You"
                     if (msg.quoted.isNotBlank() && !quoteApart) QuoteBox(msg.quoted, quotedMsg, mv, Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp), onQuote)
@@ -1564,7 +1565,7 @@ private fun VoiceBubble(id: String, key: String, src: String, dur: String, bg: C
             else -> { Native.downloadMedia(Ui.chatKey, src) }
         }
     }
-    Row(Modifier.padding(vertical = 2.dp).fillMaxWidth(0.86f).widthIn(max = 340.dp).clip(shape).background(bg).bubbleFx(app.booper.data.Prefs.s.collectAsState().value, shape)
+    Row(Modifier.padding(vertical = 2.dp).fillMaxWidth(0.86f).widthIn(max = 340.dp).clip(shape).background(bg).bubbleFx(app.booper.data.Prefs.s.collectAsState().value, shape).glassEdge(shape)
         .combinedClickable(onClick = { play() }, onLongClick = { if (f != null) full = true else onLong() }).padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         if (fetching) androidx.compose.material3.CircularProgressIndicator(Modifier.padding(4.dp).size(24.dp), color = fg, strokeWidth = 2.dp)
         else Icon(if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, null, tint = fg, modifier = Modifier.size(32.dp))
@@ -2263,7 +2264,7 @@ private fun FileCard(md: app.booper.data.Media, bg: Color, fg: Color, shape: Sha
     val here = LocalChat.current.ifEmpty { Ui.chatKey }
     fun fetch(thenOpen: Boolean) { waiting = true; openAfter = thenOpen; Native.downloadMedia(here, md.src) }
     fun stop() { waiting = false; openAfter = false; Native.cancelDownload(md.src) }
-    Column(Modifier.padding(vertical = 2.dp).widthIn(max = 300.dp).clip(shape).background(bg).bubbleFx(app.booper.data.Prefs.s.collectAsState().value, shape)
+    Column(Modifier.padding(vertical = 2.dp).widthIn(max = 300.dp).clip(shape).background(bg).bubbleFx(app.booper.data.Prefs.s.collectAsState().value, shape).glassEdge(shape)
         .combinedClickable(onClick = { if (f != null) openFile(ctx, f, name) else if (waiting) stop() else fetch(true) }, onLongClick = onLong)) {
         if (thumb != null) androidx.compose.foundation.Image(thumb, null, Modifier.fillMaxWidth().heightIn(max = 170.dp).background(Color.White), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
         Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -2381,7 +2382,7 @@ private fun ViewOnceCard(chatKey: String, msg: Message, bg: Color, fg: Color, sh
     LaunchedEffect(md?.src) { if (md != null && !msg.out && !ready) Native.downloadMedia(chatKey, md.src) }
     reading?.let { t -> AlertDialog(onDismissRequest = { reading = null }, confirmButton = { TextButton({ reading = null }) { Text(L("Close")) } },
         title = { Text(L("View-once message")) }, text = { Text(t, Modifier.verticalScroll(rememberScrollState()), fontSize = 17.sp) }, properties = androidx.compose.ui.window.DialogProperties(securePolicy = androidx.compose.ui.window.SecureFlagPolicy.SecureOn)) }
-    Row(Modifier.padding(vertical = 2.dp).clip(shape).background(bg).bubbleFx(app.booper.data.Prefs.s.collectAsState().value, shape)
+    Row(Modifier.padding(vertical = 2.dp).clip(shape).background(bg).bubbleFx(app.booper.data.Prefs.s.collectAsState().value, shape).glassEdge(shape)
         .combinedClickable(onClick = {
             if (words != null) Native.openViewOnce(chatKey, msg) { reading = words }
             else if (opened) Toast.makeText(ctx, L("This one is no longer on the phone"), Toast.LENGTH_SHORT).show()
@@ -2632,3 +2633,8 @@ private fun fromHeic(b: ByteArray): ByteArray? {
     val os = java.io.ByteArrayOutputStream(); bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, os)
     return os.toByteArray() + (liveClip(b) ?: ByteArray(0))
 }
+
+/** See-through bubbles are told apart by a line in the accent colour. */
+@Composable
+internal fun Modifier.glassEdge(shape: androidx.compose.ui.graphics.Shape): Modifier =
+    if (app.booper.data.Extra.flag("glass")) border(1.dp, Color((app.booper.data.Prefs.s.collectAsState().value.accent or 0xFF000000).toInt()).copy(alpha = 0.75f), shape) else this

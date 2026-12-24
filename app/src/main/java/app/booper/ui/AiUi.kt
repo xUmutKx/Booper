@@ -169,6 +169,7 @@ internal class AiLook(val bubbles: Boolean, val back: Color, val ink: Color, val
 @Composable
 internal fun aiLook(me: Boolean): AiLook {
     val s by Prefs.s.collectAsState()
+    if (app.booper.data.Extra.flag("glass")) return AiLook(false, Color.Transparent, Color.White, RoundedCornerShape(22.dp))
     return if (s.aiBubbles) AiLook(true, (if (me) s.bubbleOut else s.bubbleIn).color(), (if (me) s.bubbleOutText else s.bubbleInText).color(), RoundedCornerShape(s.bubbleRadius.dp))
     else AiLook(false, Color.Black, Color.White, RoundedCornerShape(22.dp))
 }
@@ -182,7 +183,8 @@ internal fun AiAnswer(text: String) {
 }
 
 /** A black bubble on black is told apart by its thin edge. */
-internal fun Modifier.aiEdge(look: AiLook): Modifier = if (look.bubbles) this else border(1.dp, Color(0xFF2A2A2A), look.shape)
+@Composable
+internal fun Modifier.aiEdge(look: AiLook): Modifier = if (look.bubbles) this else if (app.booper.data.Extra.flag("glass")) glassEdge(look.shape) else border(1.dp, Color(0xFF2A2A2A), look.shape)
 
 @Composable
 internal fun Modifier.aiAnimation(): Modifier {

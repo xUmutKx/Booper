@@ -717,6 +717,7 @@ fun AppearanceScreen() {
             java.io.File(actx.filesDir, s.wallpaperImage).delete(); set { it.copy(wallpaperImage = "") } } }
         item { SwitchRow(Icons.Outlined.ColorLens, L("Use native network colors"), L("Outgoing bubbles take WhatsApp green, Telegram blue…"), s.nativeColors) { v -> set { it.copy(nativeColors = v) } } }
         item { SwitchRow(Icons.Outlined.ChatBubbleOutline, L("Bubble border"), L("Thin outline around messages"), s.bubbleBorder) { v -> set { it.copy(bubbleBorder = v) } } }
+        item { SwitchRow(Icons.Outlined.ChatBubbleOutline, L("See-through bubbles"), L("Only a line in the accent colour; in AI chats too"), app.booper.data.Extra.flag("glass")) { v -> app.booper.data.Extra.set("glass", v) } }
         item {
             Column(Modifier.padding(horizontal = 32.dp, vertical = 8.dp)) {
                 Text(L("Group icons"))
