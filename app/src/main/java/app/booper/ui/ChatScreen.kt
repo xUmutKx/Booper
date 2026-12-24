@@ -599,11 +599,11 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
         Engine.sendFile(key, name, outMime, bytes, caption, once = once, replyTo = answer); replied = true
     }
     LaunchedEffect(key) {
-        // content shared into Booper from another app
+        // content shared into Booper from another app: it waits in the box, sending is a press of its own
         Ui.share?.let { sh ->
             Ui.share = null
-            if (sh.text.isNotBlank()) Engine.send(key, sh.text)
-            sh.uris.forEach { u -> sendBytes(u, null) }
+            if (sh.text.isNotBlank()) text = sh.text
+            sh.uris.forEach { queue(it) }
         }
     }
     var newPoll by remember { mutableStateOf(false) }
@@ -958,7 +958,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                                 IconButton({ hideIn = u }) { Icon(Icons.Outlined.BlurOn, L("Hide parts"), tint = Color.White) }
                             } else if (t.startsWith("video/")) IconButton({ cutIn = u }) { Icon(Icons.Outlined.ContentCut, L("Trim video"), tint = Color.White) }
                         } }
-                        IconButton({ val k = pager.currentPage; pending = pending.filterIndexed { j, _ -> j != k }; if (pending.isEmpty()) previewAt = null }) { Icon(Icons.Outlined.Delete, null, tint = Color.White) }
+                        IconButton({ val k = pager.currentPage.coerceAtMost(pending.lastIndex); pending = pending.filterIndexed { j, _ -> j != k }; if (pending.isEmpty()) previewAt = null }) { Icon(Icons.Outlined.Delete, null, tint = Color.White) }
                     }
                     androidx.compose.foundation.pager.HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth()) { p ->
                         val (u, mm) = pending.getOrNull(p) ?: return@HorizontalPager
@@ -2625,7 +2625,7 @@ private fun liveClip(b: ByteArray): ByteArray? {
     return null
 }
 
-private fun fromHeic(b: ByteArray): ByteArray? {
+internal fun fromHeic(b: ByteArray): ByteArray? {
     val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
     android.graphics.BitmapFactory.decodeByteArray(b, 0, b.size, o)
     // a picture of fifty million points would not fit in memory

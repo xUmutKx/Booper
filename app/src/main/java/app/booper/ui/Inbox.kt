@@ -200,6 +200,8 @@ object Ui {
     var newChat by mutableStateOf(false)
     var joinLink by mutableStateOf<String?>(null)
     private val shared = mutableStateOf<ShareData?>(null)
+    /** Already marked on the page for choosing: the person picked in the system's share menu. */
+    var sharePick: String? = null
     /** Waits for a chat to be chosen; once it is taken or called off, the page for choosing goes too. */
     var share: ShareData?
         get() = shared.value

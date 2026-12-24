@@ -234,7 +234,8 @@ class MainActivity : FragmentActivity() {
             Ui.share = ShareData(i.getStringExtra(Intent.EXTRA_TEXT).orEmpty(), uris)
             Nav.home()
             // a person picked right in the share menu: straight into that chat
-            i.getStringExtra("android.intent.extra.shortcut.ID")?.takeIf { Store.chat(it) != null && !Store.meta(it).locked }?.let { Nav.openChat(it) } ?: Nav.push(Screen.ShareTo)
+            Ui.sharePick = i.getStringExtra("android.intent.extra.shortcut.ID")?.takeIf { Store.chat(it) != null && !Store.meta(it).locked }
+            Nav.push(Screen.ShareTo)
             return
         }
         // a notification or a link opened meanwhile must not get what was meant for somebody else

@@ -845,6 +845,7 @@ private val TR: Map<String, String> = hashMapOf(
     "Comments" to "Yorumlar",
     "Add another account" to "Başka hesap ekle",
     "Close mail" to "Postayı kapat",
+    "Recent" to "Son konuşulanlar",
     "The files did not go to Claude" to "Dosyalar Claude'a gitmedi",
     "Send a first message to start the session, then attach these files" to "Oturumu başlatmak için önce bir mesaj gönder, dosyaları sonra ekle",
     "You're offline" to "Çevrimdışısın",
