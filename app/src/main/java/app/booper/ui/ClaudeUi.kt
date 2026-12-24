@@ -235,7 +235,8 @@ fun ClaudeHome(accId: String) {
                 Box(Modifier.clip(CircleShape).border(2.dp, if (a == accId) Color.White else Color.Transparent, CircleShape).combinedClickable(onLongClick = { naming = a }) { if (a != accId) Nav.replace(Screen.Claude(a)) else naming = a }.padding(4.dp)) { AccountFace(a, 30) }
             }
             Round(Icons.Outlined.Search, L("Search"), find != null) { find = if (find == null) "" else null }
-            Round(Icons.Outlined.DataUsage, L("Usage")) { usage = true }
+            LaunchedEffect(accId) { runCatching { app.loadUsage() }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it } }
+            UsageRing(app.limits.firstOrNull()?.percent) { usage = true }
             Round(Icons.Outlined.Forum, L("All AI chats")) { Nav.push(Screen.AiAll) }
         }
         find?.let { f -> OutlinedTextField(f, { find = it }, Modifier.fillMaxWidth().padding(horizontal = 14.dp), singleLine = true, placeholder = { Text(L("Search")) }, shape = RoundedCornerShape(24.dp)) }
@@ -333,7 +334,7 @@ private fun Problem(t: String, retry: () -> Unit, web: () -> Unit) = Row(Modifie
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Sheet(onDismiss: () -> Unit, content: @Composable () -> Unit) = ModalBottomSheet(onDismiss, containerColor = Color.Black, contentColor = Color.White, sheetState = rememberModalBottomSheetState(true)) {
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 28.dp)) { content() }
+    Column(Modifier.fillMaxWidth().heightIn(max = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.86f).dp).verticalScroll(rememberScrollState()).padding(bottom = 28.dp)) { content() }
 }
 
 @Composable
@@ -362,6 +363,9 @@ private fun UsageSheet(app: ClaudeApp, talk: ClaudeTalk?, done: () -> Unit) {
     Sheet(done) {
         if (ClaudeJoin.others(app.accId).isNotEmpty()) Row(Modifier.padding(start = 24.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) { AccountFace(app.accId, 28); Spacer(Modifier.width(10.dp)); Text(ClaudeJoin.name(app.accId), color = Color.White, fontSize = 16.sp) }
         UsageBody(app, talk)
+        var more by rememberSaveable { mutableStateOf(false) }
+        MenuRow(if (more) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, L("Settings")) { more = !more }
+        if (more) {
         var marks by remember { mutableStateOf(!Extra.flag("claude_nomarks")) }
         if (ClaudeJoin.others(app.accId).isNotEmpty()) SwitchRow(Icons.Outlined.Group, L("Show whose message is whose"), L("In a merged conversation"), marks) { v -> marks = v; Extra.set("claude_nomarks", !v) }
         if (ClaudeJoin.others(app.accId).isNotEmpty()) SwitchRow(Icons.Outlined.Group, L("Forget the chosen account"), L("A merged conversation starts with its own account again each time"), Extra.flag("claude_forget")) { v -> Extra.set("claude_forget", v) }
@@ -370,6 +374,7 @@ private fun UsageSheet(app: ClaudeApp, talk: ClaudeTalk?, done: () -> Unit) {
         var left by remember { mutableStateOf(Extra.flag("claude_left")) }
         SwitchRow(Icons.Outlined.DataUsage, L("The ring shows what is left"), L("Off: it shows what is used up"), left) { v -> left = v; Extra.set("claude_left", v) }
         if (ClaudeJoin.others(app.accId).isNotEmpty()) SwitchRow(Icons.Outlined.Sync, L("Change account when the limit is used up"), L("Goes on in the other account; you only tap send"), !stay) { v -> stay = !v; Extra.set("claude_stay", stay) }
+        }
     }
 }
 @Composable
@@ -671,20 +676,8 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
             if (kind != "duet") {
                 LaunchedEffect(to.app) { while (true) { runCatching { to.app.loadUsage() }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }; delay(120_000) } }
                 val used = to.app.limits.firstOrNull()?.percent
-                val left = Extra.flag("claude_left")
                 // how full the conversation itself is, once it is worth knowing, as a thin ring inside
-                val full = if (to.room > 0 && to.used * 10 > to.room * 6) (to.used.toFloat() / to.room).coerceAtMost(1f) else 0f
-                Box(Modifier.size(44.dp).clip(CircleShape).background(Card).clickable { sheet = "usage" }.drawBehind {
-                    fun ring(inset: Float, wide: Float, part: Float, c: Color) {
-                        val sz = androidx.compose.ui.geometry.Size(size.width - 2 * inset, size.height - 2 * inset); val o = androidx.compose.ui.geometry.Offset(inset, inset)
-                        drawArc(Color(0xFF2A2A2A), 0f, 360f, false, o, sz, style = Stroke(wide)); drawArc(c, -90f, 360f * part, false, o, sz, style = Stroke(wide, cap = StrokeCap.Round))
-                    }
-                    if (used != null) ring(5.dp.toPx(), 3.dp.toPx(), (if (left) 100 - used else used).coerceIn(0, 100) / 100f, if (used >= 80) Warn else Blue)
-                    if (full > 0) ring(9.5.dp.toPx(), 1.5.dp.toPx(), full, if (full > 0.75f) Warn else Dim)
-                }, contentAlignment = Alignment.Center) {
-                    if (used == null) Icon(Icons.Outlined.DataUsage, L("Usage"), Modifier.size(20.dp), tint = Color.White)
-                    else Text("${(if (left) 100 - used else used).coerceIn(0, 100)}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                }
+                UsageRing(used, if (to.room > 0 && to.used * 10 > to.room * 6) (to.used.toFloat() / to.room).coerceAtMost(1f) else 0f) { sheet = "usage" }
             }
             // only a chat that has not begun can be made one that leaves no trace
             if (kind == "chat" && fresh && t.items.isEmpty()) Round(Icons.Outlined.VisibilityOff, L("Incognito chat"), temp) { Nav.replace(Screen.ClaudeTalk(accId, kind, "", "", temp = !temp)) }
@@ -892,16 +885,20 @@ internal fun DiffView(lines: List<String>, most: Int = 60) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun StepView(s: ClaudeStep, live: Boolean) {
     var open by rememberSaveable(s.id) { mutableStateOf(false) }
+    var all by rememberSaveable(s.id + "all") { mutableStateOf(false) }
     val more = s.diff.isNotEmpty() || s.input.isNotBlank() || s.output.isNotBlank()
     Column(Modifier.fillMaxWidth().animateContentSize()) {
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable(enabled = more) { open = !open }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).combinedClickable(onLongClick = { all = true; open = true }) { if (more || open) { open = !open; if (!open) all = false } }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.width(26.dp)) { if (!s.done && live) CircularProgressIndicator(Modifier.size(15.dp), color = Clay, strokeWidth = 1.7.dp) else Icon(if (s.failed) Icons.Outlined.ErrorOutline else stepIcon(s.tool), null, Modifier.size(17.dp), tint = if (s.failed) Minus else Dim) }
-            Text(s.title.ifBlank { s.tool }, Modifier.weight(1f), color = Color(0xFFD5D5D8), fontSize = 14.sp, maxLines = if (open) 6 else 1, overflow = TextOverflow.Ellipsis); Spacer(Modifier.width(8.dp)); Counts(s.plus, s.minus)
+            Text(s.title.ifBlank { s.tool }, Modifier.weight(1f), color = Color(0xFFD5D5D8), fontSize = 14.sp, maxLines = if (all) Int.MAX_VALUE else if (open) 6 else 1, overflow = TextOverflow.Ellipsis); Spacer(Modifier.width(8.dp)); Counts(s.plus, s.minus)
         }
         if (open) Column(Modifier.padding(start = 26.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (s.file.isNotBlank()) androidx.compose.foundation.text.selection.SelectionContainer { Text(s.file, color = Dim, fontSize = 12.5.sp) }
+            if (all && s.diff.isNotEmpty() && s.input.isNotBlank()) CodeBlock(s.input, s.tool)
             if (s.diff.isNotEmpty()) DiffView(s.diff) else if (s.input.isNotBlank()) CodeBlock(s.input, s.tool)
             if (s.output.isNotBlank() && s.diff.isEmpty()) CodeBlock(s.output, L("Result"))
         }
@@ -930,17 +927,20 @@ private fun RunningCard(l: List<app.booper.engine.ClaudeRunning>) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun WorkView(w: ClaudeItem.Work, live: Boolean) {
     var open by rememberSaveable(w.id) { mutableStateOf(false) }
+    var files by rememberSaveable(w.id + "files") { mutableStateOf(false) }
     if (w.steps.size == 1) { StepView(w.steps[0], live); return }
     val p = w.steps.sumOf { it.plus }; val m = w.steps.sumOf { it.minus }
     val what = w.steps.groupBy { when (it.tool) { "Bash" -> L("commands"); "Edit", "Write", "MultiEdit" -> L("edits"); "Read" -> L("files read"); "Grep", "Glob", "WebSearch", "web_search" -> L("searches"); else -> L("steps") } }.map { "${it.value.size} ${it.key}" }.joinToString(", ")
     Column(Modifier.fillMaxWidth().animateContentSize()) {
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { open = !open }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).combinedClickable(onLongClick = { open = true; files = true }) { open = !open; files = false }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(what, Modifier.weight(1f, false), color = Dim, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis); Spacer(Modifier.width(8.dp)); Counts(p, m)
             Icon(if (open) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null, Modifier.size(18.dp), tint = Dim)
         }
+        if (open && files) w.steps.map { it.file }.filter { it.isNotBlank() }.distinct().forEach { Text(it, Modifier.padding(start = 26.dp, bottom = 2.dp), color = Dim, fontSize = 12.5.sp) }
         if (open) w.steps.forEach { StepView(it, live) } else if (live) w.steps.lastOrNull { !it.done }?.let { StepView(it, true) }
     }
 }
@@ -1075,5 +1075,23 @@ private fun BusyMark(color: Color) {
             // a dot leaves the longest ray
             if (beat > 0.75f) drawCircle(color, r * 0.09f * (beat - 0.75f) * 4, center + way * (r * 0.98f))
         }
+    }
+}
+
+/** The five hours' use as a ring with its number; a second, thin one inside tells how full the conversation is. */
+@Composable
+private fun UsageRing(used: Int?, full: Float = 0f, tap: () -> Unit) {
+    val left = Extra.flag("claude_left")
+    val hot = Warn; val cool = Blue
+    Box(Modifier.size(44.dp).clip(CircleShape).background(Card).clickable(onClick = tap).drawBehind {
+        fun ring(inset: Float, wide: Float, part: Float, c: Color) {
+            val sz = androidx.compose.ui.geometry.Size(size.width - 2 * inset, size.height - 2 * inset); val o = androidx.compose.ui.geometry.Offset(inset, inset)
+            drawArc(Color(0xFF2A2A2A), 0f, 360f, false, o, sz, style = Stroke(wide)); drawArc(c, -90f, 360f * part, false, o, sz, style = Stroke(wide, cap = StrokeCap.Round))
+        }
+        if (used != null) ring(5.dp.toPx(), 3.dp.toPx(), (if (left) 100 - used else used).coerceIn(0, 100) / 100f, if (used >= 80) hot else cool)
+        if (full > 0) ring(9.5.dp.toPx(), 1.5.dp.toPx(), full, if (full > 0.75f) hot else Dim)
+    }, contentAlignment = Alignment.Center) {
+        if (used == null) Icon(Icons.Outlined.DataUsage, L("Usage"), Modifier.size(20.dp), tint = Color.White)
+        else Text("${(if (left) 100 - used else used).coerceIn(0, 100)}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
     }
 }
