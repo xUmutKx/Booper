@@ -324,7 +324,8 @@ class ClaudeApp private constructor(val accId: String) {
     suspend fun lookReset(again: Boolean = false) {
         if (reset == "looking" || reset == "using" || !again && reset.isNotEmpty() && reset != "unknown" && System.currentTimeMillis() - resetSeen < 600_000) return
         reset = "looking"
-        reset = runCatching {
+        // never left turning: the page gets half a minute, then it can be tried again with a tap
+        reset = runCatching { withTimeoutOrNull(30_000L) {
             Engine.aside(accId, usagePage) { js ->
                 var seen = 0; var found = ""
                 for (i in 0 until 30) {
@@ -335,14 +336,14 @@ class ClaudeApp private constructor(val accId: String) {
                 }
                 found.ifEmpty { if (seen > 0) "no" else "unknown" }
             }
-        }.getOrDefault("unknown")
+        } }.getOrNull() ?: "unknown"
         resetSeen = System.currentTimeMillis()
     }
 
     /** Uses the saved reset; true when the page no longer offers it afterwards. */
     suspend fun useReset(): Boolean {
         reset = "using"
-        val done = runCatching {
+        val done = runCatching { withTimeoutOrNull(60_000L) {
             Engine.aside(accId, usagePage) { js ->
                 var pressed = false
                 for (i in 0 until 30) { delay(1000); if (js(PRESS) == "pressed") { pressed = true; break } }
@@ -351,7 +352,7 @@ class ClaudeApp private constructor(val accId: String) {
                 delay(4000)
                 js(LOOK) != "yes"
             }
-        }.getOrDefault(false)
+        } }.getOrNull() == true
         reset = ""; runCatching { loadUsage() }; lookReset(true)
         return done && reset != "yes"
     }

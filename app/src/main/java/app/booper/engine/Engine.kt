@@ -534,6 +534,18 @@ object Engine {
     fun sendFromNotification(key: String, typed: String, done: (Boolean) -> Unit) {
         val text = Clean.text(typed)
         if (kind(key) == Kind.NATIVE) { Native.sendNow(key, text) { ok -> if (ok) markRead(key); main.post { done(ok) } }; return }
+        // Claude's own screens send straight to its server: no page has to be woken and typed into
+        val acc = key.substringBefore('|'); val at = key.substringAfter('|')
+        if (Store.account(acc)?.network == Network.CLAUDE_WEB && (at.startsWith("/chat/") || at.startsWith("/code/session_"))) {
+            val app = ClaudeApp.of(acc); val code = at.startsWith("/code/")
+            app.scope.launch {
+                val id = if (code) "cse_" + at.removePrefix("/code/session_") else at.removePrefix("/chat/").substringBefore('?').trimEnd('/')
+                val ok = app.talk(id, if (code) "code" else "chat", "").reply(text)
+                if (ok) markRead(key)
+                main.post { done(ok) }
+            }
+            return
+        }
         // a web page may still be starting
         main.postDelayed({ val ok = runCatching { send(key, text); markRead(key) }.isSuccess; done(ok) }, 600)
     }

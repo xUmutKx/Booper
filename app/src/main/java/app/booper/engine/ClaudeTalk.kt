@@ -655,6 +655,23 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         }
         return true
     }
+    /** A reply from outside the screen (the notification): the conversation is read first, true when Claude's server took it. */
+    suspend fun reply(text: String): Boolean = runCatching {
+        app.start(); if (org.isEmpty()) org = app.org
+        // a chat that was not read yet would take the message as the start of a new branch
+        if (kind == "chat" && items.isEmpty()) { loadChat(); loading = false }
+        val before = items.map { it.id }.toSet()
+        if (!send(text)) return@runCatching false
+        kotlinx.coroutines.withTimeoutOrNull(25_000L) {
+            while (true) {
+                val mine = items.lastOrNull { it is ClaudeItem.Said && it.id !in before } as? ClaudeItem.Said
+                if (mine != null && mine.failed) return@withTimeoutOrNull false
+                if (mine != null && (mine.sent || !mine.waiting)) return@withTimeoutOrNull true
+                delay(300)
+            }
+            @Suppress("UNREACHABLE_CODE") false
+        } ?: false
+    }.getOrDefault(false)
     fun retry(s: ClaudeItem.Said) { synchronized(waiting) { waiting.remove(s.id) }; items = items.filter { it.id != s.id }; send(s.text) }
 
     // ---------- Duet and projects
