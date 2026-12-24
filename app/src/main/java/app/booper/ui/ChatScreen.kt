@@ -1987,7 +1987,8 @@ fun ChatInfoScreen(key: String, from: Screen.Person? = null) {
             MenuRow(Icons.Outlined.PhotoLibrary, L("Media visibility"), trailing = { BSwitch(m.gallery) { flip() } }) { flip() }
         }
         row("bookmarks") { MenuRow(Icons.Outlined.Bookmark, L("Bookmarks"), trailing = { Icon(Icons.Outlined.ChevronRight, null) }) { Nav.push(Screen.Starred(key)) } }
-        row("mute") { MenuRow(if (m.muted) Icons.Outlined.Notifications else Icons.Outlined.NotificationsOff, if (m.muted) L("Unmute") else L("Mute")) { Store.editMeta(key) { it.copy(muted = !it.muted) } } }
+        row("mute") { val silent = m.muted || (key.endsWith("@newsletter") && Store.chat(key)?.mutedRemote == true)
+        MenuRow(if (silent) Icons.Outlined.Notifications else Icons.Outlined.NotificationsOff, if (silent) L("Unmute") else L("Mute")) { Store.editMeta(key) { it.copy(muted = !silent) }; if (silent && key.endsWith("@newsletter")) app.booper.engine.Native.channelSound(key) } }
         if (c?.group == true && acc?.network?.native == true) row("mentions", m.mentions) {
             SwitchRow(Icons.Outlined.AlternateEmail, L("Only when I am mentioned"), L("This group notifies only when you are named or someone answers you"), m.mentions) { v -> Store.linked(key).forEach { k -> Store.editMeta(k) { it.copy(mentions = v, muted = if (v) false else it.muted) } } }
         }

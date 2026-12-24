@@ -1071,6 +1071,9 @@ fun NotificationsScreen() {
         item { SwitchRow(Icons.Outlined.BatterySaver, L("Save battery in the background"), L("Networks that run as web pages (TikTok, Reddit…) are looked at every 3 minutes, Instagram every 90 seconds. Others arrive at once."), s.webSaver) { v ->
             set { it.copy(webSaver = v) }; if (!v) app.booper.engine.Engine.wakeWeb() } }
         item { BackChoices() }
+        item { SwitchRow(Icons.Outlined.Link, L("Open links in Booper"), L("Android asks you to switch the addresses on: tap, then Add link"), false) {
+            runCatching { ctx.startActivity(android.content.Intent(if (android.os.Build.VERSION.SDK_INT >= 31) android.provider.Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS else android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:" + ctx.packageName))) }
+        } }
         item {
             Column(Modifier.padding(horizontal = 32.dp)) {
                 Text(L("Sync interval") + ": ${s.syncIntervalSec} s")

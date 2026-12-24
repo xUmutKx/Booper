@@ -32,7 +32,7 @@ import org.json.JSONObject
 
 /** Which network an invite link belongs to (null = not an invite we know). */
 fun inviteNetwork(link: String): Network? = when {
-    "chat.whatsapp.com" in link -> Network.WHATSAPP
+    "chat.whatsapp.com" in link || "whatsapp.com/channel/" in link -> Network.WHATSAPP
     "t.me/" in link || "telegram.me/" in link || link.startsWith("tg:") -> Network.TELEGRAM
     "discord.gg/" in link || "discord.com/invite/" in link || "discordapp.com/invite/" in link -> Network.DISCORD
     else -> null

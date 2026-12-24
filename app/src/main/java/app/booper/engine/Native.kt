@@ -404,6 +404,9 @@ object Native : Listener {
     /** True when this WhatsApp account is linked as a phone, which is what view-once messages are handed to. */
     fun linkedAsPhone(acc: String): Boolean = runCatching { Mobile.whatsAppIsPhone(acc) }.getOrDefault(false)
     /** Instagram is never told what was read here, unless that is switched on. */
+    fun channelSound(key: String) = io.launch {
+        runCatching { Mobile.channelMute(key.substringBefore('|'), chatId(key), false) }.onSuccess { Store.setChatField(key) { it.copy(mutedRemote = false) } }
+    }
     fun markRead(key: String) = io.launch { if (net(key) == "instagram" && !app.booper.data.Extra.flag("ig_seen")) return@launch; runCatching { Mobile.markRead(key.substringBefore('|'), net(key), chatId(key)) } }
     /** Older messages of a chat: 1 on their way, 2 its beginning is reached, 3 no answer; without an entry they can be asked for. */
     val older = androidx.compose.runtime.mutableStateMapOf<String, Int>()
@@ -808,6 +811,8 @@ object Native : Listener {
             "channel" -> {
                 val c = chatOf(acc, o.getJSONObject("chat"))
                 Store.upsertChat(c, Engine.looking(c.key), counted = true)
+                // what the account says about a channel's sound is the truth, also when it is on again
+                Store.setChatField(c.key) { it.copy(mutedRemote = c.mutedRemote) }
             }
             "posting" -> {
                 val key = "$acc|${o.getString("chat")}"; val ro = !o.optBoolean("can")

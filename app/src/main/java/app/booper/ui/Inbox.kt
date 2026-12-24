@@ -302,11 +302,14 @@ fun actionColor(a: String) = when (a) {
     "archive" -> Color(0xFF2E7D5B); "mute" -> Color(0xFF5E5CE6); "pin" -> Color(0xFFB8860B); "read" -> Color(0xFF2E5BFF)
     "lowp" -> Color(0xFF6B6B70); "snooze" -> Color(0xFF8E44AD); "call", "video" -> Color(0xFF25A65B); "info", "locked" -> Color(0xFF6B6B70); else -> Color.DarkGray
 }
+/** Silent: muted here, or a channel muted in the account. */
+private fun quiet(c: Chat) = Store.meta(c.key).muted || (c.key.endsWith("@newsletter") && c.mutedRemote)
+
 fun runAction(a: String, c: Chat) {
     val k = c.key
     when (a) {
         "archive" -> Store.editMeta(k) { it.copy(archived = !it.archived) }
-        "mute" -> Store.editMeta(k) { it.copy(muted = !it.muted) }
+        "mute" -> if (quiet(c)) { Store.editMeta(k) { it.copy(muted = false) }; if (c.mutedRemote && k.endsWith("@newsletter")) app.booper.engine.Native.channelSound(k) } else Store.editMeta(k) { it.copy(muted = true) }
         "pin" -> Store.editMeta(k) { it.copy(pinned = !it.pinned) }
         "read" -> {
             // a merged person is read under every id; this is the "mark as read" that also counts in incognito mode
@@ -1042,8 +1045,8 @@ fun ChatActions(key: String) {
                         when (id) {
                             "select" -> MenuIcon(L("Select"), Icons.Outlined.CheckCircle, onLong = edit) { Ui.selected.clear(); Ui.selected.add(key); close() }
                             "pin" -> MenuIcon(if (m.pinned) L("Unpin") else L("Pin"), Icons.Outlined.PushPin, filled = m.pinned, onLong = edit) { runAction("pin", c); close() }
-                            "mute" -> MenuIcon(if (m.muted) L("Unmute") else L("Mute"), if (m.muted) Icons.Outlined.Notifications else Icons.Outlined.NotificationsOff, onLong = edit) {
-                                val v = !m.muted; Store.linked(key).forEach { x -> Store.editMeta(x) { it.copy(muted = v) } }; close()
+                            "mute" -> MenuIcon(if (quiet(c)) L("Unmute") else L("Mute"), if (quiet(c)) Icons.Outlined.Notifications else Icons.Outlined.NotificationsOff, onLong = edit) {
+                                val v = !quiet(c); Store.linked(key).forEach { x -> Store.editMeta(x) { it.copy(muted = v) }; if (!v && x.endsWith("@newsletter")) app.booper.engine.Native.channelSound(x) }; close()
                             }
                             "read" -> MenuIcon(if (unread) L("Mark as Read") else L("Mark as Unread"), if (unread) Icons.Outlined.MarkEmailRead else Icons.Outlined.MarkEmailUnread, onLong = edit) { runAction("read", c); close() }
                             "delete" -> MenuIcon(L("Delete chat"), Icons.Outlined.Delete, onLong = edit) { dlg = "delete" }

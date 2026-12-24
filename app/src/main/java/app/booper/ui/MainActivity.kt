@@ -272,11 +272,9 @@ class MainActivity : FragmentActivity() {
             return
         }
         i?.data?.toString()?.let { u ->
-            when {
-                inviteNetwork(u) != null || "whatsapp.com" in u -> { Nav.home(); Ui.joinLink = u }
-                "discord.com" in u || "discordapp.com" in u -> runCatching { startActivity(Intent(Intent.ACTION_VIEW, u.toUri()).setPackage("com.android.chrome")) }
-                    .onFailure { runCatching { startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW, u.toUri()), null)) } }
-            }
+            // what Booper has no place for goes on to the browser
+            if (!openLink(u)) runCatching { startActivity(Intent(Intent.ACTION_VIEW, u.toUri()).setPackage("com.android.chrome")) }
+                .onFailure { runCatching { startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW, u.toUri()), null)) } }
         }
     }
 
@@ -497,6 +495,7 @@ internal fun ScreenOf(s: Screen) {
         is Screen.Web -> WebScreen(s.accId, s.title)
         is Screen.Look -> LookScreen(s.path)
         is Screen.PrivateAsk -> PrivateAskScreen()
+        is Screen.Link -> LinkScreen(s.url, s.accId)
         is Screen.Login -> LoginScreen(s.accId, s.fresh)
         Screen.Customize -> CustomizeScreen()
         Screen.NewChat -> NewChatScreen()

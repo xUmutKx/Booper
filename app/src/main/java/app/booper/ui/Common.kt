@@ -85,6 +85,7 @@ sealed class Screen {
     /** Reddit's own page, looked at without an account. */
     data class Look(val path: String = "") : Screen()
     data object PrivateAsk : Screen()
+    data class Link(val url: String, val accId: String) : Screen()
     data class Login(val accId: String, val fresh: Boolean = false) : Screen()
     data object Settings : Screen()
     data object Accounts : Screen()
