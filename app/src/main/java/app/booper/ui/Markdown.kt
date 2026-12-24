@@ -91,6 +91,9 @@ internal fun markdownParts(src: String): List<MdPart> {
 
 private val inline = Regex("(`+)(.+?)\\1|\\*\\*(.+?)\\*\\*|__(.+?)__|~~(.+?)~~|\\[([^\\]\\n]+)]\\((https?://[^)\\s]+)[^)]*\\)|(https?://[^\\s<>)\\]]+)|(?<![\\w*])\\*([^*\\s][^*\\n]*?)\\*(?!\\w)|(?<!\\w)_([^_\\s][^_\\n]*?)_(?!\\w)", RegexOption.DOT_MATCHES_ALL)
 
+/** A screen that opens some links itself says so here. */
+internal val LocalLink = androidx.compose.runtime.staticCompositionLocalOf<((String) -> Unit)?> { null }
+
 /** [open] takes a tapped link instead of the browser. */
 internal fun markdownInline(t: String, link: Color, open: ((String) -> Unit)? = null): AnnotatedString = buildAnnotatedString { marks(t, link, 0, open) }
 private fun AnnotatedString.Builder.marks(t: String, link: Color, deep: Int, open: ((String) -> Unit)? = null) {
@@ -190,10 +193,11 @@ fun CodeBlock(text: String, lang: String = "") {
 @Composable
 fun MarkdownText(src: String, size: Float = 16f, color: Color = Color.White) {
     val link = Color(0xFF7FB2FF)
+    val open = LocalLink.current
     val parts = remember(src) { markdownParts(src) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(9.dp)) {
         parts.forEach { p ->
-            val t = if (p.kind == "code" || p.kind == "table") AnnotatedString("") else remember(p.text) { markdownInline(p.text, link) }
+            val t = if (p.kind == "code" || p.kind == "table") AnnotatedString("") else remember(p.text, open) { markdownInline(p.text, link, open) }
             when (p.kind) {
                 "code" -> CodeBlock(p.text, p.mark)
                 "img" -> MdPicture(p.text, p.mark)
@@ -207,7 +211,7 @@ fun MarkdownText(src: String, size: Float = 16f, color: Color = Color.White) {
                     val n = p.rows.maxOf { it.size }
                     val wide = (0 until n).map { c -> (p.rows.maxOf { it.getOrElse(c) { "" }.length } * 8 + 24).coerceIn(60, 220) }
                     p.rows.forEachIndexed { r, row -> Row(Modifier.background(if (r == 0) Color.Black else Color.Transparent)) {
-                        (0 until n).forEach { c -> Text(markdownInline(row.getOrElse(c) { "" }, link), Modifier.width(wide[c].dp).padding(horizontal = 12.dp, vertical = 8.dp), color = color, fontSize = 14.sp, fontWeight = if (r == 0) FontWeight.SemiBold else FontWeight.Normal) }
+                        (0 until n).forEach { c -> Text(markdownInline(row.getOrElse(c) { "" }, link, open), Modifier.width(wide[c].dp).padding(horizontal = 12.dp, vertical = 8.dp), color = color, fontSize = 14.sp, fontWeight = if (r == 0) FontWeight.SemiBold else FontWeight.Normal) }
                     } }
                 }
                 "p" -> Pickable { Text(t, color = color, fontSize = size.sp, lineHeight = (size * 1.45f).sp) }

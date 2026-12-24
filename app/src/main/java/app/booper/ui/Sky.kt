@@ -148,7 +148,7 @@ internal fun Modifier.blackHole(speed: Float = 1f): Modifier {
             // about twenty a second is enough for something this slow
             val now = withFrameNanos { it }
             if (now - last < 45_000_000) continue
-            last = now; val t = from + (now - start) / 1e9 * (0.7 * speed)
+            last = now; val t = from + (now - start) / 1e9 * (0.5 * speed)
             val b = two[n++ % 2]
             withContext(Dispatchers.Default) { Hole.draw(t, b) }
             shown = b.asImageBitmap(); sec.floatValue = t.toFloat()

@@ -100,6 +100,20 @@ object GitHub {
         // a request that carries nothing still has to say so
         open(method, path, body?.toString() ?: if (method == "GET" || method == "DELETE") null else "", token()).use { cn -> if (cn.responseCode == 204) "" else String(cn.inputStream.readBytes()) }
     }
+    /** When each of [paths] was last changed on [ref]; asked through GitHub's graph, many in one question. */
+    suspend fun changed(repo: String, ref: String, paths: List<String>): Map<String, String> {
+        val out = HashMap<String, String>()
+        paths.chunked(50).forEach { part ->
+            val names = part.indices.joinToString("") { ",\$p$it:String!" }
+            val asks = part.indices.joinToString(" ") { "f$it:history(first:1,path:\$p$it){nodes{committedDate}}" }
+            val said = JSONObject().put("o", repo.substringBefore('/')).put("n", repo.substringAfter('/')).put("r", ref)
+            part.forEachIndexed { i, p -> said.put("p$i", p) }
+            val q = "query(\$o:String!,\$n:String!,\$r:String!$names){repository(owner:\$o,name:\$n){object(expression:\$r){... on Commit{$asks}}}}"
+            val at = JSONObject(send("POST", "graphql", JSONObject().put("query", q).put("variables", said))).optJSONObject("data")?.optJSONObject("repository")?.optJSONObject("object") ?: return out
+            part.forEachIndexed { i, p -> at.optJSONObject("f$i")?.optJSONArray("nodes")?.optJSONObject(0)?.optString("committedDate")?.takeIf { it.isNotBlank() }?.let { out[p] = it } }
+        }
+        return out
+    }
     /** True and false are told by the status alone. */
     suspend fun yes(path: String): Boolean = withContext(Dispatchers.IO) { try { open("GET", path, null, token()).disconnect(); true } catch (e: GitError) { if (e.code == 404) false else throw e } }
 
