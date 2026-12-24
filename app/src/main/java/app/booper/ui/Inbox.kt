@@ -864,22 +864,39 @@ fun snoozeOptions(): List<Pair<String, Long>> {
 
 @Composable
 fun TimePickDialog(title: String, onDismiss: () -> Unit, extra: @Composable () -> Unit = {}, onPick: (Long) -> Unit) {
+    var own by remember { mutableStateOf(false) }
+    if (own) { DateTimeDialog(onDismiss) { t -> onPick(t); onDismiss() }; return }
     AlertDialog(onDismissRequest = onDismiss, confirmButton = { TextButton(onDismiss) { Text(L("Cancel")) } }, title = { Text(title) }, text = {
-        val ctx = androidx.compose.ui.platform.LocalContext.current
         Column {
             extra()
             snoozeOptions().forEach { (n, t) -> Text(n, Modifier.fillMaxWidth().clickable { onPick(t); onDismiss() }.padding(vertical = 14.dp), fontSize = 18.sp) }
-            Text(L("Pick date and time"), Modifier.fillMaxWidth().clickable {
-                val now = Calendar.getInstance()
-                android.app.DatePickerDialog(ctx, { _, y, mo, d ->
-                    android.app.TimePickerDialog(ctx, { _, h, mi ->
-                        val t = Calendar.getInstance().apply { set(y, mo, d, h, mi, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
-                        if (t > System.currentTimeMillis()) { onPick(t); onDismiss() } else android.widget.Toast.makeText(ctx, L("Pick a time in the future"), android.widget.Toast.LENGTH_SHORT).show()
-                    }, now.get(Calendar.HOUR_OF_DAY), now.get(Calendar.MINUTE), true).show()
-                }, now.get(Calendar.YEAR), now.get(Calendar.MONTH), now.get(Calendar.DAY_OF_MONTH)).apply { datePicker.minDate = System.currentTimeMillis() - 1000 }.show()
-            }.padding(vertical = 14.dp), fontSize = 18.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+            Text(L("Pick date and time"), Modifier.fillMaxWidth().clickable { own = true }.padding(vertical = 14.dp), fontSize = 18.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
         }
     })
+}
+
+/** A day and then a time, both ahead of now. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+fun DateTimeDialog(onDismiss: () -> Unit, onPick: (Long) -> Unit) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val now = remember { Calendar.getInstance() }
+    // the date picker counts in UTC days
+    fun utc() = Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"))
+    val today = remember { utc().apply { clear(); set(now.get(Calendar.YEAR), now.get(Calendar.MONTH), now.get(Calendar.DAY_OF_MONTH)) }.timeInMillis }
+    val day = androidx.compose.material3.rememberDatePickerState(initialSelectedDateMillis = today, selectableDates = object : androidx.compose.material3.SelectableDates {
+        override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis >= today
+    })
+    val soon = remember { (now.clone() as Calendar).apply { add(Calendar.HOUR_OF_DAY, 1) } }
+    val time = androidx.compose.material3.rememberTimePickerState(soon.get(Calendar.HOUR_OF_DAY), now.get(Calendar.MINUTE), true)
+    var second by remember { mutableStateOf(false) }
+    if (!second) androidx.compose.material3.DatePickerDialog(onDismiss, { TextButton({ second = true }, enabled = day.selectedDateMillis != null) { Text(L("Next")) } },
+        dismissButton = { TextButton(onDismiss) { Text(L("Cancel")) } }) { androidx.compose.material3.DatePicker(day) }
+    else AlertDialog(onDismissRequest = onDismiss, confirmButton = { TextButton({
+        val d = utc().apply { timeInMillis = day.selectedDateMillis ?: today }
+        val t = Calendar.getInstance().apply { set(d.get(Calendar.YEAR), d.get(Calendar.MONTH), d.get(Calendar.DAY_OF_MONTH), time.hour, time.minute, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
+        if (t > System.currentTimeMillis()) onPick(t) else android.widget.Toast.makeText(ctx, L("Pick a time in the future"), android.widget.Toast.LENGTH_SHORT).show()
+    }) { Text(L("OK")) } }, dismissButton = { TextButton({ second = false }) { Text(L("Back")) } }, text = { androidx.compose.material3.TimePicker(time) })
 }
 
 /** What the long-press menu can offer: id, name, icon. Settings decide which of them appear. */

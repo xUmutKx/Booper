@@ -93,7 +93,8 @@ internal fun AiScheduleSheet(to: AiTarget, text: String, files: List<ClaudeFile>
 internal fun KeepDraft(key: String, text: String, files: List<ClaudeFile>) {
     if (key.isEmpty()) return
     val now by rememberUpdatedState(text)
-    LaunchedEffect(key, text) { kotlinx.coroutines.delay(400); AiDrafts.setText(key, text) }
+    // at once: what was said or typed must be there however the screen is left
+    LaunchedEffect(key, text) { AiDrafts.setText(key, text) }
     val held = files.toList()
     LaunchedEffect(key, held) { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { AiDrafts.setFiles(key, held) } }
     DisposableEffect(key) { onDispose { AiDrafts.setText(key, now) } }
