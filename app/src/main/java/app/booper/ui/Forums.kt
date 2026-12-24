@@ -271,6 +271,7 @@ private object ForumPlace {
 fun ForumPane(modifier: Modifier = Modifier) = Amoled { ForumBody(modifier.background(Color.Black)) }
 
 @Composable
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 private fun ForumBody(modifier: Modifier) {
     val grey = MaterialTheme.colorScheme.onSurfaceVariant
     val site = ForumPlace.site
