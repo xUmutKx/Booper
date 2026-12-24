@@ -146,6 +146,25 @@ internal object AiInbox {
         get() = held ?: aiPrefs().getBoolean("aiInbox", false)
         set(v) { held = v; aiPrefs().edit().putBoolean("aiInbox", v).apply() }
     fun away(accountId: String): Boolean = !show && Store.account(accountId)?.network?.let { it.kind == app.booper.data.Kind.AI || it in aiSites } == true
+    fun away(c: app.booper.data.Chat): Boolean = c.key !in put && away(c.accountId)
+
+    /** Single conversations put into the inbox by hand, each with the title it had then. */
+    var put by mutableStateOf<Map<String, String>>(runCatching { org.json.JSONObject(aiPrefs().getString("aiPut", "{}")!!).let { o -> o.keys().asSequence().associateWith { o.getString(it) } } }.getOrDefault(emptyMap()))
+        private set
+    private fun keep(m: Map<String, String>) { put = m; aiPrefs().edit().putString("aiPut", org.json.JSONObject(m as Map<*, *>).toString()).apply() }
+    /** The key a Claude conversation has in the inbox; a Code session is known under two forms of its id. */
+    fun claudeKey(accId: String, kind: String, id: String): String {
+        val forms = if (kind == "chat") listOf("/chat/$id") else listOf("/code/$id", "/code/session_" + id.substringAfter('_'), "/code/cse_" + id.substringAfter('_'))
+        return forms.map { "$accId|$it" }.firstOrNull { Store.chat(it) != null || it in put } ?: "$accId|${forms.first()}"
+    }
+    fun toggle(key: String, title: String) {
+        if (key in put) keep(put - key) else { keep(put + (key to title)); restore() }
+    }
+    /** A conversation put into the inbox is there even when the account's own list does not hold it. */
+    fun restore() = put.forEach { (key, title) ->
+        val acc = key.substringBefore('|')
+        if (Store.account(acc) != null && Store.chat(key) == null) Store.addChat(app.booper.data.Chat(acc, key.substringAfter('|'), title.ifBlank { "Claude" }, "", "", 0, null, false, false, System.currentTimeMillis()))
+    }
 }
 fun aiScreen(n: Network, accId: String): Screen = if (n == Network.CLAUDE_WEB) Screen.Claude(accId) else Screen.Ai(accId)
 fun aiHome(n: Network, accId: String): Screen { aiPrefs().edit().putString("aiLast_${n.id}", accId).apply(); return aiScreen(n, accId) }

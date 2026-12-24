@@ -82,6 +82,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Memory
@@ -252,6 +253,8 @@ fun ClaudeHome(accId: String) {
             fun shelve(r: ClaudeRow) { if (tab == "code") app.run { if (shelf) app.unarchive(r) else app.archive(r) } else app.putAway(r.id, !shelf) }
             @Composable fun Entry(r: ClaudeRow) = SwipeAway(r.id, if (shelf) Icons.Outlined.Unarchive else Icons.Outlined.Archive, menu == null, { shelve(r) }) { LiftRow(menu?.id == r.id, menu != null && menu?.id != r.id, { menu = null }, {
                 LiftAction(Icons.Outlined.Edit, L("Rename")) { acting = r to "rename"; menu = null }
+                val inKey = AiInbox.claudeKey(accId, r.kind, r.id)
+                LiftAction(Icons.Outlined.Inbox, L(if (inKey in AiInbox.put) "Take out of the inbox" else "Show in the inbox")) { AiInbox.toggle(inKey, r.title); menu = null }
                 LiftAction(if (shelf) Icons.Outlined.Unarchive else Icons.Outlined.Archive, L(if (shelf) "Unarchive" else "Archive")) { shelve(r); menu = null }
                 LiftAction(Icons.Outlined.Delete, L("Delete"), Color(0xFFFF6B6B)) { acting = r to "delete"; menu = null }
             }) { Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).combinedClickable(onLongClick = { if (r.kind != "duet") menu = r }) { if (menu != null) menu = null else Nav.push(Screen.ClaudeTalk(accId, r.kind, r.id, r.org)) }.padding(horizontal = 12.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -589,6 +592,15 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
     var joining by remember { mutableStateOf("") }
     val to = if (toMate && mate != null) mate else t
     val shown = ClaudeJoin.merged(t, mate)
+    // merged: the next message goes where the last one of mine went, unless another account is tapped
+    var picked by rememberSaveable(id) { mutableStateOf(false) }
+    LaunchedEffect(join?.id, shown.size) {
+        val other = mate ?: return@LaunchedEffect
+        if (picked) return@LaunchedEffect
+        fun last(x: ClaudeTalk) = x.items.maxOfOrNull { (it as? ClaudeItem.Said)?.at ?: 0L } ?: 0L
+        toMate = last(other) > last(t)
+    }
+    var who by remember { mutableStateOf(Extra.flag("claude_who")) }
     // something shared from another app waits in the box until it is sent
     LaunchedEffect(Unit) {
         val sh = Ui.share ?: return@LaunchedEffect
@@ -644,11 +656,14 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
             if (kind == "chat" && fresh && t.items.isEmpty()) Round(Icons.Outlined.VisibilityOff, L("Incognito chat"), temp) { Nav.replace(Screen.ClaudeTalk(accId, kind, "", "", temp = !temp)) }
             if (!fresh) Box {
                 var menu by remember { mutableStateOf(false) }
-                Round(Icons.Outlined.MoreVert, L("Info")) { if (kind == "code") menu = true else sheet = "info" }
+                Round(Icons.Outlined.MoreVert, L("Info")) { if (kind != "duet") menu = true else sheet = "info" }
                 androidx.compose.material3.DropdownMenu(menu, { menu = false }, containerColor = Color.Black) {
-                    androidx.compose.material3.DropdownMenuItem({ Text(L("Changes"), color = Color.White) }, { menu = false; sheet = "changes" })
+                    if (kind == "code") androidx.compose.material3.DropdownMenuItem({ Text(L("Changes"), color = Color.White) }, { menu = false; sheet = "changes" })
                     androidx.compose.material3.DropdownMenuItem({ Text(L("Info"), color = Color.White) }, { menu = false; sheet = "info" })
-                    androidx.compose.material3.DropdownMenuItem({ Text(L("Archive"), color = Color.White) }, { menu = false; app.run { app.archive(row); withContext(Dispatchers.Main) { Nav.pop() } } })
+                    if (kind == "code") androidx.compose.material3.DropdownMenuItem({ Text(L("Archive"), color = Color.White) }, { menu = false; app.run { app.archive(row); withContext(Dispatchers.Main) { Nav.pop() } } })
+                    val inKey = AiInbox.claudeKey(accId, kind, t.id)
+                    androidx.compose.material3.DropdownMenuItem({ Text(L(if (inKey in AiInbox.put) "Take out of the inbox" else "Show in the inbox"), color = Color.White) }, { menu = false; AiInbox.toggle(inKey, t.title) })
+                    androidx.compose.material3.DropdownMenuItem({ Text(L(if (who) "Hide who wrote each message" else "Show who wrote each message"), color = Color.White) }, { menu = false; who = !who; Extra.set("claude_who", who) })
                 }
             }
         }
@@ -668,7 +683,15 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
         Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(Modifier.fillMaxSize(), state = list, reverseLayout = true, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 if (to.working) item(key = "doing") { Doing(to) }
-                items(shown.asReversed(), key = { it.first.app.accId + "|" + it.second.id }) { (who, x) -> ItemView(who, x, who.app) { q -> text = quoted(q, text) } }
+                items(shown.asReversed(), key = { it.first.app.accId + "|" + it.second.id }) { (by, x) ->
+                    val mine = x is ClaudeItem.Said
+                    if (who && (mine || x is ClaudeItem.Answer)) Column(Modifier.fillMaxWidth(), horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
+                        Row(Modifier.padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            AccountFace(by.app.accId, 16); Text((if (mine) L("You") else "Claude") + " · " + ClaudeJoin.name(by.app.accId), Modifier.padding(start = 6.dp), color = Dim, fontSize = 11.5.sp)
+                        }
+                        ItemView(by, x, by.app) { q -> text = quoted(q, text) }
+                    } else ItemView(by, x, by.app) { q -> text = quoted(q, text) }
+                }
                 if (t.older) item(key = "older") { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { TextButton({ t.more() }, enabled = !t.loading) { Text(L("Earlier messages"), color = Dim) } } }
                 if (shown.isEmpty()) item(key = "none") { Box(Modifier.fillMaxWidth().padding(vertical = 60.dp), contentAlignment = Alignment.Center) {
                     if (t.loading && t.problem.isBlank()) CircularProgressIndicator(Modifier.size(26.dp), color = Clay, strokeWidth = 2.dp) else Text(if (kind == "code") L("What should Claude build?") else if (fresh) L("What can I help with?") else L("No messages yet"), color = Dim, fontSize = 20.sp) } }
@@ -710,7 +733,8 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                 Tag(Icons.Outlined.Folder, repo?.full ?: L("No repository")) { sheet = "repo" }
                 if (repo != null) Tag(Icons.Outlined.Code, branch.ifBlank { repo!!.branch.ifBlank { L("Branch") } }) { sheet = "branch" }
             }
-            if (kind != "duet" && !temp) AccountPills(accId, join?.acc, toMate && mate != null, { toMate = false }, { other ->
+            if (kind != "duet" && !temp) AccountPills(accId, join?.acc, toMate && mate != null, { picked = true; toMate = false }, { other ->
+                picked = true
                 when {
                     join?.acc == other -> toMate = true
                     fresh -> {

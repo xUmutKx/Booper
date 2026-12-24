@@ -241,7 +241,7 @@ fun filterChats(space: String, all: List<Chat>, meta: Map<String, ChatMeta>, now
         // what is in the vault is seen in the vault only
         if (x.hidden != (space == HiddenVault.SPACE) || (space == HiddenVault.SPACE && HiddenVault.decoy)) return@filter false
         val base = searching || when {
-            space == "inbox" -> !AiInbox.away(c.accountId) && !x.archived && !x.lowPriority && !snoozed && !x.hidden && (Store.account(c.accountId)?.network?.let { n -> app.booper.data.Prefs.v.netMode(n) } ?: 0).let { v -> v == 0 || (v == 1 && !c.group) }
+            space == "inbox" -> !AiInbox.away(c) && !x.archived && !x.lowPriority && !snoozed && !x.hidden && (Store.account(c.accountId)?.network?.let { n -> app.booper.data.Prefs.v.netMode(n) } ?: 0).let { v -> v == 0 || (v == 1 && !c.group) }
             space == "archive" -> x.archived && !x.lowPriority
             space == "lowp" -> x.lowPriority
             space == "snoozed" -> snoozed && !x.lowPriority
@@ -343,6 +343,8 @@ fun InboxScreen() {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { delay(30_000); now = System.currentTimeMillis() } }
     LaunchedEffect(Unit) { warmFeeds() }
+    // conversations put here by hand are kept, whatever an account lists
+    LaunchedEffect(accounts, chatsMap, AiInbox.put) { AiInbox.restore() }
     val enabledIds = accounts.filter { it.enabled }.map { it.id }.toSet()
     val all = chatsMap.filterKeys { it in enabledIds }.values.flatten()
     val folders by Store.labels.collectAsState()
@@ -1298,7 +1300,7 @@ fun NewChatScreen() {
     var q by remember { mutableStateOf("") }
     val all = chatsMap.values.flatten().filter { !Store.meta(it.key).hidden }
     val lowLinks = all.map { Store.meta(it.key) }.filter { it.lowPriority }.map { it.link }.filter { it.isNotBlank() }.toSet()
-    fun usual(c: Chat) = Store.meta(c.key).let { !it.lowPriority && !it.archived && it.link !in lowLinks } && !AiInbox.away(c.accountId)
+    fun usual(c: Chat) = Store.meta(c.key).let { !it.lowPriority && !it.archived && it.link !in lowLinks } && !AiInbox.away(c)
     val frequent = remember(msgs.size) { all.filter { usual(it) }.sortedByDescending { msgs[it.key]?.count { m -> m.out } ?: 0 }.take(5) }
     val list = all.filter { c -> !isStoryChat(c.id) && (q.isNotBlank() || usual(c)) && (q.isBlank() || c.name().contains(q, true) || c.title.contains(q, true) || app.booper.engine.Contacts.name(c.title).contains(q, true) || Store.meta(c.key).nick.contains(q, true) ||
         (q.count { it.isDigit() } >= 4 && normDigits(q).let { n -> normDigits(c.title).contains(n) || normDigits(c.id.substringBefore('@')).contains(n) })) }.sortedByDescending { if (it.order > 1_000_000_000_000L) it.order else timeRank(it.time, it.order) }
