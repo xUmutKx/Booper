@@ -190,8 +190,8 @@ internal fun Modifier.blackHole(speed: Float = 1f, light: Float = 1f, tint: Long
         stars(t / 14f % 1f)
         val w = size.width; val high = w * TALL / WIDE
         // on a low screen, as in a preview, the middle of it is what is seen
-        // the same place with the keyboard and without it
-        val top = -w * 0.6f
+        // on a low screen, as in a preview or above the keyboard, the middle of it is what is seen
+        val top = (size.height * 0.5f - w * 1.02f).coerceIn(-w * 0.6f, 0f)
         shown?.let { drawImage(it, dstOffset = IntOffset(0, top.toInt()), dstSize = IntSize(w.toInt(), high.toInt()), filterQuality = FilterQuality.Medium, alpha = light, colorFilter = paint) } ?: return@drawBehind
         // a small world far off, lit from the side of the disk
         val p = Offset(w * 0.16f, top + w * 0.6f); val pr = w * 0.014f
