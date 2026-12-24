@@ -49,6 +49,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.booper.data.Network
+import androidx.compose.runtime.collectAsState
 import app.booper.data.Store
 import app.booper.engine.ClaudeApp
 import app.booper.engine.ClaudeItem
@@ -90,22 +91,48 @@ internal object ClaudeJoin {
     }
 }
 
+/** The picture chosen for an account, or its first letter. */
+@Composable
+internal fun AccountFace(accId: String, size: Int) {
+    val v by Engine.mediaVersion.collectAsState()
+    val photo = Engine.avatarOverride("acc|$accId")?.let { Engine.mediaFile(it) }
+    Box(Modifier.size(size.dp).clip(CircleShape).background(Color(0xFF2A2A2A)), contentAlignment = Alignment.Center) {
+        Text(ClaudeJoin.name(accId).take(1).uppercase(), color = Color.White, fontSize = (size * 0.46f).sp, fontWeight = FontWeight.SemiBold)
+        // the version is read so that a new picture shows at once
+        if (photo != null && v >= 0) coil.compose.AsyncImage(photo, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+    }
+}
+
 /** Who the next message goes out as; shown once there is more than one Claude account. */
 @Composable
 internal fun AccountPills(accId: String, mate: String?, toMate: Boolean, onSelf: () -> Unit, onOther: (String) -> Unit, onUnlink: () -> Unit) {
     val others = ClaudeJoin.others(accId)
     if (others.isEmpty()) return
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        // a long press names the account
+        // a long press names the account and gives it a picture
         var naming by remember { mutableStateOf<String?>(null) }
         naming?.let { id ->
             var typed by remember(id) { mutableStateOf(ClaudeJoin.name(id)) }
-            AlertDialog({ naming = null }, { TextButton({ Store.account(id)?.let { a -> if (typed.isNotBlank()) Store.updateAccount(a.copy(name = typed.trim(), custom = true)) }; naming = null }) { Text(L("Save")) } },
-                dismissButton = { TextButton({ naming = null }) { Text(L("Cancel")) } }, title = { Text(L("Rename")) }, text = { androidx.compose.material3.OutlinedTextField(typed, { typed = it }, singleLine = true) })
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            val pick = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.GetContent()) { u ->
+                val bytes = u?.let { runCatching { ctx.contentResolver.openInputStream(it)?.use { i -> i.readBytes() } }.getOrNull() }
+                if (bytes != null) Engine.setAvatarOverride("acc|$id", bytes)
+            }
+            AlertDialog({ naming = null }, { TextButton({ Store.account(id)?.let { a -> if (typed.isNotBlank() && typed.trim() != ClaudeJoin.name(id)) Store.updateAccount(a.copy(name = "Claude · " + typed.trim(), custom = true)) }; naming = null }) { Text(L("Save")) } },
+                dismissButton = { TextButton({ naming = null }) { Text(L("Cancel")) } }, containerColor = Color.Black, title = { Text(L("Account")) }, text = {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                        AccountFace(id, 72)
+                        Row { TextButton({ pick.launch("image/*") }) { Text(L("Choose a photo")) }; if (Engine.avatarOverride("acc|$id") != null) TextButton({ Engine.setAvatarOverride("acc|$id", null) }) { Text(L("Remove")) } }
+                        androidx.compose.material3.OutlinedTextField(typed, { typed = it }, singleLine = true, label = { Text(L("Name")) })
+                    }
+                })
         }
         @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-        @Composable fun One(t: String, on: Boolean, id: String?, click: () -> Unit) = Text(t, Modifier.clip(CircleShape).background(if (on) Color.White else Color(0xFF161616)).combinedClickable(onLongClick = { naming = id }, onClick = click)
-            .padding(horizontal = 12.dp, vertical = 6.dp), color = if (on) Color.Black else Color.White, fontSize = 12.5.sp, maxLines = 1)
+        @Composable fun One(t: String, on: Boolean, id: String?, click: () -> Unit) = Row(Modifier.clip(CircleShape).background(if (on) Color.White else Color(0xFF161616)).combinedClickable(onLongClick = { naming = id }, onClick = click)
+            .padding(start = if (id != null) 4.dp else 12.dp, end = 12.dp, top = 4.dp, bottom = 4.dp).heightIn(min = 26.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (id != null) { AccountFace(id, 26); Text(" ") }
+            Text(t, color = if (on) Color.Black else Color.White, fontSize = 13.sp, maxLines = 1, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal)
+        }
         One(ClaudeJoin.name(accId), !toMate, accId, onSelf)
         others.forEach { a -> One(ClaudeJoin.name(a.id), toMate && a.id == mate, a.id) { onOther(a.id) } }
         if (mate != null) One(L("Unmerge"), false, null, onUnlink)

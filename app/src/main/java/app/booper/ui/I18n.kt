@@ -819,6 +819,7 @@ private val TR: Map<String, String> = hashMapOf(
     "Comments" to "Yorumlar",
     "Add another account" to "Başka hesap ekle",
     "Close mail" to "Postayı kapat",
+    "Choose a photo" to "Fotoğraf seç",
     "Speak" to "Sesle yaz",
     "This phone has no speech typing" to "Bu telefonda sesle yazma yok",
     "Succeeded" to "Başarılı",

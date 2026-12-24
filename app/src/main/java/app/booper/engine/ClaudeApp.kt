@@ -186,6 +186,10 @@ class ClaudeApp private constructor(val accId: String) {
     private suspend fun settings() {
         val o = ask("GET", "/api/bootstrap/$org/app_start?growthbook_format=sdk&include_system_prompts=false&model_selector_surfaces=chat&model_selector_surfaces=code")
         me = o.optJSONObject("account").str("uuid")
+        // "Account 2" says nothing about whose it is: the name on the account takes its place, one chosen here stays
+        val who = o.optJSONObject("account").let { a -> a.str("display_name").ifBlank { a.str("full_name") }.ifBlank { a.str("email_address").substringBefore('@') } }
+        val mine = Store.account(accId)
+        if (who.isNotBlank() && mine != null && !mine.custom && !mine.name.endsWith("· $who")) Store.updateAccount(mine.copy(name = "Claude · $who"))
         fun options(a: JSONArray?) = a.objects().map { ClaudeOption(it.str("id"), it.str("name").ifBlank { it.str("id") }, it.str("description"), it.optBoolean("recommended")) }
         val m = HashMap<String, List<ClaudeModel>>()
         o.optJSONArray("model_selector_config").objects().forEach { c ->

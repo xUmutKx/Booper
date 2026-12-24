@@ -489,7 +489,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
         Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Round(Icons.AutoMirrored.Outlined.ArrowBack, L("Back")) { Nav.pop() }
             Column(Modifier.weight(1f).clickable(enabled = !fresh) { sheet = "info" }.padding(start = 4.dp)) {
-                Text(if (temp) L("Incognito chat") else t.title.ifBlank { if (fresh) (if (kind == "code") L("New session") else L("New chat")) else if (kind == "duet") "Claude Duet" else "Claude" }, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(if (temp) L("Incognito chat") else t.title.ifBlank { app.sessions.firstOrNull { it.id == t.id }?.title.orEmpty() }.ifBlank { if (fresh) (if (kind == "code") L("New session") else L("New chat")) else if (kind == "duet") "Claude Duet" else if (kind == "code") "Claude Code" else "Claude" }, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val sub = listOf(t.repo.substringAfterLast('/'), t.branch).filter { it.isNotBlank() }.joinToString(" · ")
                 if (temp) Text(L("Not kept in your history"), color = Dim, fontSize = 12.sp, maxLines = 1)
                 else if (sub.isNotBlank()) Text(sub, color = Dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -554,7 +554,12 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
             if (kind != "duet" && !temp) AccountPills(accId, join?.acc, toMate && mate != null, { toMate = false }, { other ->
                 when {
                     join?.acc == other -> toMate = true
-                    fresh -> Nav.replace(Screen.ClaudeTalk(other, kind, "", ""))
+                    fresh -> {
+                        // what was typed and attached goes along to the other account
+                        if (text.isNotBlank()) AiDrafts.setText("cl|$other|$kind|new", text)
+                        if (files.isNotEmpty()) AiDrafts.setFiles("cl|$other|$kind|new", files.toList())
+                        Nav.replace(Screen.ClaudeTalk(other, kind, "", ""))
+                    }
                     else -> joining = other
                 }
             }) { ClaudeJoin.cut(accId, kind, t.id); join = null; toMate = false }
