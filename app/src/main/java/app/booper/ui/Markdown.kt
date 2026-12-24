@@ -196,7 +196,7 @@ fun MarkdownText(src: String, size: Float = 16f, color: Color = Color.White) {
                 "hr" -> Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).height(1.dp).background(Color(0xFF2A2A2A)))
                 "li" -> Row(Modifier.padding(start = (p.deep * 16).dp)) {
                     Text(p.mark, Modifier.width(if (p.mark == "•") 18.dp else 28.dp), color = Color(0xFF9A9A9E), fontSize = size.sp, lineHeight = (size * 1.45f).sp)
-                    SelectionContainer { Text(t, color = color, fontSize = size.sp, lineHeight = (size * 1.45f).sp) }
+                    Pickable { Text(t, color = color, fontSize = size.sp, lineHeight = (size * 1.45f).sp) }
                 }
                 "q" -> Text(t, Modifier.border(0.dp, Color.Transparent).padding(start = 14.dp), color = Color(0xFFB5B5B9), fontStyle = FontStyle.Italic, fontSize = size.sp, lineHeight = (size * 1.45f).sp)
                 "table" -> Column(Modifier.horizontalScroll(rememberScrollState()).clip(RoundedCornerShape(12.dp)).border(1.dp, Color(0xFF2A2A2A), RoundedCornerShape(12.dp))) {
@@ -206,9 +206,12 @@ fun MarkdownText(src: String, size: Float = 16f, color: Color = Color.White) {
                         (0 until n).forEach { c -> Text(markdownInline(row.getOrElse(c) { "" }, link), Modifier.width(wide[c].dp).padding(horizontal = 12.dp, vertical = 8.dp), color = color, fontSize = 14.sp, fontWeight = if (r == 0) FontWeight.SemiBold else FontWeight.Normal) }
                     } }
                 }
-                "p" -> SelectionContainer { Text(t, color = color, fontSize = size.sp, lineHeight = (size * 1.45f).sp) }
+                "p" -> Pickable { Text(t, color = color, fontSize = size.sp, lineHeight = (size * 1.45f).sp) }
                 else -> { val big = when (p.kind) { "h1" -> 1.45f; "h2" -> 1.28f; "h3" -> 1.14f; else -> 1.04f }; Text(t, Modifier.padding(top = 4.dp), color = color, fontWeight = FontWeight.Bold, fontSize = (size * big).sp, lineHeight = (size * big * 1.3f).sp) }
             }
         }
     }
 }
+
+@Composable
+private fun Pickable(content: @Composable () -> Unit) { if (LocalHold.current) content() else SelectionContainer { content() } }

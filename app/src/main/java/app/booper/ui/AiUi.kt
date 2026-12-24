@@ -79,6 +79,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -357,7 +358,7 @@ fun AiTalkScreen(accId: String, id: String, title: String, path: String = "", te
             val shown = t.items
             LazyColumn(Modifier.fillMaxSize(), state = list, reverseLayout = true, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 if (t.working && shown.lastOrNull()?.let { it.me || (it.text.isBlank() && it.images.isEmpty()) } != false) item(key = "doing") { Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp); Spacer(Modifier.width(12.dp)); Text(L("Thinking…"), color = Dim, fontSize = 14.5.sp) } }
-                items(shown.indices.reversed().toList(), key = { it }) { i -> shown.getOrNull(i)?.let { TurnView(t, it) } }
+                items(shown.indices.reversed().toList(), key = { it }) { i -> shown.getOrNull(i)?.let { TurnView(t, it) { q -> text = quoted(q, text) } } }
                 if (app.gem && t.id.isNotEmpty() && shown.size >= 8) item(key = "older") { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { TextButton({ t.older() }, enabled = !t.loading && !t.working) { Text(L("Earlier messages"), color = Dim) } } }
                 if (shown.isEmpty()) item(key = "none") { Box(Modifier.fillMaxWidth().padding(vertical = 70.dp), contentAlignment = Alignment.Center) {
                     if (t.loading) CircularProgressIndicator(Modifier.size(26.dp), color = Color.White, strokeWidth = 2.dp) else if (t.problem.isBlank()) Text(if (temp) L("This chat stays out of your history") else L("What can I help with?"), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Medium)
@@ -415,7 +416,7 @@ private fun Chip(t: String, onClick: () -> Unit) = Row(Modifier.clip(CircleShape
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun TurnView(t: AiTalk, x: AiTurn) {
+private fun TurnView(t: AiTalk, x: AiTurn, quote: (String) -> Unit) {
     val clip = LocalClipboardManager.current; val ctx = LocalContext.current
     val v by Engine.mediaVersion.collectAsState()
     fun copy(s: String) { clip.setText(AnnotatedString(s)); Toast.makeText(ctx, L("Copied"), Toast.LENGTH_SHORT).show() }
@@ -426,21 +427,20 @@ private fun TurnView(t: AiTalk, x: AiTurn) {
     if (x.me) Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
         pictures(220.dp)
         val look = aiLook(true)
-        Column(Modifier.widthIn(max = 320.dp).clip(look.shape).background(look.back).combinedClickable(onLongClick = { copy(x.text) }) { }.graphicsLayer { alpha = if (x.waiting) 0.6f else 1f }.padding(horizontal = 16.dp, vertical = 11.dp)) {
-            x.files.forEach { f -> Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Outlined.Description, null, Modifier.size(15.dp), tint = Dim); Spacer(Modifier.width(6.dp)); Text(f, color = Dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) } }
+        // what was attached, shown from the phone's own copy where the page has no picture of it
+        val own by produceState(emptyList<ClaudeFile>(), x.text, x.files) { value = withContext(Dispatchers.IO) { app.booper.engine.AiSent.of(t.app.accId, x.text, x.files) } }
+        val shownFiles = if (x.images.isEmpty()) own else own.filter { !it.mime.startsWith("image/") }
+        if (shownFiles.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { shownFiles.forEach { f -> FileThumb(f, 108) } }
+        AiHold(x.text, t.app.accId + "|ai", quote, Modifier.widthIn(max = 320.dp).clip(look.shape).background(look.back).graphicsLayer { alpha = if (x.waiting) 0.6f else 1f }.padding(horizontal = 16.dp, vertical = 11.dp)) {
+            x.files.filter { n -> own.none { it.name == n } }.forEach { f -> Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Outlined.Description, null, Modifier.size(15.dp), tint = Dim); Spacer(Modifier.width(6.dp)); Text(f, color = Dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) } }
             var all by remember(x.id) { mutableStateOf(false) }
             if (x.text.isNotBlank()) Text(x.text, color = look.ink, fontSize = 16.sp, lineHeight = 22.sp, maxLines = if (all) Int.MAX_VALUE else 14, overflow = TextOverflow.Ellipsis)
             if (!all && (x.text.length > 700 || x.text.count { it == '\n' } > 13)) Text(L("Show more"), Modifier.clickable { all = true }.padding(top = 6.dp), color = Dim, fontSize = 14.sp)
         }
         if (x.failed) Row(verticalAlignment = Alignment.CenterVertically) { Text(L("Not sent"), color = Bad, fontSize = 13.sp); if (x.files.isEmpty()) TextButton({ t.again(x) }) { Text(L("Try again"), color = Color.White) } }
     } else Column(Modifier.fillMaxWidth()) {
-        if (x.text.isNotBlank()) { AiAnswer(x.text) }
+        if (x.text.isNotBlank()) AiHold(x.text, t.app.accId + "|ai", quote) { AiAnswer(x.text) }
         pictures(420.dp)
-        var passOn by remember { mutableStateOf(false) }
-        if (passOn) ChatPicker(L("Forward"), L("Send"), sending = true, onDismiss = { passOn = false }) { to ->
-            passOn = false; ForwardTo.run(t.app.accId + "|ai", app.booper.data.Message("ai" + System.nanoTime(), false, x.text), to)
-        }
-        if (!x.live && x.text.isNotBlank()) Text(L("Forward"), Modifier.clip(CircleShape).clickable { passOn = true }.padding(horizontal = 9.dp, vertical = 6.dp), fontSize = 12.sp, color = Color(0xFF6E6E72))
         if (!x.live && x.text.isNotBlank()) Icon(Icons.Outlined.ContentCopy, L("Copy"), Modifier.padding(top = 4.dp).size(34.dp).clip(CircleShape).clickable { copy(x.text) }.padding(9.dp), tint = Color(0xFF6E6E72))
     }
 }

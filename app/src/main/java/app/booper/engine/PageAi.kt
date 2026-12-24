@@ -275,6 +275,7 @@ class AiTalk(val app: PageAi, id0: String, title0: String, private val path: Str
     fun send(text: String, files: List<ClaudeFile>): Boolean {
         if (working || (text.isBlank() && files.isEmpty())) return false
         opening?.cancel()
+        AiSent.keep(app.accId, text, files)
         val mine = AiTurn("me" + System.nanoTime(), true, text, files = files.map { it.name }, waiting = true)
         val before = items.filter { !it.failed }; items = before + mine
         working = true; problem = ""; halted = false

@@ -26,10 +26,30 @@ sealed class ClaudeItem { abstract val id: String
     data class Answer(override val id: String, val text: String, val at: Long, val live: Boolean = false) : ClaudeItem()
     data class Thought(override val id: String, val text: String, val live: Boolean = false) : ClaudeItem()
     data class Work(override val id: String, val steps: List<ClaudeStep>) : ClaudeItem()
+    /** A page or document that was made (an artifact); [kind]: html, svg, md or the name of a language. */
+    data class Doc(override val id: String, val title: String, val kind: String, val body: String) : ClaudeItem()
     data class Note(override val id: String, val text: String, val bad: Boolean = false) : ClaudeItem()
     /** Claude waits for a yes or no. [raw] is the request as it came. */
     data class Ask(override val id: String, val tool: String, val title: String, val about: String, val raw: JSONObject) : ClaudeItem()
     data class Choose(override val id: String, val questions: List<ClaudeQuestion>, val raw: JSONObject) : ClaudeItem()
+}
+
+/** The artifact or file a tool call writes, when it is one to open. */
+fun claudeDoc(id: String, tool: String, i: JSONObject): ClaudeItem.Doc? {
+    val path = i.str("path").ifBlank { i.str("file_path") }
+    val body = when (tool) { "artifacts" -> i.str("content"); "create_file" -> i.str("file_text"); "Write" -> i.str("content"); "show_widget" -> i.str("widget_code"); else -> "" }
+    if (body.isBlank()) return null
+    val type = i.str("type"); val ext = path.substringAfterLast('.', "").lowercase()
+    val kind = when {
+        tool == "show_widget" -> if (body.trimStart().startsWith("<svg")) "svg" else "html"
+        "html" in type || ext == "html" || ext == "htm" -> "html"
+        "svg" in type || ext == "svg" -> "svg"
+        "markdown" in type || ext == "md" -> "md"
+        else -> i.str("language").ifBlank { ext }
+    }
+    // a Code session writes files all the time: only what reads as a page or a text gets a card there
+    if (tool == "Write" && kind !in listOf("html", "svg", "md")) return null
+    return ClaudeItem.Doc("doc-$id", i.str("title").ifBlank { path.substringAfterLast('/') }.ifBlank { "Artifact" }, kind, body)
 }
 
 /** What a tool call is about, in one line, with the changed lines of an edit. */
@@ -163,6 +183,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
                     if (b.str("message").isNotBlank()) s = s.copy(title = b.str("message"))
                     val wants = r == null && b.optJSONArray("approval_options").let { it != null && it.length() > 0 } && synchronized(answered) { s.id !in answered }
                     if (wants) { flush(); out += ClaudeItem.Ask(s.id, s.tool, s.title, s.input, b); return@forEachIndexed }
+                    claudeDoc(s.id, b.str("name"), b.optJSONObject("input") ?: JSONObject())?.let { d -> flush(); out += d }
                     steps += if (r == null) s.copy(done = !live) else s.copy(done = true, failed = r.optBoolean("is_error"), output = said(r.opt("content")).take(8000))
                 }
             }
@@ -185,7 +206,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
             val at = isoTime(x.str("created_at")); val cont = x.optJSONArray("content").objects()
             if (x.str("sender") == "human") listOf(ClaudeItem.Said(x.str("uuid"), cont.filter { it.str("type") == "text" }.joinToString("\n") { it.str("text") }.ifBlank { x.str("text") }.trim(),
                 (x.optJSONArray("attachments").objects() + x.optJSONArray("files").objects()).map { it.str("file_name") }.filter { it.isNotEmpty() }.distinct(), at,
-                data = (x.optJSONArray("attachments").objects() + x.optJSONArray("files").objects()).mapNotNull { local[it.str("file_name")] }.distinct()))
+                data = (x.optJSONArray("attachments").objects() + x.optJSONArray("files").objects()).let { l -> l.mapNotNull { local[it.str("file_name")] }.ifEmpty { AiSent.of(app.accId, cont.filter { it.str("type") == "text" }.joinToString("\n") { it.str("text") }.ifBlank { x.str("text") }, l.map { it.str("file_name") }.filter { it.isNotEmpty() }.distinct()) }.distinct() }))
             else blocks(x.str("uuid"), cont, at, false)
         }
         items = spoken + items.filter { it is ClaudeItem.Said && it.failed }; working = false; doing = ""
@@ -193,6 +214,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
 
     private fun sendChat(text: String, files: List<ClaudeFile>) {
         files.forEach { local[it.name] = it }
+        AiSent.keep(app.accId, text, files)
         val mine = ClaudeItem.Said("me" + System.nanoTime(), text, files.map { it.name }, System.currentTimeMillis(), true, data = files)
         items = items + mine
         answer = scope.launch {
@@ -396,6 +418,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
                             if (steps.isEmpty()) group = "$uuid$n"
                             val r = results[x.str("id")]; val s = claudeStep(x.str("id"), name.substringAfterLast("__"), i)
                             steps[s.id] = if (r == null) s else s.copy(done = true, failed = r.optBoolean("is_error"), output = said(r.opt("content")).take(8000))
+                            claudeDoc(s.id, name, i)?.let { d -> flush(); out += d }
                         }
                     } }
                 }
