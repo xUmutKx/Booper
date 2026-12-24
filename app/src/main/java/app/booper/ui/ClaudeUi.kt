@@ -538,6 +538,8 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
             val away by remember { derivedStateOf { list.firstVisibleItemIndex > 2 } }
             if (away) Box(Modifier.align(Alignment.BottomCenter).padding(8.dp)) { Round(Icons.Outlined.ArrowDownward, L("To the end")) { scope.launch { list.animateScrollToItem(0) } } }
         }
+        // what is running at this moment: agents and commands
+        if (kind == "code" && t.running.isNotEmpty()) RunningCard(t.running)
         // the plan it works through
         val open = t.todos.count { it.state != "completed" }
         if (kind == "code" && open > 0) { var all by remember { mutableStateOf(false) }
@@ -663,6 +665,28 @@ private fun StepView(s: ClaudeStep, live: Boolean) {
         if (open) Column(Modifier.padding(start = 26.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (s.diff.isNotEmpty()) DiffView(s.diff) else if (s.input.isNotBlank()) CodeBlock(s.input, s.tool)
             if (s.output.isNotBlank() && s.diff.isEmpty()) CodeBlock(s.output, L("Result"))
+        }
+    }
+}
+
+@Composable
+private fun RunningCard(l: List<app.booper.engine.ClaudeRunning>) {
+    var all by rememberSaveable { mutableStateOf(true) }
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); kotlinx.coroutines.delay(1000) } }
+    fun took(from: Long) = if (from <= 0) "" else ((now - from) / 1000).coerceAtLeast(0).let { if (it < 60) "${it}s" else "${it / 60}m ${it % 60}s" }
+    val agents = l.count { it.agent }
+    val head = listOfNotNull(agents.takeIf { it > 0 }?.let { L("%d agents").format(it) }, (l.size - agents).takeIf { it > 0 }?.let { L("%d tasks").format(it) }).joinToString(" · ")
+    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp).clip(RoundedCornerShape(18.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(18.dp)).clickable { all = !all }.animateContentSize().padding(horizontal = 14.dp, vertical = 10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            CircularProgressIndicator(Modifier.size(15.dp), color = Clay, strokeWidth = 2.dp); Spacer(Modifier.width(10.dp))
+            Text(L("Running") + ": " + head, color = Color.White, fontSize = 14.sp)
+        }
+        if (all) Column(Modifier.heightIn(max = 200.dp).verticalScroll(rememberScrollState())) {
+            l.forEach { r -> Column(Modifier.fillMaxWidth().padding(top = 8.dp, start = 25.dp)) {
+                Row { Text(r.title, Modifier.weight(1f), color = Color.White, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis); Text(took(r.since), color = Dim, fontSize = 12.sp) }
+                if (r.doing.isNotBlank()) Text(r.doing, color = Dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            } }
         }
     }
 }

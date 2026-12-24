@@ -20,6 +20,8 @@ import android.util.Base64
 data class ClaudeStep(val id: String, val tool: String, val title: String, val input: String = "", val output: String = "", val done: Boolean = false, val failed: Boolean = false,
                       val file: String = "", val plus: Int = 0, val minus: Int = 0, val diff: List<String> = emptyList())
 data class ClaudeTodo(val text: String, val state: String)
+/** An agent or a command that is running now; [doing]: its latest step. */
+data class ClaudeRunning(val id: String, val agent: Boolean, val title: String, val doing: String, val since: Long)
 data class ClaudeQuestion(val text: String, val head: String, val options: List<ClaudeOption>, val many: Boolean)
 
 sealed class ClaudeItem { abstract val id: String
@@ -99,6 +101,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
     var loading by mutableStateOf(true)
     var older by mutableStateOf(false)
     var todos by mutableStateOf<List<ClaudeTodo>>(emptyList())
+    var running by mutableStateOf<List<ClaudeRunning>>(emptyList())
     var model by mutableStateOf("")
     var effort by mutableStateOf("")
     var permission by mutableStateOf("")
@@ -576,10 +579,41 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         since = from.takeIf { it > 0 } ?: since
         doing = if (!working) "" else when { live.isNotEmpty() -> L("Writing…"); now != null -> now.tool + "  " + now.title; liveStatus == "compacting" -> L("Summarizing earlier messages…"); liveTask.isNotBlank() -> liveTask; else -> L("Thinking…") }
         todo?.let { todos = it }
+        running = atWork(list, results, working)
         items = out
         if (working) { if (!was) halted = false; awake() } else if (was) scope.launch { delay(2500); if (!working) ended() }
     }
     private var liveStatus = ""
+
+    /** Agents still waited for, and what was sent to the background and has not reported back. */
+    private fun atWork(list: List<JSONObject>, results: Map<String, JSONObject>, working: Boolean): List<ClaudeRunning> {
+        val at = LinkedHashMap<String, ClaudeRunning>()
+        val byTask = HashMap<String, String>()
+        fun step(of: String, doing: String) { if (doing.isNotBlank()) at[of]?.let { at[of] = it.copy(doing = doing) } }
+        list.forEach { p ->
+            val parent = p.str("parent_tool_use_id")
+            when (p.str("type")) {
+                "assistant" -> (p.optJSONObject("message")?.opt("content") as? JSONArray).objects().filter { it.str("type") == "tool_use" }.forEach { x ->
+                    val i = x.optJSONObject("input") ?: JSONObject(); val name = x.str("name"); val id = x.str("id")
+                    if (parent.isNotEmpty()) step(parent, claudeStep(id, name.substringAfterLast("__"), i).let { it.tool + "  " + it.title })
+                    // one that is waited for runs exactly as long as its answer is missing
+                    else if ((name == "Task" || name == "Agent") && working && results[id] == null)
+                        at[id] = ClaudeRunning(id, true, i.str("description").ifBlank { i.str("prompt").take(100) }, "", p.optLong("_at"))
+                }
+                "system" -> {
+                    val task = p.str("task_id"); if (task.isEmpty()) return@forEach
+                    val of = p.str("tool_use_id").ifBlank { byTask[task] ?: task }
+                    when (p.str("subtype")) {
+                        "task_started" -> { byTask[task] = of; at[of] = ClaudeRunning(of, p.str("task_type").contains("agent"), p.str("description").ifBlank { task }, at[of]?.doing.orEmpty(), p.optLong("_at")) }
+                        "task_progress" -> step(of, listOf(p.str("last_tool_name"), p.str("description")).filter { it.isNotBlank() }.joinToString("  "))
+                        "task_updated" -> if (p.optJSONObject("patch").str("status") in setOf("completed", "failed", "killed", "stopped")) at.remove(of)
+                        "task_notification" -> at.remove(of)
+                    }
+                }
+            }
+        }
+        return at.values.toList()
+    }
     /** A call never changes: what it is about is worked out once, not with every word that comes. */
     private val made = HashMap<String, ClaudeStep>()
     /** Files sent from this phone, to show them again when the history only names them. */
