@@ -555,8 +555,13 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
         }
         var bytes = withContext(Dispatchers.IO) { cr.openInputStream(uri)?.use { it.readBytes() } } ?: return@launch
         var outMime = mime
+        // WhatsApp pictures are JPEG: a HEIC one is turned into that, and the video of a live one goes behind it
+        var turned = false
+        if (acc?.network == Network.WHATSAPP && (mime == "image/heic" || mime == "image/heif")) withContext(Dispatchers.IO) {
+            runCatching { fromHeic(bytes) }.getOrNull()?.let { bytes = it; outMime = "image/jpeg"; turned = true }
+        }
         // a live photo is a picture with its short video behind it: making the picture small must not drop the video
-        val clip = if (acc?.network == Network.WHATSAPP && mime.startsWith("image/")) withContext(Dispatchers.IO) { liveClip(bytes) } else null
+        val clip = if (acc?.network == Network.WHATSAPP && outMime.startsWith("image/")) withContext(Dispatchers.IO) { liveClip(bytes) } else null
         if (!hd && mime.startsWith("image/") && !mime.contains("gif")) {
             // SD: shrink to 1280px JPEG
             withContext(Dispatchers.IO) {
@@ -573,7 +578,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
             }
         }
         if (bytes.size > 90 * 1024 * 1024) { Toast.makeText(ctx, L("File too large"), Toast.LENGTH_SHORT).show(); return@launch }
-        val name = displayName(ctx, uri)
+        val name = displayName(ctx, uri).let { if (turned) it.substringBeforeLast('.') + ".jpg" else it }
         Engine.sendFile(key, name, outMime, bytes, caption, once = once); replied = true
     }
     LaunchedEffect(key) {
@@ -2582,14 +2587,29 @@ private fun doubleTap(msg: Message, chatKey: String, reply: () -> Unit): (() -> 
     }
 }
 
-/** The video inside a motion photo (a JPEG with an MP4 behind it), as the sending side looks for it (motion.go). */
+/** The video inside a motion photo: an MP4 behind the JPEG, or in the "mpvd" box of a HEIC. motion.go looks for it the same way. */
 private fun liveClip(b: ByteArray): ByteArray? {
-    if (b.size < 64 || b[0] != 0xFF.toByte() || b[1] != 0xD8.toByte()) return null
+    if (b.size < 64) return null
     fun four(at: Int) = String(b, at, 4, Charsets.ISO_8859_1)
+    fun number(at: Int) = (0 until 4).fold(0) { n, k -> (n shl 8) or (b[at + k].toInt() and 255) }
+    // from 8 on: the first box of a HEIC is its own "ftyp"
     for (i in 8..b.size - 12) {
         if (b[i] != 'f'.code.toByte() || four(i) != "ftyp") continue
-        val size = (0 until 4).fold(0) { n, k -> (n shl 8) or (b[i - 4 + k].toInt() and 255) }
-        if (size in 16..64 && four(i + 4) in listOf("isom", "iso2", "mp41", "mp42", "avc1", "qt  ")) return b.copyOfRange(i - 4, b.size)
+        val from = i - 4
+        if (number(from) !in 16..64 || four(i + 4) !in listOf("isom", "iso2", "mp41", "mp42", "avc1", "qt  ")) continue
+        // what a maker wrote after the box that holds the video is not part of it
+        val end = if (from >= 8 && four(from - 4) == "mpvd" && number(from - 8) in 24..b.size - from + 8) from - 8 + number(from - 8) else b.size
+        return b.copyOfRange(from, end)
     }
     return null
+}
+
+private fun fromHeic(b: ByteArray): ByteArray? {
+    val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    android.graphics.BitmapFactory.decodeByteArray(b, 0, b.size, o)
+    // a picture of fifty million points would not fit in memory
+    var ss = 1; while (maxOf(o.outWidth, o.outHeight) / ss > 4096) ss *= 2
+    val bmp = android.graphics.BitmapFactory.decodeByteArray(b, 0, b.size, android.graphics.BitmapFactory.Options().apply { inSampleSize = ss }) ?: return null
+    val os = java.io.ByteArrayOutputStream(); bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, os)
+    return os.toByteArray() + (liveClip(b) ?: ByteArray(0))
 }
