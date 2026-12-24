@@ -169,7 +169,7 @@ internal fun Modifier.blackHole(speed: Float = 1f, light: Float = 1f, tint: Long
             // about twenty a second is enough for something this slow
             val now = withFrameNanos { it }
             if (now - last < 45_000_000) continue
-            last = now; val t = from + (now - start) / 1e9 * (0.5 * speed)
+            last = now; val t = from + (now - start) / 1e9 * (0.625 * speed)
             val b = two[n++ % 2]
             withContext(Dispatchers.Default) { Hole.draw(t, grown, b) }
             shown = b.asImageBitmap(); sec.floatValue = t.toFloat()
@@ -180,7 +180,7 @@ internal fun Modifier.blackHole(speed: Float = 1f, light: Float = 1f, tint: Long
         stars(t / 14f % 1f)
         val w = size.width; val high = w * TALL / WIDE
         // on a low screen, as in a preview, the middle of it is what is seen
-        val top = (size.height * 0.5f - w * 1.02f).coerceIn(-w * 0.6f, 0f)
+        val top = (size.height * 0.5f - w * 1.02f).coerceIn(-w * 0.6f, 0f) + size.height * app.booper.data.Extra.number("hole_drop", 0.1f)
         shown?.let { drawImage(it, dstOffset = IntOffset(0, top.toInt()), dstSize = IntSize(w.toInt(), high.toInt()), filterQuality = FilterQuality.Medium, alpha = light, colorFilter = paint) } ?: return@drawBehind
         // a small world far off, lit from the side of the disk
         val p = Offset(w * 0.16f, top + w * 0.6f); val pr = w * 0.014f

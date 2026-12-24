@@ -170,7 +170,7 @@ internal class AiLook(val bubbles: Boolean, val back: Color, val ink: Color, val
 internal fun aiLook(me: Boolean): AiLook {
     val s by Prefs.s.collectAsState()
     return if (s.aiBubbles) AiLook(true, (if (me) s.bubbleOut else s.bubbleIn).color(), (if (me) s.bubbleOutText else s.bubbleInText).color(), RoundedCornerShape(s.bubbleRadius.dp))
-    else AiLook(false, if (me) Color(0xFF1B1B1B) else Color.Transparent, Color.White, RoundedCornerShape(22.dp))
+    else AiLook(false, Color.Black, Color.White, RoundedCornerShape(22.dp))
 }
 /** The words around the bubbles are white: a light background would swallow them. */
 @Composable
@@ -178,7 +178,16 @@ internal fun aiBack(): Color { val s by Prefs.s.collectAsState(); return if (!s.
 @Composable
 internal fun AiAnswer(text: String) {
     val look = aiLook(false)
-    if (look.bubbles) Box(Modifier.fillMaxWidth(0.94f).clip(look.shape).background(look.back).padding(horizontal = 14.dp, vertical = 10.dp)) { MarkdownText(text, color = look.ink) } else MarkdownText(text)
+    Box(Modifier.fillMaxWidth(if (look.bubbles) 0.94f else 1f).clip(look.shape).background(look.back).aiEdge(look).padding(horizontal = 14.dp, vertical = 10.dp)) { MarkdownText(text, color = look.ink) }
+}
+
+/** A black bubble on black is told apart by its thin edge. */
+internal fun Modifier.aiEdge(look: AiLook): Modifier = if (look.bubbles) this else border(1.dp, Color(0xFF2A2A2A), look.shape)
+
+@Composable
+internal fun Modifier.aiAnimation(): Modifier {
+    val kind = Prefs.s.collectAsState().value.bgAnim
+    return if (app.booper.data.Extra.flag("ai_bg")) bgAnimation(if (kind == 0) 7 else kind) else this
 }
 
 /** One tap: the account used last, or the sign-in when there is none yet. */
@@ -416,7 +425,7 @@ fun AiTalkScreen(accId: String, id: String, title: String, path: String = "", te
             val shown = t.items
             val toEnd = stickToEnd(list, listOf(shown.size, shown.lastOrNull(), t.working))
             sent = toEnd
-            LazyColumn(Modifier.fillMaxSize(), state = list, reverseLayout = true, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            LazyColumn(Modifier.fillMaxSize().aiAnimation(), state = list, reverseLayout = true, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 if (t.working && shown.lastOrNull()?.let { it.me || (it.text.isBlank() && it.images.isEmpty()) } != false) item(key = "doing") { Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp); Spacer(Modifier.width(12.dp)); Text(L("Thinking…"), color = Dim, fontSize = 14.5.sp) } }
                 items(shown.indices.reversed().toList(), key = { it }) { i -> shown.getOrNull(i)?.let { TurnView(t, it) { q -> text = quoted(q, text) } } }
                 if (app.gem && t.id.isNotEmpty() && shown.size >= 8) item(key = "older") { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { TextButton({ t.older() }, enabled = !t.loading && !t.working) { Text(L("Earlier messages"), color = Dim) } } }
@@ -498,7 +507,7 @@ private fun TurnView(t: AiTalk, x: AiTurn, quote: (String) -> Unit) {
         val own by produceState(emptyList<ClaudeFile>(), x.text, x.files) { value = withContext(Dispatchers.IO) { app.booper.engine.AiSent.of(t.app.accId, x.text, x.files) } }
         val shownFiles = if (x.images.isEmpty()) own else own.filter { !it.mime.startsWith("image/") }
         if (shownFiles.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { shownFiles.forEach { f -> FileThumb(f, 108) } }
-        AiHold(x.text, t.app.accId + "|ai", quote, Modifier.widthIn(max = 320.dp).clip(look.shape).background(look.back).graphicsLayer { alpha = if (x.waiting) 0.6f else 1f }.padding(horizontal = 16.dp, vertical = 11.dp)) {
+        AiHold(x.text, t.app.accId + "|ai", quote, Modifier.widthIn(max = 320.dp).clip(look.shape).background(look.back).aiEdge(look).graphicsLayer { alpha = if (x.waiting) 0.6f else 1f }.padding(horizontal = 16.dp, vertical = 11.dp)) {
             x.files.filter { n -> own.none { it.name == n } }.forEach { f -> Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Outlined.Description, null, Modifier.size(15.dp), tint = Dim); Spacer(Modifier.width(6.dp)); Text(f, color = Dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) } }
             var all by remember(x.id) { mutableStateOf(false) }
             if (x.text.isNotBlank()) Text(x.text, color = look.ink, fontSize = 16.sp, lineHeight = 22.sp, maxLines = if (all) Int.MAX_VALUE else 14, overflow = TextOverflow.Ellipsis)

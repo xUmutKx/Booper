@@ -748,12 +748,15 @@ fun AppearanceScreen() {
                 if (s.bgAnim == 2 || s.bgAnim == 7) {
                     Text(L("Black hole color"))
                     Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        listOf(0xFFFFFFFF, 0L, 0xFF7FB8FF, 0xFFC59CFF, 0xFFFF6A55, 0xFF7DFFB0, 0xFFFF8AC8, 0xFF7DF0FF).forEach { c ->
+                        listOf(0xFFF9DAAC, 0xFFFFFFFF, 0L, 0xFF7FB8FF, 0xFFC59CFF, 0xFFFF6A55, 0xFF7DFFB0, 0xFFFF8AC8, 0xFF7DF0FF).forEach { c ->
                             Box(Modifier.size(34.dp).clip(CircleShape).background((if (c == 0L) 0xFFF2B45A else c).color()).border(if (s.holeTint == c) 3.dp else 1.dp, if (s.holeTint == c) Color(0xFF3D7BFF) else Color(0xFF444444), CircleShape).clickable { set { it.copy(holeTint = c) } })
                         }
                     }
                     Text(L("Black hole size") + ": " + (s.holeSize * 100).toInt() + "%")
                     BSlider(s.holeSize, { v -> set { it.copy(holeSize = v) } }, 0.4f..1.2f)
+                    val drop = app.booper.data.Extra.number("hole_drop", 0.1f)
+                    Text(L("Black hole height") + ": " + (drop * 100).toInt() + "%")
+                    BSlider(drop, { v -> app.booper.data.Extra.put("hole_drop", v) }, -0.2f..0.4f)
                     Text(L("Black hole brightness") + ": " + (s.bgLight * 100).toInt() + "%")
                     BSlider(s.bgLight, { v -> set { it.copy(bgLight = v) } }, 0.2f..1f)
                 }

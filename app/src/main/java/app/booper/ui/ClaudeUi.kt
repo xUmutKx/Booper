@@ -1,5 +1,7 @@
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Schedule
@@ -157,13 +159,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private val Card = Color.Black
+/** The Claude screens are white and black; their colours come back with a switch in Usage. */
+internal fun tone(c: Long): Color = if (app.booper.data.Extra.flag("claude_colors")) Color(c) else Color.White
 private val Line = Color(0xFF232323)
 private val Dim = Color(0xFF9A9A9E)
-private val Clay = Color(0xFFD97757)
-private val Plus = Color(0xFF3FCB6B)
-private val Minus = Color(0xFFFF5C6E)
-private val Warn = Color(0xFFFFB31A)
-private val Blue = Color(0xFF2F86EA)
+private val Clay get() = tone(0xFFD97757)
+private val Plus get() = tone(0xFF3FCB6B)
+private val Minus get() = tone(0xFFFF5C6E)
+private val Warn get() = tone(0xFFFFB31A)
+private val Blue get() = tone(0xFF2F86EA)
 
 internal fun claudePath(id: String): Pair<String, String>? = when {
     id.startsWith("/chat/") -> "chat" to id.removePrefix("/chat/").substringBefore('/').substringBefore('?')
@@ -200,8 +204,9 @@ private var tabAfterSwitch = ""
 @Composable
 fun ClaudeHome(accId: String) {
     val app = remember(accId) { ClaudeApp.of(accId) }
-    var tab by rememberSaveable { mutableStateOf(tabAfterSwitch.ifEmpty { "chat" }) }
+    var tab by rememberSaveable { mutableStateOf(tabAfterSwitch.ifEmpty { Extra.text("claude_tab", "chat") }) }
     LaunchedEffect(Unit) { tabAfterSwitch = "" }
+    LaunchedEffect(tab) { Extra.put("claude_tab", tab) }
     var peek by remember { mutableStateOf<String?>(null) }
     var shelf by rememberSaveable(tab) { mutableStateOf(false) }
     var find by rememberSaveable { mutableStateOf<String?>(null) }
@@ -359,6 +364,8 @@ private fun UsageSheet(app: ClaudeApp, talk: ClaudeTalk?, done: () -> Unit) {
         UsageBody(app, talk)
         var marks by remember { mutableStateOf(!Extra.flag("claude_nomarks")) }
         if (ClaudeJoin.others(app.accId).isNotEmpty()) SwitchRow(Icons.Outlined.Group, L("Show whose message is whose"), L("In a merged conversation"), marks) { v -> marks = v; Extra.set("claude_nomarks", !v) }
+        SwitchRow(Icons.Outlined.Palette, L("Colours on the Claude screens"), L("Off: everything is white"), Extra.flag("claude_colors")) { v -> Extra.set("claude_colors", v) }
+        SwitchRow(Icons.Outlined.AutoAwesome, L("Background animation behind AI chats"), L("The one chosen in Appearance"), Extra.flag("ai_bg")) { v -> Extra.set("ai_bg", v) }
         var left by remember { mutableStateOf(Extra.flag("claude_left")) }
         SwitchRow(Icons.Outlined.DataUsage, L("The ring shows what is left"), L("Off: it shows what is used up"), left) { v -> left = v; Extra.set("claude_left", v) }
         if (ClaudeJoin.others(app.accId).isNotEmpty()) SwitchRow(Icons.Outlined.Sync, L("Change account when the limit is used up"), L("Goes on in the other account; you only tap send"), !stay) { v -> stay = !v; Extra.set("claude_stay", stay) }
@@ -696,7 +703,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
         else if (t.problem.isNotBlank()) Problem(t.problem, { t.problem = ""; t.close(); t.open() }) { Nav.push(Screen.Login(accId)) }
         else if (fresh && app.problem.isNotBlank()) Problem(app.problem, { app.run { if (kind == "code") app.loadPlaces() } }) { Nav.push(Screen.Login(accId)) }
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            LazyColumn(Modifier.fillMaxSize(), state = list, reverseLayout = true, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            LazyColumn(Modifier.fillMaxSize().aiAnimation(), state = list, reverseLayout = true, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 if (to.working) item(key = "doing") { Doing(to) }
                 // a message taken back returns to the box, with its files
                 val taken = { m: ClaudeItem.Said -> text = if (text.isBlank()) m.text else m.text + "\n" + text; files.addAll(m.data); Unit }
@@ -936,7 +943,7 @@ private fun ItemView(t: ClaudeTalk, x: ClaudeItem, app: ClaudeApp, back: (Claude
     when (x) {
         is ClaudeItem.Said -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
             val look = aiLook(true)
-            AiHold(x.text, app.accId + "|ai", quote, Modifier.widthIn(max = 320.dp).clip(look.shape).background(look.back).graphicsLayer { alpha = if (x.waiting) 0.6f else 1f }.padding(horizontal = 16.dp, vertical = 11.dp)) {
+            AiHold(x.text, app.accId + "|ai", quote, Modifier.widthIn(max = 320.dp).clip(look.shape).background(look.back).aiEdge(look).graphicsLayer { alpha = if (x.waiting) 0.6f else 1f }.padding(horizontal = 16.dp, vertical = 11.dp)) {
                 if (x.data.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { x.data.forEach { f -> FileThumb(f, 108) } }
                 x.files.filter { n -> x.data.none { it.name == n } }.forEach { f -> Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Outlined.Description, null, Modifier.size(15.dp), tint = Dim); Spacer(Modifier.width(6.dp)); Text(f, color = Dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) } }
                 var all by remember(x.id) { mutableStateOf(false) }

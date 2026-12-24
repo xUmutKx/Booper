@@ -125,7 +125,7 @@ internal fun AccountPills(accId: String, mate: String?, toMate: Boolean, onSelf:
         @Composable fun One(t: String, on: Boolean, id: String?, click: () -> Unit) = if (id != null && !named) {
             Row(Modifier.clip(CircleShape).border(2.dp, if (on) Color.White else Color.Transparent, CircleShape).combinedClickable(onLongClick = { naming = id }, onClick = click).padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
                 AccountFace(id, 30)
-                if (ClaudeApp.of(id).limits.isNotEmpty()) { val p = ClaudeJoin.spent(id); Text("$p%", Modifier.padding(start = 6.dp, end = 6.dp), color = if (p >= 80) Color(0xFFFFB057) else Color.White, fontSize = 12.5.sp) }
+                if (ClaudeApp.of(id).limits.isNotEmpty()) { val p = ClaudeJoin.spent(id); Text("$p%", Modifier.padding(start = 6.dp, end = 6.dp), color = if (p >= 80) tone(0xFFFFB057) else Color.White, fontSize = 12.5.sp) }
             }
         } else Row(Modifier.clip(CircleShape).background(if (on) Color.White else Color(0xFF161616)).combinedClickable(onLongClick = { naming = id }, onClick = click)
             .padding(start = if (id != null) 4.dp else 12.dp, end = 12.dp, top = 4.dp, bottom = 4.dp).heightIn(min = 26.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -148,7 +148,7 @@ internal fun JoinPicker(other: String, kind: String, title: String, repo: String
     // the same name, then the same repository, come first
     fun like(r: ClaudeRow) = if (title.isNotBlank() && r.title.equals(title, true)) 2 else if (repo.isNotBlank() && r.repo.equals(repo, true)) 1 else 0
     val rows = (if (kind == "code") app.sessions else app.chats).filter { it.kind == kind && (q.isBlank() || it.title.contains(q.trim(), true) || it.sub.contains(q.trim(), true)) }.sortedByDescending { like(it) }
-    val dim = Color(0xFF8E8E93); val card = Color(0xFF111111); val line = Color(0xFF242424); val clay = Color(0xFFD97757)
+    val dim = Color(0xFF8E8E93); val card = Color(0xFF111111); val line = Color(0xFF242424); val clay = tone(0xFFD97757)
     ModalBottomSheet(close, containerColor = Color.Black, contentColor = Color.White, sheetState = rememberModalBottomSheetState(true)) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
             // the two accounts that become one conversation
