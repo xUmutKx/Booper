@@ -635,6 +635,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
     val toEnd = stickToEnd(list, listOf(shown.size, shown.lastOrNull()?.second, to.working))
     val row = ClaudeRow(t.id, kind, t.title, "", 0, org = t.org)
     // opened from a notification the conversation may not know its own name yet: the list and the inbox do
+    LaunchedEffect(kind) { Extra.put("claude_tab", kind) }
     fun bare(v: String) = v.removePrefix("cse_").removePrefix("session_")
     val named = (app.sessions + app.chats).firstOrNull { t.id.isNotEmpty() && bare(it.id) == bare(t.id) }?.title.orEmpty()
         .ifBlank { Store.chat("$accId|" + if (kind == "code") "/code/session_" + bare(t.id) else "/chat/" + t.id)?.title.orEmpty().takeIf { it != "Claude Code" && it != "Claude" }.orEmpty() }
@@ -800,7 +801,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                     androidx.compose.runtime.snapshotFlow { box.maxValue }.collect { m -> if (m != Int.MAX_VALUE) { if (app.hearing || box.value >= end - 60) box.scrollTo(m); end = m } }
                 }
                 Box(Modifier.fillMaxWidth().heightIn(max = 190.dp).verticalScroll(box)) { BasicTextField(text, { text = it }, visualTransformation = coming, modifier = Modifier.fillMaxWidth().heightIn(min = 26.dp).padding(horizontal = 12.dp, vertical = 8.dp), textStyle = TextStyle(color = Color.White, fontSize = 16.5.sp, lineHeight = 22.sp), cursorBrush = SolidColor(Clay),
-                    decorationBox = { inner -> Box { if (text.isEmpty()) Text(if (kind == "code") (if (t.working) L("Add something while it works") else L("Tell Claude what to do")) else if (kind == "duet") L("Write to Duet") else L("Ask Claude"), color = Dim, fontSize = 16.5.sp); inner() } }) }
+                    decorationBox = { inner -> Box { if (text.isEmpty()) Text((if (kind == "code") (if (t.working) L("Add something while it works") else L("Tell Claude what to do")) else if (kind == "duet") L("Write to Duet") else L("Ask Claude")) + (if (mate != null) " · " + ClaudeJoin.name(to.app.accId) else ""), color = Dim, fontSize = 16.5.sp); inner() } }) }
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (kind != "duet") Round(Icons.Outlined.Add, L("Attach")) { pick.launch("*/*") }
