@@ -358,6 +358,7 @@ fun AiTalkScreen(accId: String, id: String, title: String, path: String = "", te
     val draft = if (temp) "" else "ai|$accId|" + id.ifEmpty { "new$path" }
     var text by rememberSaveable(id, path, no) { mutableStateOf(if (draft.isEmpty()) "" else AiDrafts.text(draft)) }
     val files = remember(draft) { mutableStateListOf<ClaudeFile>().apply { if (draft.isNotEmpty()) addAll(AiDrafts.files(draft)) } }
+    var sent: () -> Unit = {}
     KeepDraft(draft, text, files)
     var later by remember { mutableStateOf(false) }
     var sheet by remember { mutableStateOf("") }
@@ -387,6 +388,8 @@ fun AiTalkScreen(accId: String, id: String, title: String, path: String = "", te
         AfterCheck(app) { t.retryOpen() }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             val shown = t.items
+            val toEnd = stickToEnd(list, listOf(shown.size, shown.lastOrNull(), t.working))
+            sent = toEnd
             LazyColumn(Modifier.fillMaxSize(), state = list, reverseLayout = true, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 if (t.working && shown.lastOrNull()?.let { it.me || (it.text.isBlank() && it.images.isEmpty()) } != false) item(key = "doing") { Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp); Spacer(Modifier.width(12.dp)); Text(L("Thinking…"), color = Dim, fontSize = 14.5.sp) } }
                 items(shown.indices.reversed().toList(), key = { it }) { i -> shown.getOrNull(i)?.let { TurnView(t, it) { q -> text = quoted(q, text) } } }
@@ -416,7 +419,7 @@ fun AiTalkScreen(accId: String, id: String, title: String, path: String = "", te
                 val can = (text.isNotBlank() || files.isNotEmpty()) && !t.working && !t.loading
                 if (t.working) Round(Icons.Outlined.Stop, L("Stop"), true) { t.stop() }
                 if (!t.working || text.isNotBlank()) Box(Modifier.size(44.dp).clip(CircleShape).background(if (can) Color.White else Color(0xFF1E1E1E)).combinedClickable(onLongClick = { later = true }) {
-                    if (can && t.send(text.trim(), files.toList())) { text = ""; files.clear(); scope.launch { list.scrollToItem(0) } }
+                    if (can && t.send(text.trim(), files.toList())) { text = ""; files.clear(); sent(); scope.launch { list.scrollToItem(0) } }
                 }, contentAlignment = Alignment.Center) { Icon(Icons.Outlined.ArrowUpward, L("Send"), tint = if (can) Color.Black else Dim) }
             }
         }

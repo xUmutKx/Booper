@@ -165,6 +165,44 @@ fun PhotosSheet(key: String, groupIcon: (() -> Unit)? = null, face: (() -> Unit)
     }
 }
 
+/** A finished look: background, both bubbles and what moves behind them. */
+internal class ChatTheme(val name: String, val wall: Long, val mine: Long, val theirs: Long, val anim: Int) {
+    private fun ink(paper: Long) = if (paper.color().luminance() > 0.45f) 0xFF000000 else 0xFFFFFFFF
+    fun on(s: app.booper.data.Settings) = s.copy(chatWallpaper = wall, bubbleOut = mine, bubbleIn = theirs, bubbleOutText = ink(mine), bubbleInText = ink(theirs), bgAnim = anim, wallpaperImage = "", nativeColors = false)
+}
+internal val chatThemes = listOf(
+    ChatTheme("Booper", 0xFF000000, 0xFF1C1C1E, 0xFF121212, 0),
+    ChatTheme("Event horizon", 0xFF000000, 0xFFE0A33A, 0xFF1A140A, 2),
+    ChatTheme("Love", 0xFF14040A, 0xFFE8436F, 0xFF33101C, 4),
+    ChatTheme("Sakura", 0xFF150B12, 0xFFF3A6BE, 0xFF2E1A26, 8),
+    ChatTheme("Aurora", 0xFF020A0C, 0xFF1FA67A, 0xFF0D2426, 10),
+    ChatTheme("Deep sea", 0xFF020B16, 0xFF1F7FD1, 0xFF0C2136, 6),
+    ChatTheme("Midnight", 0xFF05060F, 0xFF5B5FE0, 0xFF15172E, 9),
+    ChatTheme("Forest", 0xFF060B05, 0xFF6E9440, 0xFF172012, 11),
+    ChatTheme("Winter", 0xFF0A1018, 0xFFD6E6F5, 0xFF1C2836, 3),
+    ChatTheme("Lavender", 0xFF0E0A16, 0xFFA98BE8, 0xFF241C36, 5),
+    ChatTheme("Sunset", 0xFF140805, 0xFFF0713C, 0xFF35180F, 0),
+    ChatTheme("Mono", 0xFF000000, 0xFFFFFFFF, 0xFF1C1C1E, 0))
+
+/** The finished looks as small pictures of a chat. */
+@Composable
+internal fun ThemeRow(chosen: (ChatTheme) -> Boolean, side: androidx.compose.ui.unit.Dp = 20.dp, pick: (ChatTheme) -> Unit) =
+    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = side), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        chatThemes.forEach { t ->
+            val on = chosen(t); val shape = RoundedCornerShape(18.dp)
+            Column(Modifier.clickable { pick(t) }, horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(Modifier.size(width = 78.dp, height = 112.dp).clip(shape).background(t.wall.color()).border(if (on) 2.dp else 1.dp, if (on) Color.White else Color(0xFF2A2A2A), shape).padding(9.dp), verticalArrangement = Arrangement.Bottom) {
+                    Box(Modifier.size(width = 40.dp, height = 15.dp).clip(RoundedCornerShape(8.dp)).background(t.theirs.color()))
+                    Spacer(Modifier.height(6.dp))
+                    Box(Modifier.align(Alignment.End).size(width = 46.dp, height = 15.dp).clip(RoundedCornerShape(8.dp)).background(t.mine.color()))
+                    Spacer(Modifier.height(6.dp))
+                    Box(Modifier.align(Alignment.End).size(width = 30.dp, height = 15.dp).clip(RoundedCornerShape(8.dp)).background(t.mine.color()))
+                }
+                Text(L(t.name), Modifier.padding(top = 5.dp), fontSize = 12.sp, maxLines = 1)
+            }
+        }
+    }
+
 /** Choosing which chat gets its own look. */
 @Composable
 fun ChatPickSheet(onPick: (String) -> Unit, onDismiss: () -> Unit) {
@@ -201,8 +239,10 @@ fun LookSheet(key: String, m: ChatMeta, onDismiss: () -> Unit) {
     }
     val s by Prefs.s.collectAsState()
     Sheet(L("Look of this chat"), onDismiss) {
-      Column(Modifier.heightIn(max = 620.dp).verticalScroll(rememberScrollState())) {
-        ChatPreview(s, m, Modifier.fillMaxWidth().height(230.dp))
+      ChatPreview(s, m, Modifier.fillMaxWidth().height(220.dp))
+      Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+        Text(L("Themes"), Modifier.padding(top = 14.dp, bottom = 6.dp), fontSize = 16.sp)
+        ThemeRow({ it.wall == m.wall && it.mine == m.bubbleColor && it.theirs == m.bubbleIn && it.anim + 1 == m.anim }, 0.dp) { t -> editPerson(key) { it.copy(wall = t.wall, bubbleColor = t.mine, bubbleIn = t.theirs, anim = t.anim + 1, wallImage = "") } }
         Text(L("Background animation"), Modifier.padding(top = 14.dp), fontSize = 16.sp)
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             (listOf(L("Default")) + bgNames()).forEachIndexed { i, n -> if (n.isNotEmpty()) androidx.compose.material3.FilterChip(m.anim == i || (i == 3 && m.anim == 8), { editPerson(key) { it.copy(anim = i) } }, { Text(n) }) }

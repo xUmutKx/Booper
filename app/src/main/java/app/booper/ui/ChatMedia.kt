@@ -116,10 +116,11 @@ fun ChatMediaScreen(key: String) {
     var until by remember { mutableStateOf(Long.MAX_VALUE) }
     var kind by remember { mutableIntStateOf(0) }
     var fetching by remember { mutableStateOf(false) }
+    var dayFor by remember { mutableStateOf<Triple<String, java.util.Calendar, (java.util.Calendar) -> Unit>?>(null) }
+    dayFor?.let { a -> androidx.compose.runtime.key(a) { DayDialog(a.first, a.second, { dayFor = null }) { d -> dayFor = null; a.third(d) } } }
     fun chooseSpan(i: Int) {
         val c = java.util.Calendar.getInstance().apply { set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0) }
-        fun pick(title: String, start: java.util.Calendar, done: (java.util.Calendar) -> Unit) = android.app.DatePickerDialog(ctx, { _, y, mo, d -> done((c.clone() as java.util.Calendar).apply { set(y, mo, d) }) },
-            start.get(java.util.Calendar.YEAR), start.get(java.util.Calendar.MONTH), start.get(java.util.Calendar.DAY_OF_MONTH)).apply { setTitle(title) }.show()
+        fun pick(title: String, start: java.util.Calendar, done: (java.util.Calendar) -> Unit) { dayFor = Triple(title, start, done) }
         when (i) {
             0 -> { from = 0; until = Long.MAX_VALUE }
             1 -> { from = c.timeInMillis; until = Long.MAX_VALUE }

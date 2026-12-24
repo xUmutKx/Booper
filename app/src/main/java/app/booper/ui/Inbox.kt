@@ -866,7 +866,7 @@ fun snoozeOptions(): List<Pair<String, Long>> {
 fun TimePickDialog(title: String, onDismiss: () -> Unit, extra: @Composable () -> Unit = {}, onPick: (Long) -> Unit) {
     var own by remember { mutableStateOf(false) }
     if (own) { DateTimeDialog(onDismiss) { t -> onPick(t); onDismiss() }; return }
-    AlertDialog(onDismissRequest = onDismiss, confirmButton = { TextButton(onDismiss) { Text(L("Cancel")) } }, title = { Text(title) }, text = {
+    AlertDialog(onDismissRequest = onDismiss, containerColor = Color.Black, titleContentColor = Color.White, textContentColor = Color.White, modifier = Modifier.border(1.dp, Color(0xFF242424), RoundedCornerShape(28.dp)), confirmButton = { TextButton(onDismiss) { Text(L("Cancel")) } }, title = { Text(title) }, text = {
         Column {
             extra()
             snoozeOptions().forEach { (n, t) -> Text(n, Modifier.fillMaxWidth().clickable { onPick(t); onDismiss() }.padding(vertical = 14.dp), fontSize = 18.sp) }
@@ -891,12 +891,33 @@ fun DateTimeDialog(onDismiss: () -> Unit, onPick: (Long) -> Unit) {
     val time = androidx.compose.material3.rememberTimePickerState(soon.get(Calendar.HOUR_OF_DAY), now.get(Calendar.MINUTE), true)
     var second by remember { mutableStateOf(false) }
     if (!second) androidx.compose.material3.DatePickerDialog(onDismiss, { TextButton({ second = true }, enabled = day.selectedDateMillis != null) { Text(L("Next")) } },
-        dismissButton = { TextButton(onDismiss) { Text(L("Cancel")) } }) { androidx.compose.material3.DatePicker(day) }
-    else AlertDialog(onDismissRequest = onDismiss, confirmButton = { TextButton({
+        dismissButton = { TextButton(onDismiss) { Text(L("Cancel")) } }, colors = blackDates(), modifier = Modifier.border(1.dp, Color(0xFF242424), RoundedCornerShape(28.dp))) { androidx.compose.material3.DatePicker(day, colors = blackDates()) }
+    else AlertDialog(onDismissRequest = onDismiss, containerColor = Color.Black, titleContentColor = Color.White, textContentColor = Color.White, modifier = Modifier.border(1.dp, Color(0xFF242424), RoundedCornerShape(28.dp)), confirmButton = { TextButton({
         val d = utc().apply { timeInMillis = day.selectedDateMillis ?: today }
         val t = Calendar.getInstance().apply { set(d.get(Calendar.YEAR), d.get(Calendar.MONTH), d.get(Calendar.DAY_OF_MONTH), time.hour, time.minute, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
         if (t > System.currentTimeMillis()) onPick(t) else android.widget.Toast.makeText(ctx, L("Pick a time in the future"), android.widget.Toast.LENGTH_SHORT).show()
-    }) { Text(L("OK")) } }, dismissButton = { TextButton({ second = false }) { Text(L("Back")) } }, text = { androidx.compose.material3.TimePicker(time) })
+    }) { Text(L("OK")) } }, dismissButton = { TextButton({ second = false }) { Text(L("Back")) } }, text = { androidx.compose.material3.TimePicker(time, colors = androidx.compose.material3.TimePickerDefaults.colors(clockDialColor = Color(0xFF101010), clockDialUnselectedContentColor = Color.White, clockDialSelectedContentColor = Color.Black,
+        selectorColor = Color.White, containerColor = Color.Black, timeSelectorSelectedContainerColor = Color.White, timeSelectorUnselectedContainerColor = Color(0xFF161616), timeSelectorSelectedContentColor = Color.Black, timeSelectorUnselectedContentColor = Color.White)) })
+}
+
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun blackDates() = androidx.compose.material3.DatePickerDefaults.colors(containerColor = Color.Black, titleContentColor = Color(0xFF9A9AA0), headlineContentColor = Color.White, weekdayContentColor = Color(0xFF9A9AA0),
+    subheadContentColor = Color.White, navigationContentColor = Color.White, yearContentColor = Color.White, currentYearContentColor = Color.White, selectedYearContentColor = Color.Black, selectedYearContainerColor = Color.White,
+    dayContentColor = Color.White, disabledDayContentColor = Color(0xFF4A4A4E), selectedDayContentColor = Color.Black, selectedDayContainerColor = Color.White, todayContentColor = Color.White, todayDateBorderColor = Color.White, dividerColor = Color(0xFF242424))
+
+/** One day, past or to come; the answer is its beginning. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+fun DayDialog(title: String, start: Calendar, onDismiss: () -> Unit, onPick: (Calendar) -> Unit) {
+    fun utc() = Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"))
+    val day = androidx.compose.material3.rememberDatePickerState(initialSelectedDateMillis = remember { utc().apply { clear(); set(start.get(Calendar.YEAR), start.get(Calendar.MONTH), start.get(Calendar.DAY_OF_MONTH)) }.timeInMillis })
+    androidx.compose.material3.DatePickerDialog(onDismiss, { TextButton({
+        val d = utc().apply { timeInMillis = day.selectedDateMillis ?: return@TextButton }
+        onPick((start.clone() as Calendar).apply { set(d.get(Calendar.YEAR), d.get(Calendar.MONTH), d.get(Calendar.DAY_OF_MONTH)) })
+    }, enabled = day.selectedDateMillis != null) { Text(L("OK")) } }, dismissButton = { TextButton(onDismiss) { Text(L("Cancel")) } }, colors = blackDates(), modifier = Modifier.border(1.dp, Color(0xFF242424), RoundedCornerShape(28.dp))) {
+        androidx.compose.material3.DatePicker(day, colors = blackDates(), title = { Text(title, Modifier.padding(start = 24.dp, top = 16.dp)) })
+    }
 }
 
 /** What the long-press menu can offer: id, name, icon. Settings decide which of them appear. */

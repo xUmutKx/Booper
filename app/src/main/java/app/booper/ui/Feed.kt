@@ -314,7 +314,7 @@ private suspend fun plain(path: String): String? {
             } finally { cn.disconnect() }
         }.getOrNull() ?: return@withContext null
         val ok = r.first == 200 && r.second.trimStart().let { it.startsWith("[") || it.startsWith("{") } && "\"data\"" in r.second
-        if (!ok && (r.first == 403 || r.first == 429 || r.first == 200)) plainOff = System.currentTimeMillis() + 3600_000L
+        if (!ok && (r.first == 403 || r.first == 429 || r.first == 200)) plainOff = System.currentTimeMillis() + 600_000L
         r.second.takeIf { ok }
     }
 }
@@ -383,15 +383,18 @@ private suspend fun redditSubs(): Map<String, Boolean> {
     val acc = redditAcc()
     mySubs?.let { if (it.first == acc) return it.second }
     val subs = LinkedHashMap<String, Boolean>()
-    try {
+    suspend fun read(mature: String) {
         var after = ""
         for (i in 0 until 8) {
-            val data = JSONObject(redditGet("subreddits/mine/subscriber.json?limit=100&raw_json=1&include_over_18=on" + if (after.isBlank()) "" else "&after=$after")).getJSONObject("data")
+            val data = JSONObject(redditGet("subreddits/mine/subscriber.json?limit=100&raw_json=1&include_over_18=$mature" + if (after.isBlank()) "" else "&after=$after")).getJSONObject("data")
             val ch = data.getJSONArray("children")
             for (k in 0 until ch.length()) ch.getJSONObject(k).getJSONObject("data").let { d -> d.optString("display_name").let { n -> if (n.isNotBlank() && !n.startsWith("u_")) subs[n.lowercase()] = d.optBoolean("over18") } }
             after = if (data.isNull("after")) "" else data.optString("after")
             if (after.isBlank()) break
         }
+    }
+    try {
+        try { read("on") } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { if (subs.isEmpty()) read("off") }
     } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { if (subs.isEmpty()) error(L("Your Reddit subreddits could not be read. Sign in to Reddit again.")) }
     if (subs.isNotEmpty()) mySubs = acc to subs
     return subs
@@ -551,8 +554,13 @@ internal class HomeFeed {
             .let { l -> val from = if (sort == "top") l.indexOfFirst { it.second == topSpan("day") }.coerceAtLeast(0) else 0; l.drop(from) }
         val paths = now.map { p -> val (order, t) = stages[p.stage]
             "r/" + p.subs.joinToString("+") + "/$order.json?limit=100&raw_json=1&sr_detail=true&include_over_18=on&t=$t" + if (p.after.isBlank()) "" else "&after=" + p.after }
-        val got = try { (if ("reddit_session" in redditCookie()) webJsons(paths) else paths.map { null }).mapIndexed { i, t -> t ?: runCatching { redditGet(paths[i]) }.getOrNull() } }
+        suspend fun ask(l: List<String>) = try { (if ("reddit_session" in redditCookie()) webJsons(l) else l.map { null }).mapIndexed { i, t -> t ?: runCatching { redditGet(l[i]) }.getOrNull() } }
             catch (e: kotlinx.coroutines.CancellationException) { queue.addAll(now); throw e }
+        var got = ask(paths)
+        // an account Reddit has not checked the age of still gets everything that is not mature
+        if (!nsfwOnly && got.all { it == null }) got = ask(now.mapIndexed { i, p ->
+            val plain = p.subs.filter { mine[it.lowercase()] != true }.ifEmpty { p.subs }
+            paths[i].replace("r/" + p.subs.joinToString("+") + "/", "r/" + plain.joinToString("+") + "/").replace("include_over_18=on", "include_over_18=off") })
         if (got.all { it == null }) { now.reversed().forEach { queue.addFirst(it) }; error(L("Reddit did not answer")) }
         val lists = LinkedHashMap<String, MutableList<FeedPost>>()
         now.forEachIndexed { i, p ->
@@ -1012,6 +1020,14 @@ fun FeedScreen() {
         if (src == "dc" && dc != null) { AccountChips(Network.DISCORD); androidx.compose.runtime.key(dc.id) { DiscordPane(dc.id, Modifier.weight(1f)) }; return@Column }
         if (query.isBlank() && !searching) AccountChips(if (src == "ig") Network.INSTAGRAM else Network.REDDIT)
         if (err.isNotBlank()) Text(err, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
+        if (src == "rd" && redditAcc() != null && !loading && (err.isNotBlank() || posts.isEmpty())) {
+            var page by remember { mutableStateOf(false) }
+            Column(Modifier.padding(horizontal = 16.dp)) {
+                Text(L("If Reddit asks for your age, verify it on its page or choose not now there; posts that are not mature are tried here either way."), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                androidx.compose.material3.TextButton({ page = true }) { Text(L("Open Reddit's page")) }
+            }
+            if (page) RedditPage { page = false; plainOff = 0L; scope.launch { load(true) } }
+        }
         // what is typed looks for accounts on Instagram and for subreddits, people and posts on Reddit, whichever is chosen above
         val goTo = { q: String -> val open = { query = q; typed = q; if (q.isNotBlank() && src == "ig" && talk) pick("rd") }
             // a locked subreddit or community asks for the lock
@@ -1478,6 +1494,21 @@ private fun RedditKeyDialog(done: (Boolean) -> Unit) {
         },
         confirmButton = { androidx.compose.material3.TextButton({ save(); done(true) }) { Text(L("Save")) } },
         dismissButton = { androidx.compose.material3.TextButton({ done(false) }) { Text(L("Cancel")) } })
+}
+
+/** Reddit as the site shows it to the signed-in account. */
+@android.annotation.SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun RedditPage(done: () -> Unit) = androidx.compose.ui.window.Dialog(done, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+    Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding()) {
+        androidx.compose.material3.TextButton(done) { Text(L("Done")) }
+        androidx.compose.ui.viewinterop.AndroidView(factory = { c -> android.webkit.WebView(c).also { w ->
+            redditAcc()?.let { app.booper.engine.Engine.useProfile(w, it) }
+            w.settings.javaScriptEnabled = true; w.settings.domStorageEnabled = true
+            w.webViewClient = object : android.webkit.WebViewClient() { override fun shouldOverrideUrlLoading(v: android.webkit.WebView, r: android.webkit.WebResourceRequest) = !r.url.toString().startsWith("http") }
+            w.loadUrl("https://www.reddit.com/")
+        } }, onRelease = { redditJar().flush(); it.destroy() }, modifier = Modifier.fillMaxSize())
+    }
 }
 
 /** Reddit's own sign-in page; the redirect back carries the code that is traded for a long-lived token. */

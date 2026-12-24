@@ -493,6 +493,18 @@ private fun SentCard(x: ClaudeItem.Sent, app: ClaudeApp) {
     }
 }
 
+/**
+ * Keeps a list that runs from the bottom at its end while things are added, unless the person has scrolled away from it.
+ * [now] changes with everything that is added; the result is called when a message goes out, which always leads to the end.
+ */
+@Composable
+internal fun stickToEnd(list: androidx.compose.foundation.lazy.LazyListState, now: Any?): () -> Unit {
+    var follow by remember(list) { mutableStateOf(true) }
+    LaunchedEffect(list) { androidx.compose.runtime.snapshotFlow { list.isScrollInProgress }.collect { if (!it) follow = list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset < 200 } }
+    LaunchedEffect(now, follow) { if (follow && !list.isScrollInProgress) list.scrollToItem(0) }
+    return { follow = true }
+}
+
 /** Bars that move while the microphone is on. */
 @Composable
 private fun Listening() {
@@ -542,8 +554,10 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
         if (sim == "tr") "tr" else java.util.Locale.getDefault().language
     }
     var tongue by remember { mutableStateOf(false) }
+    var spokenFrom by remember { mutableStateOf(0) }
     fun listen() {
         val before = text.trimEnd()
+        spokenFrom = before.length
         app.hear(spoken(), { said -> text = if (before.isEmpty()) said else "$before $said"; if (draft.isNotEmpty()) AiDrafts.setText(draft, text) }) { ok ->
             if (!ok) {
                 Toast.makeText(ctx, L("Claude's speech typing did not answer, using the phone's"), Toast.LENGTH_SHORT).show()
@@ -577,6 +591,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
         if (sh.text.isNotBlank()) text = sh.text
         sh.uris.take(10).forEach { u -> withContext(Dispatchers.IO) { runCatching { readFile(ctx, u) }.getOrNull() }?.let { files.add(it) } }
     }
+    val toEnd = stickToEnd(list, listOf(shown.size, shown.lastOrNull()?.second, to.working))
     val row = ClaudeRow(t.id, kind, t.title, "", 0, org = t.org)
     // the same work in another account: a new conversation there that gets this one as a file, with its repository
     fun carry(other: String) {
@@ -687,15 +702,30 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                         if (files.isNotEmpty()) AiDrafts.setFiles("cl|$other|$kind|new", files.toList())
                         Nav.replace(Screen.ClaudeTalk(other, kind, "", ""))
                     }
-                    else -> joining = other
+                    else -> scope.launch {
+                        val o = ClaudeApp.of(other)
+                        fun same() = (if (kind == "code") o.sessions else o.chats).filter { it.kind == kind && t.title.isNotBlank() && it.title.trim().equals(t.title.trim(), true) }
+                        if (same().isEmpty()) kotlinx.coroutines.withTimeoutOrNull(12_000) { o.run { if (kind == "code") o.loadSessions() else o.loadChats() }.join() }
+                        val one = same().singleOrNull()
+                        if (one == null) joining = other
+                        else { val with = ClaudeJoin.Ref(other, one.id, one.org); ClaudeJoin.set(accId, kind, t.id, t.org, with); join = with; toMate = true
+                            Toast.makeText(ctx, L("Merged with the chat of the same name"), Toast.LENGTH_SHORT).show() }
+                    }
                 }
             }) { ClaudeJoin.cut(accId, kind, t.id); join = null; toMate = false }
             if (files.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { files.toList().forEach { f -> FileThumb(f, 72) { files.remove(f) } } }
             if (app.hearing) Listening()
             PasteTarget({ u, _ -> scope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { readFile(ctx, u) }.getOrNull()?.let { f -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { files.add(f) } } } }, Modifier.fillMaxWidth()) {
                 val box = rememberScrollState()
+                // what is being said stands in grey and comes in letter by letter
+                val there by androidx.compose.animation.core.animateIntAsState(text.length, androidx.compose.animation.core.tween(if (app.hearing) 350 else 0), label = "said")
+                val coming = if (!app.hearing) androidx.compose.ui.text.input.VisualTransformation.None else androidx.compose.ui.text.input.VisualTransformation { t0 ->
+                    val from = spokenFrom.coerceIn(0, t0.length); val to0 = there.coerceIn(from, t0.length)
+                    androidx.compose.ui.text.input.TransformedText(androidx.compose.ui.text.buildAnnotatedString { append(t0.text)
+                        addStyle(androidx.compose.ui.text.SpanStyle(color = Color(0xFF9A9AA0)), from, to0); addStyle(androidx.compose.ui.text.SpanStyle(color = Color.Transparent), to0, t0.length) }, androidx.compose.ui.text.input.OffsetMapping.Identity)
+                }
                 LaunchedEffect(app.hearing) { if (app.hearing) androidx.compose.runtime.snapshotFlow { box.maxValue }.collect { box.scrollTo(it) } }
-                Box(Modifier.fillMaxWidth().heightIn(max = 190.dp).verticalScroll(box)) { BasicTextField(text, { text = it }, Modifier.fillMaxWidth().heightIn(min = 26.dp).padding(horizontal = 12.dp, vertical = 8.dp), textStyle = TextStyle(color = Color.White, fontSize = 16.5.sp, lineHeight = 22.sp), cursorBrush = SolidColor(Clay),
+                Box(Modifier.fillMaxWidth().heightIn(max = 190.dp).verticalScroll(box)) { BasicTextField(text, { text = it }, visualTransformation = coming, modifier = Modifier.fillMaxWidth().heightIn(min = 26.dp).padding(horizontal = 12.dp, vertical = 8.dp), textStyle = TextStyle(color = Color.White, fontSize = 16.5.sp, lineHeight = 22.sp), cursorBrush = SolidColor(Clay),
                     decorationBox = { inner -> Box { if (text.isEmpty()) Text(if (kind == "code") (if (t.working) L("Add something while it works") else L("Tell Claude what to do")) else if (kind == "duet") L("Write to Duet") else L("Ask Claude"), color = Dim, fontSize = 16.5.sp); inner() } }) }
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -719,7 +749,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                 val can = (text.isNotBlank() || files.isNotEmpty()) && !(kind == "chat" && to.working) && !(kind == "code" && fresh && (env.isEmpty() || t.loading))
                 if (can || !to.working) Box(Modifier.size(44.dp).clip(CircleShape).background(if (can) Color.White else Color(0xFF1E1E1E)).combinedClickable(onLongClick = { if (kind != "duet") later = true }) {
                     app.stopHearing(true)
-                    if (can && to.send(text.trim(), files.toList(), env, repo, branch.ifBlank { repo?.branch.orEmpty() })) { text = ""; files.clear(); scope.launch { list.scrollToItem(0) } }
+                    if (can && to.send(text.trim(), files.toList(), env, repo, branch.ifBlank { repo?.branch.orEmpty() })) { text = ""; files.clear(); toEnd(); scope.launch { list.scrollToItem(0) } }
                 }, contentAlignment = Alignment.Center) { Icon(Icons.Outlined.ArrowUpward, L("Send"), tint = if (can) Color.Black else Dim) }
             }
         }

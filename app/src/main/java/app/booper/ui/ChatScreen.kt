@@ -416,6 +416,17 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     var cutIn by remember { mutableStateOf<Uri?>(null) }
     var forward by remember { mutableStateOf<Message?>(null) }
     burst?.let { EmojiBurst(it) { burst = null } }
+    // a message that is only a heart, a flame or the like, sent or just come in, fills the screen for a moment
+    var greeted by remember(key) { mutableStateOf(msgs.lastOrNull()?.id) }
+    var burstAt by remember(key) { mutableStateOf(0L) }
+    LaunchedEffect(key, msgs.lastOrNull()?.id) {
+        val n = msgs.lastOrNull() ?: return@LaunchedEffect
+        val first = greeted == null; if (n.id == greeted) return@LaunchedEffect
+        greeted = n.id
+        // the id changes once more when the network has taken it
+        if (first || quick || n.media.isNotEmpty() || (n.ts > 0 && System.currentTimeMillis() - n.ts > 60_000) || System.currentTimeMillis() - burstAt < 6000) return@LaunchedEffect
+        burstOf(n.text)?.let { burstAt = System.currentTimeMillis(); burst = it }
+    }
     var emojis by remember { mutableStateOf(false) }
     var schedule by remember { mutableStateOf(false) }
     var holdSend by remember { mutableStateOf(false) }
@@ -1958,10 +1969,10 @@ fun ChatInfoScreen(key: String, from: Screen.Person? = null) {
             MenuRow(Icons.Outlined.Translate, L("Language of this chat"), sub = if (m.lang.isEmpty()) L("Phone's language") else app.booper.engine.MsgTranslate.name(m.lang)) { pick = true }
             if (pick) LanguageDialog(L("Language of this chat"), listOf("" to L("Phone's language")) + app.booper.engine.MsgTranslate.languages(), m.lang, { pick = false }) { v -> editPerson(key) { it.copy(lang = v) }; pick = false }
         }
-        row("countdown") {
-            var ask by remember { mutableStateOf(false) }
-            MenuRow(Icons.Outlined.AccessTime, L("Countdown"), sub = countdownLine(key).ifEmpty { L("None") }) { ask = true }
-            if (ask) CountdownDialog(key) { ask = false }
+        if (app.booper.data.Extra.flag("miniTools")) row("tools") {
+            var open by remember { mutableStateOf(false) }
+            MenuRow(Icons.Outlined.Casino, L("Mini tools"), sub = listOf(countdownLine(key), app.booper.data.Extra.text("urgent_$key")).filter { it.isNotBlank() }.joinToString(" · ").ifEmpty { L("Countdown, urgent word, random pick and more") }) { open = true }
+            if (open) ToolsSheet(key, if (c?.group != true) emptyList() else (Native.people[key].orEmpty().filter { !it.me }.map { it.name }.ifEmpty { Store.messages.value[key].orEmpty().filter { !it.out }.map { it.sender } }).filter { it.isNotBlank() }.distinct()) { open = false }
         }
         if (app.booper.data.Extra.flag("showZone")) row("zone") {
             val z = app.booper.data.Extra.text("zone_$key")
@@ -1971,22 +1982,6 @@ fun ChatInfoScreen(key: String, from: Screen.Person? = null) {
             }
         }
         row("home") { MenuRow(Icons.Outlined.PushPin, L("Add to the home screen")) { pinShortcut(ctx, key) } }
-        if (c?.group == true) row("random") {
-            var pick by remember { mutableStateOf(false) }
-            MenuRow(Icons.Outlined.Casino, L("Pick at random")) { pick = true }
-            if (pick) RandomDialog((Native.people[key].orEmpty().filter { !it.me }.map { it.name }.ifEmpty { Store.messages.value[key].orEmpty().filter { !it.out }.map { it.sender } }).filter { it.isNotBlank() }.distinct()) { pick = false }
-        }
-        row("urgent") {
-            var ask by remember { mutableStateOf(false) }
-            val word = app.booper.data.Extra.text("urgent_$key")
-            MenuRow(Icons.Outlined.Key, L("Urgent word"), sub = word.ifBlank { L("None") }) { ask = true }
-            if (ask) {
-                var t by remember { mutableStateOf(word) }
-                AlertDialog(onDismissRequest = { ask = false }, title = { Text(L("Urgent word")) },
-                    text = { OutlinedTextField(t, { t = it }, singleLine = true, supportingText = { Text(L("A message with it rings even when muted. Several with commas.")) }) },
-                    confirmButton = { TextButton({ app.booper.data.Extra.put("urgent_$key", t.trim()); ask = false }) { Text(L("Save")) } })
-            }
-        }
         row("bubble") { MenuRow(Icons.Outlined.ChatBubbleOutline, L("Bubble"), sub = listOf(L("Default"), L("Always"), L("Never"))[m.bubble.coerceIn(0, 2)]) {
             Store.editMeta(key) { it.copy(bubble = (it.bubble + 1) % 3) }
         } }

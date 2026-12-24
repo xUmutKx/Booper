@@ -444,11 +444,13 @@ fun androidx.compose.ui.Modifier.bgAnimation(kind: Int): androidx.compose.ui.Mod
     if (kind == 0) return this
     if (kind == 2 || kind == 7) return blackHole()
     val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "bga")
-    val ph = t.animateFloat(0f, 1f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(if (kind == 5 || kind == 9) 14000 else 9000, easing = androidx.compose.animation.core.LinearEasing)), label = "ph")
+    val ph = t.animateFloat(0f, 1f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(if (kind == 5 || kind >= 9) 14000 else 9000, easing = androidx.compose.animation.core.LinearEasing)), label = "ph")
     val seeds = androidx.compose.runtime.remember { List(34) { i -> floatArrayOf(((i * 37) % 100) / 100f, ((i * 53) % 100) / 100f, 0.5f + ((i * 29) % 50) / 100f, ((i * 71) % 100) / 100f) } }
     return this.drawBehind {
         val phase = ph.value
         if (kind == 9) { shootingStars(phase); return@drawBehind }
+        if (kind == 10) { aurora(phase); return@drawBehind }
+        if (kind == 11) { fireflies(phase); return@drawBehind }
         if (kind == 5) { stars(phase); return@drawBehind }
         if (kind == 8) {
             // a tree leaning in from the right, in bloom
@@ -499,6 +501,15 @@ fun androidx.compose.ui.Modifier.bgAnimation(kind: Int): androidx.compose.ui.Mod
     }
 }
 
+private val bursting = listOf("❤️‍🔥", "❤️", "❤", "💖", "💗", "💓", "💕", "💞", "💘", "💙", "💚", "💛", "🧡", "💜", "🖤", "🤍", "😍", "🥰", "😘", "🔥", "🎉", "🥳", "😂", "🤣", "👏", "✨", "🎂", "🌹")
+/** The emoji that fills the screen when [t] is made only of such ones. */
+fun burstOf(t: String): String? {
+    var left = t.filterNot { it.isWhitespace() }; if (left.isEmpty() || left.length > 24) return null
+    val first = bursting.firstOrNull { left.startsWith(it) } ?: return null
+    while (left.isNotEmpty()) left = left.removePrefix(bursting.firstOrNull { left.startsWith(it) } ?: return null)
+    return first
+}
+
 /** Instagram-style burst: the reacted emoji fountains upward and fades. */
 @androidx.compose.runtime.Composable
 fun EmojiBurst(emoji: String, onDone: () -> Unit) {
@@ -507,6 +518,11 @@ fun EmojiBurst(emoji: String, onDone: () -> Unit) {
     val big = if (emoji == "🔥") 22 else 18
     androidx.compose.ui.window.Popup(alignment = androidx.compose.ui.Alignment.BottomCenter) {
         androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.size(320.dp, 520.dp)) {
+            // a heart also beats twice, large, before it goes
+            if (emoji.first() == '❤' || emoji in setOf("💖", "💗", "💓", "💕", "💞", "💘", "💙", "💚", "💛", "🧡", "💜", "🖤", "🤍", "😍", "🥰"))
+                androidx.compose.material3.Text(emoji, fontSize = 92.sp, modifier = androidx.compose.ui.Modifier.align(androidx.compose.ui.Alignment.Center).graphicsLayer {
+                    val p = prog.value; val beat = kotlin.math.abs(kotlin.math.sin(p * 9.42f)); val g = (p * 5).coerceAtMost(1f) * (0.85f + 0.3f * beat)
+                    scaleX = g; scaleY = g; alpha = ((1f - p) * 3).coerceIn(0f, 1f) })
             repeat(if (emoji == "🔥") 22 else 18) { i ->
                 val dx = (((i * 53) % 100) - 50) / 50f
                 val rise = 0.45f + ((i * 37) % 55) / 100f

@@ -86,12 +86,13 @@ internal object ClaudeJoin {
 
     /** Both conversations in the order things were said; what carries no time stays behind what it followed. */
     fun merged(a: ClaudeTalk, b: ClaudeTalk?): List<Pair<ClaudeTalk, ClaudeItem>> {
-        if (b == null) return a.items.map { a to it }
+        if (b == null) return a.items.distinctBy { it.id }.map { a to it }
         fun timed(t: ClaudeTalk): List<Triple<Long, ClaudeTalk, ClaudeItem>> {
             var at = 0L
-            return t.items.map { x -> when (x) { is ClaudeItem.Said -> if (x.at > 0) at = x.at; is ClaudeItem.Answer -> if (x.at > 0) at = x.at; else -> {} }; Triple(at, t, x) }
+            return t.items.distinctBy { it.id }.map { x -> when (x) { is ClaudeItem.Said -> if (x.at > 0) at = x.at; is ClaudeItem.Answer -> if (x.at > 0) at = x.at; else -> {} }; Triple(at, t, x) }
         }
-        return (timed(a) + timed(b)).sortedBy { it.first }.map { it.second to it.third }
+        // the same conversation under both names is still only one
+        return (timed(a) + if (b === a) emptyList() else timed(b)).sortedBy { it.first }.map { it.second to it.third }
     }
 }
 

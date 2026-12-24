@@ -28,7 +28,7 @@ final class HoleRender {
             float f = i / (float) (NR - 1), r = IN + f * (OUT - IN);
             // white in the middle, peach, then a dusky red at the rim
             float heat = (float) Math.pow(1 - f, 1.7);
-            cr[i] = 1.0f * (0.10f + 3.4f * heat); cg[i] = 0.60f * (0.05f + 3.9f * (float) Math.pow(heat, 1.25)); cb[i] = 0.46f * (0.045f + 3.9f * (float) Math.pow(heat, 1.6));
+            cr[i] = 1.0f * (0.10f + 3.4f * heat); cg[i] = 0.65f * (0.053f + 3.9f * (float) Math.pow(heat, 1.25)); cb[i] = 0.36f * (0.045f + 3.9f * (float) Math.pow(heat, 1.6));
             float edge = Math.min(1, f / 0.05f), rim = Math.min(1, (1 - f) / 0.55f);
             thick[i] = edge * edge * (3 - 2 * edge) * rim * rim * (3 - 2 * rim);
             speed[i] = (float) (1.0 / Math.pow(r / IN, 1.5));
@@ -139,7 +139,7 @@ final class HoleRender {
             R += cr[j] * l; G += cg[j] * l; B += cb[j] * l;
             left *= 1 - 0.8f * d;
         }
-        float e = ring[at] * left; c[0] = R + e; c[1] = G + e * 0.86f; c[2] = B + e * 0.70f;
+        float e = ring[at] * left; c[0] = R + e; c[1] = G + e * 0.88f; c[2] = B + e * 0.62f;
     }
 
     /** Draws the moment [sec] seconds into [out]. */

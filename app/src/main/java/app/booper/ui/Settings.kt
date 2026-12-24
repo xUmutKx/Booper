@@ -674,6 +674,7 @@ fun WebScreen(accId: String, title: String = "") {
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun AppearanceScreen() {
     val s by Prefs.s.collectAsState()
@@ -689,7 +690,10 @@ fun AppearanceScreen() {
     }
     SubPage(L("Appearance")) {
         // what all chats look like, seen while it is being changed
-        item { ChatPreview(s, null, Modifier.fillMaxWidth().padding(20.dp).height(280.dp)) }
+        // it stays on top while the rest scrolls, so every choice is seen at once
+        stickyHeader { Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).padding(start = 20.dp, end = 20.dp, bottom = 10.dp)) { ChatPreview(s, null, Modifier.fillMaxWidth().height(230.dp)) } }
+        item { Header(L("Themes")) }
+        item { ThemeRow({ it.wall == s.chatWallpaper && it.mine == s.bubbleOut && it.theirs == s.bubbleIn && it.anim == s.bgAnim }) { t -> set { t.on(it) } } }
         item { MenuRow(Icons.Outlined.ChatBubbleOutline, L("A look for one chat"), sub = L("Its own colors, picture and animation")) { pick = "chat" } }
         item { ExtraRows("look") }
         item { Header(L("Theme")) }
@@ -734,8 +738,6 @@ fun AppearanceScreen() {
         item {
             Column(Modifier.padding(horizontal = 32.dp, vertical = 8.dp)) {
                 Text(L("Background animation"))
-                // seen moving right where it is chosen
-                ChatPreview(s, null, Modifier.fillMaxWidth().padding(vertical = 8.dp).height(300.dp))
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     bgNames().forEachIndexed { i, n ->
                         if (n.isNotEmpty()) androidx.compose.material3.FilterChip(s.bgAnim == i || (i == 2 && s.bgAnim == 7), { set { it.copy(bgAnim = i) } }, { Text(n) })
@@ -948,7 +950,7 @@ internal fun LanguageDialog(title: String, options: List<Pair<String, String>>, 
 private fun Dot(c: Long) = Box(Modifier.size(28.dp).clip(CircleShape).background(if (c == 0L) Color.Transparent else c.color()).border(1.dp, MaterialTheme.colorScheme.outline, CircleShape))
 
 /** By number; "" is one that is now the same as another (7 was a second black hole). */
-internal fun bgNames() = listOf(L("Off"), L("Cherry blossoms"), L("Black hole"), L("Snow"), L("Hearts"), L("Stars"), L("Bubbles"), "", L("Sakura tree"), L("Shooting stars"))
+internal fun bgNames() = listOf(L("Off"), L("Cherry blossoms"), L("Black hole"), L("Snow"), L("Hearts"), L("Stars"), L("Bubbles"), "", L("Sakura tree"), L("Shooting stars"), L("Aurora"), L("Fireflies"))
 
 /** A small chat drawn with the look in use: the settings of all chats, or with [m] one chat's own. */
 @Composable

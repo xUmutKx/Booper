@@ -188,6 +188,8 @@ object Engine {
         var lastChats: Map<String, Chat> = emptyMap()
         var mobile = false
         val born = android.os.SystemClock.uptimeMillis()
+        /** When something was last asked of it. */
+        var used = born
     }
 
     fun init(c: Context) {
@@ -195,7 +197,7 @@ object Engine {
         moveMedia()
         main.post { buryProfiles() }
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main).launch {
-            front.collect { n -> if (n > 0) wakeWeb() else { main.removeCallbacks(rest); main.postDelayed(rest, 20_000) }; pace(n > 0) }
+            front.collect { n -> if (n > 0) { hiddenAt = 0L; if (begun) openChats(); wakeWeb() } else { hiddenAt = android.os.SystemClock.uptimeMillis(); main.removeCallbacks(rest); main.postDelayed(rest, 20_000) }; pace(n > 0) }
         }
     }
 
@@ -203,7 +205,31 @@ object Engine {
     private const val WEB_EVERY = 3 * 60_000L
     private var awakeUntil = 0L
     private val rest: Runnable = Runnable { restWeb() }
-    private val round = Runnable { renew(); wakeWeb(25_000) }
+    private val round = Runnable { if (hiddenAt > 0 && android.os.SystemClock.uptimeMillis() - hiddenAt > 10 * 60_000L) oneByOne() else renew(); wakeWeb(if (hiddenAt > 0) 30_000 else 25_000) }
+
+    // ---------- memory: every page is a browser of its own with 100 to 300 MB
+    private var hiddenAt = 0L
+    private var begun = false
+    private var turn = 0
+    private val helpers = setOf(Network.CLAUDE_WEB, Network.CHATGPT_WEB, Network.GEMINI_WEB)
+    /** The chat networks that are pages; an assistant's page is opened when it is asked something. */
+    private fun chatPages() = Store.accounts.value.filter { it.enabled && it.network.kind == Kind.WEB && it.network !in helpers }
+    private fun openChats() = chatPages().forEach { ensure(it) }
+    private fun close(s: Session) { sessions.remove(s.account.id); runCatching { cookies(s).flush() }; runCatching { s.web.destroy() } }
+    /** May go: nobody looks at it and nothing is under way in it. ChatGPT's would ask again whether a person is there. */
+    private fun free(s: Session) = !s.visible && s.web.parent == null && s.activeChat == null && s.account.loggedIn && s.account.network != Network.CHATGPT_WEB && !(s.account.network == Network.CLAUDE_WEB && ClaudeApp.busy())
+    /** Long out of sight: one chat page at a time is opened, looked at and closed again. */
+    private fun oneByOne() {
+        val l = chatPages(); val next = if (l.isEmpty()) null else l[turn++ % l.size]
+        sessions.values.filter { it.account.id != next?.id && it.account.network !in helpers && free(it) }.forEach { close(it) }
+        next?.let { ensure(it) }
+    }
+    /** An assistant's page that was not asked anything for a while is closed. */
+    private val tidy = object : Runnable { override fun run() {
+        val now = android.os.SystemClock.uptimeMillis(); val idle = if (front.value > 0) 5 * 60_000L else 2 * 60_000L
+        sessions.values.filter { it.account.network in helpers && now - it.used > idle && free(it) }.forEach { close(it) }
+        main.postDelayed(this, 60_000)
+    } }
     /** A page of a chat site grows the longer it lives, to hundreds of MB: out of sight, an old one is made anew, one per round. */
     private fun renew() {
         if (front.value > 0) return
@@ -220,8 +246,8 @@ object Engine {
         main.removeCallbacks(rest); main.removeCallbacks(round)
         if (left > 0) { main.postDelayed(rest, left); return }
         // stops the scripts of every page of the app
-        val any = sessions.values.firstOrNull() ?: return
-        any.web.pauseTimers()
+        sessions.values.firstOrNull()?.web?.pauseTimers()
+        if (sessions.isEmpty() && chatPages().isEmpty()) return
         main.postDelayed(round, WEB_EVERY)
     }
     /** Lets the hidden pages run for at least [ms]; any thread. */
@@ -240,7 +266,7 @@ object Engine {
 
     fun startAll() {
         Outbox.start(); ClaudeWatch.start()
-        main.post { Store.accounts.value.filter { it.enabled && it.network.kind == Kind.WEB }.forEach { ensure(it) } }
+        main.post { begun = true; openChats(); Store.accounts.value.filter { it.enabled && it.network in helpers && !it.loggedIn }.forEach { ensure(it) }; main.removeCallbacks(tidy); main.postDelayed(tidy, 60_000) }
         Native.connectAll()
     }
     /** Web pages that are not on screen are loaded again, e.g. after the connection came back. */
@@ -269,6 +295,8 @@ object Engine {
             displayZoomControls = false
             setSupportZoom(true)
             cacheMode = WebSettings.LOAD_DEFAULT
+            // nobody sees a hidden page: its pictures only cost memory and data
+            blockNetworkImage = a.network != Network.CHATGPT_WEB
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             userAgentString = agent(a.network, false)
             setSupportMultipleWindows(false)
@@ -409,7 +437,7 @@ object Engine {
         val s = sessions[accId] ?: Store.account(accId)?.let { ensure(it) } ?: return
         (s.web.parent as? ViewGroup)?.removeView(s.web)
         s.ctx.baseContext = activity
-        s.visible = true
+        s.visible = true; s.web.settings.blockNetworkImage = false
         parent.addView(s.web, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         // Login on the touch-friendly mobile site when the network allows it; background sync always runs the desktop client.
         // a page already on its sign-in is left as it is: a code may be half typed there
@@ -442,7 +470,7 @@ object Engine {
         val s = sessions[accId] ?: return
         (s.web.parent as? ViewGroup)?.removeView(s.web)
         s.ctx.baseContext = app
-        s.visible = false
+        s.visible = false; s.used = android.os.SystemClock.uptimeMillis(); s.web.settings.blockNetworkImage = s.account.network != Network.CHATGPT_WEB
         // a check that was passed, or a sign-in, must outlive the app
         runCatching { cookies(s).flush() }
         if (s.account.network == Network.CHATGPT_WEB) { if (Store.account(accId)?.loggedIn == true) s.mobile = false }
@@ -493,7 +521,7 @@ object Engine {
     private fun q(s: String) = JSONObject.quote(s)
 
     /** Runs code in an account's own page, starting it when needed. Null: the page is not there yet. */
-    fun eval(acc: Account, code: String, done: (String?) -> Unit) = main.post { runCatching { val w = ensure(acc).web; wakeWeb(90_000); w.evaluateJavascript(code) { done(it) } }.onFailure { done(null) } }
+    fun eval(acc: Account, code: String, done: (String?) -> Unit) = main.post { runCatching { val s = ensure(acc); s.used = android.os.SystemClock.uptimeMillis(); val w = s.web; wakeWeb(90_000); w.evaluateJavascript(code) { done(it) } }.onFailure { done(null) } }
     /** The hidden page of [acc] from the beginning. */
     fun home(acc: Account) = main.post { runCatching { val s = ensure(acc); wakeWeb(90_000); s.web.stopLoading(); s.web.loadUrl(acc.network.url) } }
     fun asset(name: String) = runCatching { app.assets.open(name).bufferedReader().readText() }.getOrDefault("")

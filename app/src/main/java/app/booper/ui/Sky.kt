@@ -69,13 +69,39 @@ internal fun DrawScope.shootingStars(ph: Float) {
     }
 }
 
+/** Curtains of green and violet light that sway slowly. */
+internal fun DrawScope.aurora(ph: Float) {
+    stars(ph)
+    val w = size.width; val h = size.height; val hues = longArrayOf(0x2EE6A6, 0x35C3E8, 0x8B6CF0)
+    for (k in 0 until 3) {
+        val top = h * (0.12f + 0.09f * k); val deep = h * (0.30f + 0.05f * k); val n = 48
+        for (i in 0 until n) {
+            val f = i / (n - 1f)
+            val y = top + h * 0.05f * sin(f * 5.2f + ph * TURN + k * 1.7f) + h * 0.025f * sin(f * 11f - ph * TURN * 2 + k)
+            val a = 0.17f * (0.45f + 0.55f * sin(f * 7f + ph * TURN * (1 + k % 2) + k * 2.1f).let { it * it })
+            drawRect(Brush.verticalGradient(0f to ink(hues[k], 0f), 0.25f to ink(hues[k], a), 1f to ink(hues[k], 0f), startY = y, endY = y + deep), Offset(f * w - w / n / 2, y), Size(w / n + 1f, deep), blendMode = BlendMode.Plus)
+        }
+    }
+}
+
+/** Warm points that wander and glow up now and then. */
+internal fun DrawScope.fireflies(ph: Float) {
+    for (i in 0 until 26) {
+        val p = ph * TURN
+        val at = Offset((rnd(i) + 0.06f * sin(p * (1 + i % 2) + i)) * size.width, (0.15f + 0.8f * rnd(i + 50) + 0.04f * sin(p * (1 + i % 3) + i * 2f)) * size.height)
+        val a = (0.5f + 0.5f * sin(p * (2 + i % 3) + i * 1.3f)).pow(2); val r = (9f + 9f * rnd(i + 9)) * density
+        drawCircle(Brush.radialGradient(listOf(ink(0xFFE27A, 0.55f * a), ink(0xB8D65A, 0.14f * a), Color.Transparent), at, r), r, at, blendMode = BlendMode.Plus)
+        drawCircle(ink(0xFFF6CF, 0.25f + 0.7f * a), 1.3f * density, at)
+    }
+}
+
 private const val WIDE = 440
-private const val TALL = 660
+private const val TALL = 800
 /** One hole for all screens that show it: working out the bent light takes about a second. */
 private object Hole {
     private var kept = java.lang.ref.SoftReference<HoleRender>(null)
     @Synchronized fun draw(sec: Double, into: android.graphics.Bitmap) {
-        val r = kept.get() ?: HoleRender(WIDE, TALL, WIDE * 0.64f, WIDE * 0.76f, WIDE * 0.23f, -20f).also { kept = java.lang.ref.SoftReference(it) }
+        val r = kept.get() ?: HoleRender(WIDE, TALL, WIDE * 0.64f, WIDE * 1.02f, WIDE * 0.23f, -22f).also { kept = java.lang.ref.SoftReference(it) }
         r.frame(sec); into.copyPixelsFromBuffer(java.nio.IntBuffer.wrap(r.out))
     }
 }
@@ -104,10 +130,10 @@ internal fun Modifier.blackHole(): Modifier {
         stars(t / 14f % 1f)
         val w = size.width; val high = w * TALL / WIDE
         // on a low screen, as in a preview, the middle of it is what is seen
-        val top = ((size.height - high) / 2).coerceIn(-high * 0.3f, 0f)
+        val top = (size.height * 0.5f - w * 1.02f).coerceIn(-w * 0.6f, 0f)
         shown?.let { drawImage(it, dstOffset = IntOffset(0, top.toInt()), dstSize = IntSize(w.toInt(), high.toInt()), filterQuality = FilterQuality.Medium) } ?: return@drawBehind
         // a small world far off, lit from the side of the disk
-        val p = Offset(w * 0.16f, top + w * 0.36f); val pr = w * 0.014f
+        val p = Offset(w * 0.16f, top + w * 0.6f); val pr = w * 0.014f
         drawCircle(Color(0xFF0E0B0A), pr, p)
         drawArc(ink(0xFFD6AA, 0.75f), -35f, 130f, false, Offset(p.x - pr, p.y - pr), Size(pr * 2, pr * 2), style = Stroke(density, cap = StrokeCap.Round))
         val s = ((t + 40f) % 46f) / 15f
@@ -117,7 +143,7 @@ internal fun Modifier.blackHole(): Modifier {
 
 /** A ship on its way past the hole: near and large at first, small when it leaves. */
 private fun DrawScope.ship(s: Float, w: Float, top: Float) {
-    fun at(k: Float) = Offset(w * (-0.08f + 0.95f * k), top + w * (1.32f - 1.02f * k + 0.22f * sin(k * PI.toFloat())))
+    fun at(k: Float) = Offset(w * (-0.08f + 0.95f * k), top + w * (1.66f - 1.1f * k + 0.22f * sin(k * PI.toFloat())))
     val here = at(s); val next = at(s + 0.01f)
     val turn = kotlin.math.atan2(next.y - here.y, next.x - here.x) * 360f / TURN
     val u = density * (2.1f - 1.5f * s); val a = minOf(1f, s * 12, (1 - s) * 6)

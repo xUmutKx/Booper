@@ -36,7 +36,7 @@
   let voice = null;
   window.__booperVoice = {
     start: (id, lang) => {
-      const s = new WebSocket('wss://claude.ai/api/ws/speech_to_text/voice_stream?encoding=linear16&sample_rate=16000&channels=1&endpointing_ms=300&utterance_end_ms=1000&language=' + encodeURIComponent(lang));
+      const s = new WebSocket('wss://claude.ai/api/ws/speech_to_text/voice_stream?encoding=linear16&sample_rate=16000&channels=1&endpointing_ms=300&utterance_end_ms=1000&forward_interims=true&language=' + encodeURIComponent(lang));
       const v = voice = { id, s, held: [], closing: false };
       const ping = setInterval(() => { if (s.readyState === 1) s.send('{"type":"KeepAlive"}'); }, 8000);
       s.onopen = () => { s.send('{"type":"KeepAlive"}'); v.held.splice(0).forEach((x) => s.send(x)); if (v.closing) s.send('{"type":"CloseStream"}'); };

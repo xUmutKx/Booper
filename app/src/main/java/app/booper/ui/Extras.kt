@@ -211,20 +211,86 @@ fun ChatClockLine(key: String) {
 
 @Composable
 fun CountdownDialog(key: String, close: () -> Unit) {
-    val ctx = LocalContext.current
     var title by remember { mutableStateOf(Extra.text("countdown_$key").substringBeforeLast('|')) }
-    fun pick() {
-        val c = Calendar.getInstance()
-        android.app.DatePickerDialog(ctx, { _, y, m, d ->
-            android.app.TimePickerDialog(ctx, { _, h, min ->
-                c.set(y, m, d, h, min, 0)
-                Extra.put("countdown_$key", title.trim().ifEmpty { L("Countdown") }.replace('|', ' ') + "|" + c.timeInMillis); close()
-            }, 12, 0, true).show()
-        }, c.get(Calendar.YEAR), c.get(Calendar.MONTH), c.get(Calendar.DAY_OF_MONTH)).show()
-    }
-    AlertDialog(onDismissRequest = close, title = { Text(L("Countdown")) }, text = { OutlinedTextField(title, { title = it }, singleLine = true, placeholder = { Text(L("Title")) }) },
-        confirmButton = { TextButton({ pick() }) { Text(L("Pick date and time")) } },
+    var picking by remember { mutableStateOf(false) }
+    if (picking) { DateTimeDialog({ picking = false }) { t -> Extra.put("countdown_$key", title.trim().ifEmpty { L("Countdown") }.replace('|', ' ') + "|" + t); close() }; return }
+    AlertDialog(onDismissRequest = close, containerColor = Color.Black, title = { Text(L("Countdown")) }, text = { OutlinedTextField(title, { title = it }, singleLine = true, placeholder = { Text(L("Title")) }) },
+        confirmButton = { TextButton({ picking = true }) { Text(L("Pick date and time")) } },
         dismissButton = { TextButton({ Extra.put("countdown_$key", ""); close() }) { Text(L("Remove")) } })
+}
+
+// ---------- the small tools of a chat, off until they are turned on in the settings
+
+/** Other alphabets of Unicode, so that a text keeps its look in any app. */
+private val textStyles: List<Pair<String, (String) -> String>> = run {
+    // letters are taken apart first, so that the dots and tails of ç, ğ, ö, ş, ü stay on them
+    fun shift(up: Int, low: Int, digit: Int = 0): (String) -> String = { t -> buildString { java.text.Normalizer.normalize(t, java.text.Normalizer.Form.NFD).forEach { c -> when {
+        c in 'A'..'Z' -> appendCodePoint(up + (c - 'A')); c in 'a'..'z' -> appendCodePoint(low + (c - 'a')); digit > 0 && c in '0'..'9' -> appendCodePoint(digit + (c - '0')); else -> append(c) } } } }
+    fun over(mark: Char): (String) -> String = { t -> t.map { if (it == ' ') " " else "$it$mark" }.joinToString("") }
+    listOf(L("Bold") to shift(0x1D5D4, 0x1D5EE, 0x1D7EC), L("Italic") to shift(0x1D63C, 0x1D656), L("Handwriting") to shift(0x1D4D0, 0x1D4EA), "Gothic" to shift(0x1D56C, 0x1D586),
+        L("Typewriter") to shift(0x1D670, 0x1D68A, 0x1D7F6), L("Wide") to shift(0xFF21, 0xFF41, 0xFF10), L("Circled") to shift(0x24B6, 0x24D0), L("Underlined") to over('\u0332'), L("Struck through") to over('\u0336'))
+}
+
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+fun ToolsSheet(key: String, names: List<String>, close: () -> Unit) {
+    var tool by remember { mutableStateOf("") }
+    when (tool) {
+        "countdown" -> { CountdownDialog(key) { tool = "" }; return }
+        "random" -> { RandomDialog(names) { tool = "" }; return }
+        "urgent" -> {
+            var t by remember { mutableStateOf(Extra.text("urgent_$key")) }
+            AlertDialog(onDismissRequest = { tool = "" }, containerColor = Color.Black, title = { Text(L("Urgent word")) },
+                text = { OutlinedTextField(t, { t = it }, singleLine = true, supportingText = { Text(L("A message with it rings even when muted. Several with commas.")) }) },
+                confirmButton = { TextButton({ Extra.put("urgent_$key", t.trim()); tool = "" }) { Text(L("Save")) } }, dismissButton = { TextButton({ tool = "" }) { Text(L("Cancel")) } })
+            return
+        }
+    }
+    val clip = LocalClipboardManager.current; val ctx = LocalContext.current
+    fun copy(t: String) { clip.setText(AnnotatedString(t)); Toast.makeText(ctx, L("Copied"), Toast.LENGTH_SHORT).show() }
+    androidx.compose.material3.ModalBottomSheet({ if (tool.isEmpty()) close() else tool = "" }, containerColor = Color.Black, contentColor = Color.White, sheetState = androidx.compose.material3.rememberModalBottomSheetState(true)) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).imePadding().padding(start = 16.dp, end = 16.dp, bottom = 28.dp)) {
+            when (tool) {
+                "text" -> {
+                    var t by remember { mutableStateOf("") }
+                    OutlinedTextField(t, { t = it }, Modifier.fillMaxWidth(), maxLines = 4, placeholder = { Text(L("Write something")) }, supportingText = { Text(L("Tap a style to copy it")) })
+                    textStyles.forEach { (name, f) -> val shown = f(t.ifBlank { name })
+                        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(enabled = t.isNotBlank()) { copy(shown) }.padding(horizontal = 10.dp, vertical = 9.dp)) { Text(name, fontSize = 11.sp, color = Color.Gray); Text(shown, fontSize = 17.sp, maxLines = 3, overflow = TextOverflow.Ellipsis) } }
+                }
+                "dice" -> {
+                    var out by remember { mutableStateOf("") }
+                    Text(out.ifEmpty { "–" }, Modifier.fillMaxWidth().clickable(enabled = out.isNotEmpty()) { copy(out) }.padding(vertical = 26.dp), fontSize = 40.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                    val roll = java.util.concurrent.ThreadLocalRandom.current()
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        TextButton({ out = "🎲 " + roll.nextInt(1, 7) }) { Text(L("Dice")) }
+                        TextButton({ out = "🎲 " + roll.nextInt(1, 7) + " · " + roll.nextInt(1, 7) }) { Text(L("Two dice")) }
+                        TextButton({ out = "🪙 " + if (roll.nextBoolean()) L("Heads") else L("Tails") }) { Text(L("Coin")) }
+                        TextButton({ out = roll.nextInt(1, 101).toString() }) { Text("1–100") }
+                    }
+                }
+                "split" -> {
+                    var sum by remember { mutableStateOf("") }; var people by remember { mutableStateOf((names.size + 1).coerceAtLeast(2).toString()) }; var tip by remember { mutableStateOf("") }
+                    val num = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal)
+                    OutlinedTextField(sum, { sum = it }, Modifier.fillMaxWidth(), singleLine = true, keyboardOptions = num, label = { Text(L("Total")) })
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(people, { people = it }, Modifier.weight(1f), singleLine = true, keyboardOptions = num, label = { Text(L("People")) })
+                        OutlinedTextField(tip, { tip = it }, Modifier.weight(1f), singleLine = true, keyboardOptions = num, label = { Text(L("Tip %")) })
+                    }
+                    val each = (sum.replace(',', '.').toDoubleOrNull() ?: 0.0) * (1 + (tip.replace(',', '.').toDoubleOrNull() ?: 0.0) / 100) / (people.toIntOrNull()?.takeIf { it > 0 } ?: 1)
+                    val line = L("%s each").format("%.2f".format(each))
+                    Text(line, Modifier.fillMaxWidth().clickable { copy(line) }.padding(vertical = 20.dp), fontSize = 26.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                }
+                else -> {
+                    MenuRow(Icons.Outlined.AccessTime, L("Countdown"), sub = countdownLine(key).ifEmpty { L("None") }) { tool = "countdown" }
+                    MenuRow(Icons.Outlined.TouchApp, L("Urgent word"), sub = Extra.text("urgent_$key").ifBlank { L("None") }) { tool = "urgent" }
+                    MenuRow(Icons.Outlined.PanTool, L("Pick at random")) { tool = "random" }
+                    MenuRow(Icons.Outlined.TextFields, L("Text styles"), sub = L("Bold, handwriting, gothic and more, for any app")) { tool = "text" }
+                    MenuRow(Icons.Outlined.SpaceBar, L("Dice and coin")) { tool = "dice" }
+                    MenuRow(Icons.Outlined.ContentCopy, L("Split the bill")) { tool = "split" }
+                }
+            }
+        }
+    }
 }
 
 // ---------- a random one
@@ -234,7 +300,7 @@ fun RandomDialog(names: List<String>, close: () -> Unit) {
     var list by remember { mutableStateOf(names.joinToString(", ")) }
     var chosen by remember { mutableStateOf("") }
     val clip = LocalClipboardManager.current
-    AlertDialog(onDismissRequest = close, title = { Text(L("Pick at random")) }, text = {
+    AlertDialog(onDismissRequest = close, containerColor = Color.Black, title = { Text(L("Pick at random")) }, text = {
         Column {
             OutlinedTextField(list, { list = it }, maxLines = 4, supportingText = { Text(L("Names or choices, with commas")) })
             if (chosen.isNotEmpty()) Text(chosen, Modifier.padding(top = 8.dp).clickable { clip.setText(AnnotatedString(chosen)) }, fontSize = 22.sp)
@@ -353,6 +419,7 @@ fun ExtraRows(part: String) {
         MenuRow(Icons.Outlined.TouchApp, L("Double tap on a message"), sub = taps.firstOrNull { it.first == Extra.text("doubleTap") }?.second) {
             Extra.put("doubleTap", taps[(taps.indexOfFirst { it.first == Extra.text("doubleTap") } + 1) % taps.size].first)
         }
+        SwitchRow(Icons.Outlined.TouchApp, L("Mini tools"), L("On the chat info page: countdown, urgent word, random pick, text styles, dice, splitting a bill"), Extra.flag("miniTools")) { Extra.set("miniTools", it) }
         SwitchRow(Icons.Outlined.Schedule, L("Show their time zone"), L("Chosen on the chat info page of each person"), Extra.flag("showZone")) { Extra.set("showZone", it) }
         SwitchRow(Icons.Outlined.AccessTime, L("Reply later"), L("In the menu of a message; waiting ones stand on top of the chat"), Extra.flag("replyLater")) { Extra.set("replyLater", it) }
         SwitchRow(Icons.Outlined.ContentCopy, L("Copy with sender and time"), null, Extra.flag("copySign")) { Extra.set("copySign", it) }

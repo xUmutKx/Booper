@@ -45,6 +45,9 @@ class ClaudeApp private constructor(val accId: String) {
         private val waits = ConcurrentHashMap<String, Wait>()
         private val bridge by lazy { Engine.asset("js/claudebridge.js") }
 
+        /** True while something is asked or listened to. */
+        fun busy() = waits.isNotEmpty()
+
         /** Called by the page, on its own thread. */
         fun hear(json: String) {
             val o = JSONObject(json); val w = waits[o.optString("id")] ?: return
@@ -155,7 +158,8 @@ class ClaudeApp private constructor(val accId: String) {
     private var byHand = false
     private var unwanted = false
     /** [drop]: what is still on its way is no longer wanted, the message has gone. */
-    fun stopHearing(drop: Boolean = false) { byHand = true; if (drop) unwanted = true; mic?.cancel(); mic = null }
+    fun stopHearing(drop: Boolean = false) { byHand = true; if (drop) unwanted = true; mic?.cancel(); mic = null; hearing = false }
+    private var round = 0
 
     /**
      * Listens and writes down what is said with Claude's own speech typing: [heard] gets everything said so far,
@@ -164,19 +168,22 @@ class ClaudeApp private constructor(val accId: String) {
     @android.annotation.SuppressLint("MissingPermission")
     fun hear(lang: String, heard: (String) -> Unit, ended: (ok: Boolean) -> Unit) {
         if (hearing) return
-        hearing = true; byHand = false; unwanted = false
+        hearing = true; byHand = false; unwanted = false; val me = ++round
         mic = scope.launch {
-            var done = ""; var part = ""; var spoke = false; var fine = false
+            var done = ""; var part = ""; var loose = ""; var spoke = false; var fine = false
             val id = UUID.randomUUID().toString()
             val w = Wait(CompletableDeferred()) { d ->
                 val e = runCatching { JSONObject(d) }.getOrNull() ?: return@Wait
                 when (e.optString("type")) {
-                    "TranscriptText" -> { part = e.optString("data"); spoke = true }
-                    "TranscriptEndpoint" -> { done = (done + " " + part).trim(); part = "" }
+                    "TranscriptText", "transcript_text" -> { part = e.optString("data").ifEmpty { e.optString("text") }; spoke = true }
+                    // words that may still change: the whole sentence so far, or only what came after the settled part
+                    "TranscriptInterim", "transcript_interim" -> { val x = e.optString("data").ifEmpty { e.optString("text") }; loose = if (x.startsWith(part)) x.drop(part.length) else x; spoke = true }
+                    "TranscriptEndpoint", "transcript_endpoint" -> { done = (done + " " + part.ifEmpty { loose }).trim(); part = "" }
                     else -> return@Wait
                 }
-                val all = (done + " " + part).trim()
-                android.os.Handler(android.os.Looper.getMainLooper()).post { if (!unwanted) heard(all) }
+                if (!e.optString("type").endsWith("nterim")) loose = ""
+                val all = (done + " " + part + " " + loose).trim().replace("  ", " ")
+                android.os.Handler(android.os.Looper.getMainLooper()).post { if (!unwanted && round == me) heard(all) }
             }
             var acc: app.booper.data.Account? = null
             var record: android.media.AudioRecord? = null
@@ -209,8 +216,8 @@ class ClaudeApp private constructor(val accId: String) {
                     val end = withTimeoutOrNull(5000) { w.done.await() }
                     waits.remove(id)
                     fine = byHand || spoke || end?.first == 1000 || end?.first == 1005
-                    hearing = false
-                    ended(fine)
+                    // another one may have begun meanwhile
+                    if (round == me) { hearing = false; ended(fine) }
                 }
             }
         }
