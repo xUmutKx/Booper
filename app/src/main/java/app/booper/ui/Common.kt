@@ -447,13 +447,8 @@ fun androidx.compose.ui.Modifier.bgAnimation(kind: Int): androidx.compose.ui.Mod
     val seeds = androidx.compose.runtime.remember { List(34) { i -> floatArrayOf(((i * 37) % 100) / 100f, ((i * 53) % 100) / 100f, 0.5f + ((i * 29) % 50) / 100f, ((i * 71) % 100) / 100f) } }
     return this.drawBehind {
         val phase = ph.value
-        if (kind == 7) {
-            // the hole itself, with its ring of light
-            val core = size.minDimension * 0.09f
-            drawCircle(androidx.compose.ui.graphics.Brush.radialGradient(listOf(Color(0x66FF9A3C), Color(0x22FF5A1F), Color.Transparent), center, core * 3.4f), core * 3.4f, center)
-            drawCircle(Color.Black, core, center)
-            drawCircle(Color(0xCCFFB066), core * 1.08f, center, style = androidx.compose.ui.graphics.drawscope.Stroke(2.5f * density))
-        }
+        if (kind == 2) { supernova(phase); return@drawBehind }
+        if (kind == 7) { blackHole(phase); return@drawBehind }
         if (kind == 8) {
             // a tree leaning in from the right, in bloom
             val w = size.width; val h = size.height
@@ -478,22 +473,6 @@ fun androidx.compose.ui.Modifier.bgAnimation(kind: Int): androidx.compose.ui.Mod
                     rotate(p * 360f * (0.5f + sp), Offset(x, y)) {
                         drawOval(Color(0xFFFFB7C5).copy(alpha = 0.55f), Offset(x, y), Size(14f * sz * density, 9f * sz * density))
                     }
-                }
-                7 -> {
-                    // stars spiral inwards, faster the closer they come
-                    val far = 1f - p
-                    val ang = x0 * 6.283f + p * p * 9f + sp
-                    val r = size.minDimension * 0.09f + far * far * size.maxDimension * 0.55f
-                    val at = Offset(center.x + kotlin.math.cos(ang) * r, center.y + kotlin.math.sin(ang) * r * 0.62f)
-                    val tail = Offset(center.x + kotlin.math.cos(ang - 0.18f) * r * 1.02f, center.y + kotlin.math.sin(ang - 0.18f) * r * 0.63f)
-                    drawLine(Color(if (sp > 0.6f) 0xFFFFC27A else 0xFFBFD4FF).copy(alpha = 0.25f + 0.55f * p), tail, at, strokeWidth = 1.6f * sz * density)
-                }
-                2 -> {
-                    val ang = (x0 * 6.283f) + sp
-                    val r = p * size.maxDimension * 0.6f
-                    val a = (1f - p).coerceIn(0f, 1f)
-                    drawCircle(Color(if (sp > 0.8f) 0xFFFFC27A else 0xFFFFFFFF).copy(alpha = a * 0.8f), 1.5f * sz * density + p * 2f * density,
-                        Offset(center.x + kotlin.math.cos(ang) * r, center.y + kotlin.math.sin(ang) * r))
                 }
                 4 -> {
                     val x = ((x0 + kotlin.math.sin((p * 6.28f) + sp * 6f) * 0.05f).mod(1f)) * size.width

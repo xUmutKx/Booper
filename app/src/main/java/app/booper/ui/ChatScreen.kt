@@ -826,7 +826,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
-        LazyColumn(Modifier.fillMaxSize().vScrollbar(list).let { if (quick) it else it.bgAnimation(s.bgAnim) }.shoulderFilter(), state = list, reverseLayout = true, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
+        LazyColumn(Modifier.fillMaxSize().vScrollbar(list).let { if (quick) it else it.bgAnimation(if (m.anim > 0) m.anim - 1 else s.bgAnim) }.shoulderFilter(), state = list, reverseLayout = true, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
             if (Native.typingNow.containsKey(key)) item(key = "typing") {
                 Box(Modifier.padding(top = 8.dp).clip(RoundedCornerShape(18.dp)).background(s.bubbleIn.color()).padding(horizontal = 16.dp, vertical = 13.dp)) { TypingDots(s.bubbleInText.color().copy(alpha = 0.8f)) }
             }

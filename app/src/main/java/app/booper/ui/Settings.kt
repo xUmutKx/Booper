@@ -688,6 +688,9 @@ fun AppearanceScreen() {
         }
     }
     SubPage(L("Appearance")) {
+        // what all chats look like, seen while it is being changed
+        item { ChatPreview(s, null, Modifier.fillMaxWidth().padding(20.dp).height(280.dp)) }
+        item { MenuRow(Icons.Outlined.ChatBubbleOutline, L("A look for one chat"), sub = L("Its own colors, picture and animation")) { pick = "chat" } }
         item { ExtraRows("look") }
         item { Header(L("Theme")) }
         item {
@@ -732,7 +735,7 @@ fun AppearanceScreen() {
             Column(Modifier.padding(horizontal = 32.dp, vertical = 8.dp)) {
                 Text(L("Background animation"))
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(L("Off"), L("Cherry blossoms"), L("Supernova"), L("Snow"), L("Hearts"), L("Stars"), L("Bubbles"), L("Black hole"), L("Sakura tree")).forEachIndexed { i, n ->
+                    bgNames().forEachIndexed { i, n ->
                         androidx.compose.material3.FilterChip(s.bgAnim == i, { set { it.copy(bgAnim = i) } }, { Text(n) })
                     }
                 }
@@ -751,7 +754,12 @@ fun AppearanceScreen() {
         item { SwitchRow(Icons.Outlined.AutoAwesome, L("Show AI chats in the inbox too"), L("Off: Claude, ChatGPT and Gemini chats are on the AI screens only"), AiInbox.show) { v -> AiInbox.show = v } }
         item { SwitchRow(Icons.Outlined.AutoAwesome, L("AI chats look like normal chats"), L("Claude, ChatGPT and Gemini with bubbles in your colors instead of their own look"), s.aiBubbles) { v -> set { it.copy(aiBubbles = v) } } }
         item { SwitchRow(Icons.Outlined.ChatBubbleOutline, L("Bubble tails"), null, s.bubbleTails) { v -> set { it.copy(bubbleTails = v) } } }
-        item { PreviewBubbles(s) }
+    }
+    if (pick == "chat") ChatPickSheet({ pick = "chat:$it" }) { pick = "" }
+    if (pick.startsWith("chat:")) {
+        val key = pick.removePrefix("chat:")
+        val all by Store.meta.collectAsState()
+        LookSheet(key, all[key] ?: app.booper.data.ChatMeta()) { pick = "" }
     }
     when (pick) {
         "accent" -> ColorPickDialog(L("Accent color"), s.accent, { pick = "" }, false) { c -> set { it.copy(accent = c) } }
@@ -937,14 +945,30 @@ internal fun LanguageDialog(title: String, options: List<Pair<String, String>>, 
 @Composable
 private fun Dot(c: Long) = Box(Modifier.size(28.dp).clip(CircleShape).background(if (c == 0L) Color.Transparent else c.color()).border(1.dp, MaterialTheme.colorScheme.outline, CircleShape))
 
+internal fun bgNames() = listOf(L("Off"), L("Cherry blossoms"), L("Supernova"), L("Snow"), L("Hearts"), L("Stars"), L("Bubbles"), L("Black hole"), L("Sakura tree"))
+
+/** A small chat drawn with the look in use: the settings of all chats, or with [m] one chat's own. */
 @Composable
-private fun PreviewBubbles(s: Settings) {
-    Column(Modifier.fillMaxWidth().padding(20.dp).clip(RoundedCornerShape(20.dp)).background(if (s.chatWallpaper != 0L) s.chatWallpaper.color() else MaterialTheme.colorScheme.background)
-        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp)).padding(14.dp)) {
-        Text(L("Hey! This is an incoming message"), color = s.bubbleInText.color(), fontSize = s.msgFontSize.sp, modifier = Modifier.clip(RoundedCornerShape(s.bubbleRadius.dp)).background(s.bubbleIn.color()).padding(horizontal = 16.dp, vertical = 10.dp))
-        Spacer(Modifier.height(6.dp))
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-            Text(L("And this one is outgoing ✨"), color = s.bubbleOutText.color(), fontSize = s.msgFontSize.sp, modifier = Modifier.clip(RoundedCornerShape(s.bubbleRadius.dp)).background(s.bubbleOut.color()).padding(horizontal = 16.dp, vertical = 10.dp))
+internal fun ChatPreview(s: Settings, m: app.booper.data.ChatMeta?, modifier: Modifier) {
+    val ctx = LocalContext.current
+    val wall = if (m != null && m.wall != 0L) m.wall.color() else if (s.chatWallpaper != 0L) s.chatWallpaper.color() else MaterialTheme.colorScheme.background
+    val name = m?.wallImage.orEmpty().ifBlank { if (m != null && m.wall != 0L) "" else s.wallpaperImage }
+    val picture = remember(name) { name.takeIf { it.isNotBlank() }?.let { java.io.File(ctx.filesDir, it) }?.takeIf { it.exists() } }
+    val anim = if (m != null && m.anim > 0) m.anim - 1 else s.bgAnim
+    val mine = if (m != null && m.bubbleColor != 0L) m.bubbleColor else s.bubbleOut
+    val theirs = if (m != null && m.bubbleIn != 0L) m.bubbleIn else s.bubbleIn
+    val shape = RoundedCornerShape(20.dp)
+    Box(modifier.clip(shape).background(wall).border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)) {
+        if (picture != null) coil.compose.AsyncImage(picture, null, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+        Column(Modifier.matchParentSize().bgAnimation(anim).padding(14.dp), verticalArrangement = Arrangement.Bottom) {
+            @Composable fun bubble(t: String, paper: Long, ink: Color) = Text(t, color = ink, fontSize = s.msgFontSize.sp,
+                modifier = Modifier.clip(RoundedCornerShape(s.bubbleRadius.dp)).background(paper.color()).padding(horizontal = 16.dp, vertical = 10.dp))
+            // a colour chosen for one chat gets writing that can be read on it
+            bubble(L("Hey! This is an incoming message"), theirs, if (theirs == s.bubbleIn) s.bubbleInText.color() else readable(s.bubbleInText.color(), theirs.color()))
+            Spacer(Modifier.height(6.dp))
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                bubble(L("And this one is outgoing ✨"), mine, if (mine == s.bubbleOut) s.bubbleOutText.color() else readable(s.bubbleOutText.color(), mine.color()))
+            }
         }
     }
 }

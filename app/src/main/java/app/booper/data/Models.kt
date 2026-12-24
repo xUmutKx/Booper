@@ -159,7 +159,8 @@ data class ChatMeta(
     val bubbleIn: Long = 0,          // own look of this chat: their bubbles, background colour and picture (a file in filesDir)
     val wall: Long = 0,
     val wallImage: String = "",
-    val lang: String = ""            // language of this chat, "" the phone's: keyboard, reading out, Booper's own words
+    val lang: String = "",           // language of this chat, "" the phone's: keyboard, reading out, Booper's own words
+    val anim: Int = 0                // moving background of this chat: 0 like the other chats, else the setting's number + 1
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("p", pinned).put("a", archived).put("lp", lowPriority).put("m", muted).put("s", snoozeUntil)
@@ -168,6 +169,7 @@ data class ChatMeta(
         .put("ls", lastSeenMsg).put("nk", nick).put("po", pinOrder).put("bu", bubble).put("lk", link).put("nm", noMerge).put("gv", gallery).put("aat", archivedAt)
         .apply { if (watch) put("wt", true); if (mentions) put("mo", true); if (sound.isNotEmpty()) put("sd", sound); if (vibrate != 0) put("vb", vibrate)
             if (lang.isNotEmpty()) put("lg", lang)
+            if (anim != 0) put("an", anim)
             if (note.isNotEmpty()) put("nt", note); if (bubbleIn != 0L) put("bbi", bubbleIn); if (wall != 0L) put("wc", wall); if (wallImage.isNotEmpty()) put("wi", wallImage) }
 
     companion object {
@@ -176,7 +178,7 @@ data class ChatMeta(
             o.optBoolean("l"), o.optBoolean("o"), o.optBoolean("h"), o.optJSONArray("lb").strings().toSet(),
             o.optLong("bc"), o.optLong("r"), o.optBoolean("mu"), o.optJSONArray("bm").strings().toSet(), o.optString("ls"), o.optString("nk"), o.optLong("po"), o.optInt("bu"), o.optString("lk"), o.optBoolean("nm"), o.optLong("aat"), o.optBoolean("gv"),
             o.optBoolean("wt"), o.optBoolean("mo"), o.optString("sd"), o.optInt("vb"),
-            o.optString("nt"), o.optLong("bbi"), o.optLong("wc"), o.optString("wi"), o.optString("lg")
+            o.optString("nt"), o.optLong("bbi"), o.optLong("wc"), o.optString("wi"), o.optString("lg"), o.optInt("an")
         )
     }
 }

@@ -2,6 +2,8 @@
 
 package app.booper.ui
 
+import app.booper.data.Prefs
+import androidx.compose.foundation.verticalScroll
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -163,6 +165,26 @@ fun PhotosSheet(key: String, groupIcon: (() -> Unit)? = null, face: (() -> Unit)
     }
 }
 
+/** Choosing which chat gets its own look. */
+@Composable
+fun ChatPickSheet(onPick: (String) -> Unit, onDismiss: () -> Unit) {
+    val all by Store.chats.collectAsState()
+    var q by remember { mutableStateOf("") }
+    val list = remember(all, q) { all.values.flatten().filter { q.isBlank() || it.name().contains(q.trim(), true) }.sortedByDescending { it.order }.take(150) }
+    Sheet(L("Choose a chat"), onDismiss) {
+        OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(24.dp), placeholder = { Text(L("Search")) })
+        androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxWidth().heightIn(max = 460.dp).padding(top = 8.dp)) {
+            items(list.size) { i ->
+                val c = list[i]
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable { onPick(c.key) }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Avatar(c.avatarSrc(), c.name(), 40.dp)
+                    Text(c.name(), Modifier.padding(start = 14.dp), fontSize = 16.sp, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
 /** Colours and background of one chat; what is not set follows the settings of all chats. */
 @Composable
 fun LookSheet(key: String, m: ChatMeta, onDismiss: () -> Unit) {
@@ -177,7 +199,14 @@ fun LookSheet(key: String, m: ChatMeta, onDismiss: () -> Unit) {
             if (ok) { val old = Store.meta(key).wallImage; editPerson(key) { it.copy(wallImage = name) }; drop(old) } else drop(name)
         }
     }
+    val s by Prefs.s.collectAsState()
     Sheet(L("Look of this chat"), onDismiss) {
+      Column(Modifier.heightIn(max = 620.dp).verticalScroll(rememberScrollState())) {
+        ChatPreview(s, m, Modifier.fillMaxWidth().height(230.dp))
+        Text(L("Background animation"), Modifier.padding(top = 14.dp), fontSize = 16.sp)
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            (listOf(L("Default")) + bgNames()).forEachIndexed { i, n -> androidx.compose.material3.FilterChip(m.anim == i, { editPerson(key) { it.copy(anim = i) } }, { Text(n) }) }
+        }
         LookRow(L("My bubbles"), m.bubbleColor) { pick = "out" }
         LookRow(L("Their bubbles"), m.bubbleIn) { pick = "in" }
         LookRow(L("Background color"), m.wall) { pick = "wall" }
@@ -189,12 +218,13 @@ fun LookSheet(key: String, m: ChatMeta, onDismiss: () -> Unit) {
                 IconButton({ val old = m.wallImage; editPerson(key) { it.copy(wallImage = "") }; drop(old) }) { Icon(Icons.Outlined.Close, L("Remove"), Modifier.size(20.dp)) }
             }
         }
-        if (m.bubbleColor != 0L || m.bubbleIn != 0L || m.wall != 0L || m.wallImage.isNotBlank()) Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable {
-            val old = m.wallImage; editPerson(key) { it.copy(bubbleColor = 0, bubbleIn = 0, wall = 0, wallImage = "") }; drop(old)
+        if (m.bubbleColor != 0L || m.bubbleIn != 0L || m.wall != 0L || m.wallImage.isNotBlank() || m.anim != 0) Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable {
+            val old = m.wallImage; editPerson(key) { it.copy(bubbleColor = 0, bubbleIn = 0, wall = 0, wallImage = "", anim = 0) }; drop(old)
         }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Outlined.RestartAlt, null, Modifier.size(24.dp)); Text(L("Like the other chats"), Modifier.padding(start = 16.dp), fontSize = 16.sp)
         }
         Spacer(Modifier.height(8.dp))
+      }
     }
     when (pick) {
         "out" -> ColorPickDialog(L("My bubbles"), m.bubbleColor, { pick = "" }) { c -> editPerson(key) { it.copy(bubbleColor = c) } }
