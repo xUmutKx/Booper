@@ -296,6 +296,16 @@ private suspend fun webJson(url: String, script: String = PAGE_TEXT): String = w
 
 /** Reddit refused to answer without a browser until then. */
 @Volatile private var plainOff = 0L
+/** Counts up when the phone's connection becomes another one (Wi-Fi, mobile data, a VPN turned on or off): a refusal from before says nothing about it. */
+private val netTurn: kotlinx.coroutines.flow.StateFlow<Int> by lazy {
+    val turn = kotlinx.coroutines.flow.MutableStateFlow(0)
+    val cm = app.booper.engine.Engine.appContext().getSystemService(android.net.ConnectivityManager::class.java)
+    runCatching { cm.registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
+        private var last: android.net.Network? = null
+        override fun onAvailable(n: android.net.Network) { val other = last != null && last != n; last = n; if (other) { plainOff = 0L; turn.value++ } }
+    }) }
+    turn
+}
 /**
  * A Reddit page asked for directly, with the cookies of the signed-in session: much lighter than a hidden browser page. Null
  * when Reddit wants a browser, and then it is not tried again for an hour.
@@ -1020,6 +1030,10 @@ fun FeedScreen() {
         if (src == "dc" && dc != null) { AccountChips(Network.DISCORD); androidx.compose.runtime.key(dc.id) { DiscordPane(dc.id, Modifier.weight(1f)) }; return@Column }
         if (query.isBlank() && !searching) AccountChips(if (src == "ig") Network.INSTAGRAM else Network.REDDIT)
         if (err.isNotBlank()) Text(err, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
+        // over another connection a list that failed is asked for again by itself
+        val net by netTurn.collectAsState()
+        var netWas by remember { mutableStateOf(net) }
+        LaunchedEffect(net) { if (net != netWas) { netWas = net; if (src == "rd" && (err.isNotBlank() || posts.isEmpty())) { kotlinx.coroutines.delay(1500); load(true) } } }
         if (src == "rd" && redditAcc() != null && !loading && (err.isNotBlank() || posts.isEmpty())) {
             var page by remember { mutableStateOf(false) }
             Column(Modifier.padding(horizontal = 16.dp)) {
