@@ -197,15 +197,18 @@ object Engine {
         moveMedia()
         main.post { buryProfiles() }
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main).launch {
-            front.collect { n -> if (n > 0) { hiddenAt = 0L; if (begun) openChats(); wakeWeb() } else { hiddenAt = android.os.SystemClock.uptimeMillis(); main.removeCallbacks(rest); main.postDelayed(rest, 20_000) }; pace(n > 0) }
+            front.collect { n -> if (n > 0) { hiddenAt = 0L; if (begun) openChats(); wakeWeb() } else { hiddenAt = android.os.SystemClock.uptimeMillis(); main.removeCallbacks(rest); main.postDelayed(rest, 20_000); main.removeCallbacks(empty); main.postDelayed(empty, EMPTY_AFTER + 1_000) }; pace(n > 0) }
         }
     }
 
     // ---------- battery: with Booper out of sight the hidden pages stand still and are only let run for a moment now and then
     private const val WEB_EVERY = 3 * 60_000L
+    /** Out of sight this long, no page is held between two looks: each is opened, looked at and closed. */
+    private const val EMPTY_AFTER = 2 * 60_000L
     private var awakeUntil = 0L
     private val rest: Runnable = Runnable { restWeb() }
-    private val round = Runnable { if (hiddenAt > 0 && android.os.SystemClock.uptimeMillis() - hiddenAt > 10 * 60_000L) oneByOne() else renew(); wakeWeb(if (hiddenAt > 0) 30_000 else 25_000) }
+    private val empty: Runnable = Runnable { restWeb() }
+    private val round = Runnable { if (hiddenAt > 0 && android.os.SystemClock.uptimeMillis() - hiddenAt > EMPTY_AFTER) oneByOne() else renew(); wakeWeb(if (hiddenAt > 0) 30_000 else 25_000) }
 
     // ---------- memory: every page is a browser of its own with 100 to 300 MB
     private var hiddenAt = 0L
@@ -245,6 +248,7 @@ object Engine {
         val left = awakeUntil - android.os.SystemClock.uptimeMillis()
         main.removeCallbacks(rest); main.removeCallbacks(round)
         if (left > 0) { main.postDelayed(rest, left); return }
+        if (android.os.SystemClock.uptimeMillis() - hiddenAt > EMPTY_AFTER) sessions.values.filter { free(it) }.forEach { close(it) }
         // stops the scripts of every page of the app
         sessions.values.firstOrNull()?.web?.pauseTimers()
         if (sessions.isEmpty() && chatPages().isEmpty()) return
