@@ -318,13 +318,26 @@ fun AiHome(accId: String) {
 
 /** The accounts of one assistant: change, add, sign in again; and how its conversations look. */
 @Composable
-internal fun AiAccounts(n: Network, accId: String, done: () -> Unit) {
+internal fun AiAccounts(n: Network, accId: String, moving: () -> Unit = {}, done: () -> Unit) {
     val accounts by Store.accounts.collectAsState(); val s by Prefs.s.collectAsState(); val ctx = LocalContext.current
     Below(done) {
-        accounts.filter { it.network == n }.forEach { a ->
-            MenuRow(if (a.id == accId) Icons.Outlined.Check else Icons.Outlined.AutoAwesome, a.name, sub = if (a.loggedIn) L("Connected") else L("Login required"), selected = a.id == accId) { done(); if (a.id != accId) Nav.replace(aiHome(n, a.id)) }
+        // the accounts stand side by side as pictures; a tap changes over, a long press changes picture and name
+        var naming by remember { mutableStateOf<String?>(null) }
+        AccountEditor(naming) { naming = null }
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+            @Composable fun One(t: String, on: Boolean, click: () -> Unit, long: (() -> Unit)? = null, face: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit) =
+                Column(Modifier.width(76.dp).clip(RoundedCornerShape(18.dp)).combinedClickable(onLongClick = long, onClick = click).padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(Modifier.size(64.dp).border(2.dp, if (on) Color.White else Color.Transparent, CircleShape), contentAlignment = Alignment.Center) { face() }
+                    Text(t, Modifier.padding(top = 6.dp), color = if (on) Color.White else Color(0xFF9A9A9E), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            accounts.filter { it.network == n }.forEach { a ->
+                One(if (a.loggedIn) a.name.substringAfterLast(" · ") else L("Login required"), a.id == accId, { done(); if (a.id != accId) { moving(); Nav.replace(aiHome(n, a.id)) } }, { naming = a.id }) {
+                    AccountFace(a.id, 56); NetBadge(n, Modifier.align(Alignment.BottomEnd), 20.dp)
+                }
+            }
+            One(L("Add"), false, { done(); addAi(n, ctx) }) { Box(Modifier.size(56.dp).clip(CircleShape).background(Color(0xFF1C1C1E)), contentAlignment = Alignment.Center) { Icon(Icons.Outlined.PersonAdd, L("Add another account"), tint = Color.White) } }
         }
-        MenuRow(Icons.Outlined.PersonAdd, L("Add another account")) { done(); addAi(n, ctx) }
         SwitchRow(Icons.Outlined.ChatBubbleOutline, L("Look like a normal chat"), L("Bubbles in your colors instead of its own look"), s.aiBubbles) { v -> Prefs.update { it.copy(aiBubbles = v) } }
         MenuRow(Icons.Outlined.OpenInBrowser, L("Login / connection")) { done(); Nav.push(Screen.Login(accId)) }
         MenuRow(Icons.Outlined.Refresh, L("Reconnect")) { done(); Engine.reload(accId) }

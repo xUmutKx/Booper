@@ -191,12 +191,15 @@ private fun StateDot(state: String, unread: Boolean) = when {
 private fun whenResets(t: Long) = if (t <= 0) "" else L("Resets") + " " + java.text.SimpleDateFormat(if (t - System.currentTimeMillis() < 20 * 3600_000L) "HH:mm" else "EEE HH:mm", java.util.Locale.getDefault()).format(java.util.Date(t))
 private fun short(n: Long) = if (n >= 1_000_000) "%.1fM".format(n / 1e6) else if (n >= 1000) "%.1fk".format(n / 1e3) else "$n"
 
+private var tabAfterSwitch = ""
+
 /** Everything of a claude.ai account: chats, Code sessions, Duet and projects. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ClaudeHome(accId: String) {
     val app = remember(accId) { ClaudeApp.of(accId) }
-    var tab by rememberSaveable { mutableStateOf("chat") }
+    var tab by rememberSaveable { mutableStateOf(tabAfterSwitch.ifEmpty { "chat" }) }
+    LaunchedEffect(Unit) { tabAfterSwitch = "" }
     var peek by remember { mutableStateOf<String?>(null) }
     var shelf by rememberSaveable(tab) { mutableStateOf(false) }
     var find by rememberSaveable { mutableStateOf<String?>(null) }
@@ -300,7 +303,7 @@ fun ClaudeHome(accId: String) {
         }
     }
     app.opened?.let { p -> ProjectSheet(app, accId, p) { app.opened = null } }
-    if (switch) AiAccounts(Network.CLAUDE_WEB, accId) { switch = false }
+    if (switch) AiAccounts(Network.CLAUDE_WEB, accId, { tabAfterSwitch = tab }) { switch = false }
     if (usage) UsageSheet(app, null) { usage = false }
     acting?.let { (r, what) -> RowMenu(app, r, what) { acting = null } }
 }
@@ -345,6 +348,8 @@ private fun UsageSheet(app: ClaudeApp, talk: ClaudeTalk?, done: () -> Unit) {
     Sheet(done) {
         if (ClaudeJoin.others(app.accId).isNotEmpty()) Row(Modifier.padding(start = 24.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) { AccountFace(app.accId, 28); Spacer(Modifier.width(10.dp)); Text(ClaudeJoin.name(app.accId), color = Color.White, fontSize = 16.sp) }
         UsageBody(app, talk)
+        var left by remember { mutableStateOf(Extra.flag("claude_left")) }
+        SwitchRow(Icons.Outlined.DataUsage, L("The ring shows what is left"), L("Off: it shows what is used up"), left) { v -> left = v; Extra.set("claude_left", v) }
         if (ClaudeJoin.others(app.accId).isNotEmpty()) SwitchRow(Icons.Outlined.Sync, L("Change account when the limit is used up"), L("Goes on in the other account; you only tap send"), !stay) { v -> stay = !v; Extra.set("claude_stay", stay) }
     }
 }
@@ -616,13 +621,24 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                 if (temp) Text(L("Not kept in your history"), color = Dim, fontSize = 12.sp, maxLines = 1)
                 else if (sub.isNotBlank()) Text(sub, color = Dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            if (to.room > 0 && to.used * 10 > to.room * 6) { val part = to.used.toFloat() / to.room; Box(Modifier.size(44.dp).clip(CircleShape).background(Card).clickable { sheet = "usage" }.drawBehind {
-                val w = 3.dp.toPx(); val i = 7.dp.toPx(); val sz = androidx.compose.ui.geometry.Size(size.width - 2 * i, size.height - 2 * i); val o = androidx.compose.ui.geometry.Offset(i, i)
-                drawArc(Color(0xFF2A2A2A), 0f, 360f, false, o, sz, style = Stroke(w)); drawArc(if (part > 0.75f) Warn else Blue, -90f, 360f * part.coerceAtMost(1f), false, o, sz, style = Stroke(w, cap = StrokeCap.Round))
-            }, contentAlignment = Alignment.Center) { Text("${(part * 100).toInt()}", color = Color.White, fontSize = 11.sp) } }
-            if (kind != "duet" && !(to.room > 0 && to.used * 10 > to.room * 6)) Round(Icons.Outlined.DataUsage, L("Usage")) { sheet = "usage" }
-            if (kind == "code" && !fresh) Round(Icons.Outlined.Archive, L("Archive")) {
-                app.run { app.archive(row); withContext(Dispatchers.Main) { Nav.pop() } }
+            // the plan's use as a ring: what is used up, or with the switch in the sheet what is left
+            if (kind != "duet") {
+                LaunchedEffect(to.app) { while (true) { runCatching { to.app.loadUsage() }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }; delay(120_000) } }
+                val used = to.app.limits.firstOrNull()?.percent
+                val left = Extra.flag("claude_left")
+                // how full the conversation itself is, once it is worth knowing, as a thin ring inside
+                val full = if (to.room > 0 && to.used * 10 > to.room * 6) (to.used.toFloat() / to.room).coerceAtMost(1f) else 0f
+                Box(Modifier.size(44.dp).clip(CircleShape).background(Card).clickable { sheet = "usage" }.drawBehind {
+                    fun ring(inset: Float, wide: Float, part: Float, c: Color) {
+                        val sz = androidx.compose.ui.geometry.Size(size.width - 2 * inset, size.height - 2 * inset); val o = androidx.compose.ui.geometry.Offset(inset, inset)
+                        drawArc(Color(0xFF2A2A2A), 0f, 360f, false, o, sz, style = Stroke(wide)); drawArc(c, -90f, 360f * part, false, o, sz, style = Stroke(wide, cap = StrokeCap.Round))
+                    }
+                    if (used != null) ring(5.dp.toPx(), 3.dp.toPx(), (if (left) 100 - used else used).coerceIn(0, 100) / 100f, if (used >= 80) Warn else Blue)
+                    if (full > 0) ring(9.5.dp.toPx(), 1.5.dp.toPx(), full, if (full > 0.75f) Warn else Dim)
+                }, contentAlignment = Alignment.Center) {
+                    if (used == null) Icon(Icons.Outlined.DataUsage, L("Usage"), Modifier.size(20.dp), tint = Color.White)
+                    else Text("${(if (left) 100 - used else used).coerceIn(0, 100)}", color = Color.White, fontSize = 11.sp)
+                }
             }
             // only a chat that has not begun can be made one that leaves no trace
             if (kind == "chat" && fresh && t.items.isEmpty()) Round(Icons.Outlined.VisibilityOff, L("Incognito chat"), temp) { Nav.replace(Screen.ClaudeTalk(accId, kind, "", "", temp = !temp)) }
@@ -632,6 +648,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                 androidx.compose.material3.DropdownMenu(menu, { menu = false }, containerColor = Color.Black) {
                     androidx.compose.material3.DropdownMenuItem({ Text(L("Changes"), color = Color.White) }, { menu = false; sheet = "changes" })
                     androidx.compose.material3.DropdownMenuItem({ Text(L("Info"), color = Color.White) }, { menu = false; sheet = "info" })
+                    androidx.compose.material3.DropdownMenuItem({ Text(L("Archive"), color = Color.White) }, { menu = false; app.run { app.archive(row); withContext(Dispatchers.Main) { Nav.pop() } } })
                 }
             }
         }

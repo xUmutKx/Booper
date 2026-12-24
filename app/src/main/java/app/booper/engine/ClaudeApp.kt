@@ -1,5 +1,7 @@
 package app.booper.engine
 
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.isActive
 import org.json.JSONTokener
 import android.util.Base64
 import androidx.compose.runtime.getValue
@@ -158,7 +160,8 @@ class ClaudeApp private constructor(val accId: String) {
     private var byHand = false
     private var unwanted = false
     /** [drop]: what is still on its way is no longer wanted, the message has gone. */
-    fun stopHearing(drop: Boolean = false) { byHand = true; if (drop) unwanted = true; mic?.cancel(); mic = null; hearing = false }
+    fun stopHearing(drop: Boolean = false) { byHand = true; enough = true; if (drop) { unwanted = true; mic?.cancel(); mic = null }; hearing = false }
+    @Volatile private var enough = false
     private var round = 0
 
     /**
@@ -168,7 +171,8 @@ class ClaudeApp private constructor(val accId: String) {
     @android.annotation.SuppressLint("MissingPermission")
     fun hear(lang: String, heard: (String) -> Unit, ended: (ok: Boolean) -> Unit) {
         if (hearing) return
-        hearing = true; byHand = false; unwanted = false; val me = ++round
+        mic?.cancel()
+        hearing = true; byHand = false; unwanted = false; enough = false; val me = ++round
         mic = scope.launch {
             var done = ""; var part = ""; var loose = ""; var spoke = false; var fine = false
             val id = UUID.randomUUID().toString()
@@ -187,35 +191,49 @@ class ClaudeApp private constructor(val accId: String) {
             }
             var acc: app.booper.data.Account? = null
             var record: android.media.AudioRecord? = null
+            val heardNow = kotlinx.coroutines.channels.Channel<String>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+            var mouth: kotlinx.coroutines.Job? = null
             try {
-                ready()
-                acc = Store.account(accId) ?: return@launch
-                waits[id] = w
-                Engine.eval(acc, "window.__booperVoice&&__booperVoice.start(${JSONObject.quote(id)},${JSONObject.quote(lang)})") {}
                 val rate = 16000; val piece = rate / 10 * 2
                 val min = android.media.AudioRecord.getMinBufferSize(rate, android.media.AudioFormat.CHANNEL_IN_MONO, android.media.AudioFormat.ENCODING_PCM_16BIT)
                 val r = android.media.AudioRecord(android.media.MediaRecorder.AudioSource.VOICE_RECOGNITION, rate, android.media.AudioFormat.CHANNEL_IN_MONO, android.media.AudioFormat.ENCODING_PCM_16BIT, maxOf(min, piece * 4))
                 record = r
+                // the microphone opens at once; what is said while the page is still loading waits its turn
                 r.startRecording()
-                val buf = ByteArray(piece)
                 // five minutes at most: a forgotten microphone does not stay open
                 val until = System.currentTimeMillis() + 300_000
-                while (!w.done.isCompleted && System.currentTimeMillis() < until) {
-                    val n = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { r.read(buf, 0, buf.size) }
-                    if (n <= 0) break
-                    Engine.eval(acc, "window.__booperVoice&&__booperVoice.feed('${Base64.encodeToString(buf, 0, n, Base64.NO_WRAP)}')") {}
+                mouth = launch(kotlinx.coroutines.Dispatchers.IO) {
+                    val buf = ByteArray(piece)
+                    while (isActive && !enough && me == round && !w.done.isCompleted && System.currentTimeMillis() < until) {
+                        val n = r.read(buf, 0, buf.size)
+                        if (n <= 0) break
+                        heardNow.send(Base64.encodeToString(buf, 0, n, Base64.NO_WRAP))
+                    }
+                    heardNow.close()
+                }
+                ready()
+                acc = Store.account(accId) ?: return@launch
+                waits[id] = w
+                Engine.eval(acc, "window.__booperVoice&&__booperVoice.start(${JSONObject.quote(id)},${JSONObject.quote(lang)})") {}
+                for (part64 in heardNow) {
+                    if (w.done.isCompleted) break
+                    Engine.eval(acc, "window.__booperVoice&&__booperVoice.feed('$part64')") {}
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 // stopped by hand
             } catch (e: Throwable) {
                 android.util.Log.w("Booper", "voice", e)
             } finally {
-                runCatching { record?.stop() }; record?.release()
+                // the reader has to be gone before the microphone is given back
+                runCatching { record?.stop() }
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { mouth?.cancelAndJoin() }
+                record?.release()
                 kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable + kotlinx.coroutines.Dispatchers.Main) {
                     acc?.let { Engine.eval(it, "window.__booperVoice&&__booperVoice.stop()") {} }
                     val end = withTimeoutOrNull(5000) { w.done.await() }
                     waits.remove(id)
-                    fine = byHand || spoke || end?.first == 1000 || end?.first == 1005
+                    // a connection that ends by itself without a word is a failure too: the phone's own typing takes over
+                    fine = byHand || spoke
                     // another one may have begun meanwhile
                     if (round == me) { hearing = false; ended(fine) }
                 }

@@ -103,7 +103,7 @@ internal fun AccountFace(accId: String, size: Int) {
     val photo = remember(v, accId) { Engine.avatarOverride("acc|$accId") }
     if (photo != null) Avatar(photo, "", size.dp, badge = false)
     else Box(Modifier.size(size.dp).clip(CircleShape).background(Color(0xFF2A2A2A)), contentAlignment = Alignment.Center) {
-        val no = Store.accounts.value.filter { it.network == Network.CLAUDE_WEB }.indexOfFirst { it.id == accId } + 1
+        val no = Store.accounts.value.filter { it.network == Store.account(accId)?.network }.indexOfFirst { it.id == accId } + 1
         Text("$no", color = Color.White, fontSize = (size * 0.48f).sp, fontWeight = FontWeight.SemiBold)
     }
 }
@@ -118,28 +118,8 @@ internal fun AccountPills(accId: String, mate: String?, toMate: Boolean, onSelf:
         while (true) { (others.map { it.id } + accId).forEach { id -> val o = ClaudeApp.of(id); o.run { o.loadUsage() } }; kotlinx.coroutines.delay(120_000) }
     }
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        // a long press: its picture and name
         var naming by remember { mutableStateOf<String?>(null) }
-        var photos by remember { mutableStateOf<String?>(null) }
-        var drawing by remember { mutableStateOf<String?>(null) }
-        naming?.let { id ->
-            var typed by remember(id) { mutableStateOf(ClaudeJoin.name(id)) }
-            AlertDialog({ naming = null }, { TextButton({ Store.account(id)?.let { a -> if (typed.isNotBlank() && typed.trim() != ClaudeJoin.name(id)) Store.updateAccount(a.copy(name = "Claude · " + typed.trim(), custom = true)) }; naming = null }) { Text(L("Save")) } },
-                dismissButton = { TextButton({ naming = null }) { Text(L("Cancel")) } }, containerColor = Color.Black, title = { Text(L("Account")) }, text = {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                        Box(Modifier.clip(CircleShape).clickable { photos = id; naming = null }) { AccountFace(id, 76) }
-                        TextButton({ photos = id; naming = null }) { Text(L("Profile picture")) }
-                        androidx.compose.material3.OutlinedTextField(typed, { typed = it }, singleLine = true, label = { Text(L("Name")) })
-                        Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(L("Show names next to the pictures"), Modifier.weight(1f), fontSize = 14.sp)
-                            androidx.compose.material3.Switch(Extra.flag("claude_names"), { Extra.set("claude_names", it) })
-                        }
-                    }
-                })
-        }
-        // the same choices as for a person: several photos, a moving one, a drawn one
-        photos?.let { id -> PhotosSheet("acc|$id", face = { drawing = id; photos = null }) { photos = null } }
-        drawing?.let { id -> FacePicker("acc|$id", ClaudeJoin.name(id), { photos = id; drawing = null }) { drawing = null } }
+        AccountEditor(naming) { naming = null }
         val named = Extra.flag("claude_names")
         @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
         @Composable fun One(t: String, on: Boolean, id: String?, click: () -> Unit) = if (id != null && !named) {
@@ -221,3 +201,28 @@ internal fun JoinPicker(other: String, kind: String, title: String, repo: String
 }
 /** A quiet colour that stays with a name. */
 private fun tint(n: String) = Color.hsv(((n.hashCode() % 360) + 360) % 360f, 0.45f, 0.45f)
+
+/** An account's name and picture: several photos, a moving one or a drawn one, the same choices as for a person. */
+@Composable
+internal fun AccountEditor(naming: String?, close: () -> Unit) {
+        var photos by remember { mutableStateOf<String?>(null) }
+        var drawing by remember { mutableStateOf<String?>(null) }
+        naming?.let { id ->
+            var typed by remember(id) { mutableStateOf(ClaudeJoin.name(id)) }
+            AlertDialog({ close() }, { TextButton({ Store.account(id)?.let { a -> if (typed.isNotBlank() && typed.trim() != ClaudeJoin.name(id)) Store.updateAccount(a.copy(name = a.name.substringBefore(" · ") + " · " + typed.trim(), custom = true)) }; close() }) { Text(L("Save")) } },
+                dismissButton = { TextButton({ close() }) { Text(L("Cancel")) } }, containerColor = Color.Black, title = { Text(L("Account")) }, text = {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                        Box(Modifier.clip(CircleShape).clickable { photos = id; close() }) { AccountFace(id, 76) }
+                        TextButton({ photos = id; close() }) { Text(L("Profile picture")) }
+                        androidx.compose.material3.OutlinedTextField(typed, { typed = it }, singleLine = true, label = { Text(L("Name")) })
+                        Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(L("Show names next to the pictures"), Modifier.weight(1f), fontSize = 14.sp)
+                            androidx.compose.material3.Switch(Extra.flag("claude_names"), { Extra.set("claude_names", it) })
+                        }
+                    }
+                })
+        }
+        // the same choices as for a person: several photos, a moving one, a drawn one
+        photos?.let { id -> PhotosSheet("acc|$id", face = { drawing = id; photos = null }) { photos = null } }
+        drawing?.let { id -> FacePicker("acc|$id", ClaudeJoin.name(id), { photos = id; drawing = null }) { drawing = null } }
+}
