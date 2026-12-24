@@ -25,7 +25,11 @@ object Outbox {
         var had = 0
         /** When the page was last asked to send it; 0: it is not out with the page. */
         var asked = 0L
+        /** The page shows it already, whatever it says about sending. */
+        var seen = false
     }
+    /** Why a message is still waiting, by its id; shown under it. */
+    val why = androidx.compose.runtime.mutableStateMapOf<String, String>()
 
     private val main = Handler(Looper.getMainLooper())
     private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -38,6 +42,8 @@ object Outbox {
 
     private fun acc(key: String) = key.substringBefore('|')
     private fun native(key: String) = Store.account(acc(key))?.network?.kind == Kind.NATIVE
+    /** TikTok's page reports by itself how each message ended. */
+    private fun tells(key: String) = Store.account(acc(key))?.network == app.booper.data.Network.TIKTOK
     private fun local(id: String) = id.startsWith("pending_w") || id.startsWith("sent_w")
     private fun norm(t: String) = t.replace(Regex("\\s+"), " ").trim()
 
@@ -70,7 +76,11 @@ object Outbox {
     fun cancel(pid: String) {
         main.post {
             load()
-            items.firstOrNull { it.pid == pid }?.let { Store.removeMessage(it.key, pid); items.remove(it); save() }
+            items.firstOrNull { it.pid == pid }?.let {
+                Store.removeMessage(it.key, pid); items.remove(it); why.remove(pid); save()
+                // nobody reports back on it any more: the ones behind it must not wait for that
+                if (it.asked > 0 && !native(it.key) && !tells(it.key)) { busy -= acc(it.key); pump() }
+            }
         }
     }
 
@@ -87,7 +97,7 @@ object Outbox {
             }
         }
         if (items.isNotEmpty()) main.postDelayed(round, 2000)
-        items.filter { it.asked > 0 && now - it.asked > 30_000 }.forEach { left(it) }
+        items.filter { it.asked > 0 && now - it.asked > 30_000 && !tells(it.key) }.forEach { left(it) }
     }
 
     private fun attempt(item: Item) {
@@ -99,13 +109,21 @@ object Outbox {
                     if (ok) { Store.removeMessage(item.key, item.pid); done(item) } else failed(item)
                 }
             }
+        } else if (tells(item.key)) {
+            item.asked = System.currentTimeMillis(); item.seen = false
+            TikTokSend.send(item.key, item.text) { no ->
+                if (item !in items) { busy -= acc(item.key); pump() }
+                else if (item.seen) { Store.removeMessage(item.key, item.pid); done(item) }
+                else if (no.isEmpty()) left(item)
+                else { why[item.pid] = no; failed(item) }
+            }
         } else {
             item.asked = System.currentTimeMillis()
             Engine.sendPage(item.key, item.text)
         }
     }
 
-    private fun done(item: Item) { items.remove(item); busy -= acc(item.key); save(); pump() }
+    private fun done(item: Item) { items.remove(item); why.remove(item.pid); busy -= acc(item.key); save(); pump() }
 
     /** Not taken: tried again, later and later, for a day. */
     private fun failed(item: Item) {
@@ -129,8 +147,11 @@ object Outbox {
     /** The messages a web page shows, with those of mine added that it does not show yet. */
     fun merged(key: String, page: List<Message>): List<Message> {
         load()
-        items.filter { it.key == key && it.asked > 0 }.toList().forEach { item ->
-            if (page.count { it.out && norm(it.text) == norm(item.text) } > item.had) { Store.removeMessage(key, item.pid); done(item) }
+        items.filter { it.key == key && it.tries > 0 && (it.asked > 0 || tells(key)) }.toList().forEach { item ->
+            if (page.count { it.out && norm(it.text) == norm(item.text) } > item.had) {
+                // while the page is still at it, its own word is waited for: two at once would mix in its box
+                if (tells(key) && item.asked > 0) item.seen = true else { Store.removeMessage(key, item.pid); done(item) }
+            }
         }
         val waiting = items.map { it.pid }.toHashSet()
         val tail = page.takeLast(15)

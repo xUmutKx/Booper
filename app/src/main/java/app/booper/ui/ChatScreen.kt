@@ -1413,7 +1413,7 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
                 }
             }
         }
-        if (msg.id.startsWith("pending_w")) Text(L("Sending… tap to cancel"), Modifier.clickable { Native.cancelUpload(chatKey, msg.id) }.padding(horizontal = 14.dp, vertical = 2.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+        if (msg.id.startsWith("pending_w")) Text(L("Sending… tap to cancel") + app.booper.engine.Outbox.why[msg.id]?.let { "\n$it" }.orEmpty(), Modifier.clickable { Native.cancelUpload(chatKey, msg.id) }.padding(horizontal = 14.dp, vertical = 2.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
         }
         if (upl) Box(Modifier.size(56.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.7f)).clickable { Native.cancelUpload(chatKey, msg.id) }, contentAlignment = Alignment.Center) {
             androidx.compose.material3.CircularProgressIndicator(Modifier.size(48.dp), color = Color.White, strokeWidth = 3.dp)

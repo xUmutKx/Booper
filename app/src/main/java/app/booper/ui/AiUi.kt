@@ -366,7 +366,6 @@ fun AiTalkScreen(accId: String, id: String, title: String, path: String = "", te
             // only a chat that has not begun can be made a temporary one
             if (t.fresh && id.isEmpty() && path.isEmpty()) Round(Icons.Outlined.VisibilityOff, L("Temporary chat"), temp) { Nav.replace(Screen.AiTalk(accId, "", "", temp = !temp)) }
             if (!t.fresh) Round(Icons.Outlined.Edit, L("New chat")) { Nav.replace(Screen.AiTalk(accId, "", "", temp = false)) }
-            if (!app.gem) Round(Icons.Outlined.DataUsage, L("Usage")) { sheet = "usage" }
             if (t.id.isNotEmpty() && !temp) Round(Icons.Outlined.MoreVert, L("Info")) { sheet = "row" }
         }
         if (t.problem.isNotBlank()) Trouble(t.problem, { t.retryOpen() }) { Nav.push(Screen.Web(accId)) }
@@ -429,20 +428,6 @@ fun AiTalkScreen(accId: String, id: String, title: String, path: String = "", te
                 } }
         }
         "row" -> RowSheet(app, AiRow(t.id, t.title, 0, false)) { sheet = "" }
-        "usage" -> Below({ sheet = "" }) {
-            var l by remember { mutableStateOf<List<Triple<String, Int, Long>>?>(null) }
-            var bad by remember { mutableStateOf("") }
-            LaunchedEffect(Unit) { try { l = app.usage() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { bad = app.fail(e) } }
-            Text(L("Usage"), Modifier.padding(horizontal = 24.dp, vertical = 6.dp), fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            if (bad.isNotEmpty()) Text(bad, Modifier.padding(24.dp), color = Bad)
-            else if (l == null) Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp) }
-            else if (l!!.isEmpty()) Text(L("ChatGPT names no limits for this account at the moment"), Modifier.padding(24.dp), color = Dim)
-            l?.forEach { (name, left, reset) -> Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 9.dp)) {
-                Text(name.replaceFirstChar { it.uppercase() }, fontSize = 16.sp)
-                Text(L("%d left").format(left) + if (reset > 0) " · " + java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(java.util.Date(if (reset < 100_000_000_000L) reset * 1000 else reset)) else "", color = Dim, fontSize = 13.sp)
-            } }
-            MenuRow(Icons.Outlined.Code, L("Codex usage")) { sheet = ""; Engine.openPage(accId, "/codex/settings/usage"); Nav.push(Screen.Web(accId, L("Usage"))) }
-        }
     }
 }
 

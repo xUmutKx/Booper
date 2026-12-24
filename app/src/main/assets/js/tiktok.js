@@ -69,24 +69,52 @@ Object.assign(B.A, {
   // and then seen to leave it: a box that never took the text must not count as sent.
   async typeSend(text) {
     const wait = (ms) => new Promise(r => setTimeout(r, ms));
-    const piece = text.replace(/\s+/g, ' ').trim().slice(0, 40);
-    const holds = () => { const c = this.composer(); return !!c && B.txt(c).replace(/\s+/g, ' ').includes(piece); };
+    // letters and digits only: emoji may be drawn as pictures, line breaks as blocks
+    const bare = (x) => String(x).replace(/[^\p{L}\p{N}]+/gu, '');
+    const words = bare(text);
+    const empty = () => { const c = this.composer(); return !c || (!B.txt(c) && !c.querySelector('img')); };
+    // the box has these words and no others: what an earlier try left must not go along
+    const holds = () => { const c = this.composer(); return !!c && (words ? bare(B.txt(c)) === words : !empty() && !bare(B.txt(c))); };
+    const clear = async () => {
+      for (const how of ['delete', 'key', 'insertText']) {
+        const c = this.composer(); if (empty()) return true;
+        c.focus(); document.execCommand('selectAll', false, null); await wait(120);
+        if (how === 'key') c.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', code: 'Backspace', keyCode: 8, which: 8, bubbles: true, cancelable: true }));
+        else document.execCommand(how, false, '');
+        await wait(150);
+      }
+      return empty();
+    };
+    const at = B.active;
     // never type into whatever chat happens to be on the page
     const row = this.findRow(B.active);
     if (row) { B.fire(row); B.ttAt = B.active; await wait(900); }
     else if (B.ttAt !== B.active) return 'this chat is not open on the page';
     let c = this.composer();
-    for (let i = 0; !c && i < 8; i++) { await wait(500); c = this.composer(); }
+    for (let i = 0; !c && i < 12; i++) { await wait(500); c = this.composer(); }
     if (!c) return 'no message box on the page';
-    if (!holds()) { B.typeInto(c, text); await wait(300); }
+    const gone = async (ms) => { const end = Date.now() + ms; while (Date.now() < end) { await wait(200); if (empty()) return true; } return false; };
+    if (!holds()) {
+      c.focus();
+      // what an earlier try left behind; a box that can not be emptied is made anew
+      if (!await clear()) { setTimeout(() => location.reload(), 300); return 'the message box held other text'; }
+      // the editor keeps its own copy of the text and learns of a paste for certain; typed text it may only show
+      const dt = new DataTransfer(); dt.setData('text/plain', text);
+      c.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+      await wait(300);
+    }
+    if (!holds()) { await clear(); B.typeInto(this.composer(), text); await wait(300); }
     // the editor did not take it: let the phone's own text input write it
-    if (!holds()) { c.focus(); B.post('typeText', { text }); await wait(900); }
-    if (!holds()) return 'the message box did not take the text';
+    if (!holds()) { await clear(); this.composer().focus(); B.post('typeText', { text }); await wait(900); }
+    if (!holds()) { await clear(); return 'the message box did not take the text'; }
+    // another chat was opened meanwhile: the words must not go there
+    if (B.active && B.active !== at) { await clear(); return 'another chat was opened'; }
     const b = document.querySelector('[data-e2e="message-send"], [data-e2e="chat-send"], [data-e2e="dm-new-send-button"], [data-e2e="message-input-area"] [aria-label*="Send" i], [data-e2e="message-input-area"] [data-e2e*="send" i]');
-    if (b) B.fire(b.closest('button,[role="button"]') || b); else B.enter(c);
-    await wait(1000); if (!holds()) return '';
+    if (b) B.fire(b.closest('button,[role="button"]') || b); else B.enter(this.composer());
+    if (await gone(2500)) return '';
+    if (b) { B.enter(this.composer()); if (await gone(1500)) return ''; }
     this.composer().focus(); B.post('pressEnter', {});
-    await wait(1400); return holds() ? 'the message box kept the text' : '';
+    return await gone(2000) ? '' : 'the message box kept the text';
   }
 });
 // TikTok often lands on the For You feed after login: jump to the DM inbox so chats load.
@@ -94,6 +122,16 @@ Object.assign(B.A, {
   const base = B.A.chats;
   B.A.chats = function () {
     const list = base.call(B.A);
+    // a chat asked for before its row was there is opened as soon as it is
+    if (B.active && B.ttAt !== B.active && list.some(c => c.id === B.active)) B.A.open(B.active);
+    // TikTok answers with an empty page when it is asked too often: tried again a few times, each later than the last
+    if (list.length) B.ttSome = true;
+    else if (/^\/messages/.test(location.pathname) && !B.ttSome && !B.A.composer()) {
+      B.ttEmpty = B.ttEmpty || Date.now();
+      let n = 0; try { n = +sessionStorage.getItem('booperTtAgain') || 0; } catch (e) {}
+      if (n < 4 && Date.now() - B.ttEmpty > 30000 * (n + 1)) { B.ttEmpty = Date.now(); try { sessionStorage.setItem('booperTtAgain', n + 1); } catch (e) {} location.reload(); }
+    }
+    if (list.length) try { sessionStorage.removeItem('booperTtAgain'); } catch (e) {}
     if (!list.length && !/^\/messages/.test(location.pathname) && Date.now() - (B.ttGo || 0) > 15000) {
       B.ttGo = Date.now();
       const n = B.$('[data-e2e="nav-messages"], [data-e2e="top-dm-icon"], [data-e2e="dm-icon"]');
@@ -190,9 +228,9 @@ Object.assign(B.A, {
     const conv = B.active, c = convs[conv];
     let page = '';
     try { page = await B.A.typeSend(text); } catch (e) { page = String(e.message || e); }
-    if (!page) return;
+    if (!page) return '';
     console.log('[booper] tiktok page send: ' + page);
-    const fail = (why) => B.post('sendFailed', { why: [page, B.ttWhy, why].filter(Boolean).join('; ') });
+    const fail = (why) => [page, B.ttWhy, why].filter(Boolean).join('; ');
     if (!c || B.active !== conv) return fail('');
     const mine = uuid();
     try {
@@ -204,9 +242,10 @@ Object.assign(B.A, {
       // the text the box kept is out already
       const box = B.A.composer(); if (box && B.txt(box)) B.typeInto(box, '');
       B.tick(true);
+      return '';
     } catch (e) {
       console.log('[booper] tiktok send ' + e.message);
-      fail('TikTok said: ' + e.message);
+      return fail('TikTok said: ' + e.message);
     }
   };
   B.open = (id) => { open(id); [1500, 6000].forEach(t => setTimeout(() => { if (B.active === id && Object.keys(chats[id] || {}).length < 20) past(id).catch(e => console.log('[booper] tiktok past ' + e.message)); }, t)); };
@@ -216,10 +255,27 @@ Object.assign(B.A, {
   };
   const me = () => {
     if (B.ttMe) return B.ttMe;
-    try { const u = JSON.parse(document.getElementById('__UNIVERSAL_DATA_FOR_REHYDRATION__').textContent).__DEFAULT_SCOPE__['webapp.app-context'].user; if (u && u.uid) return B.ttMe = String(u.uid); } catch (e) {}
+    try { const u = JSON.parse(document.getElementById('__UNIVERSAL_DATA_FOR_REHYDRATION__').textContent).__DEFAULT_SCOPE__['webapp.app-context'].user; if (u && u.uid) { try { localStorage.setItem('booperTtMe', String(u.uid)); } catch (e) {} return B.ttMe = String(u.uid); } } catch (e) {}
     // the one person who is in every conversation
     const n = Object.keys(chats).length, l = Object.keys(uids).filter(u => uids[u].size === n);
-    return n > 1 && l.length === 1 ? l[0] : '';
+    if (n > 1 && l.length === 1) return l[0];
+    try { return localStorage.getItem('booperTtMe') || ''; } catch (e) { return ''; }
+  };
+  // a chat of two is named after both: the other one's number is the address of the chat on the page
+  const other = (id) => { const p = String(id).split(':'), my = me(); if (p.length !== 4 || !my || !p.slice(2).includes(my)) return ''; return p.slice(2).find(u => u !== my) || ''; };
+  B.A.address = (id) => { const u = other(id); return 'https://www.tiktok.com/messages' + (u ? '?lang=en&u=' + u : ''); };
+  // how far the page is with chat [id]
+  B.A.standing = (id) => {
+    if (!/^\/messages/.test(location.pathname)) return /login/.test(location.pathname) ? 'login' : 'away';
+    if (B.A.findRow(id)) return 'ready';
+    const u = other(id);
+    if (u && new URLSearchParams(location.search).get('u') === u && B.A.composer() && (!B.ttAt || B.ttAt === id)) { B.ttAt = id; return 'ready'; }
+    return B.A.rows().length ? 'list' : 'empty';
+  };
+  B.A.deliver = async (no, id, text) => {
+    let why;
+    try { if (B.active !== id) { B.active = id; try { sessionStorage.setItem('booperActive', id); } catch (e) {} } why = await B.A.send(text); } catch (e) { why = String((e && e.message) || e); }
+    B.post('ttSent', { no, why: why || '' }); setTimeout(() => B.tick(true), 800);
   };
   const deepFind = (o, re, d) => { if (!o || d > 6) return ''; for (const k of Object.keys(o)) { const v = o[k]; if (re.test(k) && (typeof v === 'string' || typeof v === 'number') && String(v)) return String(v); if (v && typeof v === 'object') { const r = deepFind(v, re, d + 1); if (r) return r; } } return ''; };
   const pic = (o, d) => { if (!o || d > 7) return ''; if (typeof o === 'string') return /^https:\/\/.*(tiktokcdn|byteimg|ibyteimg|muscdn)/.test(o) ? o : ''; if (typeof o !== 'object') return ''; for (const k of Object.keys(o)) { const r = pic(o[k], d + 1); if (r) return r; } return ''; };
@@ -289,6 +345,6 @@ Object.assign(B.A, {
     if (!a) return send.call(B.A, text);
     press(a);
     const had = saved(); had.rows = had.rows.filter(c => c.id !== B.active); had.at = 0; keep(had);
-    setTimeout(() => send.call(B.A, text), 1800);
+    return new Promise(r => setTimeout(r, 1800)).then(() => send.call(B.A, text));
   };
 })();

@@ -328,7 +328,7 @@ object Engine {
 
     private fun inject(s: Session) {
         if (s.account.network.native) return
-        val js = "(function(){if(window.__booper&&window.__booper.ver===3)return;\n$common\n${adapter(s.account.network.id)}\n__booper.start(${Prefs.v.syncIntervalSec * 1000});})();"
+        val js = "(function(){if(window.__booper&&window.__booper.ver===3)return;\n$common\n${adapter(s.account.network.id)}\n__booper.start(${Prefs.v.syncIntervalSec * 1000});${s.activeChat?.let { "if(!__booper.active)__booper.open(${q(it.substringAfter('|'))});" }.orEmpty()}})();"
         s.web.evaluateJavascript(js, null)
     }
 
@@ -509,7 +509,11 @@ object Engine {
         Store.account(acc)?.let { ensure(it) }
         val open = sessions[acc]?.activeChat == key
         if (!open) openChat(key)
-        main.postDelayed({ js(acc, "__booper.send(${q(text)})") }, if (open) 0L else 2500L)
+        main.postDelayed({
+            // a page that is not there yet takes nothing: that is no message sent
+            val a = Store.account(acc)
+            if (a == null) Outbox.refused(acc) else eval(a, "window.__booper?(__booper.send(${q(text)}),'y'):''") { r -> if (r != "\"y\"") Outbox.refused(acc) }
+        }, if (open) 0L else 2500L)
         if (!open) main.postDelayed({ if (!isOpen(key)) closeChat(key) }, 8000)
     }
 
@@ -568,6 +572,7 @@ object Engine {
             }
             "claude" -> ClaudeApp.hear(json)
             "ai" -> PageAi.hear(json)
+            "ttSent" -> TikTokSend.hear(json)
             "diag" -> android.util.Log.d("Booper", "adapter diag $accId: ${json.take(400)}")
             // some editors only listen to a real key press
             "pressEnter" -> main.post { sessions[accId]?.web?.let { w ->

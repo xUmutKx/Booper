@@ -153,11 +153,6 @@ class PageAi private constructor(val accId: String) {
 
     private fun choices(a: JSONArray?) = (0 until (a?.length() ?: 0)).map { a!!.getJSONObject(it) }.map { AiChoice(it.optString("id"), it.optString("name"), it.optString("about"), it.optBoolean("on")) }
     internal suspend fun loadModels() { models = choices(call("models") as? JSONArray) }
-    /** What is left of the account's limited features, one line each; only ChatGPT tells. */
-    internal suspend fun usage(): List<Triple<String, Int, Long>> {
-        val a = call("usage") as? JSONArray ?: return emptyList()
-        return (0 until a.length()).map { a.getJSONObject(it) }.map { Triple(it.optString("name"), it.optInt("left"), it.optLong("reset")) }
-    }
     internal suspend fun loadTools() { tools = (call("tools") as? JSONArray).strings() }
 
     private val talks = ConcurrentHashMap<String, AiTalk>()

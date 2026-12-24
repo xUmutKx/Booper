@@ -225,12 +225,6 @@ window.__bai = (function () {
     return { title: j.title || '', model: j.default_model_slug || '', msgs: out.map(({ pics, ...m }) => m) };
   };
 
-  // what ChatGPT says is left of the limited things, such as pictures and research
-  F.usage = async () => {
-    if (X.gem) return [];
-    const j = await api('/conversation/init', 'POST', {});
-    return (j.limits_progress || []).map(l => ({ name: String(l.feature_name || '').replace(/_/g, ' '), left: l.remaining, reset: when(l.reset_after) }));
-  };
   F.models = async () => {
     if (!X.gem) { const j = await api('/models?history_and_training_disabled=false'); return (j.models || []).map(m => ({ id: m.slug, name: m.title || m.slug, about: m.description || '' })); }
     const b = $('[data-test-id="bard-mode-menu-button"] button, button[data-test-id="bard-mode-menu-button"], [data-test-id="bard-mode-menu-button"], bard-mode-switcher button'); if (!b) return [];
