@@ -141,7 +141,7 @@ private object Hole {
 @Composable
 internal fun Modifier.blackHole(speed: Float = 1f, light: Float = 1f, tint: Long = 0, big: Float = 1f): Modifier {
     // in steps, so that sliding does not work the light out anew at every hair
-    val size = (big * 20).toInt() / 20f
+    val grown = (big * 20).toInt() / 20f
     // whatever the disk's own colours are, the chosen one takes their brightness
     val paint = remember(tint) { if (tint == 0L) null else {
         val r = (tint shr 16 and 255) / 255f; val g = (tint shr 8 and 255) / 255f; val b = (tint and 255) / 255f
@@ -159,7 +159,7 @@ internal fun Modifier.blackHole(speed: Float = 1f, light: Float = 1f, tint: Long
         kotlinx.coroutines.delay((20_000L..150_000L).random())
         if (kept.getString("shipDay", "") != today) { kept.edit().putString("shipDay", today).apply(); shipAt = sec.floatValue }
     }
-    LaunchedEffect(speed, size) {
+    LaunchedEffect(speed, grown) {
         kotlinx.coroutines.delay(150)
         // one is drawn into while the other is on the screen
         val two = List(2) { android.graphics.Bitmap.createBitmap(WIDE, TALL, android.graphics.Bitmap.Config.ARGB_8888) }
@@ -171,7 +171,7 @@ internal fun Modifier.blackHole(speed: Float = 1f, light: Float = 1f, tint: Long
             if (now - last < 45_000_000) continue
             last = now; val t = from + (now - start) / 1e9 * (0.5 * speed)
             val b = two[n++ % 2]
-            withContext(Dispatchers.Default) { Hole.draw(t, size, b) }
+            withContext(Dispatchers.Default) { Hole.draw(t, grown, b) }
             shown = b.asImageBitmap(); sec.floatValue = t.toFloat()
         }
     }
