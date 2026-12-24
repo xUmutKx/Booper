@@ -480,6 +480,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                 val w = 3.dp.toPx(); val i = 7.dp.toPx(); val sz = androidx.compose.ui.geometry.Size(size.width - 2 * i, size.height - 2 * i); val o = androidx.compose.ui.geometry.Offset(i, i)
                 drawArc(Color(0xFF2A2A2A), 0f, 360f, false, o, sz, style = Stroke(w)); drawArc(if (part > 0.75f) Warn else Blue, -90f, 360f * part.coerceAtMost(1f), false, o, sz, style = Stroke(w, cap = StrokeCap.Round))
             }, contentAlignment = Alignment.Center) { Text("${(part * 100).toInt()}", color = Color.White, fontSize = 11.sp) } }
+            if (kind != "duet" && !(t.room > 0 && t.used * 10 > t.room * 6)) Round(Icons.Outlined.DataUsage, L("Usage")) { sheet = "usage" }
             if (kind == "code" && !fresh) Round(Icons.Outlined.Archive, L("Archive")) {
                 app.run { app.archive(row); withContext(Dispatchers.Main) { Nav.pop() } }
             }
@@ -540,8 +541,10 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                 }
             }) { ClaudeJoin.cut(accId, kind, t.id); join = null; toMate = false }
             if (files.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { files.toList().forEach { f -> FileThumb(f, 72) { files.remove(f) } } }
-            BasicTextField(text, { text = it }, Modifier.fillMaxWidth().pasteFiles(ctx) { l -> scope.launch(kotlinx.coroutines.Dispatchers.IO) { l.take(10).mapNotNull { u -> runCatching { readFile(ctx, u) }.getOrNull() }.let { got -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { files.addAll(got) } } } }.heightIn(min = 26.dp, max = 190.dp).padding(horizontal = 12.dp, vertical = 8.dp), textStyle = TextStyle(color = Color.White, fontSize = 16.5.sp, lineHeight = 22.sp), cursorBrush = SolidColor(Clay),
-                decorationBox = { inner -> Box { if (text.isEmpty()) Text(if (kind == "code") (if (t.working) L("Add something while it works") else L("Tell Claude what to do")) else if (kind == "duet") L("Write to Duet") else L("Ask Claude"), color = Dim, fontSize = 16.5.sp); inner() } })
+            PasteTarget({ u, _ -> scope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { readFile(ctx, u) }.getOrNull()?.let { f -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { files.add(f) } } } }, Modifier.fillMaxWidth()) {
+                BasicTextField(text, { text = it }, Modifier.fillMaxWidth().heightIn(min = 26.dp, max = 190.dp).padding(horizontal = 12.dp, vertical = 8.dp), textStyle = TextStyle(color = Color.White, fontSize = 16.5.sp, lineHeight = 22.sp), cursorBrush = SolidColor(Clay),
+                    decorationBox = { inner -> Box { if (text.isEmpty()) Text(if (kind == "code") (if (t.working) L("Add something while it works") else L("Tell Claude what to do")) else if (kind == "duet") L("Write to Duet") else L("Ask Claude"), color = Dim, fontSize = 16.5.sp); inner() } })
+            }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (kind != "duet") Round(Icons.Outlined.Add, L("Attach")) { pick.launch("*/*") }
                 val s = if (kind == "chat") "chat" else "code"

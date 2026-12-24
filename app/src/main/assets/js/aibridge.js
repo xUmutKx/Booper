@@ -225,6 +225,12 @@ window.__bai = (function () {
     return { title: j.title || '', model: j.default_model_slug || '', msgs: out.map(({ pics, ...m }) => m) };
   };
 
+  // what ChatGPT says is left of the limited things, such as pictures and research
+  F.usage = async () => {
+    if (X.gem) return [];
+    const j = await api('/conversation/init', 'POST', {});
+    return (j.limits_progress || []).map(l => ({ name: String(l.feature_name || '').replace(/_/g, ' '), left: l.remaining, reset: when(l.reset_after) }));
+  };
   F.models = async () => {
     if (!X.gem) { const j = await api('/models?history_and_training_disabled=false'); return (j.models || []).map(m => ({ id: m.slug, name: m.title || m.slug, about: m.description || '' })); }
     const b = $('[data-test-id="bard-mode-menu-button"] button, button[data-test-id="bard-mode-menu-button"], [data-test-id="bard-mode-menu-button"], bard-mode-switcher button'); if (!b) return [];
@@ -270,7 +276,7 @@ window.__bai = (function () {
     if (/^(TEXTAREA|INPUT)$/.test(c.tagName)) { Object.getOwnPropertyDescriptor(c.tagName === 'INPUT' ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype, 'value').set.call(c, text); c.dispatchEvent(new Event('input', { bubbles: true })); return; }
     if (!text) return;
     const there = () => until(() => line(c.innerText), 700);
-    const paste = () => { const dt = new DataTransfer(); dt.setData('text/plain', text); c.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); };
+    const paste = () => { document.execCommand('selectAll', false, null); const dt = new DataTransfer(); dt.setData('text/plain', text); c.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); };
     const type = () => { document.execCommand('selectAll', false, null); document.execCommand('insertText', false, text); };
     // these two lose the line breaks of typed text
     const l = c.hasAttribute('data-lexical-editor') || c.classList.contains('ProseMirror') ? [paste, type] : [type, paste];
@@ -319,12 +325,18 @@ window.__bai = (function () {
       await sleep(1500);
     }
     await fill(c, a.text);
-    const was = turns().length;
+    const was = turns().length, at = convId();
+    // the message is on its way once the box is empty, an answer is being written, or the conversation grew
+    const left = () => { const n = composer(); return !!a.text && !!n && !line(/^(TEXTAREA|INPUT)$/.test(n.tagName) ? n.value : n.innerText); };
+    const gone = () => !!stopBtn() || turns().length > was || convId() !== at || left();
     // files go up first: the button waits for them
     const b = await until(() => { const s = sendBtn(); return ready(s) && !stopBtn() ? s : null; }, files.length ? 90000 : 6000);
     if (b) click(b); else if (files.length) throw new Error(note() || 'file not taken');
-    if (!await until(() => stopBtn() || turns().length > was, b ? 9000 : 300)) { c.focus(); ['keydown', 'keypress', 'keyup'].forEach(t => c.dispatchEvent(new KeyboardEvent(t, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }))); if (!await until(() => stopBtn() || turns().length > was, 9000)) throw new Error(note() || 'not sent'); }
-    return true;
+    if (await until(gone, b ? 8000 : 300)) return true;
+    const n = composer() || c; n.focus(); ['keydown', 'keypress', 'keyup'].forEach(t => n.dispatchEvent(new KeyboardEvent(t, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true })));
+    if (await until(gone, 4000)) return true;
+    const form = n.closest('form'); if (form && form.requestSubmit) { form.requestSubmit(); if (await until(gone, 5000)) return true; }
+    throw new Error(note() || 'not sent');
   };
   X.stop = () => { const b = stopBtn(); if (b) click(b.closest('button') || b); return !!b; };
   X.older = () => { const t = turns()[0]; if (!t) return false; t.scrollIntoView(); let n = t; while ((n = n.parentElement)) if (n.scrollHeight > n.clientHeight + 40 && /auto|scroll/.test(getComputedStyle(n).overflowY)) { n.scrollTop = 0; break; } return true; };

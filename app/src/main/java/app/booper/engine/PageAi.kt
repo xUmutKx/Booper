@@ -153,6 +153,11 @@ class PageAi private constructor(val accId: String) {
 
     private fun choices(a: JSONArray?) = (0 until (a?.length() ?: 0)).map { a!!.getJSONObject(it) }.map { AiChoice(it.optString("id"), it.optString("name"), it.optString("about"), it.optBoolean("on")) }
     internal suspend fun loadModels() { models = choices(call("models") as? JSONArray) }
+    /** What is left of the account's limited features, one line each; only ChatGPT tells. */
+    internal suspend fun usage(): List<Triple<String, Int, Long>> {
+        val a = call("usage") as? JSONArray ?: return emptyList()
+        return (0 until a.length()).map { a.getJSONObject(it) }.map { Triple(it.optString("name"), it.optInt("left"), it.optLong("reset")) }
+    }
     internal suspend fun loadTools() { tools = (call("tools") as? JSONArray).strings() }
 
     private val talks = ConcurrentHashMap<String, AiTalk>()
@@ -311,7 +316,7 @@ class AiTalk(val app: PageAi, id0: String, title0: String, private val path: Str
         return true
     }
     private suspend fun follow(said: List<AiTurn>, had: Int, last: String?) {
-        var still = 0; var gone = 0; val begun = System.currentTimeMillis()
+        var still = 0; var gone = 0; var asked = 0; val begun = System.currentTimeMillis()
         try {
             while (true) {
                 delay(if (System.currentTimeMillis() - begun < 30_000) 350 else 700)
@@ -321,6 +326,12 @@ class AiTalk(val app: PageAi, id0: String, title0: String, private val path: Str
                 if (s == null) { if (++gone > 40) throw IOException(L("The page did not answer")); app.ready(); continue }
                 gone = 0
                 s.optString("id").let { if (it.isNotEmpty() && !temp) id = it }
+                // the page can stay without the answer it was sent for: the account itself is asked then
+                if (!app.gem && !temp && id.isNotEmpty() && !s.optBoolean("busy") && ++asked % 12 == 0) {
+                    val l = turns(runCatching { app.call("read", JSONObject().put("id", id), 60_000) as? JSONObject }.onFailure { if (it is CancellationException) throw it }.getOrNull())
+                    val end = l.lastOrNull()
+                    if (end != null && !end.me && end.id != last && l.count { it.me } >= said.count { it.me }) { items = l; return }
+                }
                 val a = turns(s).lastOrNull()?.takeIf { !it.me && (s.optInt("mine") > had || it.id != last) }
                 if (a != null) items = said + a.copy(live = true)
                 if (s.optBoolean("busy")) { still = 0; continue }

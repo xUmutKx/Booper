@@ -366,6 +366,7 @@ fun AiTalkScreen(accId: String, id: String, title: String, path: String = "", te
             // only a chat that has not begun can be made a temporary one
             if (t.fresh && id.isEmpty() && path.isEmpty()) Round(Icons.Outlined.VisibilityOff, L("Temporary chat"), temp) { Nav.replace(Screen.AiTalk(accId, "", "", temp = !temp)) }
             if (!t.fresh) Round(Icons.Outlined.Edit, L("New chat")) { Nav.replace(Screen.AiTalk(accId, "", "", temp = false)) }
+            if (!app.gem) Round(Icons.Outlined.DataUsage, L("Usage")) { sheet = "usage" }
             if (t.id.isNotEmpty() && !temp) Round(Icons.Outlined.MoreVert, L("Info")) { sheet = "row" }
         }
         if (t.problem.isNotBlank()) Trouble(t.problem, { t.retryOpen() }) { Nav.push(Screen.Web(accId)) }
@@ -387,18 +388,20 @@ fun AiTalkScreen(accId: String, id: String, title: String, path: String = "", te
                 if (t.tool.isNotEmpty()) Chip(t.tool) { t.tool = "" }
                 files.toList().forEach { f -> FileThumb(f, 72) { files.remove(f) } }
             }
-            BasicTextField(text, { text = it }, Modifier.fillMaxWidth().pasteFiles(ctx, ::attach).heightIn(min = 26.dp, max = 190.dp).padding(horizontal = 12.dp, vertical = 8.dp), textStyle = TextStyle(color = Color.White, fontSize = 16.5.sp, lineHeight = 22.sp), cursorBrush = SolidColor(Color.White),
-                decorationBox = { inner -> Box { if (text.isEmpty()) Text(L("Ask %s").format(app.name), color = Dim, fontSize = 16.5.sp); inner() } })
+            PasteTarget({ u, _ -> attach(listOf(u)) }, Modifier.fillMaxWidth()) {
+                BasicTextField(text, { text = it }, Modifier.fillMaxWidth().heightIn(min = 26.dp, max = 190.dp).padding(horizontal = 12.dp, vertical = 8.dp), textStyle = TextStyle(color = Color.White, fontSize = 16.5.sp, lineHeight = 22.sp), cursorBrush = SolidColor(Color.White),
+                    decorationBox = { inner -> Box { if (text.isEmpty()) Text(L("Ask %s").format(app.name), color = Dim, fontSize = 16.5.sp); inner() } })
+            }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Round(Icons.Outlined.Add, L("Attach")) { sheet = "plus" }
                 val on = app.models.firstOrNull { it.id == t.model } ?: app.models.firstOrNull { it.on }
-                Row(Modifier.weight(1f, false).height(44.dp).clip(CircleShape).background(Color(0xFF161616)).clickable { sheet = "model" }.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (app.models.isNotEmpty()) Row(Modifier.weight(1f, false).height(44.dp).clip(CircleShape).background(Color(0xFF161616)).clickable { sheet = "model" }.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Outlined.Tune, null, Modifier.size(17.dp), tint = Dim); Spacer(Modifier.width(8.dp)); Text(on?.name ?: L("Model"), color = Color.White, fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Spacer(Modifier.weight(0.01f))
                 val can = (text.isNotBlank() || files.isNotEmpty()) && !t.working && !t.loading
                 if (t.working) Round(Icons.Outlined.Stop, L("Stop"), true) { t.stop() }
-                else Box(Modifier.size(44.dp).clip(CircleShape).background(if (can) Color.White else Color(0xFF1E1E1E)).combinedClickable(onLongClick = { later = true }) {
+                if (!t.working || text.isNotBlank()) Box(Modifier.size(44.dp).clip(CircleShape).background(if (can) Color.White else Color(0xFF1E1E1E)).combinedClickable(onLongClick = { later = true }) {
                     if (can && t.send(text.trim(), files.toList())) { text = ""; files.clear(); scope.launch { list.scrollToItem(0) } }
                 }, contentAlignment = Alignment.Center) { Icon(Icons.Outlined.ArrowUpward, L("Send"), tint = if (can) Color.Black else Dim) }
             }
@@ -426,6 +429,20 @@ fun AiTalkScreen(accId: String, id: String, title: String, path: String = "", te
                 } }
         }
         "row" -> RowSheet(app, AiRow(t.id, t.title, 0, false)) { sheet = "" }
+        "usage" -> Below({ sheet = "" }) {
+            var l by remember { mutableStateOf<List<Triple<String, Int, Long>>?>(null) }
+            var bad by remember { mutableStateOf("") }
+            LaunchedEffect(Unit) { try { l = app.usage() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { bad = app.fail(e) } }
+            Text(L("Usage"), Modifier.padding(horizontal = 24.dp, vertical = 6.dp), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            if (bad.isNotEmpty()) Text(bad, Modifier.padding(24.dp), color = Bad)
+            else if (l == null) Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp) }
+            else if (l!!.isEmpty()) Text(L("ChatGPT names no limits for this account at the moment"), Modifier.padding(24.dp), color = Dim)
+            l?.forEach { (name, left, reset) -> Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 9.dp)) {
+                Text(name.replaceFirstChar { it.uppercase() }, fontSize = 16.sp)
+                Text(L("%d left").format(left) + if (reset > 0) " · " + java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(java.util.Date(if (reset < 100_000_000_000L) reset * 1000 else reset)) else "", color = Dim, fontSize = 13.sp)
+            } }
+            MenuRow(Icons.Outlined.Code, L("Codex usage")) { sheet = ""; Engine.openPage(accId, "/codex/settings/usage"); Nav.push(Screen.Web(accId, L("Usage"))) }
+        }
     }
 }
 

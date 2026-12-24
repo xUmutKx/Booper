@@ -27,12 +27,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.isCtrlPressed
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -137,10 +131,3 @@ internal fun clipFiles(ctx: android.content.Context): List<android.net.Uri> {
     return (0 until c.itemCount).mapNotNull { c.getItemAt(it).uri }
 }
 
-/** Ctrl+V with a photo or file on the clipboard attaches it; with text it pastes as always. */
-internal fun Modifier.pasteFiles(ctx: android.content.Context, take: (List<android.net.Uri>) -> Unit): Modifier = onPreviewKeyEvent { e ->
-    if (e.type != KeyEventType.KeyDown || !e.isCtrlPressed || e.key != Key.V) return@onPreviewKeyEvent false
-    val l = clipFiles(ctx)
-    if (l.isNotEmpty()) take(l)
-    l.isNotEmpty()
-}
