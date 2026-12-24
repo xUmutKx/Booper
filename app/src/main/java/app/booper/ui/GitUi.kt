@@ -885,7 +885,7 @@ internal fun GitRunScreen(repo: String, id: Long, get: Boolean = false) {
             load[key] = 0
             scope.launch {
                 try { val l2 = GitHub.unpack(GitHub.download("repos/$repo/actions/artifacts/$key/zip", f.str("name") + "-$key.zip") { load[key] = it }); val apk = l2.singleOrNull() ?: l2.firstOrNull { it.name.endsWith(".apk", true) }
-                    if (apk != null) openFile(ctx, apk, apk.name) else files = l2 } catch (e: CancellationException) { throw e } catch (e: Exception) { toast(e.message) } finally { load.remove(key) }
+                    if (apk != null) landed(ctx, apk) else { if (l2.size <= 10) withContext(Dispatchers.IO) { if (l2.count { saveToDownloads(ctx, it, it.name) } == l2.size) L("Saved to Download") else L("Couldn't save") }.let { toast(it) }; files = l2 } } catch (e: CancellationException) { throw e } catch (e: Exception) { toast(e.message) } finally { load.remove(key) }
             }
         }
         val ready = a.firstOrNull { !it.optBoolean("expired") }
@@ -953,22 +953,41 @@ private suspend fun stepLog(all: java.io.File, from: String, to: String, name: S
 private fun Releases(repo: String, tick: Int) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val d = gitData("repos/$repo/releases?per_page=30", tick); val l = remember(d.arr) { list(d.arr) }
+    var q by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }; val w = q.trim()
+    // a search looks further back than the page itself
+    val d = gitData("repos/$repo/releases?per_page=" + if (w.isEmpty()) 30 else 100, tick); val all = remember(d.arr) { list(d.arr) }
+    fun has(t: String) = w.split(' ').all { t.contains(it, true) }
+    // a release found by its name shows all its files, any other only the files that fit
+    val found = remember(all, w) { all.map { r -> r to list(r.optJSONArray("assets")).let { a -> if (w.isEmpty() || has(r.str("name") + " " + r.str("tag_name"))) a else a.filter { has(it.str("name")) } } }
+        .filter { (r, a) -> w.isEmpty() || a.isNotEmpty() || has(r.str("name") + " " + r.str("tag_name")) } }
     val load = remember { mutableStateMapOf<Long, Int>() }
-    LazyColumn(Modifier.fillMaxSize()) {
-        l.forEach { r ->
+    Column(Modifier.fillMaxSize()) {
+    OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), placeholder = { Text(L("Search releases and files")) }, singleLine = true, shape = CircleShape,
+        leadingIcon = { Icon(Icons.Outlined.Search, null) }, trailingIcon = { if (q.isNotEmpty()) IconButton({ q = "" }) { Icon(Icons.Outlined.Close, L("Clear")) } })
+    LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+        found.forEach { (r, assets) ->
             item(key = r.optLong("id")) { Column(Modifier.padding(start = 18.dp, end = 18.dp, top = 16.dp)) {
                 Text(r.str("name").ifBlank { r.str("tag_name") }, fontSize = 18.sp, fontWeight = FontWeight.SemiBold); Text(r.str("tag_name") + " · " + ago(r.str("published_at")), color = Dim, fontSize = 13.sp)
-                if (r.str("body").isNotBlank()) Box(Modifier.padding(top = 6.dp)) { MarkdownText(githubText(r.str("body"), repo, ""), 14f) }
+                if (w.isEmpty() && r.str("body").isNotBlank()) Box(Modifier.padding(top = 6.dp)) { MarkdownText(githubText(r.str("body"), repo, ""), 14f) }
             } }
-            items(list(r.optJSONArray("assets")), key = { "a" + it.optLong("id") }) { f -> val key = f.optLong("id")
+            items(assets, key = { "a" + it.optLong("id") }) { f -> val key = f.optLong("id")
                 Entry({ Down(load[key]) }, f.str("name"), bytes(f.optLong("size")) + " · " + count(f.optInt("download_count")) + " ↓") { if (key !in load) { load[key] = 0; scope.launch {
-                    try { openFile(ctx, GitHub.download("repos/$repo/releases/assets/$key", f.str("name"), f.optLong("size")) { load[key] = it }, f.str("name")) } catch (e: CancellationException) { throw e } catch (e: Exception) { toast(e.message) } finally { load.remove(key) }
+                    try { landed(ctx, GitHub.download("repos/$repo/releases/assets/$key", f.str("name"), f.optLong("size")) { load[key] = it }) } catch (e: CancellationException) { throw e } catch (e: Exception) { toast(e.message) } finally { load.remove(key) }
                 } } }
             }
         }
-        status(d, l.isEmpty())
+        if (all.isNotEmpty() && found.isEmpty()) item { Text(L("Nothing here"), Modifier.padding(24.dp), color = Dim) }
+        status(d, all.isEmpty())
     }
+    }
+}
+
+/** A finished download goes to the phone's Download folder and opens from there; Booper keeps nothing it does not need to show it. */
+private suspend fun landed(ctx: android.content.Context, f: java.io.File) {
+    val at = withContext(Dispatchers.IO) { putInDownloads(ctx, f, f.name) }
+    toast(if (at != null) L("Saved to Download") else L("Couldn't save"))
+    if (at?.scheme != "content" || ownViewer(f.name) || f.extension.lowercase() in textExts) openFile(ctx, f, f.name)
+    else { openOutside(ctx, f, f.name, at); f.delete() }
 }
 
 /** A message becomes an issue of a repository named as owner/name. */

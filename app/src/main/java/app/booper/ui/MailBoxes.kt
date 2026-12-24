@@ -21,6 +21,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
+/** A file on a mail of the inbox. */
+internal class MailFile(val acc: String, val uid: Long, val name: String, val from: String, val subject: String, val date: Long)
+
 /** One folder of one account with everything known of it. */
 internal class MailList(val acc: String, val folder: String) {
     val heads = mutableStateOf<List<MailHead>>(emptyList())
@@ -172,6 +175,11 @@ internal object MailBoxes {
         val o = JSONObject(Safe.unlock(bodyFile(acc, folder, uid).readText()))
         MailBody(o.getString("t"), o.getString("h"), Engine.stringsOf(o.getJSONArray("a")), o.getString("r"), o.getString("to"), o.getString("cc"), o.getString("id"))
     }.getOrNull() }
+    /** The files that hang on the inbox mails read so far. */
+    suspend fun files(): List<MailFile> = MailStore.accounts().flatMap { a ->
+        val l = of(a.user, "INBOX"); restore(l)
+        l.heads.value.take(150).flatMap { h -> kept(a.user, "INBOX", h.uid)?.attachments.orEmpty().map { MailFile(a.user, h.uid, it, h.from, h.subject, h.date) } }
+    }
     suspend fun body(acc: String, folder: String, uid: Long): MailBody = (try { waited++; MailStore.run(acc) { it.body(folder, uid) } } finally { waited-- }).also { b -> scope.launch { keep(acc, folder, uid, b) } }
 
     // the folders hardly ever change

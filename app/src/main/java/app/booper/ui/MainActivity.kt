@@ -1,5 +1,7 @@
 package app.booper.ui
 
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.layout.width
@@ -262,6 +264,12 @@ class MainActivity : FragmentActivity() {
                 if (km.isKeyguardLocked) km.requestDismissKeyguard(this, null)
             }
         }
+        // "Open with Booper" on a file in another app
+        if (i?.action == Intent.ACTION_VIEW && i.data?.scheme == "content") {
+            val u = i.data!!; i.data = null
+            Nav.home(); lifecycleScope.launch { openUri(applicationContext, u, true) }
+            return
+        }
         i?.data?.toString()?.let { u ->
             when {
                 inviteNetwork(u) != null || "whatsapp.com" in u -> { Nav.home(); Ui.joinLink = u }
@@ -480,6 +488,8 @@ internal fun ScreenOf(s: Screen) {
         is Screen.MediaView -> GalleryScreen(listOf(GalleryItem(s.src, false)), 0)
         is Screen.Gallery -> GalleryScreen(s.items, s.start)
         is Screen.TextFile -> TextFileScreen(s.path, s.name)
+        is Screen.FileView -> FileViewScreen(s.path, s.name)
+        Screen.Files -> FilesScreen()
         is Screen.ChatMedia -> ChatMediaScreen(s.key)
         is Screen.PhotoStack -> PhotoStackScreen(s.items)
         is Screen.Person -> PersonScreen(s)

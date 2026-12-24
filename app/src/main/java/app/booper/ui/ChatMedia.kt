@@ -246,7 +246,7 @@ fun ChatMediaScreen(key: String) {
 }
 
 /** 1 PDF, 2 documents, 3 tables, 4 archives, 5 anything else. */
-private fun fileKind(name: String) = when (name.substringAfterLast('.', "").lowercase()) {
+internal fun fileKind(name: String) = when (name.substringAfterLast('.', "").lowercase()) {
     "pdf" -> 1; "doc", "docx", "odt", "rtf", "txt", "md", "ppt", "pptx", "epub" -> 2; "xls", "xlsx", "csv", "ods" -> 3; "zip", "rar", "7z", "tar", "gz" -> 4; else -> 5
 }
 

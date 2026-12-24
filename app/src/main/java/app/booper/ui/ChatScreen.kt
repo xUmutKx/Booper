@@ -2272,7 +2272,10 @@ private fun fileThumb(src: String, f: File?, ext: String): androidx.compose.ui.g
 }.getOrNull()
 
 /** Copies a received file into the phone's Download folder. */
-fun saveToDownloads(ctx: Context, f: File, name: String): Boolean = runCatching {
+fun saveToDownloads(ctx: Context, f: File, name: String): Boolean = putInDownloads(ctx, f, name) != null
+
+/** Like [saveToDownloads]: the address of the copy, null when it did not work. */
+internal fun putInDownloads(ctx: Context, f: File, name: String): Uri? = runCatching {
     val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream"
     if (Build.VERSION.SDK_INT >= 29) {
         val cv = android.content.ContentValues().apply {
@@ -2280,14 +2283,15 @@ fun saveToDownloads(ctx: Context, f: File, name: String): Boolean = runCatching 
             put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mime)
             put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS)
         }
-        val uri = ctx.contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv) ?: return false
-        ctx.contentResolver.openOutputStream(uri)?.use { out -> f.inputStream().use { it.copyTo(out) } } ?: return false
+        val uri = ctx.contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv) ?: return null
+        // half a file is worse than none
+        try { ctx.contentResolver.openOutputStream(uri)!!.use { out -> f.inputStream().use { it.copyTo(out) } } } catch (e: Exception) { runCatching { ctx.contentResolver.delete(uri, null, null) }; throw e }
+        uri
     } else {
         @Suppress("DEPRECATION") val dir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS).apply { mkdirs() }
-        f.copyTo(File(dir, name), overwrite = true)
+        Uri.fromFile(f.copyTo(File(dir, name), overwrite = true))
     }
-    true
-}.getOrDefault(false)
+}.getOrNull()
 
 /** 1–5 when the message is only emoji (shown big, without a bubble), else 0. */
 fun emojiOnly(text: String): Int {
@@ -2412,14 +2416,21 @@ private fun VoiceComposer(rec: Boolean, wave: List<Float>, start: Long, secs: Lo
     }
 }
 
-private val textExts = setOf("txt", "log", "md", "csv", "json", "xml", "srt", "ini", "conf")
+internal val textExts = setOf("txt", "log", "md", "csv", "json", "xml", "srt", "vtt", "ini", "conf", "yml", "yaml", "toml", "properties", "eml", "ics", "vcf",
+    "kt", "kts", "java", "js", "ts", "css", "py", "go", "sh", "sql", "tex", "bib")
 
-/** Text files open inside Booper, everything else in the app the phone has for it. */
+/** Text, saved pages, PDFs, pictures and archives open inside Booper, everything else in the app the phone has for it. */
 internal fun openFile(ctx: Context, f: File, name: String) {
     val ext = name.substringAfterLast('.', "").lowercase()
     if (ext in textExts) { Nav.push(Screen.TextFile(f.absolutePath, name)); return }
+    if (ownViewer(name)) { Nav.push(Screen.FileView(f.absolutePath, name)); return }
+    openOutside(ctx, f, name)
+}
+
+/** The app the phone has for this kind of file; [at] is its public copy, when there is one. */
+internal fun openOutside(ctx: Context, f: File, name: String, at: Uri? = null) {
     runCatching {
-        val uri = FileProvider.getUriForFile(ctx, "app.booper.files", f)
+        val uri = at ?: FileProvider.getUriForFile(ctx, "app.booper.files", f)
         ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, mimeOf(name)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
     }.onFailure { Toast.makeText(ctx, L("No app can open this file"), Toast.LENGTH_SHORT).show() }
 }

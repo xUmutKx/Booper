@@ -2,6 +2,7 @@
 
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.BarChart
 import app.booper.engine.LocalGroups
 import app.booper.engine.LocalGroup
@@ -1329,6 +1330,7 @@ fun NewChatScreen() {
             if (q.isBlank()) item { NewRow(Icons.Outlined.Campaign, L("Blast")) { Nav.pop(); Nav.push(Screen.Blast) } }
             if (q.isBlank()) item { NewRow(Icons.Outlined.Image, L("Social")) { Nav.pop(); Nav.push(Screen.Feed) } }
             if (q.isBlank()) item { NewRow(Icons.Outlined.Mail, L("Mail")) { Nav.pop(); Nav.push(Screen.Mail) } }
+            if (q.isBlank()) item { NewRow(Icons.Outlined.Folder, L("Files")) { Nav.pop(); Nav.push(Screen.Files) } }
             if (wa != null && digits.length >= 8) item {
                 NewRow(Icons.Outlined.Mail, L("Message") + " +$digits · WhatsApp") {
                     val key = "${wa.id}|$digits@s.whatsapp.net"
@@ -1382,8 +1384,11 @@ private fun androidx.compose.foundation.lazy.LazyListScope.fileHits(msgs: Map<St
     if (hits.isEmpty()) return
     item(key = "fhead") { Text(L("Files"), Modifier.padding(start = 24.dp, top = 18.dp, bottom = 6.dp), fontSize = 16.sp) }
     items(hits, key = { "fl" + it.first + it.second.id + it.third.src }) { (k, m, md) ->
-        Row(Modifier.fillMaxWidth().clickable { open(k) }.padding(horizontal = 24.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Outlined.Description, null)
+        // a tap opens the file itself, a long press its chat
+        val ctx = androidx.compose.ui.platform.LocalContext.current; val scope = androidx.compose.runtime.rememberCoroutineScope()
+        var busy by remember { mutableStateOf(false) }
+        Row(Modifier.fillMaxWidth().combinedClickable(onLongClick = { open(k) }) { if (!busy) { busy = true; scope.launch { try { openChatFile(ctx, k, md) } finally { busy = false } } } }.padding(horizontal = 24.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (busy) androidx.compose.material3.CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp) else Icon(Icons.Outlined.Description, null)
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
                 Text(md.dur.substringBefore('|'), fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
