@@ -875,7 +875,7 @@ func (a *igAccount) sendText(chat, text, replyTo string) (string, error) {
 	}
 	id := str(obj(res["payload"])["item_id"])
 	now := time.Now()
-	m := jMsg{ID: id, Out: true, Text: text, Time: hm(now), Date: dmy(now), TS: now.UnixMilli()}
+	m := jMsg{ID: id, Out: true, Text: text, QID: replyTo, Time: hm(now), Date: dmy(now), TS: now.UnixMilli()}
 	emit("message", a.id, map[string]any{"chat": chat, "msg": m})
 	a.mu.Lock()
 	a.lastIDs[chat] = id

@@ -77,9 +77,7 @@ func (a *waAccount) person(chat, msgID, id, name string) (jPerson, error) {
 		}
 		j = x
 	} else if msgID != "" {
-		a.mu.Lock()
-		j = a.senders[msgID]
-		a.mu.Unlock()
+		j, _ = a.senderOf(msgID)
 	}
 	j = j.ToNonAD()
 	// the member list gives the ids of everybody and, where the group shows them, the numbers

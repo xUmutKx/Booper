@@ -254,6 +254,20 @@ object Native : Listener {
         if (receiptTimes.size > 4000) receiptTimes.entries.sortedBy { it.value.first }.take(500).forEach { receiptTimes.remove(it.key); e.remove(it.key) }
         e.apply()
     }
+    /** Goes up when somebody received or read something: an open list of readers is read again. */
+    val receiptTurn = androidx.compose.runtime.mutableIntStateOf(0)
+    class Reader(val id: String, val name: String, val delivered: Long, val read: Long)
+    /** Who of a group received and read a message; second: the network tells nothing about delivery. Null: it does not tell at all. */
+    suspend fun readers(key: String, id: String): Pair<List<Reader>, Boolean>? = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        runCatching {
+            val o = JSONObject(Mobile.messageReceipts(key.substringBefore('|'), net(key), chatId(key), id)); val a = o.getJSONArray("people")
+            (0 until a.length()).map { a.getJSONObject(it) }.map { p ->
+                val phone = p.optString("phone"); val raw = p.optString("name").trimStart('~', '@').trim()
+                val shown = Contacts.byPhone(phone) ?: raw.takeIf { it.isNotBlank() }?.let { Contacts.name(it) } ?: phone.takeIf { it.isNotBlank() }?.let { Contacts.name("+$it") } ?: "?"
+                Reader(p.optString("id"), shown, p.optLong("dl"), p.optLong("seen"))
+            } to o.optBoolean("readOnly")
+        }.onFailure { android.util.Log.w("booper", "readers", it) }.getOrNull()
+    }
     /** Group member name -> profile photo URL. */
     val senderAvatars = androidx.compose.runtime.mutableStateMapOf<String, String>()
     private var lastTyping = 0L
@@ -534,10 +548,21 @@ object Native : Listener {
 
     /** A text that is too long for the network goes out as several messages, one after the other. */
     private fun parts(key: String, text: String) = splitText(text, Store.account(key.substringBefore('|'))?.network?.textLimit ?: 20000)
+    /** The message with this id in the chat, or in another chat of the same person. */
+    private fun messageOf(key: String, id: String) = (listOf(key) + Store.linked(key)).firstNotNullOfOrNull { k -> Store.messages.value[k]?.firstOrNull { it.id == id } }
+    /** What the answered message says; it travels along when the network's own copy is not there. */
+    private fun quoted(m: app.booper.data.Message): String = if (m.viewOnce) L("View-once message") else app.booper.ui.shortText(m.text).ifBlank {
+        when (m.media.firstOrNull()?.type) { "image" -> L("Photo"); "video" -> L("Video"); "audio" -> L("Voice message"); "file" -> L("File"); "sticker" -> L("Sticker"); else -> L("Message") } }
+    private fun sendTo(key: String, text: String, replyTo: String) {
+        val acc = key.substringBefore('|')
+        val m = if (replyTo.isBlank()) null else messageOf(key, replyTo)
+        if (replyTo.isBlank()) Mobile.sendText(acc, net(key), chatId(key), text, "")
+        else Mobile.sendReply(acc, net(key), chatId(key), text, replyTo, m?.let { quoted(it) }.orEmpty(), m?.sender.orEmpty(), m?.out == true)
+    }
     private fun sendParts(key: String, text: String, replyTo: String): Boolean {
         if ('@' in text && !peopleAt.containsKey(key)) loadPeople(key)
         parts(key, text).forEachIndexed { i, p ->
-            runCatching { Mobile.sendText(key.substringBefore('|'), net(key), chatId(key), p, if (i == 0) replyTo else "") }
+            runCatching { sendTo(key, p, if (i == 0) replyTo else "") }
                 .onFailure { Store.setStatus(key.substringBefore('|'), sendErr(key, it)); return false }
         }
         return true
@@ -554,7 +579,7 @@ object Native : Listener {
     fun sendOne(key: String, text: String, replyTo: String): Boolean {
         if ('@' in text && !peopleAt.containsKey(key)) loadPeople(key)
         val acc = key.substringBefore('|')
-        return runCatching { Mobile.sendText(acc, net(key), chatId(key), text, replyTo) }
+        return runCatching { sendTo(key, text, replyTo) }
             .onFailure { Store.setStatus(acc, sendErr(key, it)); connect(acc) }.isSuccess
     }
     /** Sends right away; when the connection is still coming up it reconnects and tries again for a few seconds. */
@@ -581,7 +606,7 @@ object Native : Listener {
         Outbox.cancel(pid)
         Store.removeMessage(key, pid)
     }
-    fun sendMedia(key: String, mime0: String, name0: String, raw0: ByteArray, caption0: String, wave: String = "", once: Boolean = false) = io.launch {
+    fun sendMedia(key: String, mime0: String, name0: String, raw0: ByteArray, caption0: String, wave: String = "", once: Boolean = false, replyTo: String = "") = io.launch {
         // WhatsApp has no GIF files: there an animation is a short video that plays by itself
         val mp4 = if (mime0 == "image/gif" && net(key) == "whatsapp") Gif.toMp4(raw0) else null
         val mime = if (mp4 != null) "video/mp4;gif" else mime0
@@ -601,7 +626,8 @@ object Native : Listener {
         runCatching { File(Engine.mediaDir(), "$pid.$ext").writeBytes(data) }
         val sz = if (data.size > 1 shl 20) "%.1f MB".format(data.size / 1048576f) else "${data.size / 1024} KB"
         Store.mergeMessages(key, listOf(app.booper.data.Message(pid, true, caption,
-            media = listOf(app.booper.data.Media(type, "bm:$pid.$ext", dur = "$name|$sz")), ts = System.currentTimeMillis())))
+            media = listOf(app.booper.data.Media(type, "bm:$pid.$ext", dur = "$name|$sz")), ts = System.currentTimeMillis(), replyId = replyTo)))
+        if (replyTo.isNotBlank()) messageOf(key, replyTo).let { m -> Mobile.replyWith(pid, replyTo, m?.let { quoted(it) }.orEmpty(), m?.sender.orEmpty(), m?.out == true) }
         runCatching { Mobile.sendMediaC(pid, key.substringBefore('|'), net(key), chatId(key), mime, name, data, wave.ifBlank { caption }, vo) }
             .onSuccess { Store.removeMessage(key, pid); if (after.isNotEmpty()) sendParts(key, after, "") }
             .onFailure {
@@ -867,6 +893,7 @@ object Native : Listener {
                 val ids = o.optJSONArray("ids"); val ck = "$acc|${o.getString("chat")}"
                 val rd = o.optString("level") != "delivered"
                 val upto = o.optInt("upto")
+                io.launch(Dispatchers.Main) { receiptTurn.intValue++ }
                 if (upto > 0) Store.messages.value[ck].orEmpty().filter { it.out && !it.seen && (it.id.toIntOrNull() ?: Int.MAX_VALUE) <= upto }.forEach { x ->
                     receipt(x.id, true)
                     Store.editMessage(ck, x.id) { it.copy(seen = true, delivered = true) }

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.collectAsState
 import kotlinx.coroutines.async
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.first
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -231,10 +232,11 @@ return JSON.stringify({status:/USER_REQUIRED/.test(x.responseText)?403:x.status}
         if (runCatching { good(webJson("https://old.reddit.com/api/me.json", js)) }.getOrDefault(false)) return true
     }
     return withContext(Dispatchers.IO) { runCatching {
-        val tok = redditToken() ?: return@runCatching false
+        val own = redditToken()
+        val tok = own ?: webToken() ?: return@runCatching false
         val cn = (java.net.URL("https://oauth.reddit.com/api/$api").openConnection() as java.net.HttpURLConnection).apply {
             requestMethod = "POST"; doOutput = true; connectTimeout = 12000; readTimeout = 15000
-            setRequestProperty("Authorization", "bearer $tok"); setRequestProperty("User-Agent", redditAgent()); setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+            setRequestProperty("Authorization", "bearer $tok"); setRequestProperty("User-Agent", if (own != null) redditAgent() else app.booper.engine.Engine.DESKTOP_UA); setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
         }
         cn.outputStream.use { it.write("$form&api_type=json".toByteArray()) }
         cn.responseCode in 200..299
@@ -329,11 +331,65 @@ private suspend fun plain(path: String): String? {
     }
 }
 
+/** When Reddit's own page was last opened just to get a new token. */
+@Volatile private var tokenPageAt = 0L
+private val tokenPage = kotlinx.coroutines.sync.Mutex()
+/** The token Reddit's website keeps in the signed-in session and uses itself; null without a session. It runs for a day and the page renews it. */
+private suspend fun webToken(): String? {
+    fun read(c: String) = c.split(';').map { it.trim() }.firstOrNull { it.startsWith("token_v2=") }?.substringAfter('=')?.takeIf { t ->
+        // the middle part says until when it is good
+        val until = runCatching { JSONObject(String(android.util.Base64.decode(t.split('.')[1], android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP))).optDouble("exp") }.getOrDefault(0.0)
+        until * 1000 > System.currentTimeMillis() + 60_000
+    }
+    val c = redditCookie()
+    if ("reddit_session" !in c) return null
+    read(c)?.let { return it }
+    return tokenPage.withLock {
+        read(redditCookie()) ?: run {
+            if (System.currentTimeMillis() - tokenPageAt < 10 * 60_000L) return@run null
+            tokenPageAt = System.currentTimeMillis()
+            openReddit(12_000) { read(redditCookie()) }
+        }
+    }
+}
+/** Opens Reddit's website out of sight, as the signed-in session, until [ready] has what it wants or the time is up. */
+@android.annotation.SuppressLint("SetJavaScriptEnabled")
+private suspend fun <T : Any> openReddit(ms: Long, ready: suspend (android.webkit.WebView) -> T?): T? = withContext(Dispatchers.Main) {
+    val w = android.webkit.WebView(app.booper.engine.Engine.appContext())
+    redditAcc()?.let { app.booper.engine.Engine.useProfile(w, it) }
+    try {
+        w.settings.javaScriptEnabled = true; w.settings.domStorageEnabled = true
+        w.settings.userAgentString = app.booper.engine.Engine.DESKTOP_UA
+        w.webViewClient = android.webkit.WebViewClient()
+        w.loadUrl("https://www.reddit.com/")
+        kotlinx.coroutines.withTimeoutOrNull(ms) {
+            var r: T? = null
+            while (r == null) { kotlinx.coroutines.delay(500); r = ready(w) }
+            r
+        }
+    } finally { w.destroy() }
+}
+/** The same page from Reddit's API, asked with the session's own token. Null when there is none or it is refused. */
+private suspend fun bearer(path: String): String? {
+    val tok = webToken() ?: return null
+    return withContext(Dispatchers.IO) {
+        runCatching {
+            val to = if (path.startsWith("api/me.json")) "api/v1/me" else path.replaceFirst(".json", "")
+            val cn = java.net.URL("https://oauth.reddit.com/$to").openConnection() as java.net.HttpURLConnection
+            try {
+                cn.connectTimeout = 8000; cn.readTimeout = 15000
+                cn.setRequestProperty("Authorization", "Bearer $tok"); cn.setRequestProperty("User-Agent", app.booper.engine.Engine.DESKTOP_UA); cn.setRequestProperty("Accept", "application/json")
+                if (cn.responseCode == 200) cn.inputStream.bufferedReader().readText() else null
+            } finally { cn.disconnect() }
+        }.getOrNull()?.takeIf { t -> t.trimStart().let { it.startsWith("[") || it.startsWith("{") } && ("\"data\"" in t || path.startsWith("api/me.json")) }
+    }
+}
+
 /** Several Reddit JSON pages at once, asked by one signed-in page; null for the ones it did not get. */
 @android.annotation.SuppressLint("SetJavaScriptEnabled")
 private suspend fun webJsons(paths: List<String>): List<String?> {
-    val got = plain(paths.first()) ?: return webAll(paths)
-    val rest = kotlinx.coroutines.coroutineScope { paths.drop(1).map { p -> async { plain(p) } }.map { it.await() } }
+    val got = plain(paths.first()) ?: bearer(paths.first()) ?: return webAll(paths)
+    val rest = kotlinx.coroutines.coroutineScope { paths.drop(1).map { p -> async { plain(p) ?: bearer(p) } }.map { it.await() } }
     val all = listOf<String?>(got) + rest
     val missing = paths.indices.filter { all[it] == null }
     if (missing.isEmpty()) return all
@@ -370,7 +426,7 @@ private suspend fun webAll(paths: List<String>): List<String?> = withContext(Dis
 private suspend fun redditGet(path: String): String {
     val session = "reddit_session" in redditCookie()
     // an answer without data is a refusal: then the API gets its chance
-    if (session) plain(path)?.let { return it }
+    if (session) (plain(path) ?: bearer(path))?.let { return it }
     if (session) runCatching { val t = webJson("https://old.reddit.com/$path"); if (t.startsWith("[") || "\"data\"" in t) return t }
     return withContext(Dispatchers.IO) {
         val tok = redditToken()
@@ -673,20 +729,20 @@ private suspend fun fill(cache: FeedState, q: FeedAsk, reset: Boolean, quiet: Bo
         if (mine != cache.turn || (wantRd && q.rd != redditAcc())) return
         // nothing came: what is there stays
         if (reset && errs.isNotEmpty() && fresh.isEmpty() && fromReddit.isEmpty() && fromLemmy.isEmpty()) { if (!quiet || posts.isEmpty()) cache.err.value = errs.joinToString("\n"); return }
-        if (reset && !quiet) {
-            posts.clear()
-            // searching for words or a person shows everything, the feeds leave out what was seen
-            val feed = q.query.isBlank() || word.startsWith("r/", true) || word.startsWith("c/", true)
-            cache.hiddenSeen.value = if (hideSeen && feed) SeenPosts.all() else emptySet()
-            cache.list.requestScrollToItem(0)
-        }
+        // searching for words or a person shows everything, the feeds leave out what was seen
+        val feed = q.query.isBlank() || word.startsWith("r/", true) || word.startsWith("c/", true)
+        val old = if (hideSeen && feed) SeenPosts.all() else emptySet()
+        if (reset && !quiet) { posts.clear(); cache.list.requestScrollToItem(0) }
+        // an empty list has nothing on the screen yet: whatever was seen before stays away, however it is filled
+        if (posts.isEmpty()) cache.hiddenSeen.value = old
         // "new" goes by time; the other orders keep each network's ranking and spread the two evenly
         val page = if (q.sort == "new") (fresh + fromReddit + fromLemmy).sortedByDescending { it.ts } else {
             fun spread(l: List<FeedPost>) = l.mapIndexed { i, p -> (i + 0.5f) / l.size to p }
             (spread(fromReddit) + spread(fromLemmy) + spread(fresh.sortedByDescending { it.ts })).sortedBy { it.first }.map { it.second }
         }
         val have = posts.mapTo(HashSet()) { it.id }
-        val new = page.filter { have.add(it.id) }
+        // one that was seen meanwhile in another list or order does not come back in this one
+        val new = page.filter { it.id !in old && have.add(it.id) }
         if (reset && quiet) {
             // right below what is on the screen, so nothing moves under the finger
             val on = cache.list.layoutInfo.visibleItemsInfo.mapNotNullTo(HashSet()) { it.key as? String }
@@ -765,8 +821,9 @@ internal object FeedCache {
             val m = p.getJSONArray(6)
             FeedPost(p.getString(0), p.getString(1), p.getString(2), p.getString(3), p.getLong(4), p.getLong(5), (0 until m.length()).map { k -> m.getString(k).let { FeedMedia(it.drop(1), it[0] == 'v') } },
                 Network.of(p.getString(7)), p.getString(8), p.getString(9), p.getBoolean(10), p.getString(11), p.getBoolean(12), p.getString(13), p.getBoolean(14), p.getBoolean(15), p.getLong(16), p.optString(17)) } }.getOrDefault(emptyList())
-        if (l.isEmpty() || f.at != 0L) return
+        if (f.at != 0L) return
         f.hiddenSeen.value = if (app.booper.data.Prefs.v.feedHideSeen) SeenPosts.all() else emptySet()
+        if (l.isEmpty()) return
         f.posts.clear(); f.posts.addAll(l.distinctBy { it.id })
         f.igNext.value = o.optString("ig"); f.igMore.value = o.optBoolean("igm"); f.rdMore.value = o.optBoolean("rdm"); f.lmNext.value = o.optString("lm"); f.lmMore.value = o.optBoolean("lmm")
         f.at = o.optLong("at")
@@ -883,9 +940,8 @@ fun FeedScreen() {
         if (src == "dc" || src == "gh" || src == "tt" || src == "fo") return@LaunchedEffect
         if (cache.at == 0L && query.isBlank()) FeedCache.restore(cache)
         // back after a while: what was seen is gone, the rest is there at once
-        if (cache.leftAt > 0L && query.isBlank() && s.feedHideSeen && System.currentTimeMillis() - cache.leftAt > 10 * 60_000L) {
-            val seen = SeenPosts.all()
-            if (posts.any { it.id !in seen && fits(it) }) { cache.hiddenSeen.value = seen; cache.list.requestScrollToItem(0) }
+        if (cache.leftAt > 0L && query.isBlank() && s.feedHideSeen && System.currentTimeMillis() - cache.leftAt > 20_000L) {
+            cache.hiddenSeen.value = SeenPosts.all(); cache.list.requestScrollToItem(0)
         }
         if (posts.isEmpty()) load(true)
         // new ones are fetched without a wheel and wait below what is on the screen
@@ -914,7 +970,10 @@ fun FeedScreen() {
         if (FeedCache.leftAt > 0 && System.currentTimeMillis() - FeedCache.leftAt > 5 * 60_000L) Places.forget()
         onDispose { FeedCache.leftAt = System.currentTimeMillis() }
     }
-    androidx.compose.runtime.DisposableEffect(cache) { onDispose { cache.leftAt = System.currentTimeMillis(); if (query.isBlank() || cache.name.endsWith("|")) FeedCache.save(cache) } }
+    androidx.compose.runtime.DisposableEffect(cache) { onDispose {
+        // a picture or the comments opened on top: the list is still being read and keeps its place
+        val over = Screen.Feed in Nav.stack && Nav.top != Screen.Feed
+        cache.leftAt = if (over) 0L else System.currentTimeMillis(); if (query.isBlank() || cache.name.endsWith("|")) FeedCache.save(cache) } }
     val state = cache.list
     // near the end of the list pages are fetched until there is something new to show: a page may hold only seen or filtered posts
     LaunchedEffect(state, key, src, suggest, s.feedNsfwMix, kind) {

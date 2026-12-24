@@ -554,7 +554,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
             }) { Text(L("Send")) } },
             dismissButton = { TextButton({ large = null }) { Text(L("Cancel")) } })
     }
-    fun sendBytes(uri: Uri, forcedMime: String? = null, caption: String = text.trim(), once: Boolean = false) = scope.launch {
+    fun sendBytes(uri: Uri, forcedMime: String? = null, caption: String = text.trim(), once: Boolean = false, answer: String = "") = scope.launch {
         val cr = ctx.contentResolver
         val mime = forcedMime ?: cr.getType(uri) ?: "application/octet-stream"
         // too large for one message: offered in parts, before it is read into memory
@@ -590,7 +590,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
         }
         if (bytes.size > 90 * 1024 * 1024) { Toast.makeText(ctx, L("File too large"), Toast.LENGTH_SHORT).show(); return@launch }
         val name = displayName(ctx, uri).let { if (turned) it.substringBeforeLast('.') + ".jpg" else it }
-        Engine.sendFile(key, name, outMime, bytes, caption, once = once); replied = true
+        Engine.sendFile(key, name, outMime, bytes, caption, once = once, replyTo = answer); replied = true
     }
     LaunchedEffect(key) {
         // content shared into Booper from another app
@@ -674,6 +674,8 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
             if (g == null) Toast.makeText(ctx, L("Could not trim. Nothing was sent."), Toast.LENGTH_SHORT).show() else { voiceCut = p to g; then(g) }
         }
     }
+    /** The message being answered, when it belongs to the account that sends. */
+    fun answered() = reply?.takeIf { sk(it).substringBefore('|') == key.substringBefore('|') }?.id ?: ""
     fun sendVoice() {
         Voice.stop()
         if (acc?.network == Network.INSTAGRAM && !recAac) { Toast.makeText(ctx, L("Record it again for Instagram"), Toast.LENGTH_SHORT).show(); return }
@@ -683,9 +685,9 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
             // ten times a second, which is how Instagram draws it
             val levels = org.json.JSONArray((0 until (w.size * 8 / 10).coerceAtLeast(1)).map { i -> "%.3f".format(java.util.Locale.US, w.getOrElse(i * 10 / 8) { 0.1f }).toDouble() })
             if (acc?.network == Network.INSTAGRAM) {
-                Engine.sendFile(key, "voice.m4a", "audio/mp4", f.readBytes(), "", levels.toString())
-            } else Engine.sendFile(key, "voice.ogg", "audio/ogg; codecs=opus", f.readBytes(), "", if (acc?.network == Network.WHATSAPP && w.isNotEmpty()) levels.toString() else "", once = Ui.viewOnce)
-            Ui.viewOnce = false
+                Engine.sendFile(key, "voice.m4a", "audio/mp4", f.readBytes(), "", levels.toString(), replyTo = answered())
+            } else Engine.sendFile(key, "voice.ogg", "audio/ogg; codecs=opus", f.readBytes(), "", if (acc?.network == Network.WHATSAPP && w.isNotEmpty()) levels.toString() else "", once = Ui.viewOnce, replyTo = answered())
+            Ui.viewOnce = false; reply = null
             voiceDraft = null; recWave.clear()
         }
     }
@@ -695,7 +697,8 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
         editing?.let { em -> if (t.isNotEmpty()) Native.editMsg(sk(em), em.id, t); editing = null; text = ""; return }
         if (pending.isNotEmpty()) {
             val once = Ui.viewOnce; Ui.viewOnce = false
-            pending.forEachIndexed { i, (u, m) -> sendBytes(u, m, if (i == 0) t else "", once) }
+            val to = answered()
+            pending.forEachIndexed { i, (u, m) -> sendBytes(u, m, if (i == 0) t else "", once, if (i == 0) to else "") }
             pending = emptyList(); text = ""; reply = null; return
         }
         if (t.isEmpty()) return
@@ -704,7 +707,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
             quotes = emptyList()
             Engine.send(key, "$cited\n$t"); replied = true; text = ""; reply = null; Ui.setDraft(key, ""); return
         }
-        Engine.send(key, t, reply?.takeIf { sk(it).substringBefore('|') == key.substringBefore('|') }?.id ?: ""); replied = true
+        Engine.send(key, t, answered()); replied = true
         text = ""; reply = null; Ui.setDraft(key, "")
     }
 
@@ -1102,7 +1105,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                             Text(listOf(if (msg.date.isNotBlank()) dateLabel(msg.date) else "", msg.time).filter { it.isNotBlank() }.joinToString(" "), Modifier.padding(horizontal = 6.dp, vertical = 4.dp), fontSize = 11.sp, color = Color.White.copy(alpha = 0.85f), letterSpacing = 0.3.sp)
                             if (msg.out) { Ticks(msg.seen || msg.delivered, if (msg.seen) Color.White else Color(0xFF6B6B70)); Spacer(Modifier.width(6.dp)) }
                         }
-                        ReceiptMenu(msg, info) { info = false }
+                        ReceiptMenu(msg, sk(msg), info) { info = false }
                     }
                     Row(Modifier.clip(RoundedCornerShape(24.dp)).background(Color.Black).padding(horizontal = 6.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                         s.emojis().forEach { e ->
@@ -1489,7 +1492,7 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
                         Text(msg.time, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         if (msg.out) Ticks(msg.seen || msg.delivered, if (msg.seen) Color.White else Color(0xFF6B6B70))
                     }
-                    if (msg.out) ReceiptMenu(msg, info) { info = false }
+                    if (msg.out) ReceiptMenu(msg, chatKey, info) { info = false }
                 }
             }
         }
@@ -2451,31 +2454,6 @@ private fun QuoteBox(text: String, orig: Message?, mv: Int, modifier: Modifier, 
         if (pic != null) Box(Modifier.padding(start = 10.dp).size(56.dp).clip(RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
             AsyncImage(pic, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             if (md?.type == "video") Icon(Icons.Outlined.PlayArrow, null, tint = Color.White)
-        }
-    }
-}
-
-@Composable
-private fun ReceiptMenu(msg: Message, open: Boolean, onClose: () -> Unit) {
-    DropdownMenu(open, onClose, shape = RoundedCornerShape(20.dp), containerColor = Color.Black, tonalElevation = 0.dp, border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF3A3A3C))) {
-        val (d, r) = Native.receiptTimes[msg.id] ?: (0L to 0L)
-        // today only the time is told, with the seconds while it is within the last hour
-        fun told(x: Long): String {
-            val today = java.util.Calendar.getInstance(); val then = java.util.Calendar.getInstance().apply { timeInMillis = x }
-            val same = today.get(java.util.Calendar.YEAR) == then.get(java.util.Calendar.YEAR) && today.get(java.util.Calendar.DAY_OF_YEAR) == then.get(java.util.Calendar.DAY_OF_YEAR)
-            val pattern = if (!same) "dd.MM.yyyy HH:mm" else if (today.timeInMillis - x < 3_600_000L) "HH:mm:ss" else "HH:mm"
-            return java.text.SimpleDateFormat(pattern, java.util.Locale.getDefault()).format(java.util.Date(x))
-        }
-        // an unknown time is before their next message: they had it on the screen by then
-        val next = remember(msg.id) { if (r > 0 && d > 0) 0L else Store.messages.value.values.firstOrNull { l -> l.any { it.id == msg.id } }.orEmpty().filter { !it.out && it.ts > msg.ts }.minOfOrNull { it.ts } ?: 0L }
-        fun t(x: Long, known: Boolean) = if (x > 0) told(x) else if (known && next > 0) "≤ " + told(next) else if (known) "N/A" else "—"
-        Column(Modifier.padding(horizontal = 18.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            listOf(Triple(L("Sent at"), t(msg.ts, true), 0), Triple(L("Delivered at"), t(d, msg.delivered || msg.seen), 1), Triple(L("Read at"), t(r, msg.seen), 2)).forEach { (label, time, n) ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.width(26.dp)) { Ticks(n > 0, if (n == 2) Color.White else Color(0xFF8E8E93)) }
-                    Text(label, Modifier.width(116.dp), fontSize = 14.sp, color = Color(0xFFB0B0B4)); Text(time, fontSize = 14.sp, color = Color.White)
-                }
-            }
         }
     }
 }

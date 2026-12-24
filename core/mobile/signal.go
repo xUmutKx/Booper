@@ -84,6 +84,7 @@ CREATE INDEX IF NOT EXISTS booper_msg_chat ON booper_msg(chat, ts);
 CREATE INDEX IF NOT EXISTS booper_msg_rev ON booper_msg(rev);
 CREATE INDEX IF NOT EXISTS booper_msg_ts ON booper_msg(ts);
 CREATE TABLE IF NOT EXISTS booper_chat (chat TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', avatar TEXT NOT NULL DEFAULT '', timer INTEGER NOT NULL DEFAULT 0, timerver INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS booper_receipt (id TEXT NOT NULL, who TEXT NOT NULL, dl INTEGER NOT NULL DEFAULT 0, seen INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (id, who));
 `
 
 // open prepares the database; the client exists only once the device is linked.
@@ -877,6 +878,16 @@ func (a *sgAccount) receipt(e *events.Receipt) {
 			continue
 		}
 		done := level == "read"
+		if sgGroup(chat) {
+			now := time.Now().UnixMilli()
+			if done {
+				_, _ = a.db.Exec(putReceipt, id, e.Sender.String(), 0, now)
+			} else {
+				_, _ = a.db.Exec(putReceipt, id, e.Sender.String(), now, 0)
+			}
+			// an open list of readers is brought up to date
+			emit("receipt", a.id, map[string]any{"chat": chat, "ids": []string{}, "level": level})
+		}
 		if done && sgGroup(chat) {
 			// in a group it counts as read once everybody has read it
 			_, _ = a.db.Exec(`UPDATE booper_msg SET readers=readers+1 WHERE id=?`, id)
@@ -1353,6 +1364,10 @@ func (a *sgAccount) sendMedia(ctx context.Context, chat, mime, name string, data
 		f.Width, f.Height = proto.Uint32(uint32(c.Width)), proto.Uint32(uint32(c.Height))
 	}
 	m := &signalpb.DataMessage{Attachments: []*signalpb.AttachmentPointer{f}}
+	answers, quoted := replyIn(ctx).ID, ""
+	if answers != "" {
+		quoted = a.quote(m, chat, answers)
+	}
 	if err = a.write(ctx, cli, m, caption); err != nil {
 		return "", err
 	}
@@ -1368,7 +1383,7 @@ func (a *sgAccount) sendMedia(ctx context.Context, chat, mime, name string, data
 	if md.Type == "video" {
 		md.Src = "bm:" + key + ".thumb.jpg"
 	}
-	return a.sent(cli, chat, m, jMsg{Text: caption, Media: []jMedia{md}}), nil
+	return a.sent(cli, chat, m, jMsg{Text: caption, QID: answers, Quote: quoted, Media: []jMedia{md}}), nil
 }
 
 func (a *sgAccount) markRead(chat string) {

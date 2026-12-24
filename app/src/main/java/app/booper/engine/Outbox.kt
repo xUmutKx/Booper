@@ -67,7 +67,7 @@ object Outbox {
                 items += item
                 val d = java.util.Date(now)
                 fun at(p: String) = java.text.SimpleDateFormat(p, java.util.Locale.US).format(d)
-                Store.setMessages(key, old + Message(item.pid, true, text, at("HH:mm"), date = at("dd.MM.yyyy"), ts = now))
+                Store.setMessages(key, old + Message(item.pid, true, text, at("HH:mm"), date = at("dd.MM.yyyy"), ts = now, replyId = item.reply))
             }
             save(); pump()
         }

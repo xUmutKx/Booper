@@ -26,11 +26,9 @@ func StarMessage(acc, network, chat, msgID string, out, on bool) error {
 	if out && a.client.Store.ID != nil {
 		sender = a.client.Store.ID.ToNonAD()
 	} else {
-		a.mu.Lock()
-		if s, ok := a.senders[msgID]; ok {
+		if s, ok := a.senderOf(msgID); ok {
 			sender = s
 		}
-		a.mu.Unlock()
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()

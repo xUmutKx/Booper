@@ -1624,6 +1624,9 @@ func (a *dcAccount) sendText(chat, text, replyTo string) (string, error) {
 func (a *dcAccount) sendMedia(ctx context.Context, chat, mime, name string, data []byte, caption string) (string, error) {
 	_, ch := dcSplit(chat)
 	in := map[string]any{"content": a.address(ch, caption), "nonce": dcNonce(), "tts": false, "flags": 0}
+	if r := replyIn(ctx).ID; r != "" {
+		in["message_reference"] = map[string]any{"channel_id": ch, "message_id": r}
+	}
 	file := map[string]any{"id": "0", "filename": name}
 	if strings.HasPrefix(mime, "audio/") && bytes.HasPrefix(data, []byte("OggS")) && caption == "" {
 		in["flags"] = 1 << 13 // a voice message

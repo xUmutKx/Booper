@@ -987,6 +987,9 @@ func (a *tgAccount) sendMediaCtx(ctx context.Context, chat, mime, name string, d
 	if e := a.tagged(chat, caption); len(e) > 0 {
 		req.SetEntities(e)
 	}
+	if id, err := strconv.Atoi(replyIn(ctx).ID); err == nil && id > 0 {
+		req.SetReplyTo(&tg.InputReplyToMessage{ReplyToMsgID: id})
+	}
 	_, err = a.api.MessagesSendMedia(ctx, req)
 	if err != nil {
 		return "", err

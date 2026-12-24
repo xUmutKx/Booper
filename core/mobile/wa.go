@@ -53,6 +53,11 @@ type waAccount struct {
 	caller   *meowcaller.Client
 	voices   map[string]*waVoice // calls whose sound can run through Booper
 	liveFrom time.Time           // when the live location being shared was started
+
+	rowMu    sync.Mutex // rows waiting to be written together
+	rows     []waRow
+	rowTimer *time.Timer
+	crowds   map[string]waCrowd // group -> its members
 }
 
 func waEnsure(acc string) *waAccount {
@@ -83,6 +88,11 @@ func (a *waAccount) init() error {
 	if err = container.Upgrade(ctx); err != nil {
 		return fmt.Errorf("db upgrade: %w", err)
 	}
+	if _, err = db.ExecContext(ctx, waTables); err != nil {
+		return fmt.Errorf("db upgrade: %w", err)
+	}
+	_, _ = db.ExecContext(ctx, `DELETE FROM booper_quote WHERE rowid < (SELECT MAX(rowid) FROM booper_quote) - 20000`)
+	_, _ = db.ExecContext(ctx, `DELETE FROM booper_receipt WHERE MAX(dl, seen) < ?`, time.Now().AddDate(0, -3, 0).UnixMilli())
 	device, err := container.GetFirstDevice(ctx)
 	if err != nil {
 		return err
@@ -399,6 +409,10 @@ func (a *waAccount) handle(evt any) {
 		alt := types.EmptyJID
 		if !e.IsGroup {
 			alt = e.SenderAlt
+		} else if !e.IsFromMe && (e.Type == types.ReceiptTypeRead || e.Type == types.ReceiptTypePlayed) {
+			a.received(e.MessageIDs, e.Sender, e.SenderAlt, 0, e.Timestamp.UnixMilli())
+		} else if !e.IsFromMe && e.Type == types.ReceiptTypeDelivered {
+			a.received(e.MessageIDs, e.Sender, e.SenderAlt, e.Timestamp.UnixMilli(), 0)
 		}
 		switch e.Type {
 		case types.ReceiptTypeRead, types.ReceiptTypePlayed:
@@ -655,6 +669,15 @@ func (a *waAccount) historySync(e *events.HistorySync) {
 					m.Dl = st >= waWeb.WebMessageInfo_DELIVERY_ACK
 					m.Seen = st >= waWeb.WebMessageInfo_READ
 					for _, r := range hm.GetMessage().GetUserReceipt() {
+						if who, err := types.ParseJID(r.GetUserJID()); err == nil && !who.IsEmpty() && jid.Server == types.GroupServer {
+							read := r.GetReadTimestamp()
+							if read == 0 {
+								read = r.GetPlayedTimestamp()
+							}
+							if d := r.GetReceiptTimestamp(); d > 0 || read > 0 {
+								a.received([]string{m.ID}, who, types.EmptyJID, d*1000, read*1000)
+							}
+						}
 						if t := r.GetReceiptTimestamp() * 1000; t > 0 && (m.DlAt == 0 || t < m.DlAt) {
 							m.DlAt = t
 						}
@@ -786,6 +809,7 @@ func (a *waAccount) toMsg(e *events.Message) (jMsg, bool) {
 		a.last[e.Info.Chat.String()] = [2]string{e.Info.ID, e.Info.Sender.String()}
 	}
 	a.mu.Unlock()
+	a.keep(e.Info.ID, e.Info.Sender, msg, e.IsViewOnce || viewOnceFlag(msg))
 	text, quote := textOf(msg)
 	m := jMsg{ID: e.Info.ID, Out: e.Info.IsFromMe, Text: text, Quote: quote, Time: hm(e.Info.Timestamp), Date: dmy(e.Info.Timestamp), TS: e.Info.Timestamp.UnixMilli()}
 	if e.Info.IsGroup && !e.Info.IsFromMe {
@@ -925,6 +949,10 @@ func (a *waAccount) fetch(name string, dl whatsmeow.DownloadableMessage, thumb [
 func parseJID(chat string) (types.JID, error) { return types.ParseJID(chat) }
 
 func (a *waAccount) sendText(chat, text, replyTo string) (string, error) {
+	return a.sendReply(chat, text, jReply{ID: replyTo})
+}
+
+func (a *waAccount) sendReply(chat, text string, r jReply) (string, error) {
 	if err := a.init(); err != nil {
 		return "", err
 	}
@@ -933,26 +961,21 @@ func (a *waAccount) sendText(chat, text, replyTo string) (string, error) {
 		return "", err
 	}
 	wire, who := waTagged(a.id, chat, text)
+	ci, quoted := a.quoteFor(jid, r)
+	if ci != nil {
+		ci.MentionedJID = who.GetMentionedJID()
+		who = ci
+	}
 	msg := &waE2E.Message{Conversation: proto.String(text)}
 	if who != nil {
 		msg = &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: proto.String(wire), ContextInfo: who}}
-	}
-	if replyTo != "" {
-		a.mu.Lock()
-		sender := a.senders[replyTo]
-		a.mu.Unlock()
-		ci := &waE2E.ContextInfo{StanzaID: proto.String(replyTo), QuotedMessage: &waE2E.Message{Conversation: proto.String("")}}
-		if !sender.IsEmpty() {
-			ci.Participant = proto.String(sender.String())
-		}
-		ci.MentionedJID = who.GetMentionedJID()
-		msg = &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: proto.String(wire), ContextInfo: ci}}
 	}
 	resp, err := a.client.SendMessage(context.Background(), jid, msg)
 	if err != nil {
 		return "", err
 	}
-	m := jMsg{ID: resp.ID, Out: true, Text: text, Time: hm(resp.Timestamp), Date: dmy(resp.Timestamp), TS: resp.Timestamp.UnixMilli()}
+	a.sentOut(resp.ID, msg, false)
+	m := jMsg{ID: resp.ID, Out: true, Text: text, Quote: quoted, QID: ci.GetStanzaID(), Time: hm(resp.Timestamp), Date: dmy(resp.Timestamp), TS: resp.Timestamp.UnixMilli()}
 	emit("message", a.id, map[string]any{"chat": chat, "msg": m})
 	emit("chat", a.id, map[string]any{"chat": jChat{ID: chat, Preview: text, Time: clock(resp.Timestamp), TS: m.TS}})
 	return resp.ID, nil
@@ -1022,6 +1045,11 @@ func (a *waAccount) sendMediaCtx(ctx context.Context, chat, mime, name string, d
 	ln := proto.Uint64(uint64(len(data)))
 	shown := caption
 	caption, who := waTagged(a.id, chat, caption)
+	ci, quoted := a.quoteFor(jid, replyIn(ctx))
+	if ci != nil {
+		ci.MentionedJID = who.GetMentionedJID()
+		who = ci
+	}
 	switch kind {
 	case "image":
 		msg = &waE2E.Message{ImageMessage: &waE2E.ImageMessage{ContextInfo: who, Caption: proto.String(caption), Mimetype: proto.String(mime), URL: &up.URL, DirectPath: &up.DirectPath,
@@ -1031,7 +1059,7 @@ func (a *waAccount) sendMediaCtx(ctx context.Context, chat, mime, name string, d
 			MediaKey: up.MediaKey, FileEncSHA256: up.FileEncSHA256, FileSHA256: up.FileSHA256, FileLength: ln, ViewOnce: proto.Bool(viewOnce), GifPlayback: proto.Bool(gif)}}
 	case "audio":
 		ptt := voice
-		am := &waE2E.AudioMessage{Mimetype: proto.String(mime), PTT: proto.Bool(ptt), URL: &up.URL, DirectPath: &up.DirectPath,
+		am := &waE2E.AudioMessage{ContextInfo: who, Mimetype: proto.String(mime), PTT: proto.Bool(ptt), URL: &up.URL, DirectPath: &up.DirectPath,
 			MediaKey: up.MediaKey, FileEncSHA256: up.FileEncSHA256, FileSHA256: up.FileSHA256, FileLength: ln}
 		if ptt {
 			// WhatsApp refuses to download a voice note without its exact opus mimetype and length
@@ -1091,7 +1119,8 @@ func (a *waAccount) sendMediaCtx(ctx context.Context, chat, mime, name string, d
 	key := "wa_" + safe(resp.ID)
 	caption = shown
 	once := viewOnce && (kind == "image" || kind == "video" || kind == "audio")
-	m := jMsg{ID: resp.ID, Out: true, VO: once, Text: caption, Time: hm(resp.Timestamp), Date: dmy(resp.Timestamp), TS: resp.Timestamp.UnixMilli()}
+	a.sentOut(resp.ID, msg, once)
+	m := jMsg{ID: resp.ID, Out: true, VO: once, Text: caption, Quote: quoted, QID: ci.GetStanzaID(), Time: hm(resp.Timestamp), Date: dmy(resp.Timestamp), TS: resp.Timestamp.UnixMilli()}
 	ext := map[string]string{"image": ".jpg", "video": ".mp4", "audio": ".ogg"}[kind]
 	if ext != "" {
 		_ = os.WriteFile(mediaPath(key+ext), data, 0o600)
@@ -1138,9 +1167,7 @@ func (a *waAccount) react(chat, msgID, emoji string) {
 		}
 		return
 	}
-	a.mu.Lock()
-	sender, ok := a.senders[msgID]
-	a.mu.Unlock()
+	sender, ok := a.senderOf(msgID)
 	if !ok {
 		sender = jid
 	}

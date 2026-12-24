@@ -46,11 +46,9 @@ func PinMessage(acc, network, chat, msgID string, out, on bool) error {
 		if out && a.client.Store.ID != nil {
 			sender = a.client.Store.ID.ToNonAD()
 		} else {
-			a.mu.Lock()
-			if s, ok := a.senders[msgID]; ok {
+			if s, ok := a.senderOf(msgID); ok {
 				sender = s
 			}
-			a.mu.Unlock()
 		}
 		kind, lasts := waE2E.PinInChatMessage_PIN_FOR_ALL, uint32(30*24*3600)
 		if !on {

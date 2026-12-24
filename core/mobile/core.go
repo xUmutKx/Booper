@@ -594,6 +594,7 @@ func SendMediaC(token, acc, network, chat, mime, name string, data []byte, capti
 		upMu.Unlock()
 		cancel()
 	}()
+	ctx = withReply(ctx, token)
 	switch network {
 	case "whatsapp":
 		return waEnsure(acc).sendMediaCtx(ctx, chat, mime, name, data, caption, viewOnce)

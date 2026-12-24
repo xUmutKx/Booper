@@ -589,8 +589,8 @@ object Engine {
         main.postDelayed({ val ok = runCatching { send(key, text); markRead(key) }.isSuccess; done(ok) }, 600)
     }
 
-    fun sendFile(key: String, name: String, mime: String, bytes: ByteArray, caption: String, wave: String = "", once: Boolean = false) {
-        if (kind(key) == Kind.NATIVE) { Native.sendMedia(key, mime, name, bytes, caption, wave, once); return }
+    fun sendFile(key: String, name: String, mime: String, bytes: ByteArray, caption: String, wave: String = "", once: Boolean = false, replyTo: String = "") {
+        if (kind(key) == Kind.NATIVE) { Native.sendMedia(key, mime, name, bytes, caption, wave, once, replyTo); return }
         val acc = key.substringBefore('|')
         val b64 = Base64.encodeToString(if (Store.hidePlace && (mime.contains("image/") || mime.contains("video/"))) PlaceFree.clean(bytes) else bytes, Base64.NO_WRAP)
         // the page sends to the chat that is open in it: open the right one first

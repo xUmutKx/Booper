@@ -101,6 +101,24 @@ data class StoryGroup(val who: String, val net: String, val items: List<Message>
     val network get() = app.booper.data.Network.entries.firstOrNull { it.title == net }
     val last get() = items.maxOf { it.ts }
     val hidden get() = who in hiddenStories()
+    /** Everything in it was looked at here; one new item makes it new again. */
+    val seen get() = items.all { storySeen(it) }
+}
+
+/** Story items that were on the screen, by a name that stays the same: known only on this phone, nobody is told. */
+private val seenItems by lazy {
+    androidx.compose.runtime.mutableStateMapOf<String, Boolean>().also { map ->
+        val sp = seenPrefs(); val old = System.currentTimeMillis() - 3 * 24 * 3600_000L; val e = sp.edit()
+        sp.all.forEach { (k, v) -> if ((v as? Long ?: 0L) < old) e.remove(k) else map[k] = true }
+        e.apply()
+    }
+}
+private fun seenPrefs() = app.booper.engine.Engine.appContext().getSharedPreferences("booper_stories_seen", 0)
+private fun seenKey(m: Message) = storyExtra[m.id]?.let { x -> x.key.ifBlank { m.sender + "_" + m.ts } } ?: m.id
+private fun storySeen(m: Message) = seenItems[seenKey(m)] == true
+private fun markStory(m: Message) {
+    val k = seenKey(m)
+    if (seenItems.put(k, true) != true) seenPrefs().edit().putLong(k, System.currentTimeMillis()).apply()
 }
 
 private fun storyPrefs() = app.booper.engine.Engine.appContext().getSharedPreferences("booper", 0)
@@ -154,7 +172,8 @@ fun storyGroups(): List<StoryGroup> {
     return out.sortedByDescending { it.last }
 }
 
-fun sortStories(l: List<StoryGroup>) = l.sortedWith(compareBy<StoryGroup> { it.hidden }.thenByDescending { isPinnedPerson(it.who) }.thenByDescending { it.last })
+/** New ones first, then the muted people, and what was looked at already behind them. */
+fun sortStories(l: List<StoryGroup>) = l.sortedWith(compareBy<StoryGroup> { it.seen }.thenBy { it.hidden }.thenByDescending { isPinnedPerson(it.who) }.thenByDescending { it.last })
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
@@ -163,8 +182,9 @@ fun StoriesScreen() {
     var ig by remember { mutableStateOf(listOf<StoryGroup>()) }
     var hv by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) { ig = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { igStoryGroups() } }
-    val groups = remember(msgs, ig, hv, pinned.value) { sortStories(storyGroups() + ig) }
-    var open by remember { mutableStateOf<Int?>(null) }
+    val groups = remember(msgs, ig, hv, pinned.value, seenItems.size) { sortStories(storyGroups() + ig) }
+    // the list as it was when it was opened: what gets seen moves in the list behind the viewer
+    var open by remember { mutableStateOf<Pair<List<StoryGroup>, Int>?>(null) }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null) }
@@ -174,9 +194,9 @@ fun StoriesScreen() {
         LazyColumn(contentPadding = WindowInsets.navigationBars.asPaddingValues()) {
             items(groups.size) { i ->
                 val g = groups[i]
-                Row(Modifier.fillMaxWidth().combinedClickable(onClick = { open = i }, onLongClick = { toggleHiddenStory(g.who); hv++ })
+                Row(Modifier.fillMaxWidth().combinedClickable(onClick = { open = groups to i }, onLongClick = { toggleHiddenStory(g.who); hv++ })
                     .graphicsLayer { alpha = if (g.hidden) 0.4f else 1f }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    StoryRing(g.who, 52, g.pic, g.hidden, g.network, g.close)
+                    StoryRing(g.who, 52, g.pic, g.hidden || g.seen, g.network, g.close)
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
                         Text(g.who, fontSize = 17.sp, fontWeight = FontWeight.Medium)
@@ -186,7 +206,7 @@ fun StoriesScreen() {
             }
         }
     }
-    open?.let { i -> StoryViewer(groups, i) { open = null } }
+    open?.let { (l, i) -> StoryViewer(l, i) { open = null } }
 }
 
 @Composable
@@ -209,11 +229,15 @@ fun StoryRing(name: String, size: Int, pic: String? = null, muted: Boolean = fal
 fun StoryViewer(all: List<StoryGroup>, start: Int, onClose: () -> Unit) {
     val groups = remember(all, storyGone.size) { if (storyGone.isEmpty()) all else all.map { g -> g.copy(items = g.items.filterNot { gone(it) }) } }
     var gi by remember { mutableIntStateOf(start) }
-    var ii by remember { mutableIntStateOf(0) }
+    // what was new when this was opened: a person starts at their first new item, and after the new ones it ends
+    val fresh = remember { all.map { x -> x.items.indexOfFirst { !storySeen(it) } } }
+    fun first(i: Int) = fresh.getOrElse(i) { 0 }.coerceAtLeast(0).coerceAtMost((groups.getOrNull(i)?.items?.size ?: 1) - 1).coerceAtLeast(0)
+    var ii by remember { mutableIntStateOf(first(start)) }
     val g = groups.getOrNull(gi) ?: run { onClose(); return }
     val m = g.items.getOrNull(ii) ?: run { onClose(); return }
-    fun next() { if (ii + 1 < g.items.size) ii++ else if (gi + 1 < groups.size) { gi++; ii = 0 } else onClose() }
+    fun next() { if (ii + 1 < g.items.size) ii++ else (gi + 1 until groups.size).firstOrNull { fresh.getOrElse(it) { -1 } >= 0 }?.let { gi = it; ii = first(it) } ?: onClose() }
     fun prev() { if (ii > 0) ii-- else if (gi > 0) { gi--; ii = 0 } }
+    LaunchedEffect(m.id) { markStory(m) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val ctx = androidx.compose.ui.platform.LocalContext.current
     var held by remember { mutableStateOf(false) }
@@ -364,6 +388,9 @@ private val igStoryCache = mutableStateOf(listOf<StoryGroup>())
 /** One person in the line: what of theirs is new. Stories and Instants stay apart inside. */
 private class Circle(val who: String, val story: StoryGroup?, val instant: StoryGroup?, val note: IgNoteRow?) {
     val parts get() = listOfNotNull(story, instant)
+    val seen get() = parts.isNotEmpty() && parts.all { it.seen }
+    /** Its place in the line: new, only a Note, muted, looked at already. */
+    val place get() = if (seen) 3 else if (story?.hidden == true) 2 else if (parts.isEmpty() && !isPinnedPerson(who)) 1 else 0
 }
 
 /** The account that goes by this name on Instagram and is signed in here, else null. */
@@ -437,7 +464,7 @@ fun StoriesRow(instagram: Boolean = false) {
     var ig by igStoryCache
     LaunchedEffect(Unit) { val new = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { igStoryGroups() }; if (new.isNotEmpty()) ig = new }
     var hv by remember { mutableIntStateOf(0) }
-    val groups = remember(msgs, ig, hv, pinned.value) { sortStories(storyGroups() + ig) }
+    val groups = remember(msgs, ig, hv, pinned.value, seenItems.size) { sortStories(storyGroups() + ig) }
     var open by remember { mutableStateOf<Pair<List<StoryGroup>, Int>?>(null) }
     var menu by remember { mutableStateOf<Circle?>(null) }
     var round by remember { mutableIntStateOf(0) }
@@ -455,7 +482,7 @@ fun StoriesRow(instagram: Boolean = false) {
     val line = (groups.map { g -> Circle(g.who, g, if (g.network == app.booper.data.Network.INSTAGRAM) left.remove(g.who.lowercase()) else null, note(g)) } +
         left.values.toList().map { g -> Circle(g.who, null, g, note(g)) }).let { l ->
         // people who only have a Note come last
-        (l + says.values.map { Circle(it.user, null, null, it) }).sortedByDescending { isPinnedPerson(it.who) }
+        (l + says.values.map { Circle(it.user, null, null, it) }).sortedWith(compareBy<Circle> { it.place }.thenByDescending { isPinnedPerson(it.who) })
     }
     val mine = told.firstOrNull { it.mine }
     if (line.isEmpty() && own == null) return
@@ -477,10 +504,10 @@ fun StoriesRow(instagram: Boolean = false) {
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
                     Box(Modifier.padding(top = top).size(58.dp)) {
                         // only Instants: a card instead of a ring; both: the ring, marked with a small card
-                        if (story == null && c.instant != null) Box(Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp)).border(2.dp, Color.White, RoundedCornerShape(16.dp)).padding(4.dp).clip(RoundedCornerShape(12.dp)).background(Color.Black), contentAlignment = Alignment.Center) {
+                        if (story == null && c.instant != null) Box(Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp)).border(2.dp, if (c.seen) Color.Gray else Color.White, RoundedCornerShape(16.dp)).padding(4.dp).clip(RoundedCornerShape(12.dp)).background(Color.Black), contentAlignment = Alignment.Center) {
                             Text(c.who.take(1).uppercase(), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 22.sp)
                             face?.let { AsyncImage(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-                        } else StoryRing(c.who, 58, face, muted = story == null || story.hidden, net = story?.network, close = story?.close == true)
+                        } else StoryRing(c.who, 58, face, muted = story == null || story.hidden || story.seen, net = story?.network, close = story?.close == true)
                         if (story != null && c.instant != null) Box(Modifier.align(Alignment.BottomStart).size(16.dp).clip(RoundedCornerShape(5.dp)).background(Color.Black).border(2.dp, Color.White, RoundedCornerShape(5.dp)))
                     }
                     c.note?.let { n -> NoteBubble(n, Modifier.clickable { reading = n }) }
