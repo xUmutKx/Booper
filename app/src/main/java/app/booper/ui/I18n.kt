@@ -743,6 +743,7 @@ private val TR: Map<String, String> = hashMapOf(
     "Nothing is known per person for this message." to "Bu mesaj için kişi başı bilgi yok.",
     "read" to "okudu",
     "delivered" to "iletildi",
+    "Animation speed" to "Animasyon hızı",
     "Votes" to "Oylar",
     "Votes are anonymous" to "Oylar gizli",
     "Color by sender" to "Gönderene göre renk",

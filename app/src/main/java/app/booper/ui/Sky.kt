@@ -53,6 +53,34 @@ internal fun DrawScope.stars(ph: Float) {
     }
 }
 
+/** Light streaming out of a star that keeps bursting, inside a slowly breathing cloud. */
+internal fun DrawScope.supernova(ph: Float) {
+    stars(ph * 5 % 1f)
+    val far = size.maxDimension * 0.6f; val m = size.minDimension
+    fun glow(at: Offset, r: Float, rgb: Long, a: Float) = drawCircle(Brush.radialGradient(listOf(ink(rgb, a), ink(rgb, a * 0.35f), Color.Transparent), at, r), r, at, blendMode = BlendMode.Plus)
+    val hues = longArrayOf(0x7C3AED, 0xDB2777, 0x2563EB)
+    for (i in 0 until 3) {
+        val a = ph * TURN + i * TURN / 3
+        glow(Offset(center.x + kotlin.math.cos(a) * m * 0.14f, center.y + sin(a) * m * 0.2f), m * (0.5f + 0.07f * sin(ph * TURN * 3 + i * 2)), hues[i], 0.13f)
+    }
+    for (i in 0 until 80) {
+        // whole numbers of journeys, so that the end meets the start
+        val p = (ph * (1 + i % 3) + rnd(i + 50)) % 1f
+        val ang = rnd(i) * TURN; val r = p * far
+        val sz = 0.5f + rnd(i + 9) * 0.5f
+        val a = minOf(1f, p * 8) * (1f - p)
+        val warm = rnd(i + 30) > 0.8f
+        val dx = kotlin.math.cos(ang); val dy = sin(ang)
+        val at = Offset(center.x + dx * r, center.y + dy * r)
+        val tail = Offset(center.x + dx * r * 0.9f, center.y + dy * r * 0.9f)
+        drawLine(Brush.linearGradient(listOf(Color.Transparent, ink(if (warm) 0xFFC27A else 0xBFD4FF, a * 0.55f)), start = tail, end = at), tail, at, 1.2f * sz * density, StrokeCap.Round)
+        drawCircle(ink(if (warm) 0xFFC27A else 0xFFFFFF, a * 0.9f), 1.5f * sz * density + p * 1.6f * density, at)
+    }
+    val beat = 0.9f + 0.1f * sin(ph * TURN * 9)
+    glow(center, m * 0.2f * beat, 0xBFDBFE, 0.35f)
+    glow(center, m * 0.055f * beat, 0xFFFFFF, 0.8f)
+}
+
 /** Stars with one now and then falling across. */
 internal fun DrawScope.shootingStars(ph: Float) {
     stars(ph)
@@ -108,18 +136,19 @@ private object Hole {
 
 /** A tilted black hole with its disk turning, stars behind it and now and then a ship passing. */
 @Composable
-internal fun Modifier.blackHole(): Modifier {
+internal fun Modifier.blackHole(speed: Float = 1f): Modifier {
     val sec = remember { mutableFloatStateOf(0f) }
     var shown by remember { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(speed) {
         // one is drawn into while the other is on the screen
         val two = List(2) { android.graphics.Bitmap.createBitmap(WIDE, TALL, android.graphics.Bitmap.Config.ARGB_8888) }
-        val start = withFrameNanos { it }; var last = 0L; var n = 0
+        // it goes on from where it was when the speed is changed
+        val from = sec.floatValue; val start = withFrameNanos { it }; var last = 0L; var n = 0
         while (true) {
             // about twenty a second is enough for something this slow
             val now = withFrameNanos { it }
             if (now - last < 45_000_000) continue
-            last = now; val t = (now - start) / 1e9
+            last = now; val t = from + (now - start) / 1e9 * (0.7 * speed)
             val b = two[n++ % 2]
             withContext(Dispatchers.Default) { Hole.draw(t, b) }
             shown = b.asImageBitmap(); sec.floatValue = t.toFloat()

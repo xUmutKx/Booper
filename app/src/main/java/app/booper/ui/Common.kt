@@ -444,17 +444,19 @@ fun Modifier.vScrollbar(state: androidx.compose.foundation.lazy.LazyListState): 
     }
 }
 
-/** Soft animated particles behind the chat: 1 cherry blossoms, 2 supernova, 3 snow, 4 hearts, 5 stars, 6 bubbles, 7 black hole, 8 sakura tree. */
+/** Soft animated particles behind the chat: 1 cherry blossoms, 2 supernova, 3 snow, 4 hearts, 5 stars, 6 bubbles, 7 black hole, 8 sakura tree, 12 supernova. */
 @androidx.compose.runtime.Composable
 fun androidx.compose.ui.Modifier.bgAnimation(kind: Int): androidx.compose.ui.Modifier {
     if (kind == 0) return this
-    if (kind == 2 || kind == 7) return blackHole()
+    val speed = app.booper.data.Prefs.s.collectAsState().value.bgSpeed.coerceIn(0.25f, 2f)
+    if (kind == 2 || kind == 7) return blackHole(speed)
     val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "bga")
-    val ph = t.animateFloat(0f, 1f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(if (kind == 5 || kind >= 9) 14000 else 9000, easing = androidx.compose.animation.core.LinearEasing)), label = "ph")
+    val ph = t.animateFloat(0f, 1f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(((if (kind == 12) 72000 else if (kind == 5 || kind >= 9) 18000 else 12000) / speed).toInt(), easing = androidx.compose.animation.core.LinearEasing)), label = "ph")
     val seeds = androidx.compose.runtime.remember { List(34) { i -> floatArrayOf(((i * 37) % 100) / 100f, ((i * 53) % 100) / 100f, 0.5f + ((i * 29) % 50) / 100f, ((i * 71) % 100) / 100f) } }
     return this.drawBehind {
         val phase = ph.value
         if (kind == 9) { shootingStars(phase); return@drawBehind }
+        if (kind == 12) { supernova(phase); return@drawBehind }
         if (kind == 10) { aurora(phase); return@drawBehind }
         if (kind == 11) { fireflies(phase); return@drawBehind }
         if (kind == 5) { stars(phase); return@drawBehind }

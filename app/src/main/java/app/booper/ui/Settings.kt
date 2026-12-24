@@ -743,6 +743,8 @@ fun AppearanceScreen() {
                         if (n.isNotEmpty()) androidx.compose.material3.FilterChip(s.bgAnim == i || (i == 2 && s.bgAnim == 7), { set { it.copy(bgAnim = i) } }, { Text(n) })
                     }
                 }
+                Text(L("Animation speed") + ": " + "%.2f".format(s.bgSpeed) + "x")
+                BSlider(s.bgSpeed, { v -> set { it.copy(bgSpeed = v) } }, 0.25f..2f)
             }
         }
         item {
@@ -950,7 +952,7 @@ internal fun LanguageDialog(title: String, options: List<Pair<String, String>>, 
 private fun Dot(c: Long) = Box(Modifier.size(28.dp).clip(CircleShape).background(if (c == 0L) Color.Transparent else c.color()).border(1.dp, MaterialTheme.colorScheme.outline, CircleShape))
 
 /** By number; "" is one that is now the same as another (7 was a second black hole). */
-internal fun bgNames() = listOf(L("Off"), L("Cherry blossoms"), L("Black hole"), L("Snow"), L("Hearts"), L("Stars"), L("Bubbles"), "", L("Sakura tree"), L("Shooting stars"), L("Aurora"), L("Fireflies"))
+internal fun bgNames() = listOf(L("Off"), L("Cherry blossoms"), L("Black hole"), L("Snow"), L("Hearts"), L("Stars"), L("Bubbles"), "", L("Sakura tree"), L("Shooting stars"), L("Aurora"), L("Fireflies"), L("Supernova"))
 
 /** A small chat drawn with the look in use: the settings of all chats, or with [m] one chat's own. */
 @Composable
