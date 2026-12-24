@@ -194,7 +194,10 @@ window.__bai = (function () {
     }
     await openSide(); const seen = {};
     return $$('bard-sidenav a[href], side-navigation-v2 a[href], side-navigation-content a[href], side-nav-action-button a[href]').map(a => {
-      const p = a.getAttribute('href'); const t = line(a.getAttribute('aria-label') || a.innerText); if (!/^\//.test(p) || /^\/(app|u\/\d+\/app)(\/|$|\?)/.test(p) || seen[p] || !t) return null; seen[p] = 1;
+      const p = a.getAttribute('href');
+      // an icon is a word in the page's symbol font: it is no part of the name
+      const bare = a.cloneNode(true); bare.querySelectorAll('mat-icon, .google-symbols, .material-symbols-outlined').forEach(x => x.remove());
+      const t = line(a.getAttribute('aria-label') || bare.textContent); if (!/^\//.test(p) || /^\/(app|u\/\d+\/app)(\/|$|\?)/.test(p) || seen[p] || !t) return null; seen[p] = 1;
       const kind = /^\/(u\/\d+\/)?gem\//.test(p) ? 'gem' : /notebook/.test(p) ? 'notebook' : 'page'; return { kind, title: t.slice(0, 80), path: p, id: '' };
     }).filter(Boolean);
   };

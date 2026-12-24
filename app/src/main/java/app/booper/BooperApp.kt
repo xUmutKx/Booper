@@ -8,6 +8,14 @@ import app.booper.engine.Notifier
 import app.booper.service.SyncService
 
 class BooperApp : Application(), coil.ImageLoaderFactory {
+    // the same for windows asked for through the app itself (see SafeContext)
+    override fun startIntentSender(intent: android.content.IntentSender?, fillInIntent: android.content.Intent?, flagsMask: Int, flagsValues: Int, extraFlags: Int, options: android.os.Bundle?) {
+        app.booper.engine.quietly { super.startIntentSender(intent, fillInIntent, flagsMask, flagsValues, extraFlags, options) }
+    }
+    override fun startIntentSender(intent: android.content.IntentSender?, fillInIntent: android.content.Intent?, flagsMask: Int, flagsValues: Int, extraFlags: Int) {
+        app.booper.engine.quietly { super.startIntentSender(intent, fillInIntent, flagsMask, flagsValues, extraFlags) }
+    }
+
     /** Animated stickers and GIFs play wherever a picture is shown. */
     override fun newImageLoader(): coil.ImageLoader = coil.ImageLoader.Builder(this).components {
         add(coil.decode.SvgDecoder.Factory())

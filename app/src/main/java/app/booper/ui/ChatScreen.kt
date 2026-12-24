@@ -2502,7 +2502,7 @@ internal fun displayName(ctx: android.content.Context, uri: Uri): String {
 /** Compact Beeper-style popup menu row: label left, icon right. */
 @Composable
 @OptIn(ExperimentalFoundationApi::class)
-private fun PopRow(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String, danger: Boolean = false, faint: Boolean = false, onLong: (() -> Unit)? = null, onClick: () -> Unit) {
+internal fun PopRow(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String, danger: Boolean = false, faint: Boolean = false, onLong: (() -> Unit)? = null, onClick: () -> Unit) {
     val c = if (danger) Color(0xFFF2A7A7) else if (faint) Color(0xFF7A7A7E) else Color.White
     Row(Modifier.fillMaxWidth().combinedClickable(onLongClick = onLong, onClick = onClick).padding(horizontal = 20.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(text, Modifier.weight(1f), fontSize = 16.sp, color = c, maxLines = 1, overflow = TextOverflow.Ellipsis)

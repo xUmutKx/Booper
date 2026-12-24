@@ -241,7 +241,7 @@ object Engine {
     @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
     fun ensure(a: Account): Session {
         sessions[a.id]?.let { return it }
-        val ctx = MutableContextWrapper(app)
+        val ctx = SafeContext(app)
         val wv = WebView(ctx)
         // without a profile of its own the page would share the sign-in of another account: then it is not opened at all
         val own = useProfile(wv, a.id)

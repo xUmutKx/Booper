@@ -135,7 +135,7 @@ class PageAi private constructor(val accId: String) {
     }
     private suspend fun loadPlaces() {
         val a = call("places") as? JSONArray ?: return
-        places = (0 until a.length()).map { a.getJSONObject(it) }.map { AiPlace(it.optString("kind"), it.optString("title"), it.optString("path"), it.optString("id")) }
+        places = (0 until a.length()).map { a.getJSONObject(it) }.map { AiPlace(it.optString("kind"), it.optString("title").replace(Regex("^(features|image_create|schedule|school|notebook|add_2|more_horiz)\\s+"), ""), it.optString("path"), it.optString("id")) }
     }
     suspend fun next() {
         if (!more) return

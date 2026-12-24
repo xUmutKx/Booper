@@ -27,6 +27,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -45,7 +51,7 @@ private fun shareText(ctx: android.content.Context, text: String) {
 }
 
 /** A message of an AI conversation: a long press brings what can be done with it. [from]: the account it is forwarded out of. */
-@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun AiHold(text: String, from: String, quote: ((String) -> Unit)?, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     var menu by remember { mutableStateOf(false) }
@@ -55,15 +61,21 @@ internal fun AiHold(text: String, from: String, quote: ((String) -> Unit)?, modi
     Column(modifier.combinedClickable(onLongClick = { if (text.isNotBlank()) menu = true }) { }) {
         CompositionLocalProvider(LocalHold provides true) { content() }
     }
-    if (menu) ModalBottomSheet({ menu = false }, containerColor = Color.Black, contentColor = Color.White) {
+    // the menu of a chat message: the words float in the middle, the rows under them
+    if (menu) Floating({ menu = false }) {
         fun done() { menu = false }
-        MenuRow(Icons.Outlined.ContentCopy, L("Copy")) { clip.setText(AnnotatedString(text)); Toast.makeText(ctx, L("Copied"), Toast.LENGTH_SHORT).show(); done() }
-        MenuRow(Icons.Outlined.TextFields, L("Select text")) { pick = true; done() }
-        if (quote != null) MenuRow(Icons.Outlined.FormatQuote, L("Add to reply")) { quote(text); done() }
-        MenuRow(Icons.AutoMirrored.Outlined.Forward, L("Forward")) { passOn = true; done() }
-        MenuRow(Icons.Outlined.Share, L("Share")) { shareText(ctx, text); done() }
-        MenuRow(Icons.Outlined.Description, L("Save to my notes")) { Notes.add(text); Toast.makeText(ctx, L("Saved"), Toast.LENGTH_SHORT).show(); done() }
-        Spacer(Modifier.height(24.dp))
+        Column(Modifier.widthIn(max = 330.dp).heightIn(max = 300.dp).clip(RoundedCornerShape(22.dp)).background(Color(0xFF151515)).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Text(text.take(1500), color = Color.White, fontSize = 15.sp, lineHeight = 21.sp)
+        }
+        Spacer(Modifier.height(10.dp))
+        Column(Modifier.width(230.dp).clip(RoundedCornerShape(20.dp)).background(Color.Black).border(1.dp, Color(0xFF222222), RoundedCornerShape(20.dp)).padding(vertical = 6.dp)) {
+            PopRow(Icons.Outlined.ContentCopy, L("Copy")) { clip.setText(AnnotatedString(text)); Toast.makeText(ctx, L("Copied"), Toast.LENGTH_SHORT).show(); done() }
+            PopRow(Icons.Outlined.TextFields, L("Select text")) { pick = true; done() }
+            if (quote != null) PopRow(Icons.Outlined.FormatQuote, L("Add to reply")) { quote(text); done() }
+            PopRow(Icons.AutoMirrored.Outlined.Forward, L("Forward")) { passOn = true; done() }
+            PopRow(Icons.Outlined.Share, L("Share")) { shareText(ctx, text); done() }
+            PopRow(Icons.Outlined.Description, L("Save to my notes")) { Notes.add(text); Toast.makeText(ctx, L("Saved"), Toast.LENGTH_SHORT).show(); done() }
+        }
     }
     if (pick) AlertDialog({ pick = false }, { TextButton({ pick = false }) { Text(L("Close")) } }, containerColor = Color.Black,
         text = { SelectionContainer { Text(text, Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()), color = Color.White, fontSize = 15.5.sp) } })
@@ -117,4 +129,18 @@ private fun ArtifactView(title: String, kind: String, content: String, close: ()
             }
         }
     }
+}
+
+/** What is on the clipboard as files: a copied photo or document. */
+internal fun clipFiles(ctx: android.content.Context): List<android.net.Uri> {
+    val c = (ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).primaryClip ?: return emptyList()
+    return (0 until c.itemCount).mapNotNull { c.getItemAt(it).uri }
+}
+
+/** Ctrl+V with a photo or file on the clipboard attaches it; with text it pastes as always. */
+internal fun Modifier.pasteFiles(ctx: android.content.Context, take: (List<android.net.Uri>) -> Unit): Modifier = onPreviewKeyEvent { e ->
+    if (e.type != KeyEventType.KeyDown || !e.isCtrlPressed || e.key != Key.V) return@onPreviewKeyEvent false
+    val l = clipFiles(ctx)
+    if (l.isNotEmpty()) take(l)
+    l.isNotEmpty()
 }

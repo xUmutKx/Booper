@@ -217,6 +217,10 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    // autofill asks the screen as well; a window that is not there must not end the app (see SafeContext)
+    override fun startIntentSender(intent: android.content.IntentSender?, fillInIntent: Intent?, flagsMask: Int, flagsValues: Int, extraFlags: Int, options: Bundle?) {
+        app.booper.engine.quietly { super.startIntentSender(intent, fillInIntent, flagsMask, flagsValues, extraFlags, options) }
+    }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); handle(intent) }
     private fun handle(i: Intent?) {
         Nav.host = Nav.mainStack
@@ -457,6 +461,8 @@ internal fun ScreenOf(s: Screen) {
         is Screen.Claude -> ClaudeHome(s.accId)
         is Screen.ClaudeTalk -> ClaudeTalkScreen(s.accId, s.kind, s.id, s.org, temp = s.temp, no = s.no)
         is Screen.Ai -> AiHome(s.accId)
+        is Screen.Notebooks -> NotebooksScreen(s.accId)
+        is Screen.Notebook -> NotebookScreen(s.accId, s.id, s.title)
         is Screen.AiTalk -> AiTalkScreen(s.accId, s.id, s.title, s.path, s.temp, no = s.no)
         is Screen.LocalGroup -> LocalGroupScreen(s.id)
         is Screen.LocalGroupEdit -> LocalGroupEdit(s.id)

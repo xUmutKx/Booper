@@ -72,6 +72,8 @@ sealed class Screen {
     data class ClaudeTalk(val accId: String, val kind: String, val id: String, val org: String, val temp: Boolean = false, val no: Long = if (id.isEmpty()) System.nanoTime() else 0L) : Screen()
     /** ChatGPT or Gemini with an account; a talk without an id is a new one, inside [path] when that is a project, gem or notebook. [no] tells new ones apart. */
     data class Ai(val accId: String) : Screen()
+    data class Notebooks(val accId: String) : Screen()
+    data class Notebook(val accId: String, val id: String, val title: String) : Screen()
     data class AiTalk(val accId: String, val id: String, val title: String, val path: String = "", val temp: Boolean = false, val no: Long = if (id.isEmpty()) System.nanoTime() else 0L) : Screen()
     data class LocalGroup(val id: String) : Screen()
     data class LocalGroupEdit(val id: String) : Screen()

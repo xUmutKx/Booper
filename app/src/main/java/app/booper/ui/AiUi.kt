@@ -1,5 +1,11 @@
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.ContentPaste
+import androidx.compose.material.icons.outlined.School
+import androidx.compose.material.icons.outlined.TravelExplore
+import androidx.compose.material.icons.outlined.Brush
+import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.DataUsage
 import androidx.compose.material.icons.outlined.Code
@@ -247,10 +253,18 @@ fun AiHome(accId: String) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {
             if (q.isEmpty()) {
                 item { Entry(Icons.Outlined.Edit, L("New chat")) { Nav.push(Screen.AiTalk(accId, "", "")) } }
+                if (app.gem && app.places.none { it.kind == "notebook" }) item { Entry(Icons.Outlined.AutoStories, "Gemini Notebook") { Nav.push(Screen.Notebooks(accId)) } }
                 items(app.places.filter { it.kind == "page" }, key = { "w" + it.path }) { p -> Entry(if ("image" in p.path || "video" in p.path) Icons.Outlined.Image else Icons.Outlined.AutoAwesome, p.title) { Engine.openPage(accId, p.path); Nav.push(Screen.Web(accId, p.title)) } }
                 listOf(Triple("project", L("Projects"), Icons.Outlined.Folder), Triple("notebook", L("Notebooks"), Icons.Outlined.AutoStories), Triple("gem", "Gems", Icons.Outlined.AutoAwesome)).forEach { (k, n, i) ->
                     val l = app.places.filter { it.kind == k }
-                    if (l.isNotEmpty()) { item { Head(n) }; items(l, key = { "p" + it.path }) { p -> Entry(i, p.title) { if (k == "project") project = p else Nav.push(Screen.AiTalk(accId, "", p.title, p.path)) } } }
+                    if (l.isNotEmpty()) { item { Head(n) }; items(l, key = { "p" + it.path }) { p -> Entry(i, p.title) {
+                        if (k == "project") project = p
+                        else if (k == "notebook") {
+                            // a notebook has its sources and studio too: it opens whole
+                            val id = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}").find(p.path)?.value
+                            Nav.push(if (id != null) Screen.Notebook(accId, id, p.title) else Screen.Notebooks(accId))
+                        } else Nav.push(Screen.AiTalk(accId, "", p.title, p.path))
+                    } } }
                 }
                 if (rows.isNotEmpty()) item { Head(L("Chats")) }
             }
@@ -333,6 +347,7 @@ fun AiTalkScreen(accId: String, id: String, title: String, path: String = "", te
     var later by remember { mutableStateOf(false) }
     var sheet by remember { mutableStateOf("") }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { l -> scope.launch(Dispatchers.IO) { l.take(10).forEach { u -> val f = readFile(ctx, u); withContext(Dispatchers.Main) { if (f != null) files += f else Toast.makeText(ctx, L("Could not read the file"), Toast.LENGTH_SHORT).show() } } } }
+    fun attach(l: List<android.net.Uri>) { scope.launch(Dispatchers.IO) { l.take(10).forEach { u -> val f = runCatching { readFile(ctx, u) }.getOrNull(); withContext(Dispatchers.Main) { if (f != null) files += f else Toast.makeText(ctx, L("Could not read the file"), Toast.LENGTH_SHORT).show() } } } }
     // something shared from another app waits in the box until it is sent
     LaunchedEffect(Unit) {
         val sh = Ui.share ?: return@LaunchedEffect
@@ -370,9 +385,9 @@ fun AiTalkScreen(accId: String, id: String, title: String, path: String = "", te
         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).clip(RoundedCornerShape(28.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(28.dp)).padding(8.dp)) {
             if (files.isNotEmpty() || t.tool.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (t.tool.isNotEmpty()) Chip(t.tool) { t.tool = "" }
-                files.toList().forEach { f -> Chip(f.name) { files.remove(f) } }
+                files.toList().forEach { f -> FileThumb(f, 72) { files.remove(f) } }
             }
-            BasicTextField(text, { text = it }, Modifier.fillMaxWidth().heightIn(min = 26.dp, max = 190.dp).padding(horizontal = 12.dp, vertical = 8.dp), textStyle = TextStyle(color = Color.White, fontSize = 16.5.sp, lineHeight = 22.sp), cursorBrush = SolidColor(Color.White),
+            BasicTextField(text, { text = it }, Modifier.fillMaxWidth().pasteFiles(ctx, ::attach).heightIn(min = 26.dp, max = 190.dp).padding(horizontal = 12.dp, vertical = 8.dp), textStyle = TextStyle(color = Color.White, fontSize = 16.5.sp, lineHeight = 22.sp), cursorBrush = SolidColor(Color.White),
                 decorationBox = { inner -> Box { if (text.isEmpty()) Text(L("Ask %s").format(app.name), color = Dim, fontSize = 16.5.sp); inner() } })
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Round(Icons.Outlined.Add, L("Attach")) { sheet = "plus" }
@@ -394,7 +409,12 @@ fun AiTalkScreen(accId: String, id: String, title: String, path: String = "", te
         "plus" -> Below({ sheet = "" }) {
             MenuRow(Icons.Outlined.Image, L("Photos")) { sheet = ""; pick.launch("image/*") }
             MenuRow(Icons.Outlined.Description, L("File")) { sheet = ""; pick.launch("*/*") }
-            app.tools.forEach { n -> MenuRow(Icons.Outlined.AutoAwesome, n) { sheet = ""; t.tool = n } }
+            MenuRow(Icons.Outlined.ContentPaste, L("Paste")) { sheet = ""; clipFiles(ctx).let { if (it.isEmpty()) Toast.makeText(ctx, L("No photo or file is copied"), Toast.LENGTH_SHORT).show() else attach(it) } }
+            // the page lists its ways of answering among its tools: those are chosen with the model button
+            val tools = app.tools.filter { n -> n !in listOf("Auto", "Everyday help", "Deeper analysis", "Code & complex work", "Thinking level") && app.models.none { it.name == n } }
+            if (app.gem) MenuRow(Icons.Outlined.AutoStories, "Gemini Notebook") { sheet = ""; Nav.push(Screen.Notebooks(accId)) }
+            if (tools.isNotEmpty()) Head(L("Tools"))
+            tools.forEach { n -> MenuRow(toolIcon(n), n) { sheet = ""; t.tool = n } }
         }
         "model" -> Below({ sheet = "" }) {
             Text(L("Model"), Modifier.padding(horizontal = 24.dp, vertical = 6.dp), fontSize = 20.sp, fontWeight = FontWeight.Bold)
@@ -442,5 +462,18 @@ private fun TurnView(t: AiTalk, x: AiTurn, quote: (String) -> Unit) {
         if (x.text.isNotBlank()) AiHold(x.text, t.app.accId + "|ai", quote) { AiAnswer(x.text) }
         pictures(420.dp)
         if (!x.live && x.text.isNotBlank()) Icon(Icons.Outlined.ContentCopy, L("Copy"), Modifier.padding(top = 4.dp).size(34.dp).clip(CircleShape).clickable { copy(x.text) }.padding(9.dp), tint = Color(0xFF6E6E72))
+    }
+}
+
+private fun toolIcon(n: String): ImageVector = n.lowercase().let { s ->
+    when {
+        "image" in s || "görsel" in s -> Icons.Outlined.Image
+        "video" in s -> Icons.Outlined.Movie
+        "music" in s || "müzik" in s -> Icons.Outlined.MusicNote
+        "canvas" in s -> Icons.Outlined.Brush
+        "research" in s || "araştır" in s -> Icons.Outlined.TravelExplore
+        "search" in s || "google" in s -> Icons.Outlined.Search
+        "learn" in s || "öğren" in s -> Icons.Outlined.School
+        else -> Icons.Outlined.AutoAwesome
     }
 }
