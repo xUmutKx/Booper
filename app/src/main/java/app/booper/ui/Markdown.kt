@@ -48,6 +48,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.booper.engine.Engine
 
+/** The text around is one selection already, so "select all" takes every paragraph of it. */
+internal val LocalWhole = androidx.compose.runtime.compositionLocalOf { false }
 private val picture = Regex("^!\\[([^\\]]*)]\\((https?://[^)\\s]+)[^)]*\\)$")
 
 /** A piece of an answer: [kind] is p, h1..h6, li, q, code, table, hr or img. */
@@ -180,7 +182,8 @@ fun CodeBlock(text: String, lang: String = "") {
             Text(lang, Modifier.weight(1f), color = Color(0xFF8A8A8E), fontSize = 12.sp)
             Icon(Icons.Outlined.ContentCopy, L("Copy"), Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).clickable { clip.setText(AnnotatedString(text)) }.padding(8.dp), tint = Color(0xFF8A8A8E))
         }
-        SelectionContainer { Text(text, Modifier.horizontalScroll(rememberScrollState()).padding(start = 14.dp, end = 14.dp, bottom = 12.dp), color = Color(0xFFE4E4E4), fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 18.sp, softWrap = false) }
+        val code = @Composable { Text(text, Modifier.horizontalScroll(rememberScrollState()).padding(start = 14.dp, end = 14.dp, bottom = 12.dp), color = Color(0xFFE4E4E4), fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 18.sp, softWrap = false) }
+        if (LocalWhole.current) code() else SelectionContainer { code() }
     }
 }
 
@@ -215,4 +218,4 @@ fun MarkdownText(src: String, size: Float = 16f, color: Color = Color.White) {
 }
 
 @Composable
-private fun Pickable(content: @Composable () -> Unit) { if (LocalHold.current) content() else SelectionContainer { content() } }
+private fun Pickable(content: @Composable () -> Unit) { if (LocalHold.current || LocalWhole.current) content() else SelectionContainer { content() } }

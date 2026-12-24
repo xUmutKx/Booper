@@ -657,6 +657,7 @@ internal fun GitTalkScreen(repo: String, n: Int) {
     val d = gitData("repos/$repo/issues/$n", tick) { 20 }
     val o = d.obj
     val pr = o?.has("pull_request") == true
+    LaunchedEffect(d.text) { if (o != null) app.booper.engine.Notifier.gitGone(repo, n) }
     val more = gitData(if (pr) "repos/$repo/pulls/$n" else "", tick)
     val total = o?.optInt("comments") ?: 0
     // the newest hundred first, older ones when asked for
@@ -695,7 +696,30 @@ internal fun GitTalkScreen(repo: String, n: Int) {
         if (pr) IconButton({ Nav.push(Screen.GitDiff(repo, "pulls/$n/files?per_page=100", "#$n")) }) { Icon(Icons.Outlined.Difference, L("Changed files")) }
         if (pr && open && !mine) TextButton({ review = true }) { Text(L("Review")) }
         if (pr && open && push && !o!!.optBoolean("draft")) IconButton({ merge = true }) { Icon(Icons.AutoMirrored.Outlined.CallMerge, "Merge", tint = Green) }
-        if (o != null && (push || mine)) TextButton({ scope.act({ tick++ }) { GitHub.send("PATCH", "repos/$repo/issues/$n", JSONObject().put("state", if (open) "closed" else "open")) } }, enabled = !(pr && more.obj?.optBoolean("merged") == true)) { Text(if (open) L("Close it") else L("Reopen")) }
+        if (o != null) Box {
+            var menu by remember { mutableStateOf(false) }
+            // what is written in the field below goes along as the last word
+            fun turn(state: String, why: String) { menu = false; scope.act({ tick++ }) {
+                if (text.isNotBlank()) { GitHub.send("POST", "repos/$repo/issues/$n/comments", JSONObject().put("body", text)); text = "" }
+                GitHub.send("PATCH", "repos/$repo/issues/$n", JSONObject().put("state", state).apply { if (!pr && why.isNotEmpty()) put("state_reason", why) })
+            } }
+            IconButton({ menu = true }) { Icon(Icons.Outlined.MoreVert, L("More")) }
+            DropdownMenu(menu, { menu = false }, containerColor = Color(0xFF141416)) {
+                val said = if (text.isBlank()) "" else " " + L("(with your comment)")
+                if ((push || mine) && !(pr && more.obj?.optBoolean("merged") == true)) {
+                    if (!open) DropdownMenuItem({ Text(L("Reopen") + said) }, { turn("open", "") }, leadingIcon = { Icon(Icons.Outlined.Refresh, null, tint = Green) })
+                    else if (pr) DropdownMenuItem({ Text(L("Close without merging") + said) }, { turn("closed", "") }, leadingIcon = { Icon(Icons.Outlined.Cancel, null, tint = Red) })
+                    else {
+                        DropdownMenuItem({ Text(L("Close: done") + said) }, { turn("closed", "completed") }, leadingIcon = { Icon(Icons.Outlined.CheckCircle, null, tint = Green) })
+                        DropdownMenuItem({ Text(L("Close: will not be done") + said) }, { turn("closed", "not_planned") }, leadingIcon = { Icon(Icons.Outlined.RemoveCircleOutline, null, tint = Dim) })
+                        DropdownMenuItem({ Text(L("Close: a duplicate") + said) }, { turn("closed", "duplicate") }, leadingIcon = { Icon(Icons.Outlined.ContentCopy, null, tint = Dim) })
+                    }
+                }
+                DropdownMenuItem({ Text(L("Copy the whole conversation")) }, { menu = false
+                    copyText((listOf(o.str("title") + " ($repo #$n)") + (listOf(o) + talk).map { c -> c.optJSONObject("user")?.str("login").orEmpty() + ":\n" + c.str("body").trim() }).joinToString("\n\n")) }, leadingIcon = { Icon(Icons.Outlined.ContentCopy, null) })
+                DropdownMenuItem({ Text(L("Copy link")) }, { menu = false; copyText(o.str("html_url")) }, leadingIcon = { Icon(Icons.Outlined.Link, null) })
+            }
+        }
     }) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (o == null) item { if (d.err.isNotBlank()) Note(d.err, true) else Wheel() }
@@ -733,10 +757,20 @@ private fun Bubble(o: JSONObject) {
         Column(Modifier.weight(1f, false).widthIn(max = 330.dp).clip(RoundedCornerShape(20.dp)).background(if (me) Color(0xFF1B3A5C) else Color(0xFF1A1A1C)).padding(horizontal = 14.dp, vertical = 10.dp)) {
             if (!me) Text(by?.str("login").orEmpty(), color = nameColor(by?.str("login").orEmpty()), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             val t = o.str("body").replace(Regex("(?s)<!--.*?-->"), "").trim()
-            if (t.isBlank()) Text(L("No text"), color = Dim) else MarkdownText(remember(t) { githubText(t, o.optString("html_url").removePrefix("https://github.com/").split('/').take(2).joinToString("/"), "") }, 15f)
-            Text(ago(o.str("created_at")), Modifier.align(Alignment.End), color = Dim, fontSize = 11.sp)
+            if (t.isBlank()) Text(L("No text"), color = Dim) else androidx.compose.foundation.text.selection.SelectionContainer { CompositionLocalProvider(LocalWhole provides true) { MarkdownText(remember(t) { githubText(t, o.optString("html_url").removePrefix("https://github.com/").split('/').take(2).joinToString("/"), "") }, 15f) } }
+            Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (t.isNotBlank()) Row(Modifier.clip(CircleShape).clickable { copyText(t) }.padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.ContentCopy, null, Modifier.size(15.dp), tint = Dim); Text(L("Copy all"), Modifier.padding(start = 6.dp), color = Dim, fontSize = 12.sp)
+                }
+                Spacer(Modifier.width(12.dp))
+                Text(ago(o.str("created_at")), color = Dim, fontSize = 11.sp)
+            }
         }
     }
+}
+private fun copyText(t: String) {
+    Engine.appContext().getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("", t))
+    toast(L("Copied"))
 }
 
 @Composable

@@ -245,6 +245,27 @@ object Notifier {
         if (show) b.setStyle(NotificationCompat.BigTextStyle().bigText("$kind: $title"))
         runCatching { NotificationManagerCompat.from(app).notify(n, b.build()) }
     }
+    private fun talkId(repo: String, no: Int) = "gittalk_${repo.lowercase()}#$no".hashCode()
+    /** What was said under each issue since its notification came up. */
+    private val gitSaid = java.util.concurrent.ConcurrentHashMap<Int, List<String>>()
+    fun gitGone(repo: String, no: Int) { val n = talkId(repo, no); gitSaid.remove(n); runCatching { NotificationManagerCompat.from(app).cancel(n) } }
+    /** An issue or an answer below it, with its first words; answered right in the notification. [silent]: only the text changes. */
+    fun gitTalk(user: String, repo: String, no: Int, title: String, pull: Boolean, by: String, text: String, quiet: Boolean, silent: Boolean = false) {
+        if (!canPost()) return
+        val n = talkId(repo, no)
+        val open = PendingIntent.getActivity(app, n, Intent(app, MainActivity::class.java).putExtra("gitRepo", repo).putExtra("gitNo", no)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val show = Prefs.v.notifPreview && !Prefs.v.obscureAll
+        val kind = if (pull) "Pull request" else "Issue"
+        val said = (gitSaid[n].orEmpty() + (by + ": " + text.ifBlank { L("No text") })).takeLast(4); gitSaid[n] = said
+        val b = NotificationCompat.Builder(app, if (quiet) CH_GIT_QUIET else CH_GIT).setSmallIcon(R.drawable.ic_net_github).setColor(0xFF000000.toInt())
+            .setContentTitle(if (show) title else "GitHub").setContentText(if (show) said.last() else kind).setAutoCancel(true).setContentIntent(open).setSilent(silent)
+        if (show) b.setSubText("$repo #$no").setStyle(NotificationCompat.BigTextStyle().bigText(said.joinToString("\n") { if (it.length > 220) it.take(220) + "…" else it }))
+        val i = Intent(app, ActionReceiver::class.java).setAction(ActionReceiver.GIT_REPLY).putExtra("user", user).putExtra("repo", repo).putExtra("no", no).putExtra("title", title).putExtra("pull", pull).putExtra("quiet", quiet)
+        b.addAction(NotificationCompat.Action.Builder(0, L("Reply"), PendingIntent.getBroadcast(app, n, i, PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+            .addRemoteInput(RemoteInput.Builder("reply").setLabel(L("Reply")).build()).setAllowGeneratedReplies(false).build())
+        runCatching { NotificationManagerCompat.from(app).notify(n, b.build()) }
+    }
     fun mailGone(id: String) { runCatching { NotificationManagerCompat.from(app).cancel(("mail_$id").hashCode()) } }
 
     /** Round picture of a chat, small enough for the home screen widget. */
