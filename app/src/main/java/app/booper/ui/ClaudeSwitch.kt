@@ -32,3 +32,16 @@ internal fun OfflineLine() {
     }
     if (!on) Text(L("You're offline"), Modifier.fillMaxWidth().background(Color(0xFF2A2A2A)).padding(vertical = 5.dp), color = Color.White, fontSize = 13.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
 }
+
+/** Whether the microphone may really be used: Android can take it back while the permission still looks given. */
+internal fun micFree(ctx: android.content.Context): Boolean {
+    if (ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) return false
+    if (android.os.Build.VERSION.SDK_INT < 29) return true
+    val mode = ctx.getSystemService(android.app.AppOpsManager::class.java).unsafeCheckOpNoThrow(android.app.AppOpsManager.OPSTR_RECORD_AUDIO, android.os.Process.myUid(), ctx.packageName)
+    return mode != android.app.AppOpsManager.MODE_IGNORED && mode != android.app.AppOpsManager.MODE_ERRORED
+}
+/** Says that the microphone is blocked and opens the page where it is allowed. */
+internal fun micBlocked(ctx: android.content.Context) {
+    android.widget.Toast.makeText(ctx, L("The microphone is blocked. Permissions > Microphone > Allow while using the app."), android.widget.Toast.LENGTH_LONG).show()
+    runCatching { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:" + ctx.packageName)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+}

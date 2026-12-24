@@ -431,6 +431,15 @@ func (a *waAccount) handle(evt any) {
 		if e.IsUnavailable && e.UnavailableType == events.UnavailableTypeViewOnce {
 			chat := a.canon(e.Info.Chat, e.Info.SenderAlt).String()
 			m := jMsg{ID: e.Info.ID, Out: e.Info.IsFromMe, Text: "vo:pending", VO: true, Time: hm(e.Info.Timestamp), Date: dmy(e.Info.Timestamp), TS: e.Info.Timestamp.UnixMilli()}
+			// whose it is is known even when what is in it is not
+			if e.Info.IsGroup && !e.Info.IsFromMe {
+				a.learnGroup(e.Info.Chat)
+				m.Sender = a.senderName(e.Info.Sender, e.Info.SenderAlt, e.Info.PushName)
+				a.senderAvatarLater(e.Info.Sender, m.Sender)
+			}
+			a.mu.Lock()
+			a.senders[e.Info.ID] = e.Info.Sender
+			a.mu.Unlock()
 			emit("message", a.id, map[string]any{"chat": chat, "msg": m})
 		}
 	case *events.CallOffer:

@@ -161,6 +161,9 @@ class ClaudeApp private constructor(val accId: String) {
     var hearing by mutableStateOf(false)
         private set
     private var byHand = false
+    /** The last time nothing but silence came: Android keeps the microphone from Booper, though it seems to be on. */
+    @Volatile var deaf = false
+        private set
     private var unwanted = false
     /** [drop]: what is still on its way is no longer wanted, the message has gone. */
     fun stopHearing(drop: Boolean = false) { byHand = true; enough = true; if (drop) { unwanted = true; mic?.cancel(); mic = null }; hearing = false }
@@ -175,7 +178,7 @@ class ClaudeApp private constructor(val accId: String) {
     fun hear(lang: String, heard: (String) -> Unit, ended: (ok: Boolean) -> Unit) {
         if (hearing) return
         mic?.cancel()
-        hearing = true; byHand = false; unwanted = false; enough = false; val me = ++round
+        hearing = true; deaf = false; byHand = false; unwanted = false; enough = false; val me = ++round
         mic = scope.launch {
             var done = ""; var part = ""; var loose = ""; var spoke = false; var fine = false
             val id = UUID.randomUUID().toString()
@@ -203,13 +206,16 @@ class ClaudeApp private constructor(val accId: String) {
                 record = r
                 // the microphone opens at once; what is said while the page is still loading waits its turn
                 r.startRecording()
+                if (r.recordingState != android.media.AudioRecord.RECORDSTATE_RECORDING) { deaf = true; w.done.complete(0 to ""); return@launch }
                 // five minutes at most: a forgotten microphone does not stay open
                 val until = System.currentTimeMillis() + 300_000
                 mouth = launch(kotlinx.coroutines.Dispatchers.IO) {
-                    val buf = ByteArray(piece)
+                    val buf = ByteArray(piece); var silent = 0
                     while (isActive && !enough && me == round && !w.done.isCompleted && System.currentTimeMillis() < until) {
                         val n = r.read(buf, 0, buf.size)
                         if (n <= 0) break
+                        // a real microphone always has some noise; three seconds of nothing at all means that it is blocked
+                        if (silent >= 0) { if ((0 until n).any { buf[it].toInt() != 0 }) silent = -1 else if (++silent >= 30) { deaf = true; w.done.complete(0 to ""); break } }
                         heardNow.send(Base64.encodeToString(buf, 0, n, Base64.NO_WRAP))
                     }
                     heardNow.close()
@@ -236,7 +242,7 @@ class ClaudeApp private constructor(val accId: String) {
                     val end = withTimeoutOrNull(5000) { w.done.await() }
                     waits.remove(id)
                     // a connection that ends by itself without a word is a failure too: the phone's own typing takes over
-                    fine = byHand || spoke
+                    fine = (byHand || spoke) && !deaf
                     // another one may have begun meanwhile
                     if (round == me) { hearing = false; ended(fine) }
                 }

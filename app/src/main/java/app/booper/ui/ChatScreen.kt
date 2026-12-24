@@ -640,7 +640,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
         attach = false
         if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) takePic.launch(camUri) else camPerm.launch(Manifest.permission.CAMERA)
     }
-    val micPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    val micPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if (!it || !micFree(ctx)) micBlocked(ctx) }
     fun toggleRecord() {
         val r = recording
         // stop ends the recording into a preview (play / delete / send); nothing goes out until send
@@ -651,7 +651,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
             return
         }
         voiceDraft = null; recWave.clear(); voicePart = 0f to 1f; voiceCut = null; recStart = System.currentTimeMillis()
-        if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) { micPerm.launch(Manifest.permission.RECORD_AUDIO); return }
+        if (!micFree(ctx)) { micPerm.launch(Manifest.permission.RECORD_AUDIO); return }
         runCatching {
             val rec = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(ctx) else @Suppress("DEPRECATION") MediaRecorder()
             rec.setAudioSource(MediaRecorder.AudioSource.MIC)

@@ -637,7 +637,8 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
         val before = text.trimEnd()
         spokenFrom = before.length
         app.hear(spoken(), { said -> text = if (before.isEmpty()) said else "$before $said"; if (draft.isNotEmpty()) AiDrafts.setText(draft, text) }) { ok ->
-            if (!ok) {
+            if (!ok && app.deaf) micBlocked(ctx)
+            else if (!ok) {
                 Toast.makeText(ctx, L("Claude's speech typing did not answer, using the phone's"), Toast.LENGTH_SHORT).show()
                 runCatching { speak.launch(android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                     .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -645,7 +646,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
             }
         }
     }
-    val allow = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) listen() }
+    val allow = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) listen() else micBlocked(ctx) }
     DisposableEffect(app) { onDispose { app.stopHearing() } }
     if (tongue) AlertDialog({ tongue = false }, containerColor = Color.Black, confirmButton = {}, title = { Text(L("Language you speak")) }, text = {
         Column { listOf("tr" to "Türkçe", "en" to "English", "de" to "Deutsch", "fr" to "Français", "es" to "Español").forEach { (code, name) ->
@@ -869,7 +870,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                 // tap to speak and tap again to end; a long press chooses the language
                 Box(Modifier.size(44.dp).clip(CircleShape).background(if (app.hearing) Color(0xFFE5484D) else Color(0xFF161616)).combinedClickable(onLongClick = { tongue = true }) {
                     if (app.hearing) app.stopHearing()
-                    else if (ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) listen()
+                    else if (micFree(ctx)) listen()
                     else allow.launch(android.Manifest.permission.RECORD_AUDIO)
                 }, contentAlignment = Alignment.Center) { Icon(if (app.hearing) Icons.Outlined.Stop else Icons.Outlined.Mic, L("Speak"), tint = Color.White) }
                 if (to.working && kind != "duet") StopTwice { to.stop() }

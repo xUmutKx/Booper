@@ -845,6 +845,7 @@ private val TR: Map<String, String> = hashMapOf(
     "Comments" to "Yorumlar",
     "Add another account" to "Başka hesap ekle",
     "Close mail" to "Postayı kapat",
+    "The microphone is blocked. Permissions > Microphone > Allow while using the app." to "Mikrofon engelli. İzinler > Mikrofon > Uygulama kullanılırken izin ver.",
     "Nothing in the background" to "Arka planda hiçbir şey çalışmasın",
     "A minute after you leave Booper everything stops: connections, web pages, mail, Claude and the service. No notifications until you open it again." to "Booper'dan çıktıktan bir dakika sonra her şey durur: bağlantılar, web sayfaları, posta, Claude ve servis. Yeniden açana kadar bildirim gelmez.",
     "Only while open: stops a few minutes after you leave, and no notifications from it until you come back." to "Yalnızca açıkken: çıktıktan birkaç dakika sonra durur, geri dönene kadar ondan bildirim gelmez.",
