@@ -108,8 +108,10 @@ class ClaudeApp private constructor(val accId: String) {
     // ---------- asking
     private suspend fun ready() {
         val acc = Store.account(accId) ?: throw Failed(0, L("Account not connected"))
+        var tries = 0
         val ok = withTimeoutOrNull(40_000) {
             while (true) {
+                if (++tries == 30) Engine.reload(accId)
                 val d = CompletableDeferred<String?>()
                 Engine.eval(acc, "(function(){if(location.host!=='claude.ai'||!document.body||!window.BooperNative)return '';\n$bridge\nreturn 'y'})()") { d.complete(it) }
                 if (withTimeoutOrNull(6000) { d.await() } == "\"y\"") break

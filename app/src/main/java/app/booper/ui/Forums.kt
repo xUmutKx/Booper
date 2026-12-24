@@ -88,7 +88,12 @@ private object ForumReader {
     @SuppressLint("SetJavaScriptEnabled")
     fun page(): WebView = web ?: WebView(Engine.appContext()).also { w ->
         w.settings.apply { javaScriptEnabled = true; domStorageEnabled = true; userAgentString = Engine.MOBILE_UA; useWideViewPort = true; loadWithOverviewMode = true }
-        w.webViewClient = WebViewClient()
+        w.webViewClient = object : WebViewClient() {
+            override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+                if (web === view) web = null
+                (view.parent as? ViewGroup)?.removeView(view); view.destroy(); return true
+            }
+        }
         w.webChromeClient = WebChromeClient()
         val x = View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY); val y = View.MeasureSpec.makeMeasureSpec(2200, View.MeasureSpec.EXACTLY)
         w.measure(x, y); w.layout(0, 0, 1080, 2200); w.onResume()
@@ -267,13 +272,15 @@ private fun ForumCard(p: ForumPost, from: String) {
                 // quoted lines stand apart from the answer
                 p.text.split('\n').filter { it.isNotBlank() }.forEach { line ->
                     val quoted = line.startsWith("> ")
-                    Text(line.removePrefix("> "), Modifier.padding(top = 6.dp).padding(start = if (quoted) 12.dp else 0.dp), fontSize = if (quoted) 13.sp else 15.sp, color = if (quoted) grey else Color.White)
+                    Text(remember(line) { markdownInline(line.removePrefix("> "), Color(0xFF7FB2FF)) }, Modifier.padding(top = 6.dp).padding(start = if (quoted) 12.dp else 0.dp), fontSize = if (quoted) 13.sp else 15.sp, color = if (quoted) grey else Color.White)
                 }
             }
         }
         p.pictures.forEach { src ->
-            val request = remember(src) { coil.request.ImageRequest.Builder(ctx).data(src).addHeader("Referer", from).build() }
-            AsyncImage(request, null, Modifier.padding(top = 8.dp).fillMaxWidth().heightIn(max = 480.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Fit)
+            // asked with what the page itself would send: pictures behind a sign-in or a browser check come too
+            val request = remember(src) { coil.request.ImageRequest.Builder(ctx).data(src).addHeader("Referer", from).addHeader("User-Agent", Engine.MOBILE_UA)
+                .apply { android.webkit.CookieManager.getInstance().getCookie(src)?.let { addHeader("Cookie", it) } }.build() }
+            AsyncImage(request, null, Modifier.padding(top = 8.dp).fillMaxWidth().heightIn(max = 480.dp).clip(RoundedCornerShape(12.dp)).clickable { Nav.push(Screen.MediaView(src)) }, contentScale = ContentScale.Fit)
         }
     }
 }

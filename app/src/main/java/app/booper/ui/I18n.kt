@@ -672,6 +672,8 @@ private val TR: Map<String, String> = hashMapOf(
     "OK" to "Tamam",
     "Sign in to Reddit again." to "Reddit'e tekrar giriş yap.",
     "Bookmarks" to "Kaydedilenler",
+    "Sent, waiting for Claude…" to "Gönderildi, Claude bekleniyor…",
+    "Sending…" to "Gönderiliyor…",
     "Votes" to "Oylar",
     "Votes are anonymous" to "Oylar gizli",
     "Color by sender" to "Gönderene göre renk",

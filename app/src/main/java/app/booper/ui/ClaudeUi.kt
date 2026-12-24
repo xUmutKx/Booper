@@ -405,6 +405,31 @@ internal fun readFile(ctx: Context, u: Uri): ClaudeFile? = runCatching {
     } else ClaudeFile(name, mime, raw)
 }.getOrNull()
 
+/** An attached file as a small picture of itself; a tap opens it. */
+@Composable
+private fun FileThumb(f: ClaudeFile, size: Int, remove: (() -> Unit)? = null) {
+    val ctx = LocalContext.current
+    var big by remember { mutableStateOf(false) }
+    val picture = f.mime.startsWith("image/")
+    Box {
+        Box(Modifier.size(size.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFF161616)).clickable {
+            if (picture) big = true else runCatching {
+                val out = java.io.File(java.io.File(ctx.cacheDir, "media/claude").apply { mkdirs() }, f.name.substringAfterLast('/')); out.writeBytes(f.bytes); openFile(ctx, out, out.name)
+            }.onFailure { Toast.makeText(ctx, L("Did not work"), Toast.LENGTH_SHORT).show() }
+        }, contentAlignment = Alignment.Center) {
+            if (picture) coil.compose.AsyncImage(f.bytes, f.name, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+            else Column(Modifier.padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(Icons.Outlined.Description, null, Modifier.size(22.dp), tint = Dim)
+                Text(f.name, color = Color.White, fontSize = 10.sp, lineHeight = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (remove != null) Box(Modifier.align(Alignment.TopEnd).padding(3.dp).size(22.dp).clip(CircleShape).background(Color(0xCC000000)).clickable(onClick = remove), contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Close, L("Remove"), Modifier.size(14.dp), tint = Color.White) }
+    }
+    if (big) androidx.compose.ui.window.Dialog({ big = false }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize().background(Color.Black).clickable { big = false }) { coil.compose.AsyncImage(f.bytes, f.name, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Fit) }
+    }
+}
+
 /** One conversation with Claude, a Code session or Duet. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -503,7 +528,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                     else -> joining = other
                 }
             }) { ClaudeJoin.cut(accId, kind, t.id); join = null; toMate = false }
-            if (files.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { files.toList().forEach { f -> Tag(Icons.Outlined.Close, f.name) { files.remove(f) } } }
+            if (files.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { files.toList().forEach { f -> FileThumb(f, 72) { files.remove(f) } } }
             BasicTextField(text, { text = it }, Modifier.fillMaxWidth().heightIn(min = 26.dp, max = 190.dp).padding(horizontal = 12.dp, vertical = 8.dp), textStyle = TextStyle(color = Color.White, fontSize = 16.5.sp, lineHeight = 22.sp), cursorBrush = SolidColor(Clay),
                 decorationBox = { inner -> Box { if (text.isEmpty()) Text(if (kind == "code") (if (t.working) L("Add something while it works") else L("Tell Claude what to do")) else if (kind == "duet") L("Write to Duet") else L("Ask Claude"), color = Dim, fontSize = 16.5.sp); inner() } })
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -624,11 +649,13 @@ private fun ItemView(t: ClaudeTalk, x: ClaudeItem, app: ClaudeApp) {
         is ClaudeItem.Said -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
             val look = aiLook(true)
             Column(Modifier.widthIn(max = 320.dp).clip(look.shape).background(look.back).combinedClickable(onLongClick = { copy(x.text) }) { }.graphicsLayer { alpha = if (x.waiting) 0.6f else 1f }.padding(horizontal = 16.dp, vertical = 11.dp)) {
-                x.files.forEach { f -> Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Outlined.Description, null, Modifier.size(15.dp), tint = Dim); Spacer(Modifier.width(6.dp)); Text(f, color = Dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) } }
+                if (x.data.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { x.data.forEach { f -> FileThumb(f, 108) } }
+                x.files.filter { n -> x.data.none { it.name == n } }.forEach { f -> Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Outlined.Description, null, Modifier.size(15.dp), tint = Dim); Spacer(Modifier.width(6.dp)); Text(f, color = Dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) } }
                 var all by remember(x.id) { mutableStateOf(false) }
                 if (x.text.isNotBlank()) Text(remember(x.text) { markdownInline(x.text, Color(0xFF7FB2FF)) }, color = look.ink, fontSize = 16.sp, lineHeight = 22.sp, maxLines = if (all) Int.MAX_VALUE else 14, overflow = TextOverflow.Ellipsis)
                 if (!all && (x.text.length > 700 || x.text.count { it == '\n' } > 13)) Text(L("Show more"), Modifier.clickable { all = true }.padding(top = 6.dp), color = Dim, fontSize = 14.sp)
             }
+            if (x.waiting && !x.failed) Text(if (x.sent) L("Sent, waiting for Claude…") else L("Sending…"), Modifier.padding(top = 3.dp, end = 6.dp), color = Dim, fontSize = 12.sp)
             if (x.failed) Row(verticalAlignment = Alignment.CenterVertically) { Text(L("Not sent"), color = Minus, fontSize = 13.sp); TextButton({ t.retry(x) }) { Text(L("Try again"), color = Color.White) } }
         }
         is ClaudeItem.Answer -> Column(Modifier.fillMaxWidth()) {

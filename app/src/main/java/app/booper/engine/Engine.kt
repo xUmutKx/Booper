@@ -281,6 +281,13 @@ object Engine {
                 if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) view.evaluateJavascript(boot, null)
             }
             override fun onPageFinished(view: WebView, url: String?) { inject(s) }
+            // the system may end a hidden page to free memory: a new one is made, instead of the app closing
+            override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+                if (sessions[a.id] === s) sessions.remove(a.id)
+                (view.parent as? android.view.ViewGroup)?.removeView(view); view.destroy()
+                main.postDelayed({ if (Store.account(a.id)?.enabled == true && !a.network.native) ensure(a) }, 2000)
+                return true
+            }
             override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean {
                 val u = req.url.toString()
                 return if (u.startsWith("http")) false else true

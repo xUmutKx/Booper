@@ -21,7 +21,8 @@ data class ClaudeTodo(val text: String, val state: String)
 data class ClaudeQuestion(val text: String, val head: String, val options: List<ClaudeOption>, val many: Boolean)
 
 sealed class ClaudeItem { abstract val id: String
-    data class Said(override val id: String, val text: String, val files: List<String>, val at: Long, val waiting: Boolean = false, val failed: Boolean = false) : ClaudeItem()
+    /** [sent]: Claude's server has taken it, Claude has not picked it up yet. [data]: the attached files that are at hand. */
+    data class Said(override val id: String, val text: String, val files: List<String>, val at: Long, val waiting: Boolean = false, val failed: Boolean = false, val sent: Boolean = false, val data: List<ClaudeFile> = emptyList()) : ClaudeItem()
     data class Answer(override val id: String, val text: String, val at: Long, val live: Boolean = false) : ClaudeItem()
     data class Thought(override val id: String, val text: String, val live: Boolean = false) : ClaudeItem()
     data class Work(override val id: String, val steps: List<ClaudeStep>) : ClaudeItem()
@@ -119,6 +120,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
                     when (kind) { "code" -> followCode(); "duet" -> followDuet(); else -> { if (answer?.isActive != true) loadChat(); problem = ""; loading = false; delay(if (working) 3000 else 9_000) } }
                     wait = 1500L; bad = 0L
                 } catch (e: CancellationException) { throw e } catch (e: Throwable) {
+                    if (fine) { fine = false; bad = 0L; wait = 1500L }
                     if (bad == 0L) bad = System.currentTimeMillis()
                     // a moment's noise is not shown: only what still fails after a while, or will not change
                     if (app.lasting(e) || System.currentTimeMillis() - bad > 18_000) { loading = false; problem = e.message.orEmpty() } else wait = 1500L
@@ -135,6 +137,8 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         // a session at work is listened to a while longer, so that its end can be told
         scope.launch { delay(30 * 60_000L); if (!shown && follow === f) { f.cancel(); follow = null } }
     }
+    /** The conversation was read since the last failure. */
+    private var fine = false
     private fun fail(e: Throwable) { problem = e.message ?: L("Did not work") }
     private fun act(f: suspend () -> Unit) = scope.launch { try { app.start(); f() } catch (e: CancellationException) { throw e } catch (e: Throwable) { fail(e) } }
 
@@ -178,14 +182,16 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         spoken = list.flatMap { x ->
             val at = isoTime(x.str("created_at")); val cont = x.optJSONArray("content").objects()
             if (x.str("sender") == "human") listOf(ClaudeItem.Said(x.str("uuid"), cont.filter { it.str("type") == "text" }.joinToString("\n") { it.str("text") }.ifBlank { x.str("text") }.trim(),
-                (x.optJSONArray("attachments").objects() + x.optJSONArray("files").objects()).map { it.str("file_name") }.filter { it.isNotEmpty() }.distinct(), at))
+                (x.optJSONArray("attachments").objects() + x.optJSONArray("files").objects()).map { it.str("file_name") }.filter { it.isNotEmpty() }.distinct(), at,
+                data = (x.optJSONArray("attachments").objects() + x.optJSONArray("files").objects()).mapNotNull { local[it.str("file_name")] }.distinct()))
             else blocks(x.str("uuid"), cont, at, false)
         }
         items = spoken; working = false; doing = ""
     }
 
     private fun sendChat(text: String, files: List<ClaudeFile>) {
-        val mine = ClaudeItem.Said("me" + System.nanoTime(), text, files.map { it.name }, System.currentTimeMillis(), true)
+        files.forEach { local[it.name] = it }
+        val mine = ClaudeItem.Said("me" + System.nanoTime(), text, files.map { it.name }, System.currentTimeMillis(), true, data = files)
         items = items + mine
         answer = scope.launch {
             var begun = false; var good = false
@@ -313,12 +319,12 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
     private suspend fun followCode() {
         // after a break only the newest page is read again; what is known stays
         runCatching { about() }.onFailure { if (it is CancellationException || it is ClaudeApp.Failed && it.code == 404) throw it }
-        page(""); draw(); loading = false; problem = ""
+        page(""); draw(); loading = false; problem = ""; fine = true
         // the stream alone falls behind now and then (it can stall without ending): the newest events are asked for too,
         // and words held back by the drawing limit are drawn a moment later
         val watch = scope.launch {
             var n = 0
-            launch { while (isActive) { delay(if (working) 2_000 else 7_000); if (shown && Engine.front.value > 0) runCatching { if (latest()) draw() } } }
+            launch { while (isActive) { delay(if (working) 2_000 else 7_000); if (shown && Engine.front.value > 0) runCatching { if (latest()) draw(); problem = ""; fine = true } } }
             while (isActive) { delay(250); if (late) { late = false; draw() }; if (++n % 60 == 0) { runCatching { about() }; draw() } }
         }
         try {
@@ -368,12 +374,12 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
                 "user" -> {
                     if (p.optBoolean("isMeta") || p.optBoolean("isSynthetic") || p.optBoolean("isVisibleInTranscriptOnly")) return@forEach
                     val c = p.optJSONObject("message")?.opt("content"); val b = (c as? JSONArray).objects()
-                    val t = (if (c is String) c else b.filter { it.str("type") == "text" }.joinToString("\n") { it.str("text") }).replace(HIDDEN, "").trim()
-                    val pics = b.count { it.str("type") == "image" }
-                    val files = p.optJSONArray("file_attachments").objects().map { it.str("file_name").ifBlank { it.str("filename") } }.filter { it.isNotEmpty() } + List(pics) { L("Photo") }
+                    val here = attached.getOrPut(uuid) { attachments(b) }
+                    val t = (if (c is String) c else b.filter { it.str("type") == "text" && !FILE.containsMatchIn(it.str("text")) }.joinToString("\n") { it.str("text") }).replace(HIDDEN, "").trim()
+                    val files = (p.optJSONArray("file_attachments").objects().map { it.str("file_name").ifBlank { it.str("filename") } }.filter { it.isNotEmpty() } + here.map { it.name }).distinct()
                     if (t.isEmpty() && files.isEmpty()) return@forEach
                     flush(); if (!on) from = at; on = true
-                    out += if (t.startsWith("[Request interrupted")) ClaudeItem.Note(uuid, L("Stopped")).also { on = false } else ClaudeItem.Said(uuid, t, files, at)
+                    out += if (t.startsWith("[Request interrupted")) ClaudeItem.Note(uuid, L("Stopped")).also { on = false } else ClaudeItem.Said(uuid, t, files, at, data = here)
                 }
                 "assistant" -> {
                     if (!on) { on = true; from = at }
@@ -393,7 +399,11 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
                 }
                 "result" -> {
                     flush(); on = false
-                    if (p.optBoolean("is_error") || p.str("subtype").startsWith("error")) out += ClaudeItem.Note(uuid, p.str("result").ifBlank { p.optJSONArray("errors").strings().joinToString("\n") }.ifBlank { L("Did not work") }, true)
+                    if (p.optBoolean("is_error") || p.str("subtype").startsWith("error")) {
+                        val why = p.str("result").ifBlank { p.optJSONArray("errors").strings().joinToString("\n") }.ifBlank { L("Did not work") }
+                        (out.lastOrNull() as? ClaudeItem.Answer)?.let { if (it.text == why.trim()) out.removeAt(out.lastIndex) }
+                        out += ClaudeItem.Note(uuid, localTimes(why), true)
+                    }
                 }
                 "system" -> when (p.str("subtype")) {
                     "compact_boundary" -> { flush(); out += ClaudeItem.Note(uuid, L("Earlier messages were summarized")) }
@@ -426,6 +436,19 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         if (working) { if (!was) halted = false; awake() } else if (was) scope.launch { delay(2500); if (!working) ended() }
     }
     private var liveStatus = ""
+    /** Files sent from this phone, to show them again when the history only names them. */
+    private val local = HashMap<String, ClaudeFile>()
+    private val attached = HashMap<String, List<ClaudeFile>>()
+    private fun attachments(b: List<JSONObject>): List<ClaudeFile> {
+        var n = 0
+        return b.mapNotNull { x ->
+            when (x.str("type")) {
+                "image" -> x.optJSONObject("source")?.let { s -> runCatching { ClaudeFile(L("Photo") + " ${++n}." + s.str("media_type").substringAfter('/'), s.str("media_type"), android.util.Base64.decode(s.str("data"), android.util.Base64.DEFAULT)) }.getOrNull() }?.takeIf { it.bytes.isNotEmpty() }
+                "text" -> FILE.find(x.str("text"))?.let { m -> ClaudeFile(m.groupValues[1], "text/plain", x.str("text").substring(m.range.last + 1).toByteArray()) }
+                else -> null
+            }
+        }
+    }
 
     private suspend fun post(vararg p: JSONObject) {
         app.ask("POST", "/v1/code/sessions/${cse()}/events", JSONObject().put("session_id", cse()).put("events", JSONArray(p.map { JSONObject().put("payload", it) })), org)
@@ -468,12 +491,16 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
             else -> if (id.isEmpty()) {
                 if (loading) return false
                 loading = true
-                items = listOf(ClaudeItem.Said("me", text, files.map { it.name }, System.currentTimeMillis(), true))
+                items = listOf(ClaudeItem.Said("me", text, files.map { it.name }, System.currentTimeMillis(), true, data = files))
                 act { try { id = app.newSession(text, files, env, at, onBranch); org = app.org; open(); runCatching { app.loadSessions() } } catch (e: Throwable) { items = items.map { if (it is ClaudeItem.Said) it.copy(waiting = false, failed = true) else it }; throw e } finally { loading = false } }
             } else {
                 val e = app.userEvent(text, files, cse()); val u = e.str("uuid")
-                synchronized(waiting) { waiting[u] = ClaudeItem.Said(u, text, files.map { it.name }, System.currentTimeMillis(), true) }; draw()
-                act { try { post(e) } catch (x: Throwable) { synchronized(waiting) { waiting[u]?.let { waiting[u] = it.copy(waiting = false, failed = true) } }; draw(); throw x } }
+                synchronized(waiting) { waiting[u] = ClaudeItem.Said(u, text, files.map { it.name }, System.currentTimeMillis(), true, data = files) }; draw()
+                act { try {
+                    post(e)
+                    synchronized(waiting) { waiting[u]?.let { waiting[u] = it.copy(sent = true) } }; draw()
+                    delay(2000); runCatching { about() }; draw()
+                } catch (x: Throwable) { synchronized(waiting) { waiting[u]?.let { waiting[u] = it.copy(waiting = false, failed = true) } }; draw(); throw x } }
             }
         }
         return true
@@ -483,7 +510,10 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
     // ---------- Duet and projects
     private val posts = LinkedHashMap<String, JSONObject>()
     private suspend fun timeline(cursor: String = "") {
-        val r = app.ask("GET", "/v1/code/channels/$id/timeline?limit=50" + (if (cursor.isEmpty()) "" else "&cursor=" + java.net.URLEncoder.encode(cursor, "UTF-8")), org = org, caps = "channel_rows_v1")
+        var got: JSONObject? = null; var err: Throwable? = null
+        for (o in app.orgsFor(org)) try { got = app.ask("GET", "/v1/code/channels/$id/timeline?limit=50" + (if (cursor.isEmpty()) "" else "&cursor=" + java.net.URLEncoder.encode(cursor, "UTF-8")), org = o, caps = "channel_rows_v1"); org = o; break }
+            catch (e: ClaudeApp.Failed) { err = e; if (e.code !in 400..404) throw e }
+        val r = got ?: throw (err ?: ClaudeApp.Failed(0, L("No answer")))
         r.optJSONObject("channel").str("name").let { if (it.isNotBlank()) title = it }
         synchronized(posts) { r.optJSONArray("data").objects().forEach { posts[it.str("id")] = it } }
         if (cursor.isNotEmpty() || next.isEmpty()) next = r.str("next_cursor"); older = next.isNotEmpty()
@@ -498,9 +528,10 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         } + synchronized(waiting) { waiting.values.toList() }
     }
     private suspend fun followDuet() {
-        timeline(); loading = false; problem = ""
+        timeline(); loading = false; problem = ""; fine = true
         var due: Job? = null
-        app.stream("GET", "/v1/code/channels/$id/messages/stream", null, org, "channel_rows_v1") { due?.cancel(); due = scope.launch { delay(400); runCatching { timeline() } } }
+        try { app.stream("GET", "/v1/code/channels/$id/messages/stream", null, org, "channel_rows_v1") { due?.cancel(); due = scope.launch { delay(400); runCatching { timeline() } } } }
+        catch (e: CancellationException) { throw e } catch (e: Throwable) { delay(5000) }
         delay(1500)
     }
     private fun sendDuet(text: String) {
@@ -516,5 +547,11 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
     fun changes(): List<ClaudeStep> = items.filterIsInstance<ClaudeItem.Work>().flatMap { it.steps }.filter { it.diff.isNotEmpty() && !it.failed }.groupBy { it.file }.map { (f, l) ->
         l.last().copy(plus = l.sumOf { it.plus }, minus = l.sumOf { it.minus }, diff = l.flatMapIndexed { i, s -> (if (i > 0) listOf("@@") else emptyList()) + s.diff }, file = f) }
 
-    companion object { private val HIDDEN = Regex("<(system-reminder|task-notification|local-command-caveat)[\\s\\S]*?</\\1>") }
+    private fun localTimes(t: String) = UTC.replace(t) { m ->
+        val c = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"))
+        c.set(java.util.Calendar.HOUR_OF_DAY, m.groupValues[1].toInt() % 12 + if (m.groupValues[3] == "pm") 12 else 0); c.set(java.util.Calendar.MINUTE, m.groupValues[2].toIntOrNull() ?: 0)
+        java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(c.time)
+    }
+
+    companion object { private val UTC = Regex("(\\d{1,2})(?::(\\d\\d))?(am|pm) \\(UTC\\)"); private val FILE = Regex("^File ([^\n]{1,200}):\n\n"); private val HIDDEN = Regex("<(system-reminder|task-notification|local-command-caveat)[\\s\\S]*?</\\1>") }
 }
