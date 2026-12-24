@@ -62,11 +62,14 @@ import app.booper.engine.Engine
 internal object ClaudeJoin {
     class Ref(val acc: String, val id: String, val org: String)
     private fun sp() = Engine.appContext().getSharedPreferences("booper_cljoin", 0)
-    private fun key(acc: String, kind: String, id: String) = "$acc|$kind|$id"
+    // one session is named "cse_…" or "session_…" depending on where it is opened from
+    private fun bare(id: String) = id.removePrefix("cse_").removePrefix("session_")
+    private fun key(acc: String, kind: String, id: String) = "$acc|$kind|${bare(id)}"
+    private fun keys(acc: String, kind: String, id: String) = listOf(key(acc, kind, id), "$acc|$kind|cse_${bare(id)}", "$acc|$kind|session_${bare(id)}")
 
     fun of(acc: String, kind: String, id: String): Ref? {
         if (id.isEmpty()) return null
-        val p = sp().getString(key(acc, kind, id), null)?.split('|') ?: return null
+        val p = keys(acc, kind, id).firstNotNullOfOrNull { sp().getString(it, null) }?.split('|') ?: return null
         return if (p.size == 3 && Store.account(p[0]) != null) Ref(p[0], p[1], p[2]) else null
     }
     fun set(acc: String, kind: String, id: String, org: String, with: Ref) {
@@ -75,7 +78,7 @@ internal object ClaudeJoin {
     }
     fun cut(acc: String, kind: String, id: String) {
         val old = of(acc, kind, id)
-        sp().edit().apply { remove(key(acc, kind, id)); if (old != null) remove(key(old.acc, kind, old.id)) }.apply()
+        sp().edit().apply { keys(acc, kind, id).forEach { remove(it) }; if (old != null) keys(old.acc, kind, old.id).forEach { remove(it) } }.apply()
     }
 
     fun others(accId: String) = Store.accounts.value.filter { it.network == Network.CLAUDE_WEB && it.enabled && it.loggedIn && it.id != accId }

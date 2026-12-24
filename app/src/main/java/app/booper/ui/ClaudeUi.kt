@@ -597,7 +597,12 @@ private fun Listening() {
 }
 
 /** What goes along when a conversation is carried on in another account. */
-internal object ClaudeCarry { var repo = ""; var branch = "" }
+internal object ClaudeCarry {
+    var repo = ""; var branch = ""
+    /** The conversation that is gone on with, and the "account|kind" it goes to: the new one is merged with it once it exists. */
+    var from: ClaudeJoin.Ref? = null; var to = ""
+    fun take(place: String): ClaudeJoin.Ref? = from.takeIf { to == place }.also { from = null; to = "" }
+}
 
 /** One conversation with Claude, a Code session or Duet. */
 @OptIn(ExperimentalFoundationApi::class)
@@ -688,9 +693,14 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
         AiDrafts.setText(next, text.ifBlank { L("Continue from where the attached conversation stopped.") })
         AiDrafts.setFiles(next, (if (past.isBlank()) emptyList() else listOf(ClaudeFile("previous-chat.txt", "text/plain", past.takeLast(150_000).toByteArray()))) + files.toList())
         ClaudeCarry.repo = t.repo; ClaudeCarry.branch = t.branch
+        if (join == null && t.id.isNotEmpty()) { ClaudeCarry.from = ClaudeJoin.Ref(accId, t.id, t.org); ClaudeCarry.to = "$other|$kind" }
         text = ""; files.clear()
         Nav.replace(Screen.ClaudeTalk(other, kind, "", ""))
     }
+    // a merged conversation goes on in the one that is there already, only an account without one gets a new one
+    fun goOn(other: String) { if (other == accId) toMate = false else if (other == join?.acc) toMate = true else carry(other) }
+    val began = remember { if (id.isEmpty()) ClaudeCarry.take("$accId|$kind") else null }
+    LaunchedEffect(t.id) { if (began != null && t.id.isNotEmpty() && join == null) { ClaudeJoin.set(accId, kind, t.id, t.org.ifEmpty { app.org }, began); join = began } }
     LaunchedEffect(fresh, app.repos) {
         if (fresh && kind == "code" && ClaudeCarry.repo.isNotEmpty()) app.repos.firstOrNull { it.full.equals(ClaudeCarry.repo, true) }?.let { repo = it; branch = ClaudeCarry.branch; ClaudeCarry.repo = "" }
     }
@@ -790,11 +800,11 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                 went = false
                 val free = ClaudeJoin.others(to.app.accId).map { it.id }.filter { ClaudeJoin.spent(it) < 100 }.minByOrNull { ClaudeJoin.spent(it) } ?: return@LaunchedEffect
                 Toast.makeText(ctx, L("The limit is used up, going on with %s").format(ClaudeJoin.name(free)), Toast.LENGTH_LONG).show()
-                if (free == join?.acc) toMate = true else if (free == accId) toMate = false else carry(free)
+                goOn(free)
             }
         }
         if (stuck && !fresh) Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp).clip(RoundedCornerShape(18.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(18.dp)).padding(horizontal = 14.dp, vertical = 6.dp)) {
-            ClaudeJoin.others(accId).forEach { a -> Row(Modifier.fillMaxWidth().clickable { carry(a.id) }.padding(vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+            ClaudeJoin.others(to.app.accId).forEach { a -> Row(Modifier.fillMaxWidth().clickable { goOn(a.id) }.padding(vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
                 AccountFace(a.id, 26); Spacer(Modifier.width(10.dp)); Text(L("Go on with this account"), color = Color.White, fontSize = 14.5.sp) } }
             Row(Modifier.fillMaxWidth().clickable { if (text.isBlank()) text = L("Continue"); later = true }.padding(vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.Schedule, null, Modifier.size(22.dp), tint = Color.White); Spacer(Modifier.width(12.dp)); Text(L("Send when the limit resets"), color = Color.White, fontSize = 14.5.sp) }
