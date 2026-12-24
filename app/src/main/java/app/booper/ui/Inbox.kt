@@ -1285,7 +1285,7 @@ fun NewChatScreen() {
             accounts.filter { it.network in aiSites && it.loggedIn && it.enabled }.forEach { a -> item { NewRow(Icons.Outlined.AutoAwesome, a.name) { Nav.pop(); Nav.push(aiHome(a.network, a.id)) } } }
             accounts.filter { it.network == Network.DISCORD && it.loggedIn && it.enabled }.forEach { a -> item { NewRow(Icons.Outlined.Groups, L("Friends and servers") + " · " + a.name) { Nav.pop(); Nav.push(Screen.Discord(a.id)) } } }
             item { NewRow(Icons.Outlined.Add, L("Join with link")) { Nav.pop(); Ui.joinLink = q.takeIf { "/" in it } ?: "" } }
-            if (q.isBlank()) item { NewRow(Icons.Outlined.Summarize, L("Recap")) { Nav.pop(); Nav.push(Screen.Recap) } }
+            if (q.isBlank() && Recap.on) item { NewRow(Icons.Outlined.Summarize, L("Recap")) { Nav.pop(); Nav.push(Screen.Recap) } }
             if (q.isBlank()) item { NewRow(Icons.Outlined.Description, L("My notes")) { Nav.pop(); Nav.push(Screen.Notes) } }
             if (q.isBlank()) item { NewRow(Icons.Outlined.BarChart, L("Weekly card")) { Nav.pop(); Nav.push(Screen.Usage) } }
             if (q.isBlank()) item { NewRow(Icons.Outlined.Campaign, L("Blast")) { Nav.pop(); Nav.push(Screen.Blast) } }

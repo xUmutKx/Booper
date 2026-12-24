@@ -57,9 +57,9 @@ import kotlinx.coroutines.withContext
 object Recap {
     private val sp get() = Engine.appContext().getSharedPreferences("booper", 0)
     private var held by mutableStateOf<Boolean?>(null)
-    /** The line on top of the inbox that leads here; on unless turned off. */
+    /** The line on top of the inbox that leads here; off unless turned on in Settings. */
     var on: Boolean
-        get() = held ?: sp.getBoolean("recap", true)
+        get() = held ?: sp.getBoolean("recap", false)
         set(v) { held = v; sp.edit().putBoolean("recap", v).apply() }
 
     class Line(val who: String, val text: String)
