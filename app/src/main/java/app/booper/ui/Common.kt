@@ -87,6 +87,8 @@ sealed class Screen {
     data object Accounts : Screen()
     /** Every assistant's conversations in one list. */
     data object AiAll : Screen()
+    /** Whom to send what was shared into Booper. */
+    data object ShareTo : Screen()
     data object Appearance : Screen()
     data object Customize : Screen()
     data object Notifications : Screen()

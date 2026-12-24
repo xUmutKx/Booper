@@ -683,12 +683,13 @@ object Notifier {
         val intent = Intent(app, MainActivity::class.java).setAction(Intent.ACTION_VIEW).putExtra("chat", key)
         val sc = androidx.core.content.pm.ShortcutInfoCompat.Builder(app, key).setShortLabel(title.take(25)).setLongLived(true).setIntent(intent)
             .setLocusId(androidx.core.content.LocusIdCompat(key))
-            .setCategories(if (Store.meta(key).let { it.locked || it.lowPriority }) emptySet() else setOf("app.booper.category.SHARE"))
+            .setCategories(if (assistant(key) || Store.meta(key).let { it.locked || it.lowPriority }) emptySet() else setOf("app.booper.category.SHARE"))
             .setIcon(avatar?.let { androidx.core.graphics.drawable.IconCompat.createWithBitmap(it) } ?: androidx.core.graphics.drawable.IconCompat.createWithResource(app, R.drawable.ic_notify))
             .setPerson(androidx.core.app.Person.Builder().setName(title).setKey(key).setImportant(true).apply { avatar?.let { setIcon(androidx.core.graphics.drawable.IconCompat.createWithBitmap(it)) } }.build()).build()
         androidx.core.content.pm.ShortcutManagerCompat.pushDynamicShortcut(app, sc)
     }
 
+    private fun assistant(key: String) = Store.account(key.substringBefore('|'))?.network?.let { it.kind == app.booper.data.Kind.AI || it in app.booper.ui.aiSites } == true
     /** Puts the latest chats (inbox and archive) into Android's share menu; locked and hidden ones stay out. */
     fun publishShare() = worker.execute {
         runCatching {
@@ -703,10 +704,10 @@ object Notifier {
             val enabled = Store.accounts.value.filter { it.enabled }.associateBy { it.id }
             // ones offered earlier that may not be any more
             val gone = androidx.core.content.pm.ShortcutManagerCompat.getDynamicShortcuts(app).map { it.id }
-                .filter { id -> Store.meta(id).let { it.locked || it.hidden || it.lowPriority } }
+                .filter { id -> assistant(id) || Store.meta(id).let { it.locked || it.hidden || it.lowPriority } }
             if (gone.isNotEmpty()) androidx.core.content.pm.ShortcutManagerCompat.removeDynamicShortcuts(app, gone)
             Store.chats.value.filterKeys { it in enabled }.values.flatten()
-                .filter { c -> !isStoryChat(c.id) && Store.meta(c.key).let { !it.locked && !it.hidden && !it.lowPriority } }
+                .filter { c -> !isStoryChat(c.id) && !assistant(c.key) && Store.meta(c.key).let { !it.locked && !it.hidden && !it.lowPriority } }
                 .sortedByDescending { it.order }.distinctBy { Store.meta(it.key).link.ifBlank { it.key } }.take(8)
                 // the most recent one is pushed last, so it ranks first
                 .asReversed().forEach { c ->

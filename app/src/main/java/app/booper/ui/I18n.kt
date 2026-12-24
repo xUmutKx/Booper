@@ -736,6 +736,8 @@ private val TR: Map<String, String> = hashMapOf(
     "Copy the whole conversation" to "Tüm konuşmayı kopyala",
     "Copy all" to "Hepsini kopyala",
     "Another GitHub account is in use now" to "Şu an başka bir GitHub hesabı kullanılıyor",
+    "AI" to "Yapay zeka",
+    "%d files" to "%d dosya",
     "Votes" to "Oylar",
     "Votes are anonymous" to "Oylar gizli",
     "Color by sender" to "Gönderene göre renk",

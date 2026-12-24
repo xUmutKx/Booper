@@ -736,7 +736,7 @@ internal fun GitTalkScreen(repo: String, n: Int) {
             OutlinedTextField(text, { text = it }, Modifier.weight(1f), placeholder = { Text(L("Message")) }, shape = RoundedCornerShape(26.dp), maxLines = 6)
             IconButton({ busy = true; scope.launch {
                 runCatching { JSONObject(GitHub.send("POST", "repos/$repo/issues/$n/comments", JSONObject().put("body", text))) }.onSuccess { c -> text = ""; shown[last] = shown[last].orEmpty() + c; tick++ }.onFailure { toast(it.message) }; busy = false
-            } }, Modifier.padding(start = 8.dp, bottom = 4.dp).clip(CircleShape).background(if (text.isBlank() || busy) Color(0xFF1C1C1E) else Color.White), enabled = text.isNotBlank() && !busy) { Icon(Icons.AutoMirrored.Outlined.Send, L("Send"), tint = if (text.isBlank() || busy) Dim else Color.Black) }
+            } }, Modifier.padding(start = 8.dp, bottom = 4.dp).clip(CircleShape).background(if (text.isBlank() || busy) Color.Black else Color.White).border(1.dp, if (text.isBlank() || busy) Color(0xFF333336) else Color.White, CircleShape), enabled = text.isNotBlank() && !busy) { Icon(Icons.AutoMirrored.Outlined.Send, L("Send"), tint = if (text.isBlank() || busy) Dim else Color.Black) }
         }
     }
     if (merge) AlertDialog({ merge = false }, {}, containerColor = Color.Black, title = { Text(L("Merge this pull request?")) }, text = { Column {
@@ -754,7 +754,7 @@ private fun Bubble(o: JSONObject) {
     val by = o.optJSONObject("user"); val me = by?.str("login") == GitHub.me?.user
     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (me) Arrangement.End else Arrangement.Start) {
         if (!me) { Face(by?.str("avatar_url").orEmpty(), 30); Spacer(Modifier.width(8.dp)) }
-        Column(Modifier.weight(1f, false).widthIn(max = 330.dp).clip(RoundedCornerShape(20.dp)).background(if (me) Color(0xFF1B3A5C) else Color(0xFF1A1A1C)).padding(horizontal = 14.dp, vertical = 10.dp)) {
+        Column(Modifier.weight(1f, false).widthIn(max = 330.dp).clip(RoundedCornerShape(20.dp)).background(Color.Black).border(1.dp, if (me) Color(0xFF2F5F96) else Color(0xFF333336), RoundedCornerShape(20.dp)).padding(horizontal = 14.dp, vertical = 10.dp)) {
             if (!me) Text(by?.str("login").orEmpty(), color = nameColor(by?.str("login").orEmpty()), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             val t = o.str("body").replace(Regex("(?s)<!--.*?-->"), "").trim()
             if (t.isBlank()) Text(L("No text"), color = Dim) else androidx.compose.foundation.text.selection.SelectionContainer { CompositionLocalProvider(LocalWhole provides true) { MarkdownText(remember(t) { githubText(t, o.optString("html_url").removePrefix("https://github.com/").split('/').take(2).joinToString("/"), "") }, 15f) } }

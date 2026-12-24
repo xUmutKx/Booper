@@ -128,7 +128,7 @@ fun AiAllScreen() {
         }
         if (Ui.share != null) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(18.dp)).border(1.dp, Color.White.copy(alpha = 0.7f), RoundedCornerShape(18.dp)).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(L("Choose a chat to share"), Modifier.weight(1f), color = Color.White, fontWeight = FontWeight.SemiBold)
-            Text(L("Cancel"), color = Color.White, modifier = Modifier.clickable { Ui.share = null })
+            Text(L("Cancel"), color = Color.White, modifier = Modifier.clickable { Ui.share = null; Nav.home() })
         }
         find?.let { f -> OutlinedTextField(f, { find = it }, Modifier.fillMaxWidth().padding(horizontal = 14.dp), singleLine = true, placeholder = { Text(L("Search")) }, shape = RoundedCornerShape(24.dp)) }
         if (ai.size > 1) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
