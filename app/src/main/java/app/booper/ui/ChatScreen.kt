@@ -2232,8 +2232,9 @@ private fun FileCard(md: app.booper.data.Media, bg: Color, fg: Color, shape: Sha
     }
     val here = LocalChat.current.ifEmpty { Ui.chatKey }
     fun fetch(thenOpen: Boolean) { waiting = true; openAfter = thenOpen; Native.downloadMedia(here, md.src) }
+    fun stop() { waiting = false; openAfter = false; Native.cancelDownload(md.src) }
     Column(Modifier.padding(vertical = 2.dp).widthIn(max = 300.dp).clip(shape).background(bg)
-        .combinedClickable(onClick = { if (f != null) openFile(ctx, f, name) else if (!waiting) fetch(true) }, onLongClick = onLong)) {
+        .combinedClickable(onClick = { if (f != null) openFile(ctx, f, name) else if (waiting) stop() else fetch(true) }, onLongClick = onLong)) {
         if (thumb != null) androidx.compose.foundation.Image(thumb, null, Modifier.fillMaxWidth().heightIn(max = 170.dp).background(Color.White), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
         Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
@@ -2249,9 +2250,9 @@ private fun FileCard(md: app.booper.data.Media, bg: Color, fg: Color, shape: Sha
             Spacer(Modifier.width(6.dp))
             // save to the phone's Download folder
             IconButton({
-                if (f == null) { if (!waiting) fetch(false) }
+                if (f == null) { if (waiting) stop() else fetch(false) }
                 else { val ok = saveToDownloads(ctx, f, name); Toast.makeText(ctx, if (ok) L("Saved to Download") else L("Couldn't save"), Toast.LENGTH_SHORT).show() }
-            }, Modifier.size(36.dp)) { Icon(Icons.Outlined.Download, null, tint = fg, modifier = Modifier.size(22.dp)) }
+            }, Modifier.size(36.dp)) { Icon(if (waiting && f == null) Icons.Outlined.Close else Icons.Outlined.Download, if (waiting && f == null) L("Cancel") else null, tint = fg, modifier = Modifier.size(22.dp)) }
         }
     }
 }

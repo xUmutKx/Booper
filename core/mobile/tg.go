@@ -748,11 +748,21 @@ func (a *tgAccount) get(name string, loc tg.InputFileLocationClass) {
 	p := mediaPath(name)
 	go func() {
 		tmp := p + ".part"
-		_, err := downloader.NewDownloader().Download(a.api, loc).ToPath(a.ctx, tmp)
+		ctx, done := stoppable(a.ctx, name)
+		defer done()
+		_, err := downloader.NewDownloader().Download(a.api, loc).ToPath(ctx, tmp)
+		if ctx.Err() != nil {
+			_ = os.Remove(tmp)
+			return
+		}
 		if tgerr.Is(err, "FILE_REFERENCE_EXPIRED", "FILE_REFERENCE_INVALID", "FILE_REFERENCE_EMPTY") {
 			if l := a.findLoc(name); l != nil {
-				_, err = downloader.NewDownloader().Download(a.api, l).ToPath(a.ctx, tmp)
+				_, err = downloader.NewDownloader().Download(a.api, l).ToPath(ctx, tmp)
 			}
+		}
+		if ctx.Err() != nil {
+			_ = os.Remove(tmp)
+			return
 		}
 		if err != nil {
 			_ = os.Remove(tmp)

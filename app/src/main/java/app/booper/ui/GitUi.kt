@@ -101,8 +101,8 @@ private fun Entry(icon: @Composable () -> Unit, title: String, sub: String, bold
     Row(Modifier.fillMaxWidth().clickable(enabled = click != null) { click?.invoke() }.padding(horizontal = 16.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) { icon() }
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-            Text(title, color = Color.White, fontSize = 16.sp, fontWeight = if (bold) FontWeight.Bold else FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (sub.isNotBlank()) Text(sub, color = Dim, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(title, color = Color.White, fontSize = 16.sp, fontWeight = if (bold) FontWeight.Bold else FontWeight.Medium)
+            if (sub.isNotBlank()) Text(sub, color = Dim, fontSize = 13.sp)
         }
         end()
     }
@@ -115,8 +115,8 @@ private fun Page(title: String, sub: String = "", actions: @Composable RowScope.
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, L("Back")) }
             Column(Modifier.weight(1f).padding(start = 4.dp)) {
-                Text(title, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (sub.isNotBlank()) Text(sub, fontSize = 13.sp, color = Dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(title, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                if (sub.isNotBlank()) Text(sub, fontSize = 13.sp, color = Dim)
             }
             actions()
         }

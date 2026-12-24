@@ -1325,7 +1325,12 @@ func (a *waAccount) downloadStored(name string) {
 	if dl == nil {
 		return
 	}
-	data, err := a.client.Download(context.Background(), dl)
+	ctx, done := stoppable(context.Background(), name)
+	defer done()
+	data, err := a.client.Download(ctx, dl)
+	if ctx.Err() != nil {
+		return
+	}
 	if err != nil {
 		fail(a.id, "download", err)
 		emit("status", a.id, map[string]any{"text": "Download failed (media expired?)"})

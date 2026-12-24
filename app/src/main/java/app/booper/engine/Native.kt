@@ -409,6 +409,7 @@ object Native : Listener {
         val error = runCatching { Mobile.setMyName(accId, "whatsapp", name) }.exceptionOrNull()?.let { it.message ?: "" }
         kotlinx.coroutines.withContext(Dispatchers.Main) { done(error) }
     }
+    fun cancelDownload(src: String) = io.launch { runCatching { Mobile.cancelDownload(src.removePrefix("bm:").replace(".thumb.jpg", ".mp4")) } }
     fun downloadMedia(key: String, src: String) = io.launch {
         val net = net(key)
         runCatching { Mobile.downloadMedia(key.substringBefore('|'), net, src.removePrefix("bm:").replace(".thumb.jpg", ".mp4")) }
