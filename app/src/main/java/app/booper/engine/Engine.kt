@@ -1,5 +1,6 @@
 package app.booper.engine
 
+import app.booper.data.Extra
 import app.booper.ui.FeedCache
 import app.booper.ui.MAIL_PROFILE
 import app.booper.ui.MailBoxes
@@ -204,10 +205,16 @@ object Engine {
     // ---------- battery: with Booper out of sight the hidden pages stand still and are only let run for a moment now and then
     private const val WEB_EVERY = 3 * 60_000L
     /** Out of sight this long, no page is held between two looks: each is opened, looked at and closed. */
-    private const val EMPTY_AFTER = 2 * 60_000L
+    private const val EMPTY_AFTER = 3 * 60_000L
     private var awakeUntil = 0L
     private val rest: Runnable = Runnable { restWeb() }
-    private val empty: Runnable = Runnable { restWeb() }
+    private val empty: Runnable = Runnable {
+        // what was chosen to run only while Booper is open goes, whether or not battery is being saved
+        if (front.value <= 0) sessions.values.filter { inBack(it.account.network) == "open" && free(it) }.forEach { close(it) }
+        restWeb()
+    }
+    /** What a network that is a page does with Booper out of sight: "" looked at in turns, "open" nothing, "keep" runs on. */
+    fun inBack(n: Network) = Extra.text("bg_" + n.id).ifEmpty { Extra.text("bg_all") }.takeIf { it == "open" || it == "keep" }.orEmpty()
     private val round = Runnable { if (hiddenAt > 0 && android.os.SystemClock.uptimeMillis() - hiddenAt > EMPTY_AFTER) oneByOne() else renew(); wakeWeb(if (hiddenAt > 0) 30_000 else 25_000) }
 
     // ---------- memory: every page is a browser of its own with 100 to 300 MB
@@ -223,7 +230,7 @@ object Engine {
     private fun free(s: Session) = !s.visible && s.web.parent == null && s.activeChat == null && s.account.loggedIn && s.account.network != Network.CHATGPT_WEB && !(s.account.network == Network.CLAUDE_WEB && ClaudeApp.busy())
     /** Long out of sight: one chat page at a time is opened, looked at and closed again. */
     private fun oneByOne() {
-        val l = chatPages(); val next = if (l.isEmpty()) null else l[turn++ % l.size]
+        val l = chatPages().filter { inBack(it.network) != "open" }; val next = if (l.isEmpty()) null else l[turn++ % l.size]
         sessions.values.filter { it.account.id != next?.id && it.account.network !in helpers && free(it) }.forEach { close(it) }
         next?.let { ensure(it) }
     }
@@ -248,9 +255,10 @@ object Engine {
         val left = awakeUntil - android.os.SystemClock.uptimeMillis()
         main.removeCallbacks(rest); main.removeCallbacks(round)
         if (left > 0) { main.postDelayed(rest, left); return }
-        if (android.os.SystemClock.uptimeMillis() - hiddenAt > EMPTY_AFTER) sessions.values.filter { free(it) }.forEach { close(it) }
+        if (android.os.SystemClock.uptimeMillis() - hiddenAt > EMPTY_AFTER) sessions.values.filter { free(it) && inBack(it.account.network) != "keep" }.forEach { close(it) }
         // stops the scripts of every page of the app
-        sessions.values.firstOrNull()?.web?.pauseTimers()
+        // the pause is for all pages at once: with one that is to run on, there is none
+        if (sessions.values.none { inBack(it.account.network) == "keep" }) sessions.values.firstOrNull()?.web?.pauseTimers()
         if (sessions.isEmpty() && chatPages().isEmpty()) return
         main.postDelayed(round, WEB_EVERY)
     }

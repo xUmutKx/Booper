@@ -1070,6 +1070,7 @@ fun NotificationsScreen() {
             set { it.copy(backgroundSync = v) }; if (v) SyncService.start(ctx) else SyncService.stop(ctx); app.booper.service.MailJob.plan(ctx) } }
         item { SwitchRow(Icons.Outlined.BatterySaver, L("Save battery in the background"), L("Networks that run as web pages (TikTok, Reddit…) are looked at every 3 minutes, Instagram every 90 seconds. Others arrive at once."), s.webSaver) { v ->
             set { it.copy(webSaver = v) }; if (!v) app.booper.engine.Engine.wakeWeb() } }
+        item { BackChoices() }
         item {
             Column(Modifier.padding(horizontal = 32.dp)) {
                 Text(L("Sync interval") + ": ${s.syncIntervalSec} s")
@@ -1738,4 +1739,25 @@ private fun MediaBrowser(title: String, filesIn: List<java.io.File>, onClose: ()
 @Composable
 private fun TickMark(on: Boolean) = Box(Modifier.size(24.dp).clip(CircleShape).background(if (on) Color.White else Color.Black.copy(alpha = 0.45f)).border(1.5.dp, Color.White, CircleShape), contentAlignment = Alignment.Center) {
     if (on) Icon(Icons.Outlined.Check, null, Modifier.size(17.dp), tint = Color.Black)
+}
+
+/** For every network that runs as a web page: what it does once Booper is out of sight. */
+@Composable
+private fun BackChoices() {
+    val accounts by app.booper.data.Store.accounts.collectAsState()
+    val nets = accounts.filter { it.enabled && it.network.kind == app.booper.data.Kind.WEB && it.network !in setOf(app.booper.data.Network.CLAUDE_WEB, app.booper.data.Network.CHATGPT_WEB, app.booper.data.Network.GEMINI_WEB) }.map { it.network }.distinct()
+    if (nets.isEmpty()) return
+    val choices = listOf("" to L("In turns"), "open" to L("Only while open"), "keep" to L("Always"))
+    Column(Modifier.padding(horizontal = 32.dp, vertical = 8.dp)) {
+        Text(L("In the background"))
+        Text(L("Only while open: closed 3 minutes after you leave, and no notifications from it until you come back."), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        (listOf(null) + nets).forEach { n ->
+            val key = "bg_" + (n?.id ?: "all")
+            var on by remember(key) { mutableStateOf(app.booper.data.Extra.text(key)) }
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(n?.title ?: L("All"), Modifier.width(84.dp), maxLines = 1)
+                choices.forEach { (id, name) -> androidx.compose.material3.FilterChip(on == id, { on = id; app.booper.data.Extra.put(key, id) }, { Text(name) }) }
+            }
+        }
+    }
 }
