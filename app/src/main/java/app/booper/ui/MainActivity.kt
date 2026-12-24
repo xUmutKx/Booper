@@ -218,7 +218,7 @@ class MainActivity : FragmentActivity() {
     }
 
     // autofill asks the screen as well; a window that is not there must not end the app (see SafeContext)
-    override fun startIntentSender(intent: android.content.IntentSender?, fillInIntent: Intent?, flagsMask: Int, flagsValues: Int, extraFlags: Int, options: Bundle?) {
+    override fun startIntentSender(intent: android.content.IntentSender, fillInIntent: Intent?, flagsMask: Int, flagsValues: Int, extraFlags: Int, options: Bundle?) {
         app.booper.engine.quietly { super.startIntentSender(intent, fillInIntent, flagsMask, flagsValues, extraFlags, options) }
     }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); handle(intent) }

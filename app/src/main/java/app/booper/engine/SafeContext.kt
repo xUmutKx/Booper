@@ -11,10 +11,10 @@ import android.os.Bundle
  * service names one that is not there, the system throws on the main thread and takes the whole app down.
  */
 class SafeContext(base: Context) : MutableContextWrapper(base) {
-    override fun startIntentSender(intent: IntentSender?, fillInIntent: Intent?, flagsMask: Int, flagsValues: Int, extraFlags: Int) {
+    override fun startIntentSender(intent: IntentSender, fillInIntent: Intent?, flagsMask: Int, flagsValues: Int, extraFlags: Int) {
         quietly { super.startIntentSender(intent, fillInIntent, flagsMask, flagsValues, extraFlags) }
     }
-    override fun startIntentSender(intent: IntentSender?, fillInIntent: Intent?, flagsMask: Int, flagsValues: Int, extraFlags: Int, options: Bundle?) {
+    override fun startIntentSender(intent: IntentSender, fillInIntent: Intent?, flagsMask: Int, flagsValues: Int, extraFlags: Int, options: Bundle?) {
         quietly { super.startIntentSender(intent, fillInIntent, flagsMask, flagsValues, extraFlags, options) }
     }
 }
