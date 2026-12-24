@@ -324,8 +324,8 @@ object Notifier {
             val tap = Engine.tapToLoad(key)
             val wanted = if (md.type == "image" && !tap) minOf(if (md.w > 0) md.w else 640, 640) * 3 / 4 else 0
             fun width(f: java.io.File) = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true; android.graphics.BitmapFactory.decodeFile(f.absolutePath, this) }.outWidth
-            // a waiting picture: fetch a clear copy for the notification when that costs nothing
-            val clear = tap && md.type == "image" && Native.freeNet()
+            // a waiting picture is still read in the notification: a clear copy is fetched for it, on mobile data too unless only Wi-Fi is allowed
+            val clear = tap && md.type == "image" && (Native.freeNet() || !Prefs.v.wifiOnly)
             if (clear) Native.sharpen(key, md.src)
             var f: java.io.File? = null
             for (i in 0 until if (clear) 32 else if (tap) 8 else 40) {
