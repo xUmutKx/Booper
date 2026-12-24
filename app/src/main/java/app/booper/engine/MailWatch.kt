@@ -45,7 +45,8 @@ object MailWatch {
             last = now
         }
         val accounts = MailStore.accounts()
-        accounts.forEach { runCatching { if (it.page >= 0) gmail(it.page, it.user) else imap(it) } }
+        // side by side, each for a while at most: one server that does not answer holds up nobody else's mail
+        kotlinx.coroutines.coroutineScope { accounts.forEach { a -> launch(Dispatchers.IO) { runCatching { withTimeoutOrNull(45_000) { if (a.page >= 0) gmail(a.page, a.user) else imap(a) } } } } }
         if (accounts.isEmpty()) runCatching { gmail(0, "") }
     }
 
