@@ -755,7 +755,7 @@ fun AppearanceScreen() {
                     Text(L("Black hole size") + ": " + (s.holeSize * 100).toInt() + "%")
                     BSlider(s.holeSize, { v -> set { it.copy(holeSize = v) } }, 0.4f..1.2f)
                     val drop = app.booper.data.Extra.number("hole_drop", 0.1f)
-                    Text(L("Black hole height") + ": " + (drop * 100).toInt() + "%")
+                    Text(L("Black hole height, keyboard closed") + ": " + (drop * 100).toInt() + "%")
                     BSlider(drop, { v -> app.booper.data.Extra.put("hole_drop", v) }, -0.2f..0.4f)
                     Text(L("Black hole brightness") + ": " + (s.bgLight * 100).toInt() + "%")
                     BSlider(s.bgLight, { v -> set { it.copy(bgLight = v) } }, 0.2f..1f)

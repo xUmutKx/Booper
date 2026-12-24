@@ -849,7 +849,7 @@ private val TR: Map<String, String> = hashMapOf(
     "Off: everything is white" to "Kapalıyken her şey beyaz",
     "Background animation behind AI chats" to "AI sohbetlerinin arkasında da animasyon",
     "The one chosen in Appearance" to "Görünümde seçili olan",
-    "Black hole height" to "Kara delik yüksekliği",
+    "Black hole height, keyboard closed" to "Kara delik yüksekliği (klavye kapalıyken)",
     "Show in inbox" to "Gelen kutusunda göster",
     "Remove from inbox" to "Gelen kutusundan çıkar",
     "Send as a .txt file" to "Metni .txt dosyası yap",

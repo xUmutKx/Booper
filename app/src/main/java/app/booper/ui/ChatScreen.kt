@@ -1516,8 +1516,11 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
                 // a tap on the ticks tells when it was delivered and read
                 var info by remember(msg.id) { mutableStateOf(false) }
                 Box {
-                    Row(if (msg.out) Modifier.clip(RoundedCornerShape(10.dp)).clickable { info = true }.padding(vertical = 3.dp) else Modifier, verticalAlignment = Alignment.CenterVertically) {
-                        if (lastOfRun) Text(msg.time, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    // over a moving background the time stands on a dark patch, or it is lost against the light
+                    val lively = app.booper.data.Prefs.s.collectAsState().value.bgAnim != 0
+                    Row((if (msg.out) Modifier.clip(RoundedCornerShape(10.dp)).clickable { info = true }.padding(vertical = 3.dp) else Modifier)
+                        .let { if (lively) it.background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(10.dp)).padding(horizontal = 6.dp) else it }, verticalAlignment = Alignment.CenterVertically) {
+                        if (lastOfRun) Text(msg.time, fontSize = 11.sp, color = if (lively) Color(0xFFD5D5D8) else MaterialTheme.colorScheme.onSurfaceVariant)
                         if (msg.out) Ticks(msg.seen || msg.delivered, if (msg.seen) Color.White else Color(0xFF6B6B70))
                     }
                     if (msg.out) ReceiptMenu(msg, chatKey, info) { info = false }

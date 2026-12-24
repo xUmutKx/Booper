@@ -1,5 +1,6 @@
 package app.booper.ui
 
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -50,8 +51,18 @@ internal fun DrawScope.stars(ph: Float) {
     for (i in 0 until 9) {
         val x = rnd(i + 501) * size.width; val y = rnd(i + 777) * size.height
         val tw = (0.5f + 0.5f * sin(ph * TURN * (1 + i % 3) + i * 1.9f)).pow(3); val l = (3 + 6 * tw) * density
-        drawLine(ink(0xFFF4E0, 0.15f + 0.7f * tw), Offset(x - l, y), Offset(x + l, y), 0.8f * density)
-        drawLine(ink(0xFFF4E0, 0.15f + 0.7f * tw), Offset(x, y - l), Offset(x, y + l), 0.8f * density)
+        // a sharp four-pointed star, turned to stand on the slant
+        val w = l * 0.2f; val d = 0.7071f
+        val star = Path().apply {
+            for (k in 0 until 8) {
+                val r = if (k % 2 == 0) l * 0.85f else w
+                val c = if (k % 2 == 0) floatArrayOf(d, -d, -d, d)[k / 2] else floatArrayOf(0f, -1f, 0f, 1f)[k / 2]
+                val sn = if (k % 2 == 0) floatArrayOf(d, d, -d, -d)[k / 2] else floatArrayOf(1f, 0f, -1f, 0f)[k / 2]
+                if (k == 0) moveTo(x + c * r, y + sn * r) else lineTo(x + c * r, y + sn * r)
+            }
+            close()
+        }
+        drawPath(star, ink(0xFFF4E0, 0.15f + 0.7f * tw))
     }
 }
 
@@ -138,8 +149,11 @@ private object Hole {
 }
 
 /** A tilted black hole with its disk turning, stars behind it and now and then a ship passing. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 internal fun Modifier.blackHole(speed: Float = 1f, light: Float = 1f, tint: Long = 0, big: Float = 1f): Modifier {
+    // with the keyboard up it stays where it is; put away, it sits lower
+    val typing = androidx.compose.foundation.layout.WindowInsets.isImeVisible
     // in steps, so that sliding does not work the light out anew at every hair
     val grown = (big * 20).toInt() / 20f
     // whatever the disk's own colours are, the chosen one takes their brightness
@@ -180,7 +194,7 @@ internal fun Modifier.blackHole(speed: Float = 1f, light: Float = 1f, tint: Long
         stars(t / 14f % 1f)
         val w = size.width; val high = w * TALL / WIDE
         // on a low screen, as in a preview, the middle of it is what is seen
-        val top = (size.height * 0.5f - w * 1.02f).coerceIn(-w * 0.6f, 0f) + size.height * app.booper.data.Extra.number("hole_drop", 0.1f)
+        val top = (size.height * 0.5f - w * 1.02f).coerceIn(-w * 0.6f, 0f) + (if (typing) 0f else size.height * app.booper.data.Extra.number("hole_drop", 0.1f))
         shown?.let { drawImage(it, dstOffset = IntOffset(0, top.toInt()), dstSize = IntSize(w.toInt(), high.toInt()), filterQuality = FilterQuality.Medium, alpha = light, colorFilter = paint) } ?: return@drawBehind
         // a small world far off, lit from the side of the disk
         val p = Offset(w * 0.16f, top + w * 0.6f); val pr = w * 0.014f
