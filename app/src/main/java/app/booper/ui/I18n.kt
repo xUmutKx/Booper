@@ -845,6 +845,7 @@ private val TR: Map<String, String> = hashMapOf(
     "Comments" to "Yorumlar",
     "Add another account" to "Başka hesap ekle",
     "Close mail" to "Postayı kapat",
+    "You're offline" to "Çevrimdışısın",
     "Show Reddit's own page" to "Reddit'in kendi sayfasını göster",
     "Swipe the bar left" to "Alt çubuğu sola kaydırma",
     "Swipe the bar right" to "Alt çubuğu sağa kaydırma",

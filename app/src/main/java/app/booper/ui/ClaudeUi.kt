@@ -1,5 +1,6 @@
 package app.booper.ui
 
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -229,6 +230,7 @@ fun ClaudeHome(accId: String) {
     BackHandler(shelf) { shelf = false }
     LaunchedEffect(app.showProjects) { if (!app.showProjects && tab == "projects") tab = "chat" }
     Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding().imePadding()) {
+        OfflineLine()
         Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Round(Icons.AutoMirrored.Outlined.ArrowBack, L("Back")) { Nav.pop() }
             Spacer(Modifier.weight(1f))
@@ -396,14 +398,14 @@ private fun ResetRow(app: ClaudeApp) {
     var sure by remember { mutableStateOf(false) }
     val ctx = LocalContext.current.applicationContext
     LaunchedEffect(Unit) { app.scope.launch { app.lookReset() } }
+    var brief by remember { mutableStateOf(true) }
+    LaunchedEffect(Unit) { delay(5000); brief = false }
     when (app.reset) {
         "yes" -> MenuRow(Icons.Outlined.Refresh, L("Reset the limit"), L("A saved reset is waiting; it can be used once")) { sure = true }
-        "looking", "using" -> Row(Modifier.padding(horizontal = 24.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        "using", "looking" -> if (app.reset == "using" || brief) Row(Modifier.padding(horizontal = 24.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             CircularProgressIndicator(Modifier.size(16.dp), color = Clay, strokeWidth = 2.dp); Spacer(Modifier.width(12.dp))
             Text(if (app.reset == "using") L("Resetting…") else L("Looking for a saved reset…"), color = Dim, fontSize = 13.sp)
         }
-        "no" -> Text(L("No saved limit reset right now"), Modifier.padding(horizontal = 24.dp, vertical = 10.dp), color = Dim, fontSize = 13.sp)
-        "unknown" -> Text(L("Could not check for a saved reset. Tap to try again."), Modifier.fillMaxWidth().clickable { app.scope.launch { app.lookReset(true) } }.padding(horizontal = 24.dp, vertical = 10.dp), color = Dim, fontSize = 13.sp)
     }
     if (sure) AlertDialog({ sure = false }, containerColor = Color.Black, title = { Text(L("Reset the limit")) },
         text = { Text(L("The saved reset is used up by this.")) },
@@ -683,9 +685,28 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
     }
     LaunchedEffect(Unit) { if (fresh && kind == "code" && ClaudeCarry.repo.isNotEmpty()) app.run { app.loadPlaces() } }
     Column(Modifier.fillMaxSize().background(aiBack()).statusBarsPadding().navigationBarsPadding().imePadding()) {
+        OfflineLine()
         Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Round(Icons.AutoMirrored.Outlined.ArrowBack, L("Back")) { Nav.pop() }
-            Column(Modifier.weight(1f).clickable(enabled = !fresh) { sheet = "info" }.padding(start = 4.dp)) {
+            val others = (if (kind == "code") app.sessions else app.chats).let { if (kind == "duet") emptyList() else it }
+            var wheel by remember { mutableStateOf(-1) }
+            val wheelStep = with(androidx.compose.ui.platform.LocalDensity.current) { 40.dp.toPx() }
+            val buzz = androidx.compose.ui.platform.LocalHapticFeedback.current
+            val list2 by rememberUpdatedState(others)
+            if (wheel >= 0) SwitchWheel(others.map { it.title }, wheel)
+            Column(Modifier.weight(1f).clickable(enabled = !fresh) { sheet = "info" }.pointerInput(t.id) {
+                var from = 0; var pulled = 0f
+                detectVerticalDragGestures(
+                    onDragStart = {
+                        pulled = 0f; from = list2.indexOfFirst { bare(it.id) == bare(t.id) }.coerceAtLeast(0)
+                        if (list2.size > 1) wheel = from else app.run { if (kind == "code") app.loadSessions() }
+                    },
+                    onDragEnd = { val r = list2.getOrNull(wheel); wheel = -1; if (r != null && bare(r.id) != bare(t.id)) Nav.replace(Screen.ClaudeTalk(accId, kind, r.id, r.org)) },
+                    onDragCancel = { wheel = -1 }) { c, d ->
+                    c.consume(); pulled += d
+                    if (wheel >= 0) { val now = (from - (pulled / wheelStep).toInt()).coerceIn(0, list2.lastIndex); if (now != wheel) { wheel = now; buzz.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove) } }
+                }
+            }.padding(start = 4.dp)) {
                 Text(if (temp) L("Incognito chat") else t.title.ifBlank { named }.ifBlank { if (fresh) (if (kind == "code") L("New session") else L("New chat")) else if (kind == "duet") "Claude Duet" else if (kind == "code") "Claude Code" else "Claude" }, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val sub = listOf(t.repo.substringAfterLast('/'), t.branch).filter { it.isNotBlank() }.joinToString(" · ")
                 if (temp) Text(L("Not kept in your history"), color = Dim, fontSize = 12.sp, maxLines = 1)
@@ -976,9 +997,9 @@ private fun ItemView(t: ClaudeTalk, x: ClaudeItem, app: ClaudeApp, back: (Claude
             AiHold(x.text, app.accId + "|ai", quote, Modifier.widthIn(max = 320.dp).clip(look.shape).background(look.back).aiEdge(look).graphicsLayer { alpha = if (x.waiting) 0.6f else 1f }.padding(horizontal = 16.dp, vertical = 11.dp)) {
                 if (x.data.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { x.data.forEach { f -> FileThumb(f, 108, all = x.data) } }
                 x.files.filter { n -> x.data.none { it.name == n } }.forEach { f -> Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Outlined.Description, null, Modifier.size(15.dp), tint = Dim); Spacer(Modifier.width(6.dp)); Text(f, color = Dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) } }
-                var all by remember(x.id) { mutableStateOf(false) }
-                if (x.text.isNotBlank()) Text(remember(x.text) { markdownInline(x.text, Color(0xFF7FB2FF)) }, color = look.ink, fontSize = 16.sp, lineHeight = 22.sp, maxLines = if (all) Int.MAX_VALUE else 14, overflow = TextOverflow.Ellipsis)
-                if (!all && (x.text.length > 700 || x.text.count { it == '\n' } > 13)) Text(L("Show more"), Modifier.clickable { all = true }.padding(top = 6.dp), color = Dim, fontSize = 14.sp)
+                var all by remember(x.id) { mutableStateOf(false) }; var cut by remember(x.id) { mutableStateOf(false) }
+                if (x.text.isNotBlank()) Text(remember(x.text) { markdownInline(x.text, Color(0xFF7FB2FF)) }, color = look.ink, fontSize = 16.sp, lineHeight = 22.sp, maxLines = if (all) Int.MAX_VALUE else 14, overflow = TextOverflow.Ellipsis, onTextLayout = { if (!all) cut = it.hasVisualOverflow })
+                if (!all && cut) Text(L("Show more"), Modifier.clickable { all = true }.padding(top = 6.dp), color = Dim, fontSize = 14.sp)
             }
             if (x.waiting && !x.failed) Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(if (t.uploading == x.id) L("Uploading files…") else if (x.sent) L("Sent, waiting for Claude…") else L("Sending…"), Modifier.padding(top = 3.dp, end = 6.dp), color = Dim, fontSize = 12.sp)
