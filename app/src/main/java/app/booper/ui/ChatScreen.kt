@@ -201,10 +201,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.paint
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -722,7 +724,8 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     // the chat's own picture, else its own colour, else what all chats have
     val wallImg = remember(s.wallpaperImage, m.wallImage, m.wall) { m.wallImage.ifBlank { if (m.wall != 0L) "" else s.wallpaperImage }.takeIf { it.isNotBlank() }?.let { File(ctx.filesDir, it) }?.takeIf { it.exists() } }
     Column(Modifier.fillMaxSize().graphicsLayer { alpha = enter; translationY = (1f - enter) * 90f }.background(if (quick) Color.Black.copy(alpha = 0.92f) else wall)
-        .let { if (wallImg != null && !quick) it.paint(coil.compose.rememberAsyncImagePainter(wallImg), contentScale = ContentScale.Crop) else it }.statusBarsPadding().imePadding()) {
+        .let { if (wallImg != null && !quick) it.paint(coil.compose.rememberAsyncImagePainter(wallImg), contentScale = ContentScale.Crop) else it }
+        .drawBehind { if (s.wallDim > 0f && !quick) drawRect(Color.Black.copy(alpha = s.wallDim.coerceAtMost(0.9f))) }.statusBarsPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             if (!quick) IconButton(onClose) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null, Modifier.size(28.dp)) } else Spacer(Modifier.width(48.dp))
             if (search != null) {
@@ -1324,8 +1327,11 @@ internal fun marked(a: androidx.compose.ui.text.AnnotatedString): androidx.compo
 private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, lastOfRun: Boolean, group: Boolean, bookmarked: Boolean, quick: Boolean, mv: Int,
                    onLong: () -> Unit, onReply: () -> Unit, net: Network? = null, chatKey: String = LocalChat.current.ifEmpty { Ui.chatKey }, onQuote: () -> Unit = {}) {
     val hap = LocalHapticFeedback.current
-    val bg = if (msg.out) (if (m.bubbleColor != 0L) m.bubbleColor else if (s.nativeColors && net != null) nativeBubble(net) else s.bubbleOut).color() else (if (m.bubbleIn != 0L) m.bubbleIn else s.bubbleIn).color()
-    val fg = (if (msg.out) s.bubbleOutText else s.bubbleInText).color().let { if ((if (msg.out) m.bubbleColor else m.bubbleIn) != 0L) readable(it, bg) else it }
+    val solid = if (msg.out) (if (m.bubbleColor != 0L) m.bubbleColor else if (s.nativeColors && net != null) nativeBubble(net) else s.bubbleOut).color() else (if (m.bubbleIn != 0L) m.bubbleIn else s.bubbleIn).color()
+    val bg = solid.copy(alpha = s.bubbleAlpha.coerceIn(0.1f, 1f))
+    // a bubble that is seen through has its writing picked against what shows behind it
+    val behind = bg.compositeOver(if (m.wall != 0L) m.wall.color() else if (s.chatWallpaper != 0L) s.chatWallpaper.color() else MaterialTheme.colorScheme.background)
+    val fg = (if (msg.out) s.bubbleOutText else s.bubbleInText).color().let { if ((if (msg.out) m.bubbleColor else m.bubbleIn) != 0L) readable(it, behind) else if (s.bubbleAlpha < 0.7f) readable(it, behind) else it }
     val shape = bubbleShape(msg.out, s.bubbleRadius, s.bubbleTails, grouped)
     val obscure = s.obscureAll || m.obscure
     var reveal by remember { mutableStateOf(false) }
@@ -1445,7 +1451,7 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
         else if (!msg.viewOnce && msg.text.isNotBlank()) {
             val url = if (s.linkPreviews) urlRe.find(msg.text)?.value else null
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.widthIn(max = 330.dp).clip(shape).background(bg).let { if (s.bubbleBorder) it.border(0.8.dp, Color.White.copy(alpha = 0.28f), shape) else it }
+                Column(Modifier.widthIn(max = 330.dp).clip(shape).background(bg).bubbleFx(s, shape).let { if (s.bubbleBorder) it.border(0.8.dp, Color.White.copy(alpha = 0.28f), shape) else it }
                     .combinedClickable(onClick = { if (obscure) reveal = !reveal }, onDoubleClick = doubleTap(msg, chatKey, onReply), onLongClick = { if (s.haptics) hap.performHapticFeedback(HapticFeedbackType.LongPress); onLong() })) {
                     // the replied-to message sits inside the bubble; mine is labelled "You"
                     if (msg.quoted.isNotBlank() && !quoteApart) QuoteBox(msg.quoted, quotedMsg, mv, Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp), onQuote)
@@ -1481,15 +1487,16 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
                 }
             }
         }
-        if (msg.reactions.isNotBlank() || bookmarked || (msg.time.isNotBlank() && lastOfRun)) Row(Modifier.padding(horizontal = 10.dp, vertical = 1.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (msg.reactions.isNotBlank() || bookmarked || (msg.time.isNotBlank() && (lastOfRun || msg.out))) Row(Modifier.padding(horizontal = 10.dp, vertical = 1.dp), verticalAlignment = Alignment.CenterVertically) {
             if (bookmarked) Icon(Icons.Outlined.Bookmark, null, Modifier.size(13.dp), tint = MaterialTheme.colorScheme.primary)
             if (msg.reactions.isNotBlank()) Text(msg.reactions, fontSize = 15.sp, modifier = Modifier.padding(end = 6.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 6.dp))
-            if (msg.time.isNotBlank() && lastOfRun) {
+            // every message of mine carries its ticks; the time stands under the last of a run only
+            if (msg.time.isNotBlank() && (lastOfRun || msg.out)) {
                 // a tap on the ticks tells when it was delivered and read
                 var info by remember(msg.id) { mutableStateOf(false) }
                 Box {
                     Row(if (msg.out) Modifier.clip(RoundedCornerShape(10.dp)).clickable { info = true }.padding(vertical = 3.dp) else Modifier, verticalAlignment = Alignment.CenterVertically) {
-                        Text(msg.time, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (lastOfRun) Text(msg.time, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         if (msg.out) Ticks(msg.seen || msg.delivered, if (msg.seen) Color.White else Color(0xFF6B6B70))
                     }
                     if (msg.out) ReceiptMenu(msg, chatKey, info) { info = false }
@@ -1533,7 +1540,7 @@ private fun VoiceBubble(id: String, key: String, src: String, dur: String, bg: C
             else -> { Native.downloadMedia(Ui.chatKey, src) }
         }
     }
-    Row(Modifier.padding(vertical = 2.dp).fillMaxWidth(0.86f).widthIn(max = 340.dp).clip(shape).background(bg)
+    Row(Modifier.padding(vertical = 2.dp).fillMaxWidth(0.86f).widthIn(max = 340.dp).clip(shape).background(bg).bubbleFx(s, shape)
         .combinedClickable(onClick = { play() }, onLongClick = { if (f != null) full = true else onLong() }).padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         if (fetching) androidx.compose.material3.CircularProgressIndicator(Modifier.padding(4.dp).size(24.dp), color = fg, strokeWidth = 2.dp)
         else Icon(if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, null, tint = fg, modifier = Modifier.size(32.dp))
@@ -2232,7 +2239,7 @@ private fun FileCard(md: app.booper.data.Media, bg: Color, fg: Color, shape: Sha
     val here = LocalChat.current.ifEmpty { Ui.chatKey }
     fun fetch(thenOpen: Boolean) { waiting = true; openAfter = thenOpen; Native.downloadMedia(here, md.src) }
     fun stop() { waiting = false; openAfter = false; Native.cancelDownload(md.src) }
-    Column(Modifier.padding(vertical = 2.dp).widthIn(max = 300.dp).clip(shape).background(bg)
+    Column(Modifier.padding(vertical = 2.dp).widthIn(max = 300.dp).clip(shape).background(bg).bubbleFx(s, shape)
         .combinedClickable(onClick = { if (f != null) openFile(ctx, f, name) else if (waiting) stop() else fetch(true) }, onLongClick = onLong)) {
         if (thumb != null) androidx.compose.foundation.Image(thumb, null, Modifier.fillMaxWidth().heightIn(max = 170.dp).background(Color.White), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
         Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -2350,7 +2357,7 @@ private fun ViewOnceCard(chatKey: String, msg: Message, bg: Color, fg: Color, sh
     LaunchedEffect(md?.src) { if (md != null && !msg.out && !ready) Native.downloadMedia(chatKey, md.src) }
     reading?.let { t -> AlertDialog(onDismissRequest = { reading = null }, confirmButton = { TextButton({ reading = null }) { Text(L("Close")) } },
         title = { Text(L("View-once message")) }, text = { Text(t, Modifier.verticalScroll(rememberScrollState()), fontSize = 17.sp) }, properties = androidx.compose.ui.window.DialogProperties(securePolicy = androidx.compose.ui.window.SecureFlagPolicy.SecureOn)) }
-    Row(Modifier.padding(vertical = 2.dp).clip(shape).background(bg)
+    Row(Modifier.padding(vertical = 2.dp).clip(shape).background(bg).bubbleFx(s, shape)
         .combinedClickable(onClick = {
             if (words != null) Native.openViewOnce(chatKey, msg) { reading = words }
             else if (opened) Toast.makeText(ctx, L("This one is no longer on the phone"), Toast.LENGTH_SHORT).show()

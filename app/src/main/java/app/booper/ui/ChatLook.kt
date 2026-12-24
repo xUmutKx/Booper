@@ -2,6 +2,7 @@
 
 package app.booper.ui
 
+import androidx.compose.foundation.layout.aspectRatio
 import app.booper.data.Prefs
 import androidx.compose.foundation.verticalScroll
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -158,10 +159,43 @@ fun PhotosSheet(key: String, groupIcon: (() -> Unit)? = null, face: (() -> Unit)
         Text(if (mine.isEmpty()) L("Choose photos, GIFs or short videos. Only you see them.") else L("The first one is in use. Open the photo to swipe through all of them."), Modifier.padding(top = 14.dp), fontSize = 13.sp, color = Color(0xFFAAAAAA))
         if (groupIcon != null) Row(Modifier.padding(top = 16.dp)) { Pill(L("Group icon"), false, groupIcon) }
         if (face != null) Row(Modifier.padding(top = 16.dp)) { Pill(L("Set profile picture"), false, face) }
+        if (groupIcon != null) GroupPhotoForAll(key)
         if (chosen.isNotEmpty()) Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (chosen != mine.first()) Pill(L("Use this one"), true) { val x = chosen; pick = ""; scope.launch(Dispatchers.IO) { runCatching { Engine.usePhoto(key, x) } } }
             Pill(L("Remove"), false) { val x = chosen; pick = ""; scope.launch(Dispatchers.IO) { runCatching { Engine.dropPhoto(key, x) } } }
         }
+    }
+}
+
+/** The photo of the group itself, which all its members see; the ones above are only mine. */
+@Composable
+private fun GroupPhotoForAll(key: String) {
+    val accounts by app.booper.data.Store.accounts.collectAsState()
+    val net = accounts.firstOrNull { it.id == key.substringBefore('|') }?.network
+    if (net != app.booper.data.Network.WHATSAPP && net != app.booper.data.Network.TELEGRAM) return
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var ready by remember { mutableStateOf<java.io.File?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { u -> if (u != null) scope.launch { ready = withContext(Dispatchers.IO) { squarePhoto(ctx, u) } } }
+    Row(Modifier.padding(top = 16.dp)) { Pill(L("Change the group's photo for everyone"), false) { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) } }
+    ready?.let { f ->
+        androidx.compose.material3.AlertDialog({ if (!busy) ready = null }, containerColor = Color.Black,
+            title = { Text(L("Change the group's photo for everyone")) },
+            text = { coil.compose.AsyncImage(f, null, Modifier.fillMaxWidth().aspectRatio(1f).clip(CircleShape), contentScale = androidx.compose.ui.layout.ContentScale.Crop) },
+            confirmButton = { androidx.compose.material3.TextButton({
+                busy = true
+                scope.launch {
+                    val done = withContext(Dispatchers.IO) { runCatching {
+                        app.booper.engine.Native.groupAction(key, "photo", f.absolutePath)
+                        // a picture of my own would hide the new one, so the new one joins mine and goes in front
+                        if (Engine.avatarOverride(key) != null) { Engine.addPhoto(key, f.readBytes()); Engine.photos(key).lastOrNull()?.let { Engine.usePhoto(key, it) } }
+                    } }
+                    busy = false; ready = null
+                    android.widget.Toast.makeText(ctx, done.fold({ L("Group photo changed") }, { L("Failed") + ": " + (it.message ?: "") }), android.widget.Toast.LENGTH_LONG).show()
+                }
+            }, enabled = !busy) { Text(if (busy) L("Sending…") else L("Change")) } },
+            dismissButton = { androidx.compose.material3.TextButton({ ready = null }, enabled = !busy) { Text(L("Cancel")) } })
     }
 }
 
@@ -182,7 +216,9 @@ internal val chatThemes = listOf(
     ChatTheme("Winter", 0xFF0A1018, 0xFFD6E6F5, 0xFF1C2836, 3),
     ChatTheme("Lavender", 0xFF0E0A16, 0xFFA98BE8, 0xFF241C36, 5),
     ChatTheme("Sunset", 0xFF140805, 0xFFF0713C, 0xFF35180F, 0),
-    ChatTheme("Mono", 0xFF000000, 0xFFFFFFFF, 0xFF1C1C1E, 0))
+    ChatTheme("Mono", 0xFF000000, 0xFFFFFFFF, 0xFF1C1C1E, 0),
+    ChatTheme("Void", 0xFF000000, 0xFF101012, 0xFF0A0A0B, 2),
+    ChatTheme("Graphite", 0xFF050506, 0xFF2A2A2E, 0xFF141416, 0))
 
 /** The finished looks as small pictures of a chat. */
 @Composable

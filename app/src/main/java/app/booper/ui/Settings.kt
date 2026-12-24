@@ -691,7 +691,7 @@ fun AppearanceScreen() {
     SubPage(L("Appearance")) {
         // what all chats look like, seen while it is being changed
         // it stays on top while the rest scrolls, so every choice is seen at once
-        stickyHeader { Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).padding(start = 20.dp, end = 20.dp, bottom = 10.dp)) { ChatPreview(s, null, Modifier.fillMaxWidth().height(230.dp)) } }
+        stickyHeader { Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).padding(start = 20.dp, end = 20.dp, bottom = 10.dp)) { ChatPreview(s, null, Modifier.fillMaxWidth().height(280.dp)) } }
         item { Header(L("Themes")) }
         item { ThemeRow({ it.wall == s.chatWallpaper && it.mine == s.bubbleOut && it.theirs == s.bubbleIn && it.anim == s.bgAnim }) { t -> set { t.on(it) } } }
         item { MenuRow(Icons.Outlined.ChatBubbleOutline, L("A look for one chat"), sub = L("Its own colors, picture and animation")) { pick = "chat" } }
@@ -745,8 +745,34 @@ fun AppearanceScreen() {
                 }
                 Text(L("Animation speed") + ": " + "%.2f".format(s.bgSpeed) + "x")
                 BSlider(s.bgSpeed, { v -> set { it.copy(bgSpeed = v) } }, 0.25f..2f)
-                Text(L("Black hole brightness") + ": " + (s.bgLight * 100).toInt() + "%")
-                BSlider(s.bgLight, { v -> set { it.copy(bgLight = v) } }, 0.2f..1f)
+                if (s.bgAnim == 2 || s.bgAnim == 7) {
+                    Text(L("Black hole color"))
+                    Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        listOf(0xFFFFFFFF, 0L, 0xFF7FB8FF, 0xFFC59CFF, 0xFFFF6A55, 0xFF7DFFB0, 0xFFFF8AC8, 0xFF7DF0FF).forEach { c ->
+                            Box(Modifier.size(34.dp).clip(CircleShape).background((if (c == 0L) 0xFFF2B45A else c).color()).border(if (s.holeTint == c) 3.dp else 1.dp, if (s.holeTint == c) Color(0xFF3D7BFF) else Color(0xFF444444), CircleShape).clickable { set { it.copy(holeTint = c) } })
+                        }
+                    }
+                    Text(L("Black hole size") + ": " + (s.holeSize * 100).toInt() + "%")
+                    BSlider(s.holeSize, { v -> set { it.copy(holeSize = v) } }, 0.4f..1.2f)
+                    Text(L("Black hole brightness") + ": " + (s.bgLight * 100).toInt() + "%")
+                    BSlider(s.bgLight, { v -> set { it.copy(bgLight = v) } }, 0.2f..1f)
+                }
+                Text(L("Background darkness") + ": " + (s.wallDim * 100).toInt() + "%")
+                BSlider(s.wallDim, { v -> set { it.copy(wallDim = v) } }, 0f..0.85f)
+            }
+        }
+        item {
+            Column(Modifier.padding(horizontal = 32.dp, vertical = 8.dp)) {
+                Text(L("Bubble style"))
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(L("Plain"), L("Gradient"), L("Glass"), L("Neon edge")).forEachIndexed { i, n -> androidx.compose.material3.FilterChip(s.bubbleLook == i, { set { it.copy(bubbleLook = i) } }, { Text(n) }) }
+                }
+                Text(L("Bubble animation"))
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(L("Off"), L("Shine"), L("Rainbow edge"), L("Breathing edge")).forEachIndexed { i, n -> androidx.compose.material3.FilterChip(s.bubbleMotion == i, { set { it.copy(bubbleMotion = i) } }, { Text(n) }) }
+                }
+                Text(L("Bubble opacity") + ": " + (s.bubbleAlpha * 100).toInt() + "%")
+                BSlider(s.bubbleAlpha, { v -> set { it.copy(bubbleAlpha = v) } }, 0.15f..1f)
             }
         }
         item {
@@ -969,9 +995,10 @@ internal fun ChatPreview(s: Settings, m: app.booper.data.ChatMeta?, modifier: Mo
     val shape = RoundedCornerShape(20.dp)
     Box(modifier.clip(shape).background(wall).border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)) {
         if (picture != null) coil.compose.AsyncImage(picture, null, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+        if (s.wallDim > 0f) Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = s.wallDim.coerceAtMost(0.9f))))
         Column(Modifier.matchParentSize().bgAnimation(anim).padding(14.dp), verticalArrangement = Arrangement.Bottom) {
             @Composable fun bubble(t: String, paper: Long, ink: Color) = Text(t, color = ink, fontSize = s.msgFontSize.sp,
-                modifier = Modifier.clip(RoundedCornerShape(s.bubbleRadius.dp)).background(paper.color()).padding(horizontal = 16.dp, vertical = 10.dp))
+                modifier = Modifier.clip(RoundedCornerShape(s.bubbleRadius.dp)).background(paper.color().copy(alpha = s.bubbleAlpha.coerceIn(0.1f, 1f))).bubbleFx(s, RoundedCornerShape(s.bubbleRadius.dp)).padding(horizontal = 16.dp, vertical = 10.dp))
             // a colour chosen for one chat gets writing that can be read on it
             bubble(L("Hey! This is an incoming message"), theirs, if (theirs == s.bubbleIn) s.bubbleInText.color() else readable(s.bubbleInText.color(), theirs.color()))
             Spacer(Modifier.height(6.dp))

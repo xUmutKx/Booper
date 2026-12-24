@@ -1,0 +1,61 @@
+package app.booper.ui
+
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.unit.dp
+import app.booper.data.Settings
+import kotlin.math.cos
+
+private fun white(a: Float) = Color.White.copy(alpha = a)
+
+/** What a message bubble wears over its colour: [Settings.bubbleLook] stays still, [Settings.bubbleMotion] moves. */
+@Composable
+internal fun Modifier.bubbleFx(s: Settings, shape: Shape): Modifier {
+    val look = s.bubbleLook; val motion = s.bubbleMotion
+    if (look == 0 && motion == 0) return this
+    val phase = if (motion == 0) null else rememberInfiniteTransition(label = "bubble").animateFloat(0f, 1f, infiniteRepeatable(tween(5200, easing = LinearEasing)), label = "bubblePhase")
+    return drawWithCache {
+        val edge = shape.createOutline(size, layoutDirection, this)
+        // half of a line along the edge is cut off with the rest of the bubble
+        val line = Stroke(2.6.dp.toPx())
+        val corner = Offset(size.width, size.height)
+        onDrawWithContent {
+            when (look) {
+                1 -> drawRect(Brush.linearGradient(listOf(white(0.24f), Color.Transparent, Color.Black.copy(alpha = 0.3f)), Offset.Zero, corner))
+                2 -> {
+                    drawRect(Brush.verticalGradient(listOf(white(0.16f), Color.Transparent), endY = size.height * 0.55f))
+                    drawOutline(edge, Brush.linearGradient(listOf(white(0.65f), white(0.08f), white(0.35f)), Offset.Zero, corner), style = line)
+                }
+                3 -> drawOutline(edge, Brush.linearGradient(listOf(Color(0xFF7DF9FF), Color(0xFFB388FF), Color(0xFFFF80AB)), Offset.Zero, corner), style = line)
+            }
+            drawContent()
+            val p = phase?.value ?: return@onDrawWithContent
+            when (motion) {
+                1 -> {
+                    // a light passes over the bubble, then rests
+                    val half = 70.dp.toPx(); val x = -half + p * 2.4f * (size.width + half * 2)
+                    if (x < size.width + half) drawRect(Brush.linearGradient(listOf(Color.Transparent, white(0.2f), Color.Transparent), Offset(x - half, 0f), Offset(x + half, size.height)))
+                }
+                2 -> {
+                    val wide = 260.dp.toPx()
+                    drawOutline(edge, Brush.linearGradient(listOf(Color(0xFFFF5F6D), Color(0xFFFFC371), Color(0xFF47E891), Color(0xFF4FACFE), Color(0xFFB388FF), Color(0xFFFF5F6D)),
+                        Offset(p * wide, 0f), Offset(p * wide + wide, wide * 0.35f), TileMode.Repeated), style = line)
+                }
+                3 -> drawOutline(edge, white(0.06f + 0.6f * (0.5f - 0.5f * cos(p * 6.2832f))), style = line)
+            }
+        }
+    }
+}

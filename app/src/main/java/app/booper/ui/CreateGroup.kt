@@ -78,7 +78,7 @@ private data class Member(val id: String, val name: String, val sub: String, val
 private val groupNets = setOf(Network.WHATSAPP, Network.TELEGRAM, Network.INSTAGRAM, Network.DISCORD, Network.SIGNAL)
 
 /** The group picture as the networks take it: a square JPEG. */
-private fun squarePhoto(ctx: android.content.Context, uri: android.net.Uri): File? = runCatching {
+internal fun squarePhoto(ctx: android.content.Context, uri: android.net.Uri): File? = runCatching {
     val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     ctx.contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it, null, o) }
     var n = 1

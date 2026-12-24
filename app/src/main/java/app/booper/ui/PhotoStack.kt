@@ -1,5 +1,8 @@
 package app.booper.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.foundation.clickable
 import android.widget.Toast
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -103,7 +106,19 @@ fun PhotoStack(messages: List<Message>, out: Boolean, indent: Boolean, sender: S
                 }
             }
         }
-        if (time.isNotBlank()) Text(time, Modifier.padding(horizontal = 22.dp), fontSize = 11.sp, color = Color.Gray)
+        // whoever saw one of them saw them all
+        if (out) {
+            var info by remember { mutableStateOf(false) }
+            val newest = messages.maxByOrNull { it.ts }
+            val seen = messages.any { it.seen }
+            Box {
+                Row(Modifier.padding(horizontal = 12.dp).clip(RoundedCornerShape(10.dp)).clickable { info = true }.padding(horizontal = 10.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (time.isNotBlank()) Text(time, fontSize = 11.sp, color = Color.Gray)
+                    Ticks(seen || messages.any { it.delivered }, if (seen) Color.White else Color(0xFF6B6B70))
+                }
+                if (newest != null) ReceiptMenu(newest, chatKey, info) { info = false }
+            }
+        } else if (time.isNotBlank()) Text(time, Modifier.padding(horizontal = 22.dp), fontSize = 11.sp, color = Color.Gray)
     }
 }
 

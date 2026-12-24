@@ -15,6 +15,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
@@ -128,18 +130,37 @@ private const val TALL = 800
 /** One hole for all screens that show it: working out the bent light takes about a second. */
 private object Hole {
     private var kept = java.lang.ref.SoftReference<HoleRender>(null)
-    @Synchronized fun draw(sec: Double, into: android.graphics.Bitmap) {
-        val r = kept.get() ?: HoleRender(WIDE, TALL, WIDE * 0.64f, WIDE * 1.02f, WIDE * 0.23f, -22f).also { kept = java.lang.ref.SoftReference(it) }
+    private var keptSize = 0f
+    @Synchronized fun draw(sec: Double, size: Float, into: android.graphics.Bitmap) {
+        val r = kept.get()?.takeIf { keptSize == size } ?: HoleRender(WIDE, TALL, WIDE * 0.64f, WIDE * 1.02f, WIDE * 0.23f * size, -22f).also { kept = java.lang.ref.SoftReference(it); keptSize = size }
         r.frame(sec); into.copyPixelsFromBuffer(java.nio.IntBuffer.wrap(r.out))
     }
 }
 
 /** A tilted black hole with its disk turning, stars behind it and now and then a ship passing. */
 @Composable
-internal fun Modifier.blackHole(speed: Float = 1f, light: Float = 1f): Modifier {
+internal fun Modifier.blackHole(speed: Float = 1f, light: Float = 1f, tint: Long = 0, big: Float = 1f): Modifier {
+    // in steps, so that sliding does not work the light out anew at every hair
+    val size = (big * 20).toInt() / 20f
+    // whatever the disk's own colours are, the chosen one takes their brightness
+    val paint = remember(tint) { if (tint == 0L) null else {
+        val r = (tint shr 16 and 255) / 255f; val g = (tint shr 8 and 255) / 255f; val b = (tint and 255) / 255f
+        ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(r * 0.40f, r * 0.74f, r * 0.16f, 0f, 0f, g * 0.40f, g * 0.74f, g * 0.16f, 0f, 0f, b * 0.40f, b * 0.74f, b * 0.16f, 0f, 0f, 0f, 0f, 0f, 1f, 0f)))
+    } }
     val sec = remember { mutableFloatStateOf(0f) }
     var shown by remember { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(speed) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    // a ship is a rare sight: at most one in a day
+    var shipAt by remember { mutableFloatStateOf(-1000f) }
+    LaunchedEffect(Unit) {
+        val kept = ctx.getSharedPreferences("booper", 0)
+        val today = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(java.util.Date())
+        if (kept.getString("shipDay", "") == today) return@LaunchedEffect
+        kotlinx.coroutines.delay((20_000L..150_000L).random())
+        if (kept.getString("shipDay", "") != today) { kept.edit().putString("shipDay", today).apply(); shipAt = sec.floatValue }
+    }
+    LaunchedEffect(speed, size) {
+        kotlinx.coroutines.delay(150)
         // one is drawn into while the other is on the screen
         val two = List(2) { android.graphics.Bitmap.createBitmap(WIDE, TALL, android.graphics.Bitmap.Config.ARGB_8888) }
         // it goes on from where it was when the speed is changed
@@ -150,7 +171,7 @@ internal fun Modifier.blackHole(speed: Float = 1f, light: Float = 1f): Modifier 
             if (now - last < 45_000_000) continue
             last = now; val t = from + (now - start) / 1e9 * (0.5 * speed)
             val b = two[n++ % 2]
-            withContext(Dispatchers.Default) { Hole.draw(t, b) }
+            withContext(Dispatchers.Default) { Hole.draw(t, size, b) }
             shown = b.asImageBitmap(); sec.floatValue = t.toFloat()
         }
     }
@@ -160,13 +181,13 @@ internal fun Modifier.blackHole(speed: Float = 1f, light: Float = 1f): Modifier 
         val w = size.width; val high = w * TALL / WIDE
         // on a low screen, as in a preview, the middle of it is what is seen
         val top = (size.height * 0.5f - w * 1.02f).coerceIn(-w * 0.6f, 0f)
-        shown?.let { drawImage(it, dstOffset = IntOffset(0, top.toInt()), dstSize = IntSize(w.toInt(), high.toInt()), filterQuality = FilterQuality.Medium, alpha = light) } ?: return@drawBehind
+        shown?.let { drawImage(it, dstOffset = IntOffset(0, top.toInt()), dstSize = IntSize(w.toInt(), high.toInt()), filterQuality = FilterQuality.Medium, alpha = light, colorFilter = paint) } ?: return@drawBehind
         // a small world far off, lit from the side of the disk
         val p = Offset(w * 0.16f, top + w * 0.6f); val pr = w * 0.014f
         drawCircle(Color(0xFF0E0B0A), pr, p)
         drawArc(ink(0xFFD6AA, 0.75f), -35f, 130f, false, Offset(p.x - pr, p.y - pr), Size(pr * 2, pr * 2), style = Stroke(density, cap = StrokeCap.Round))
-        val s = ((t + 40f) % 46f) / 15f
-        if (s < 1f) ship(s, w, top)
+        val s = (t - shipAt) / 15f
+        if (s >= 0f && s < 1f) ship(s, w, top)
     }
 }
 
