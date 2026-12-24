@@ -364,6 +364,7 @@ private fun UsageSheet(app: ClaudeApp, talk: ClaudeTalk?, done: () -> Unit) {
         UsageBody(app, talk)
         var marks by remember { mutableStateOf(!Extra.flag("claude_nomarks")) }
         if (ClaudeJoin.others(app.accId).isNotEmpty()) SwitchRow(Icons.Outlined.Group, L("Show whose message is whose"), L("In a merged conversation"), marks) { v -> marks = v; Extra.set("claude_nomarks", !v) }
+        if (ClaudeJoin.others(app.accId).isNotEmpty()) SwitchRow(Icons.Outlined.Group, L("Forget the chosen account"), L("A merged conversation starts with its own account again each time"), Extra.flag("claude_forget")) { v -> Extra.set("claude_forget", v) }
         SwitchRow(Icons.Outlined.Palette, L("Colours on the Claude screens"), L("Off: everything is white"), Extra.flag("claude_colors")) { v -> Extra.set("claude_colors", v) }
         SwitchRow(Icons.Outlined.AutoAwesome, L("Background animation behind AI chats"), L("The one chosen in Appearance"), Extra.flag("ai_bg")) { v -> Extra.set("ai_bg", v) }
         var left by remember { mutableStateOf(Extra.flag("claude_left")) }
@@ -621,7 +622,10 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
     var join by remember(accId, kind, t.id) { mutableStateOf(ClaudeJoin.of(accId, kind, t.id)) }
     val mate = remember(join?.acc, join?.id) { join?.let { ClaudeApp.of(it.acc).talk(it.id, kind, it.org) } }
     DisposableEffect(mate) { mate?.open(); onDispose { mate?.let { it.close(); it.app.keep(it) } } }
-    var toMate by rememberSaveable(id) { mutableStateOf(false) }
+    // the account written with stays chosen, from whichever side the merged conversation is opened
+    val pair = join?.let { j -> listOf(t.id, j.id).sorted().joinToString("+") }
+    var toMate by remember(accId, t.id) { mutableStateOf(join != null && !Extra.flag("claude_forget") && Extra.text("claude_to_$pair") == join?.acc) }
+    LaunchedEffect(toMate, pair) { if (pair != null) Extra.put("claude_to_$pair", if (toMate) join?.acc.orEmpty() else accId) }
     var joining by remember { mutableStateOf("") }
     val to = if (toMate && mate != null) mate else t
     val shown = ClaudeJoin.merged(t, mate)
