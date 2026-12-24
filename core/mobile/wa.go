@@ -168,7 +168,11 @@ func LoginWhatsAppPhone(acc, phone string) (string, error) {
 		return -1
 	}, phone)
 	if a.asPhone() {
-		return cli.PairPhone(ctx, digits, true, whatsmeow.PairClientAndroid, "Android")
+		// the name has to read "Browser (System)"; a server that takes no Android here is asked as Chrome, the sign-in
+		// itself still tells of a phone
+		if code, err := cli.PairPhone(ctx, digits, true, whatsmeow.PairClientAndroid, "Chrome (Android)"); err == nil {
+			return code, nil
+		}
 	}
 	return cli.PairPhone(ctx, digits, true, whatsmeow.PairClientChrome, "Chrome (Linux)")
 }
