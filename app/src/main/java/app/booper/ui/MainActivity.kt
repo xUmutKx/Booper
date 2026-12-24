@@ -137,6 +137,26 @@ class MainActivity : FragmentActivity() {
         super.onResume()
         Nav.host = Nav.mainStack
         Thread { app.booper.engine.Contacts.load(applicationContext) }.start()
+        if (app.booper.data.Extra.flag("shakeLock")) sensors()?.let { sm ->
+            sm.getDefaultSensor(android.hardware.Sensor.TYPE_ACCELEROMETER)?.let { sm.registerListener(shake, it, android.hardware.SensorManager.SENSOR_DELAY_UI) }
+        }
+    }
+    override fun onPause() { sensors()?.unregisterListener(shake); super.onPause() }
+    private fun sensors() = getSystemService(android.hardware.SensorManager::class.java)
+
+    /** Three hard shakes within a second and a half lock the app. */
+    private val shake = object : android.hardware.SensorEventListener {
+        private val hits = ArrayDeque<Long>()
+        override fun onSensorChanged(e: android.hardware.SensorEvent) {
+            val g = kotlin.math.sqrt(e.values[0] * e.values[0] + e.values[1] * e.values[1] + e.values[2] * e.values[2]) / android.hardware.SensorManager.GRAVITY_EARTH
+            if (g < 2.7f) return
+            val now = SystemClock.elapsedRealtime()
+            if (hits.isNotEmpty() && now - hits.last() < 180) return
+            hits.addLast(now)
+            while (hits.isNotEmpty() && now - hits.first() > 1500) hits.removeFirst()
+            if (hits.size >= 3 && !locked) { hits.clear(); locked = true; sessionUnlocked = false }
+        }
+        override fun onAccuracyChanged(s: android.hardware.Sensor?, a: Int) {}
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
@@ -190,13 +210,17 @@ class MainActivity : FragmentActivity() {
                 CompositionLocalProvider(LocalDensity provides Density(d.density, d.fontScale * s.fontScale)) {
                     androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background, contentColor = MaterialTheme.colorScheme.onBackground) {
                         if (locked) LockScreen { Nav.auth(L("Unlock Booper")) { locked = false; sessionUnlocked = true } }
-                        else Root()
+                        else Box(Modifier.fillMaxSize().padding(top = if (app.booper.data.Extra.flag("oneHand")) (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.3f).dp else 0.dp)) { Root() }
                     }
                 }
             }
         }
     }
 
+    // autofill asks the screen as well; a window that is not there must not end the app (see SafeContext)
+    override fun startIntentSender(intent: android.content.IntentSender, fillInIntent: Intent?, flagsMask: Int, flagsValues: Int, extraFlags: Int, options: Bundle?) {
+        app.booper.engine.quietly { super.startIntentSender(intent, fillInIntent, flagsMask, flagsValues, extraFlags, options) }
+    }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); handle(intent) }
     private fun handle(i: Intent?) {
         Nav.host = Nav.mainStack
@@ -212,11 +236,21 @@ class MainActivity : FragmentActivity() {
             i.getStringExtra("android.intent.extra.shortcut.ID")?.takeIf { Store.chat(it) != null && !Store.meta(it).locked }?.let { Nav.openChat(it) }
             return
         }
-        if (i?.getBooleanExtra("update", false) == true) { if (app.booper.engine.Updater.found != null) app.booper.engine.Updater.ask = true else app.booper.engine.Updater.check(true) }
-        i?.getStringExtra("gitRepo")?.let { repo -> Nav.home(); Nav.push(Screen.GitRun(repo, i.getLongExtra("gitRun", 0))) }
+        if (i?.getBooleanExtra("update", false) == true) {
+            // the tap on the notification is the answer: the download starts, the dialog shows how far it is
+            val u = app.booper.engine.Updater
+            if (u.found != null) { u.ask = true; u.install() } else u.check(true) { if (u.found != null) u.install() }
+        }
+        i?.getStringExtra("gitRepo")?.takeIf { it.isNotBlank() }?.let { repo ->
+            val no = i.getIntExtra("gitNo", 0)
+            val run = i.getLongExtra("gitRun", 0)
+            Nav.home(); Nav.push(if (no > 0) Screen.GitTalk(repo, no) else if (run > 0) Screen.GitRun(repo, run, true) else Screen.GitRepo(repo, i.getStringExtra("gitTab") ?: "code"))
+        }
         if (i?.getBooleanExtra("mail", false) == true) {
             i.getStringExtra("mailAcc")?.takeIf { it.isNotBlank() }?.let { MailStore.select(it) }
-            Nav.home(); Nav.push(Screen.Mail)
+            // a sign-in that waits for this mail stays underneath
+            if (Nav.stack.none { it is Screen.Login }) Nav.home()
+            Nav.push(Screen.Mail)
             val uid = i.getLongExtra("uid", 0)
             if (uid > 0) Nav.push(Screen.MailView("INBOX", uid, i.getStringExtra("from").orEmpty(), i.getStringExtra("subject").orEmpty(), i.getLongExtra("date", 0), i.getStringExtra("mailAcc").orEmpty()))
         }
@@ -429,6 +463,8 @@ internal fun ScreenOf(s: Screen) {
         is Screen.Claude -> ClaudeHome(s.accId)
         is Screen.ClaudeTalk -> ClaudeTalkScreen(s.accId, s.kind, s.id, s.org, temp = s.temp, no = s.no)
         is Screen.Ai -> AiHome(s.accId)
+        is Screen.Notebooks -> NotebooksScreen(s.accId)
+        is Screen.Notebook -> NotebookScreen(s.accId, s.id, s.title)
         is Screen.AiTalk -> AiTalkScreen(s.accId, s.id, s.title, s.path, s.temp, no = s.no)
         is Screen.LocalGroup -> LocalGroupScreen(s.id)
         is Screen.LocalGroupEdit -> LocalGroupEdit(s.id)
@@ -455,10 +491,13 @@ internal fun ScreenOf(s: Screen) {
         Screen.Settings -> SettingsScreen()
         Screen.Stories -> StoriesScreen()
         Screen.Blast -> BlastScreen()
+        Screen.Recap -> RecapScreen()
+        Screen.Notes -> NotesScreen()
+        Screen.Usage -> UsageScreen()
         Screen.Feed -> FeedScreen()
         is Screen.GitRepo -> GitRepoScreen(s.repo, s.tab)
         is Screen.GitTalk -> GitTalkScreen(s.repo, s.n)
-        is Screen.GitRun -> GitRunScreen(s.repo, s.id)
+        is Screen.GitRun -> GitRunScreen(s.repo, s.id, s.get)
         is Screen.GitFile -> GitFileScreen(s.repo, s.path, s.ref, s.push, s.fresh)
         is Screen.GitDiff -> GitDiffScreen(s.repo, s.what, s.title)
         is Screen.IgProfile -> IgProfileScreen(s.accId, s.user)

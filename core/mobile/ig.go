@@ -1164,20 +1164,21 @@ func igPostOf(m map[string]any) (igPost, bool) {
 
 // igPerson is one account in a search or on its profile page.
 type igPerson struct {
-	ID        string `json:"id"`
-	User      string `json:"user"`
-	Name      string `json:"name"`
-	Pic       string `json:"pic"`
-	Private   bool   `json:"private"`
-	Verified  bool   `json:"verified"`
-	Following bool   `json:"following"`
-	Requested bool   `json:"requested"`
-	FollowsMe bool   `json:"followsMe"`
-	Bio       string `json:"bio"`
-	Link      string `json:"link"`
-	Posts     int64  `json:"posts"`
-	Followers int64  `json:"followers"`
-	Follows   int64  `json:"follows"`
+	ID        string   `json:"id"`
+	User      string   `json:"user"`
+	Name      string   `json:"name"`
+	Pic       string   `json:"pic"`
+	Private   bool     `json:"private"`
+	Verified  bool     `json:"verified"`
+	Following bool     `json:"following"`
+	Requested bool     `json:"requested"`
+	FollowsMe bool     `json:"followsMe"`
+	Bio       string   `json:"bio"`
+	Link      string   `json:"link"`
+	Links     []igLink `json:"links,omitempty"`
+	Posts     int64    `json:"posts"`
+	Followers int64    `json:"followers"`
+	Follows   int64    `json:"follows"`
 }
 
 func igYes(v any) bool { return str(v) == "true" }
@@ -1188,7 +1189,7 @@ func igPersonOf(u map[string]any) igPerson {
 		id = str(u["id"])
 	}
 	p := igPerson{ID: id, User: str(u["username"]), Name: str(u["full_name"]), Pic: str(u["profile_pic_url"]), Private: igYes(u["is_private"]), Verified: igYes(u["is_verified"]),
-		Bio: str(u["biography"]), Link: str(u["external_url"]), Posts: num(u["media_count"]), Followers: num(u["follower_count"]), Follows: num(u["following_count"])}
+		Bio: str(u["biography"]), Link: str(u["external_url"]), Links: igLinksOf(u), Posts: num(u["media_count"]), Followers: num(u["follower_count"]), Follows: num(u["following_count"])}
 	if hd := str(obj(u["hd_profile_pic_url_info"])["url"]); hd != "" {
 		p.Pic = hd
 	}

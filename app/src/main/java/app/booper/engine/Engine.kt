@@ -100,7 +100,7 @@ object Engine {
     /** What can be fetched again at any time: pictures of posts, the saved posts and mails, and the caches of the web pages. */
     fun cacheParts(): List<Pair<String, List<File>>> {
         val c = app.cacheDir
-        val pictures = listOf(File(c, "image_cache")); val web = listOf(File(c, "WebView"), File(c, "org.chromium.android_webview"))
+        val pictures = listOf(File(app.filesDir, "image_cache"), File(c, "image_cache")); val web = listOf(File(c, "WebView"), File(c, "org.chromium.android_webview"))
         val rest = c.listFiles().orEmpty().filter { it !in pictures && it !in web && it.name != "media" } + File(app.filesDir, "git")
         return listOf("Pictures of posts and profiles" to pictures, "Saved posts" to listOf(File(app.filesDir, "feed")), "Saved mails" to listOf(File(app.filesDir, "mail")), "Web pages" to web, "Temporary files" to rest)
     }
@@ -129,7 +129,7 @@ object Engine {
     private fun photoKey(key: String): String =
         if (key.startsWith("acc|") || File(avatarDir(), hash(key)).exists()) key else Store.linked(key).firstOrNull { File(avatarDir(), hash(it)).exists() } ?: key
     fun setAvatarOverride(key: String, bytes: ByteArray?) {
-        val f = File(avatarDir(), hash(photoKey(key))); if (bytes == null) f.delete() else f.writeBytes(bytes); mediaVersion.value++
+        val f = File(avatarDir(), hash(photoKey(key))); if (bytes == null) f.delete() else f.writeBytes(bytes); mediaVersion.value++; Notifier.publishShare()
     }
     private val clips = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
     /** A profile picture may be a short video too; it is told by its first bytes. */
@@ -228,11 +228,12 @@ object Engine {
     private val io = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
 
     fun startAll() {
+        Outbox.start(); ClaudeWatch.start()
         main.post { Store.accounts.value.filter { it.enabled && it.network.kind == Kind.WEB }.forEach { ensure(it) } }
         Native.connectAll()
     }
     /** Web pages that are not on screen are loaded again, e.g. after the connection came back. */
-    fun reloadHidden() = main.post { wakeWeb(45_000); sessions.values.filter { it.web.parent == null }.forEach { runCatching { it.web.reload() } } }
+    fun reloadHidden() = main.post { wakeWeb(45_000); sessions.values.filter { it.web.parent == null && it.account.network != Network.CHATGPT_WEB }.forEach { runCatching { it.web.reload() } } }
     private fun kind(key: String) = Store.account(key.substringBefore('|'))?.network?.kind ?: Kind.WEB
 
     fun session(accId: String): Session? = sessions[accId]
@@ -240,7 +241,7 @@ object Engine {
     @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
     fun ensure(a: Account): Session {
         sessions[a.id]?.let { return it }
-        val ctx = MutableContextWrapper(app)
+        val ctx = SafeContext(app)
         val wv = WebView(ctx)
         // without a profile of its own the page would share the sign-in of another account: then it is not opened at all
         val own = useProfile(wv, a.id)
@@ -258,7 +259,7 @@ object Engine {
             setSupportZoom(true)
             cacheMode = WebSettings.LOAD_DEFAULT
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-            userAgentString = DESKTOP_UA
+            userAgentString = agent(a.network, false)
             setSupportMultipleWindows(false)
             textZoom = 100
         }
@@ -281,6 +282,13 @@ object Engine {
                 if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) view.evaluateJavascript(boot, null)
             }
             override fun onPageFinished(view: WebView, url: String?) { inject(s) }
+            // the system may end a hidden page to free memory: a new one is made, instead of the app closing
+            override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+                if (sessions[a.id] === s) sessions.remove(a.id)
+                (view.parent as? android.view.ViewGroup)?.removeView(view); view.destroy()
+                main.postDelayed({ if (Store.account(a.id)?.enabled == true && !a.network.native) ensure(a) }, 2000)
+                return true
+            }
             override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean {
                 val u = req.url.toString()
                 return if (u.startsWith("http")) false else true
@@ -320,7 +328,7 @@ object Engine {
 
     private fun inject(s: Session) {
         if (s.account.network.native) return
-        val js = "(function(){if(window.__booper&&window.__booper.ver===3)return;\n$common\n${adapter(s.account.network.id)}\n__booper.start(${Prefs.v.syncIntervalSec * 1000});})();"
+        val js = "(function(){if(window.__booper&&window.__booper.ver===3)return;\n$common\n${adapter(s.account.network.id)}\n__booper.start(${Prefs.v.syncIntervalSec * 1000});${s.activeChat?.let { "if(!__booper.active)__booper.open(${q(it.substringAfter('|'))});" }.orEmpty()}})();"
         s.web.evaluateJavascript(js, null)
     }
 
@@ -370,7 +378,7 @@ object Engine {
         val w = WebView(app)
         try {
             useProfile(w, accId)
-            w.settings.apply { javaScriptEnabled = true; domStorageEnabled = true; userAgentString = DESKTOP_UA }
+            w.settings.apply { javaScriptEnabled = true; domStorageEnabled = true; userAgentString = Store.account(accId)?.let { agent(it.network, false) } ?: DESKTOP_UA }
             cookies(accId).setAcceptThirdPartyCookies(w, true)
             w.webViewClient = QuietClient()
             val d = app.resources.displayMetrics.density
@@ -393,12 +401,21 @@ object Engine {
         s.visible = true
         parent.addView(s.web, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         // Login on the touch-friendly mobile site when the network allows it; background sync always runs the desktop client.
-        if (!s.account.loggedIn && !(Store.account(accId)?.loggedIn ?: false) && s.account.network.mobileLogin) setMobile(s, true, s.account.network.loginUrl)
+        // a page already on its sign-in is left as it is: a code may be half typed there
+        if (!s.mobile && !s.account.loggedIn && !(Store.account(accId)?.loggedIn ?: false) && s.account.network.mobileLogin) setMobile(s, true, s.account.network.loginUrl)
     }
+
+    /** The phone's own browser, as it is. */
+    private val ownUa by lazy { runCatching { WebSettings.getDefaultUserAgent(app).replace("; wv)", ")").replace(Regex(" Version/[\\d.]+"), "") }.getOrDefault(MOBILE_UA) }
+    /**
+     * As what a page is opened. ChatGPT's site remembers that a person passed its check for the very browser that passed it:
+     * signing in as a phone and going on as a computer made it ask again and again. It always sees the same, real one.
+     */
+    private fun agent(n: Network, mobile: Boolean) = if (n == Network.CHATGPT_WEB) ownUa else if (mobile) MOBILE_UA else DESKTOP_UA
 
     private fun setMobile(s: Session, on: Boolean, url: String) {
         s.mobile = on
-        s.web.settings.userAgentString = if (on) MOBILE_UA else DESKTOP_UA
+        s.web.settings.userAgentString = agent(s.account.network, on)
         s.web.loadUrl(url)
     }
 
@@ -415,7 +432,10 @@ object Engine {
         (s.web.parent as? ViewGroup)?.removeView(s.web)
         s.ctx.baseContext = app
         s.visible = false
-        if (s.mobile) setMobile(s, false, s.account.network.url)
+        // a check that was passed, or a sign-in, must outlive the app
+        runCatching { cookies(s).flush() }
+        if (s.account.network == Network.CHATGPT_WEB) { if (Store.account(accId)?.loggedIn == true) s.mobile = false }
+        else if (s.mobile && Store.account(accId)?.loggedIn == true) setMobile(s, false, s.account.network.url)
         offscreen(s)
     }
 
@@ -463,6 +483,8 @@ object Engine {
 
     /** Runs code in an account's own page, starting it when needed. Null: the page is not there yet. */
     fun eval(acc: Account, code: String, done: (String?) -> Unit) = main.post { runCatching { val w = ensure(acc).web; wakeWeb(90_000); w.evaluateJavascript(code) { done(it) } }.onFailure { done(null) } }
+    /** The hidden page of [acc] from the beginning. */
+    fun home(acc: Account) = main.post { runCatching { val s = ensure(acc); wakeWeb(90_000); s.web.stopLoading(); s.web.loadUrl(acc.network.url) } }
     fun asset(name: String) = runCatching { app.assets.open(name).bufferedReader().readText() }.getOrDefault("")
 
     fun openChat(key: String) {
@@ -490,17 +512,22 @@ object Engine {
         val text = Clean.text(typed)
         AutoArchive.onOutgoing(key)
         when (kind(key)) { Kind.NATIVE -> { Native.send(key, text, replyTo); return }; Kind.AI -> { Ai.send(key, text); return }; else -> {} }
+        // too long for the network: several messages, one after the other
+        Outbox.add(key, splitText(text, Store.account(key.substringBefore('|'))?.network?.textLimit ?: 20000))
+    }
+
+    /** Puts one message into the box of the chat's page and sends it there (main thread). */
+    fun sendPage(key: String, text: String) {
         val acc = key.substringBefore('|')
-        val s = sessions[acc]
-        // too long for the network: several messages, with a moment between them
-        val parts = splitText(text, Store.account(acc)?.network?.textLimit ?: 20000)
-        val open = s?.activeChat == key
+        Store.account(acc)?.let { ensure(it) }
+        val open = sessions[acc]?.activeChat == key
         if (!open) openChat(key)
-        parts.forEachIndexed { i, p ->
-            val wait = (if (open) 0L else 2500L) + i * 1200L
-            if (wait == 0L) js(acc, "__booper.send(${q(p)})") else main.postDelayed({ js(acc, "__booper.send(${q(p)})") }, wait)
-        }
-        if (!open) main.postDelayed({ if (!isOpen(key)) closeChat(key) }, 6000 + (parts.size - 1) * 1200L)
+        main.postDelayed({
+            // a page that is not there yet takes nothing: that is no message sent
+            val a = Store.account(acc)
+            if (a == null) Outbox.refused(acc) else eval(a, "window.__booper?(__booper.send(${q(text)}),'y'):''") { r -> if (r != "\"y\"") Outbox.refused(acc) }
+        }, if (open) 0L else 2500L)
+        if (!open) main.postDelayed({ if (!isOpen(key)) closeChat(key) }, 8000)
     }
 
     /** A reply typed in the notification: goes out at once and reports whether it left. */
@@ -558,6 +585,7 @@ object Engine {
             }
             "claude" -> ClaudeApp.hear(json)
             "ai" -> PageAi.hear(json)
+            "ttSent" -> TikTokSend.hear(json)
             "diag" -> android.util.Log.d("Booper", "adapter diag $accId: ${json.take(400)}")
             // some editors only listen to a real key press
             "pressEnter" -> main.post { sessions[accId]?.web?.let { w ->
@@ -567,7 +595,7 @@ object Engine {
             } }
             // what a keyboard app does: the page cannot tell it from real typing
             "typeText" -> { val t = JSONObject(json).optString("text"); main.post { sessions[accId]?.web?.let { w -> w.requestFocus(); w.onCreateInputConnection(android.view.inputmethod.EditorInfo())?.commitText(t, 1) } } }
-            "sendFailed" -> main.post { android.widget.Toast.makeText(app, acc.network.title + ": " + L("Not sent"), android.widget.Toast.LENGTH_LONG).show() }
+            "sendFailed" -> main.post { Outbox.refused(accId); android.widget.Toast.makeText(app, acc.network.title + ": " + L("Not sent") + JSONObject(json).optString("why").let { if (it.isBlank()) "" else " ($it)" }, android.widget.Toast.LENGTH_LONG).show() }
             "chats" -> {
                 val a = JSONArray(json)
                 val now = System.currentTimeMillis()
@@ -600,7 +628,7 @@ object Engine {
                             val x = med.getJSONObject(j); Media(x.optString("type", "image"), x.optString("src"), null, x.optInt("w"), x.optInt("h"), x.optString("dur"))
                         }, m.optString("react"), m.optString("quote"), m.optString("date"), m.optLong("ts"), replyId = m.optString("qid"))
                 }
-                Store.setMessages(key, list)
+                main.post { Store.setMessages(key, Outbox.merged(key, list)) }
             }
             "media" -> {
                 val o = JSONObject(json)
@@ -619,7 +647,7 @@ object Engine {
     }
 
     /** The address without host and signature: what stays the same when a server signs a picture anew. */
-    fun stableUrl(u: String): String? = if (Regex("https?://[^/]*(tiktokcdn|byteimg|ibyteimg|muscdn|cdninstagram|fbcdn|licdn)").containsMatchIn(u)) u.substringAfter("://").substringAfter('/').substringBefore('?').substringBefore("~") else null
+    fun stableUrl(u: String): String? = if (Regex("https?://[^/]*(tiktokcdn|byteimg|ibyteimg|muscdn|cdninstagram|fbcdn|licdn|whatsapp\\.net)").containsMatchIn(u)) u.substringAfter("://").substringAfter('/').substringBefore('?').substringBefore("~") else null
     private fun sameFile(a: String, b: String) = stableUrl(a).let { it != null && it == stableUrl(b) }
     fun hash(s: String): String = MessageDigest.getInstance("SHA-1").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }.take(16)
 

@@ -17,6 +17,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.RemoteInput
 import app.booper.R
 import app.booper.ui.L
+import app.booper.data.Extra
 import app.booper.data.Account
 import app.booper.data.glyph
 import app.booper.data.Network
@@ -46,7 +47,8 @@ object Notifier {
     const val CH_CALL = "call_quiet"
     const val CH_TALK = "call_now"
     const val CH_MAIL = "mail"
-    const val CH_GIT = "git"
+    const val CH_GIT = "github"
+    const val CH_GIT_QUIET = "github_quiet"
     const val CH_ONLINE = "online"
 
     /** "" Booper's own sound, "default" system default, "none" silent, anything else a sound picked on the device. */
@@ -69,7 +71,7 @@ object Notifier {
     fun init(c: Context) {
         app = c.applicationContext
         val nm = app.getSystemService(NotificationManager::class.java)
-        val keep = setOf(CH_MSG, CH_KEY, CH_REM, CH_SYNC, CH_RING, CH_CALL, CH_TALK, CH_MAIL, CH_ONLINE, CH_GIT)
+        val keep = setOf(CH_MSG, CH_KEY, CH_REM, CH_SYNC, CH_RING, CH_CALL, CH_TALK, CH_MAIL, CH_ONLINE)
         nm.notificationChannels.filter { it.id !in keep && !it.id.startsWith("chat_") }.forEach { runCatching { nm.deleteNotificationChannel(it.id) } }
         val snd = soundUri()
         val attrs = android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
@@ -79,8 +81,9 @@ object Notifier {
         })
         nm.createNotificationChannel(NotificationChannel(CH_KEY, L("Keywords / Important"), NotificationManager.IMPORTANCE_HIGH).apply { setBypassDnd(true); setSound(snd, attrs); if (Build.VERSION.SDK_INT >= 29) setAllowBubbles(true) })
         nm.createNotificationChannel(NotificationChannel(CH_REM, L("Reminders"), NotificationManager.IMPORTANCE_HIGH).apply { setSound(snd, attrs) })
+        nm.createNotificationChannel(NotificationChannel(CH_GIT, "GitHub", NotificationManager.IMPORTANCE_DEFAULT))
+        nm.createNotificationChannel(NotificationChannel(CH_GIT_QUIET, "GitHub · " + L("Quiet"), NotificationManager.IMPORTANCE_LOW))
         nm.createNotificationChannel(NotificationChannel(CH_MAIL, L("New mail"), NotificationManager.IMPORTANCE_HIGH).apply { setSound(snd, attrs) })
-        nm.createNotificationChannel(NotificationChannel(CH_GIT, L("GitHub builds"), NotificationManager.IMPORTANCE_DEFAULT))
         nm.createNotificationChannel(NotificationChannel(CH_ONLINE, L("Someone comes online"), NotificationManager.IMPORTANCE_HIGH).apply { setSound(snd, attrs) })
         nm.createNotificationChannel(NotificationChannel(CH_RING, L("Incoming calls"), NotificationManager.IMPORTANCE_HIGH).apply {
             setSound(android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_RINGTONE),
@@ -114,6 +117,9 @@ object Notifier {
                 2 -> { enableVibration(true); vibrationPattern = longArrayOf(0, 900) }
                 3 -> { enableVibration(true); vibrationPattern = longArrayOf(0, 160, 130, 160, 130, 160) }
                 4 -> enableVibration(false)
+                5 -> { enableVibration(true); vibrationPattern = longArrayOf(0, 90, 90, 220, 600, 90, 90, 220) }
+                6 -> { enableVibration(true); vibrationPattern = longArrayOf(0, 90, 90, 90, 90, 90, 200, 260, 90, 260, 90, 260, 200, 90, 90, 90, 90, 90) }
+                7 -> { enableVibration(true); vibrationPattern = longArrayOf(0, 600, 150, 100) }
             }
         })
         return id
@@ -193,6 +199,7 @@ object Notifier {
 
     /** A new mail; [uid] is its number in the inbox, 0 when it can only be opened on the mail page. */
     fun mail(id: String, from: String, subject: String, text: String, uid: Long, date: Long, account: String = "") {
+        if (GitWatch.doubles(from, subject)) return
         if (!canPost() || !firstTime(id, "$from|$subject|${text.take(80)}|$date")) return
         val n = ("mail_$id").hashCode()
         val open = PendingIntent.getActivity(app, n, Intent(app, MainActivity::class.java).putExtra("mail", true).putExtra("mailAcc", account).putExtra("uid", uid).putExtra("from", from).putExtra("subject", subject).putExtra("date", date)
@@ -221,6 +228,43 @@ object Notifier {
         if (keys.any { it in seen }) return false
         sp.edit().putString("k", (seen + keys).takeLast(400).joinToString("\n")).apply()
         return true
+    }
+    /** Something new on GitHub; [no] is the number of an issue or pull request. */
+    fun git(id: String, repo: String, title: String, type: String, no: Int, quiet: Boolean = false, run: Long = 0) {
+        if (!canPost()) return
+        val n = ("git_$id").hashCode()
+        val tab = when (type) { "Release" -> "releases"; "CheckSuite" -> "builds"; else -> "code" }
+        val open = PendingIntent.getActivity(app, n, Intent(app, MainActivity::class.java).putExtra("gitRepo", repo).putExtra("gitTab", tab)
+            .putExtra("gitNo", if (type == "Issue" || type == "PullRequest") no else 0).putExtra("gitRun", run)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val show = Prefs.v.notifPreview && !Prefs.v.obscureAll
+        val kind = when (type) { "Release" -> L("Release"); "Issue" -> "Issue"; "PullRequest" -> "Pull request"; "CheckSuite" -> L("Build"); else -> "GitHub" }
+        val b = NotificationCompat.Builder(app, if (quiet) CH_GIT_QUIET else CH_GIT).setSmallIcon(R.drawable.ic_net_github).setColor(0xFF000000.toInt())
+            .setContentTitle(if (show) repo else "GitHub").setContentText(if (show) "$kind: $title" else kind)
+            .setAutoCancel(true).setContentIntent(open)
+        if (show) b.setStyle(NotificationCompat.BigTextStyle().bigText("$kind: $title"))
+        runCatching { NotificationManagerCompat.from(app).notify(n, b.build()) }
+    }
+    private fun talkId(repo: String, no: Int) = "gittalk_${repo.lowercase()}#$no".hashCode()
+    /** What was said under each issue since its notification came up. */
+    private val gitSaid = java.util.concurrent.ConcurrentHashMap<Int, List<String>>()
+    fun gitGone(repo: String, no: Int) { val n = talkId(repo, no); gitSaid.remove(n); runCatching { NotificationManagerCompat.from(app).cancel(n) } }
+    /** An issue or an answer below it, with its first words; answered right in the notification. [silent]: only the text changes. */
+    fun gitTalk(user: String, repo: String, no: Int, title: String, pull: Boolean, by: String, text: String, quiet: Boolean, silent: Boolean = false) {
+        if (!canPost()) return
+        val n = talkId(repo, no)
+        val open = PendingIntent.getActivity(app, n, Intent(app, MainActivity::class.java).putExtra("gitRepo", repo).putExtra("gitNo", no)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val show = Prefs.v.notifPreview && !Prefs.v.obscureAll
+        val kind = if (pull) "Pull request" else "Issue"
+        val said = (gitSaid[n].orEmpty() + (by + ": " + text.ifBlank { L("No text") })).takeLast(4); gitSaid[n] = said
+        val b = NotificationCompat.Builder(app, if (quiet) CH_GIT_QUIET else CH_GIT).setSmallIcon(R.drawable.ic_net_github).setColor(0xFF000000.toInt())
+            .setContentTitle(if (show) title else "GitHub").setContentText(if (show) said.last() else kind).setAutoCancel(true).setContentIntent(open).setSilent(silent)
+        if (show) b.setSubText("$repo #$no").setStyle(NotificationCompat.BigTextStyle().bigText(said.joinToString("\n") { if (it.length > 220) it.take(220) + "…" else it }))
+        val i = Intent(app, ActionReceiver::class.java).setAction(ActionReceiver.GIT_REPLY).putExtra("user", user).putExtra("repo", repo).putExtra("no", no).putExtra("title", title).putExtra("pull", pull).putExtra("quiet", quiet)
+        b.addAction(NotificationCompat.Action.Builder(0, L("Reply"), PendingIntent.getBroadcast(app, n, i, PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+            .addRemoteInput(RemoteInput.Builder("reply").setLabel(L("Reply")).build()).setAllowGeneratedReplies(false).build())
+        runCatching { NotificationManagerCompat.from(app).notify(n, b.build()) }
     }
     fun mailGone(id: String) { runCatching { NotificationManagerCompat.from(app).cancel(("mail_$id").hashCode()) } }
 
@@ -328,8 +372,9 @@ object Notifier {
         val m = Store.meta(c.key)
         if (Engine.looking(c.key)) return
         if (m.hidden || isStoryChat(c.id)) return
+        val urgent = Store.linked(c.key).any { k -> Extra.text("urgent_$k").split(',').map { it.trim() }.any { it.isNotEmpty() && c.preview.contains(it, true) } }
         // a web page only gives the text of the list: "@all" in it counts
-        if (!(named || (c.group && calledOut(c.preview)))) {
+        if (!(urgent || named || (c.group && calledOut(c.preview)))) {
             // muted or Low Priority under any of the ids of the same person (phone number / hidden id, merged chats) counts
             if ((c.mutedRemote && !m.mentions) || Store.linked(c.key).any { Store.meta(it).let { x -> x.muted || x.lowPriority } || (!m.mentions && Store.chat(it)?.mutedRemote == true) }) return
         }
@@ -337,7 +382,7 @@ object Notifier {
         if (!canPost()) return
         val s = Prefs.v
         val kws = s.keywords.split(',').map { it.trim() }.filter { it.isNotEmpty() }
-        val hit = kws.any { c.preview.contains(it, true) || c.title.contains(it, true) }
+        val hit = urgent || kws.any { c.preview.contains(it, true) || c.title.contains(it, true) }
         val body = when {
             m.locked || s.obscureAll || m.obscure -> L("New message")
             !s.notifPreview -> L("New message")
@@ -453,13 +498,9 @@ object Notifier {
             .setAutoCancel(true)
             .setContentIntent(open)
             .setGroup(acc.id)
-        // Android gives a notification three buttons: the first two quick emojis on the left, Reply on the right
-        s.emojis().take(2).forEachIndexed { i, e ->
-            val pi = PendingIntent.getBroadcast(app, id, Intent(app, ActionReceiver::class.java).setAction(ActionReceiver.REPLY)
-                .setData(android.net.Uri.parse("booper:emoji/$i/${android.net.Uri.encode(c.key)}")).putExtra("chat", c.key).putExtra("emoji", e),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-            nb.addAction(NotificationCompat.Action.Builder(0, e, pi).setShowsUserInterface(false).build())
-        }
+        // Android gives a notification three buttons: emojis and words (a tap on either shows three to choose from) and Reply
+        marks().firstOrNull()?.let { nb.addAction(NotificationCompat.Action.Builder(0, it, pickPi(c.key, "emoji")).setShowsUserInterface(false).build()) }
+        words().firstOrNull()?.let { nb.addAction(NotificationCompat.Action.Builder(0, it + "…", pickPi(c.key, "words")).setShowsUserInterface(false).build()) }
         val input = RemoteInput.Builder("reply").setLabel(L("Message")).build()
         nb.addAction(if (s.inlineReply) NotificationCompat.Action.Builder(0, L("Reply"), replyPi)
             .addRemoteInput(input).setAllowGeneratedReplies(false)
@@ -467,6 +508,10 @@ object Notifier {
             else NotificationCompat.Action.Builder(0, L("Reply"), quickPi).setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
                 .setShowsUserInterface(true).build())
         nb.setAllowSystemGeneratedContextualActions(false)
+        if (Extra.flag("hideOnLock")) {
+            nb.setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            nb.setPublicVersion(NotificationCompat.Builder(app, CH_MSG).setSmallIcon(R.drawable.ic_notify).setContentTitle("Booper").setContentText(L("New message")).build())
+        }
         return nb
         }
         val nb = make(custom)
@@ -582,7 +627,9 @@ object Notifier {
 
     private fun avatarBitmap(src: String?): android.graphics.Bitmap? {
         if (src.isNullOrBlank()) return null
-        synchronized(avatarCache) { avatarCache[src] }?.let { return it }
+        // a picture that was changed keeps its name: the file's time tells them apart
+        val at = src + "@" + (Engine.mediaFile(src)?.lastModified() ?: 0L)
+        synchronized(avatarCache) { avatarCache[at] }?.let { return it }
         val bmp = runCatching {
             val f = Engine.mediaFile(src)?.let { if (src.startsWith("av:") && Engine.isClip(it)) Engine.still(it) else it }
             val raw = if (f != null) android.graphics.BitmapFactory.decodeFile(f.absolutePath)
@@ -591,7 +638,7 @@ object Notifier {
             else null
             raw?.let { circle(it) }
         }.getOrNull()
-        if (bmp != null) synchronized(avatarCache) { if (avatarCache.size > 300) avatarCache.clear(); avatarCache[src] = bmp }
+        if (bmp != null) synchronized(avatarCache) { if (avatarCache.size > 300) avatarCache.clear(); avatarCache[at] = bmp }
         return bmp
     }
     /** AMOLED black circle with a white mark in its middle. */
@@ -648,6 +695,14 @@ object Notifier {
     /** Puts the latest chats (inbox and archive) into Android's share menu; locked and hidden ones stay out. */
     fun publishShare() = worker.execute {
         runCatching {
+            // Android keeps the pictures of conversations it was given once; earlier versions drew a network mark into them
+            val sp = app.getSharedPreferences("booper", 0)
+            if (!sp.getBoolean("shortcutsClean", false)) {
+                val flags = androidx.core.content.pm.ShortcutManagerCompat.FLAG_MATCH_CACHED or androidx.core.content.pm.ShortcutManagerCompat.FLAG_MATCH_DYNAMIC
+                val old = androidx.core.content.pm.ShortcutManagerCompat.getShortcuts(app, flags).map { it.id }.filterNot { it.startsWith("home_") }
+                if (old.isNotEmpty()) androidx.core.content.pm.ShortcutManagerCompat.removeLongLivedShortcuts(app, old)
+                sp.edit().putBoolean("shortcutsClean", true).apply()
+            }
             val enabled = Store.accounts.value.filter { it.enabled }.associateBy { it.id }
             // ones offered earlier that may not be any more
             val gone = androidx.core.content.pm.ShortcutManagerCompat.getDynamicShortcuts(app).map { it.id }
@@ -667,12 +722,35 @@ object Notifier {
 
     /** After an inline reply: keep the notification and show the sent message in the thread. */
     private val threads = HashMap<String, Pair<NotificationCompat.Builder, NotificationCompat.MessagingStyle>>()
+
+    /** Plain signs on the buttons unless coloured emojis are asked for. */
+    private fun marks(): List<String> = if (Extra.flag("emojiButtons")) Prefs.v.emojis().take(3) else listOf("\u2713", "\u2717", "\u2665\uFE0E")
+
+    /** The ready answers offered as words, the person's own when written in settings. */
+    fun words(): List<String> = Extra.text("quickWords").split(',').map { it.trim() }.filter { it.isNotEmpty() }.take(3)
+        .ifEmpty { listOf(L("Okay"), L("In a bit"), L("Sure")) }
+
+    private fun pickPi(key: String, set: String) = PendingIntent.getBroadcast(app, key.hashCode(), Intent(app, ActionReceiver::class.java).setAction(ActionReceiver.PICK)
+        .setData(android.net.Uri.parse("booper:pick/$set/${android.net.Uri.encode(key)}")).putExtra("chat", key).putExtra("set", set), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+
+    /** A tap on one of the two quick buttons: its three suggestions take the place of the buttons. */
+    fun pick(key: String, set: String) = runCatching {
+        val (b, _) = synchronized(threads) { threads[key] } ?: return@runCatching
+        b.clearActions()
+        (if (set == "words") words() else marks()).forEachIndexed { i, e ->
+            val pi = PendingIntent.getBroadcast(app, key.hashCode(), Intent(app, ActionReceiver::class.java).setAction(ActionReceiver.REPLY)
+                .setData(android.net.Uri.parse("booper:$set/$i/${android.net.Uri.encode(key)}")).putExtra("chat", key).putExtra("emoji", e),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            b.addAction(NotificationCompat.Action.Builder(0, e, pi).setShowsUserInterface(false).build())
+        }
+        NotificationManagerCompat.from(app).notify(key.hashCode(), b.setOnlyAlertOnce(true).setSilent(true).build())
+    }
     fun replied(key: String, text: String) = runCatching {
         val (b, st) = synchronized(threads) { threads[key] } ?: return@runCatching
         val own = synchronized(history) { history[key]?.also { it.add(L("You") + ": " + text) }?.joinToString("\n") }
         if (own != null && Prefs.v.customNotif && Store.meta(key).bubble != 1) {
             val group = Store.chat(key)?.group == true
-            val title = Store.meta(key).nick.ifBlank { Store.chat(key)?.title.orEmpty() }
+            val title = Store.meta(key).nick.ifBlank { Contacts.clean(Store.chat(key)?.title.orEmpty()) }
             val row = oneLine(title, bold(own.substringAfterLast("\n"), group))
             b.contentView?.setTextViewText(R.id.n_text, row)
             b.headsUpContentView?.setTextViewText(R.id.n_text, row)

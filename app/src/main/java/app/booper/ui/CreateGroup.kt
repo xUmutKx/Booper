@@ -228,12 +228,16 @@ private fun MemberList(acc: Account, picked: List<String>, modifier: Modifier, t
                 val shown = Contacts.name(Store.meta(c.key).nick.ifBlank { c.title })
                 when (acc.network) {
                     Network.WHATSAPP -> {
+                        // asked first: once the number is known, a hidden id reads as the person
                         val phone = when {
                             c.id.endsWith("@s.whatsapp.net") -> c.id.substringBefore('@').filter { it.isDigit() }
                             c.id.endsWith("@lid") -> Native.lidPhone(acc.id, c.id)
                             else -> ""
                         }
-                        phone.takeIf { it.length >= 8 }?.let { Member(it, shown, "+$it", c.avatar) }
+                        phone.takeIf { it.length >= 8 }?.let { p ->
+                            val who = Contacts.name(Store.meta(c.key).nick.ifBlank { c.title }).let { n -> if (n == L("Unknown number")) Contacts.name("+$p") else n }
+                            Member(p, who, "+$p", c.avatar)
+                        }
                     }
                     Network.TELEGRAM -> c.id.takeIf { it.startsWith("u") && it != "u777000" }?.let { Member(it, shown, "", c.avatar) }
                     else -> if (c.title.endsWith(" · Request")) null else Member("thread:${c.id}", shown, "", c.avatar)

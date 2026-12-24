@@ -103,6 +103,14 @@ object Ai {
         }
     }
 
+    /** One question outside any chat; blocks until the whole answer is there. */
+    fun ask(a: Account, prompt: String): String {
+        val key = "${a.id}|ask"
+        val out = StringBuilder()
+        try { talk(key, a, listOf(msg(true, prompt))) { out.append(it) } } finally { running.remove(key) }
+        return out.toString().ifBlank { throw java.io.IOException(L("No answer")) }
+    }
+
     private fun talk(key: String, a: Account, h0: List<Message>, add: (String) -> Unit) {
         val s = setup(key); val model = modelOf(key)
         // the first message has to be the user's, and one side speaks only once in a row

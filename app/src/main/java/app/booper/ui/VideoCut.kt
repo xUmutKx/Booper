@@ -84,9 +84,9 @@ import java.io.File
 import kotlin.coroutines.resume
 
 /** Length in ms, upright size, and bits per second of a video. */
-private class Clip(val ms: Long, val w: Int, val h: Int, val rate: Long)
+internal class Clip(val ms: Long, val w: Int, val h: Int, val rate: Long)
 
-private object VideoCut {
+internal object VideoCut {
     private inline fun <T> read(ctx: android.content.Context, u: Uri, f: (MediaMetadataRetriever) -> T): T? = runCatching {
         val r = MediaMetadataRetriever()
         try { r.setDataSource(ctx, u); f(r) } finally { runCatching { r.release() } }
@@ -191,7 +191,7 @@ fun VideoCutDialog(uri: Uri, onDismiss: () -> Unit, onDone: (Uri) -> Unit) {
     val len = if (c == null) 0L else ((to - from) * c.ms).toLong()
     val guess = if (c == null) 0L else if (short == 0) (bytes * (to - from)).toLong() else len * (rateOf(short) + 128_000) / 8000
     fun close() { job?.cancel(); onDismiss() }
-    Dialog({ close() }, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+    Dialog({ close() }, DialogProperties(usePlatformDefaultWidth = false)) {
         Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding()) {
             Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton({ close() }) { Icon(Icons.Outlined.Close, L("Close"), tint = Color.White) }

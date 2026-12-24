@@ -243,7 +243,12 @@ private fun folderIcon(f: MailFolder): ImageVector = when (f.use) {
 
 private fun folderTitle(f: MailFolder) = when (f.use) { "Inbox" -> L("Inbox"); "Sent" -> L("Sent"); "Trash" -> L("Trash"); "Junk" -> L("Spam"); "Drafts" -> L("Drafts"); "All" -> L("All mail"); "Flagged" -> L("Starred"); else -> f.name }
 
-private fun mailTime(t: Long): String = stamp(t)
+/** Mails always say the clock too; where only the day is known it stays at the day. */
+private fun mailTime(t: Long): String {
+    val day = stamp(t); if (day.isEmpty() || ':' in day) return day
+    val clock = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(t))
+    return if (clock == "00:00") day else "$day, $clock"
+}
 
 private val mailColors = listOf(0xFF8E8E93, 0xFF6F7BC9, 0xFF4F93A8, 0xFFB07F5F, 0xFF5E9A70, 0xFFA86FA6, 0xFFB8606A, 0xFF9A8A3F, 0xFF5B84C4, 0xFF7C6BB0)
 private fun mailColor(name: String) = Color(mailColors[Math.floorMod(name.trim().lowercase().hashCode(), mailColors.size)])
@@ -304,6 +309,8 @@ private fun MailInbox(user: String, add: () -> Unit, openWeb: (String) -> Unit, 
     var hits by remember { mutableStateOf<List<MailRow>?>(null) }
     var hitErr by remember { mutableStateOf("") }
     var pulling by remember { mutableStateOf(false) }
+    var whoAgain by remember { mutableStateOf("") }
+    var signingIn by remember { mutableStateOf(false) }
     val drawer = androidx.compose.material3.rememberDrawerState(androidx.compose.material3.DrawerValue.Closed)
     val state = MailBoxes.state
     fun top() { state.requestScrollToItem(0) }
@@ -314,13 +321,16 @@ private fun MailInbox(user: String, add: () -> Unit, openWeb: (String) -> Unit, 
     }
 
     val boxes = remember(all, user, folder, people) { if (all) people.map { MailBoxes.of(it.user, "INBOX") } else listOf(MailBoxes.of(user, folder)) }
+    if (signingIn) androidx.compose.ui.window.Dialog({ signingIn = false }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        GmailConnect({ signingIn = false }, whoAgain) { signingIn = false; MailBoxes.scope.launch { boxes.forEach { b -> launch { MailBoxes.refresh(b, true) } } } }
+    }
     // what is known is there at once; the servers are asked behind it, and again now and then
     LaunchedEffect(boxes) {
         while (true) {
             // never while the app is away: the look for new mail has its own, lighter way
             Engine.front.first { it > 0 }
             boxes.forEach { b -> launch { MailBoxes.refresh(b) } }
-            kotlinx.coroutines.delay(3 * 60_000L)
+            kotlinx.coroutines.delay(20_000L)
         }
     }
     LaunchedEffect(user) {
@@ -449,7 +459,9 @@ private fun MailInbox(user: String, add: () -> Unit, openWeb: (String) -> Unit, 
                     if (busy && rows.isNotEmpty()) Text(L("Updating…"), fontSize = 12.sp, color = grey)
                 }
                 (if (query.isNotBlank()) listOf("" to hitErr) else boxes.map { it.acc to it.err.value }).filter { it.second.isNotBlank() }.forEach { (acc, e) ->
-                    Text((if (boxes.size > 1 && acc.isNotBlank() && acc !in e) "$acc: " else "") + e, Modifier.padding(horizontal = 18.dp, vertical = 6.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
+                    val signIn = L("Sign in to Gmail again") in e
+                    Text((if (boxes.size > 1 && acc.isNotBlank() && acc !in e) "$acc: " else "") + e + if (signIn) " · " + L("Tap to sign in") else "",
+                        Modifier.fillMaxWidth().clickable(enabled = signIn) { whoAgain = acc; signingIn = true }.padding(horizontal = 18.dp, vertical = 6.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
                 }
                 androidx.compose.material3.pulltorefresh.PullToRefreshBox(pulling, {
                     pulling = true
@@ -554,7 +566,7 @@ private fun MailInbox(user: String, add: () -> Unit, openWeb: (String) -> Unit, 
 /** Google's ordinary sign-in. Once it lands on Gmail, the signed-in accounts are taken over and the app shows their mail itself. */
 @android.annotation.SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun GmailConnect(close: () -> Unit, done: () -> Unit) {
+private fun GmailConnect(close: () -> Unit, /** The address that has to sign in once more. */ again: String = "", done: () -> Unit) {
     var web by remember { mutableStateOf<android.webkit.WebView?>(null) }
     var refused by remember { mutableStateOf(false) }
     var landed by remember { mutableStateOf(false) }
@@ -590,7 +602,7 @@ private fun GmailConnect(close: () -> Unit, done: () -> Unit) {
                     w.fill()
                     w.webViewClient = BlackPage()
                     val go = "continue=" + android.net.Uri.encode("https://mail.google.com/mail/")
-                    w.loadUrl("https://accounts.google.com/" + if (MailStore.accounts().any { it.page >= 0 }) "AddSession?$go" else "ServiceLogin?service=mail&$go")
+                    w.loadUrl("https://accounts.google.com/" + if (MailStore.accounts().any { it.page >= 0 }) "AddSession?" + (if (again.isBlank()) "" else "Email=" + android.net.Uri.encode(again) + "&") + go else "ServiceLogin?service=mail&$go")
                     web = w
                 }
             }, onRelease = { it.destroy() }, modifier = Modifier.fillMaxSize())
@@ -603,7 +615,7 @@ private fun GmailConnect(close: () -> Unit, done: () -> Unit) {
 private fun MailSetup(back: () -> Unit, openWeb: (String) -> Unit, done: () -> Unit) {
     val ctx = LocalContext.current
     var gmail by remember { mutableStateOf(false) }
-    if (gmail) { GmailConnect({ gmail = false }, done); return }
+    if (gmail) { GmailConnect({ gmail = false }, done = done); return }
     var user by remember { mutableStateOf("") }
     var pass by remember { mutableStateOf("") }
     var imap by remember { mutableStateOf("imap.gmail.com") }

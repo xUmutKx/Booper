@@ -301,9 +301,29 @@ fun AccountsScreen() {
     rename?.let { id ->
         val a = accounts.firstOrNull { it.id == id }
         var typed by remember(id) { mutableStateOf(a?.name.orEmpty()) }
+        val wa = a?.network == Network.WHATSAPP && a.loggedIn
+        var there by remember(id) { mutableStateOf(wa) }
+        val ctx = LocalContext.current
         AlertDialog(onDismissRequest = { rename = null }, title = { Text(L("Rename")) },
-            text = { OutlinedTextField(typed, { typed = it }, singleLine = true) },
-            confirmButton = { TextButton({ val n = typed.trim(); if (a != null && n.isNotEmpty()) Store.updateAccount(a.copy(name = n, custom = true)); rename = null }) { Text(L("Save")) } },
+            text = {
+                Column {
+                    OutlinedTextField(typed, { typed = it }, singleLine = true)
+                    if (wa) Row(Modifier.fillMaxWidth().clickable { there = !there }.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        androidx.compose.material3.Checkbox(there, { there = it })
+                        Text(L("Change my name on WhatsApp too"), fontSize = 14.sp)
+                    }
+                }
+            },
+            confirmButton = { TextButton({
+                val n = typed.trim()
+                if (a != null && n.isNotEmpty()) {
+                    Store.updateAccount(a.copy(name = n, custom = true))
+                    if (there) app.booper.engine.Native.setMyName(a.id, n.take(25)) { e ->
+                        android.widget.Toast.makeText(ctx, if (e == null) L("Name changed on WhatsApp") else L("WhatsApp did not take the name") + ": " + e, android.widget.Toast.LENGTH_LONG).show()
+                    }
+                }
+                rename = null
+            }) { Text(L("Save")) } },
             dismissButton = { TextButton({ rename = null }) { Text(L("Cancel")) } })
     }
     val isMain = { a: app.booper.data.Account -> a.network.kind == Kind.NATIVE || a.network == Network.TIKTOK }
@@ -321,6 +341,8 @@ fun AccountsScreen() {
                     NetTile(a.network, 32.dp, a.id); Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f).clickable { rename = a.id }) {
                         Text(a.name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        val mail = accountMail(a)
+                        if (mail.isNotEmpty() && mail != a.name) Text(mail, fontSize = 12.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(status[a.id] ?: if (a.loggedIn) L("Connected") else L("Login required"), fontSize = 12.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     BSwitch(a.enabled) { v ->
@@ -386,12 +408,12 @@ fun AccountsScreen() {
             items(main) { n -> NetRow(n) }
             item {
                 Row(Modifier.fillMaxWidth().clickable { lemmy = true }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(androidx.compose.ui.res.painterResource(app.booper.R.drawable.ic_net_lemmy), null, Modifier.size(26.dp).padding(1.dp), tint = markColor()); Spacer(Modifier.width(14.dp)); Text("Lemmy", fontSize = 17.sp)
+                    Icon(androidx.compose.ui.res.painterResource(app.booper.R.drawable.ic_net_lemmy), null, Modifier.size(26.dp).padding(1.dp), tint = markColor()); Spacer(Modifier.width(14.dp)); Text("Lemmy", fontSize = 17.sp, color = MaterialTheme.colorScheme.onSurface)
                 }
             }
             item {
                 Row(Modifier.fillMaxWidth().clickable { git = true }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(androidx.compose.ui.res.painterResource(app.booper.R.drawable.ic_net_github), null, Modifier.size(26.dp).padding(1.dp), tint = markColor()); Spacer(Modifier.width(14.dp)); Text("GitHub", fontSize = 17.sp)
+                    Icon(androidx.compose.ui.res.painterResource(app.booper.R.drawable.ic_net_github), null, Modifier.size(26.dp).padding(1.dp), tint = markColor()); Spacer(Modifier.width(14.dp)); Text("GitHub", fontSize = 17.sp, color = MaterialTheme.colorScheme.onSurface)
                 }
             }
             item {
@@ -420,7 +442,7 @@ fun kindLabel(k: Kind) = when (k) { Kind.NATIVE -> L("Native (on-device protocol
 fun LoginScreen(accId: String, fresh: Boolean = false) {
     val acc = Store.account(accId) ?: run { Nav.pop(); return }
     // leaving a brand-new account without finishing login removes it again
-    DisposableEffect(accId) { onDispose { if (fresh && Store.account(accId)?.loggedIn != true) { Engine.logout(accId); Store.removeAccount(accId) } } }
+    DisposableEffect(accId) { onDispose { if (fresh && Store.account(accId)?.loggedIn != true && Nav.stack.none { it == Screen.Login(accId, true) }) { Engine.logout(accId); Store.removeAccount(accId) } } }
     when (acc.network.kind) {
         Kind.WEB -> WebScreen(accId)
         Kind.AI -> AiSetup(accId)
@@ -623,6 +645,7 @@ fun WebScreen(accId: String, title: String = "") {
     val before = remember(accId) { loggedIn }
     LaunchedEffect(loggedIn) { if (loggedIn && !before && title.isBlank() && acc.network in aiSites) { kotlinx.coroutines.delay(1200); if (Nav.stack.lastOrNull().let { it == Screen.Login(accId, true) || it == Screen.Login(accId) || it == Screen.Web(accId) }) Nav.replace(aiHome(acc.network, accId)) } }
     var refused by remember(accId) { mutableStateOf(false) }
+    var box by remember(accId) { mutableStateOf(false) }
     val google = acc.network == Network.GEMINI_WEB
     if (!loggedIn && acc.network in aiSites) LaunchedEffect(accId) { while (true) { kotlinx.coroutines.delay(1000); val u = Engine.session(accId)?.web?.url.orEmpty(); refused = "accounts.google.com" in u && ("/rejected" in u || "disallowed_useragent" in u) } }
     LaunchedEffect(loggedIn) { if (loggedIn && Engine.isMobile(accId)) { kotlinx.coroutines.delay(1500); Engine.toggleMobile(accId) } }
@@ -634,6 +657,8 @@ fun WebScreen(accId: String, title: String = "") {
                 Text(title.ifBlank { acc.name }, fontSize = 18.sp, maxLines = 1)
                 Text(status[accId] ?: "", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            // the mail, for a code or a link, without leaving the page
+            IconButton({ box = !box }) { Icon(Icons.Outlined.Mail, L("Mail"), tint = if (box) MaterialTheme.colorScheme.primary else androidx.compose.material3.LocalContentColor.current) }
             IconButton({ Engine.reload(accId) }) { Icon(Icons.Outlined.Refresh, null) }
         }
         if (loggedIn && title.isBlank()) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFF16C47F)).clickable { if (acc.network in aiSites) Nav.replace(aiHome(acc.network, accId)) else Nav.home() }.padding(14.dp)) {
@@ -644,7 +669,8 @@ fun WebScreen(accId: String, title: String = "") {
             if (refused) Hint(L("Google refused this sign-in. If the account is signed in under Mail in Booper, use that one."))
             OutlinedButton({ if (Engine.borrowGoogle(accId)) Engine.openPage(accId, "/app?hl=en") else Toast.makeText(ctx, L("No Google account is signed in under Mail on Gmail's own page"), Toast.LENGTH_LONG).show() }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) { Text(L("Use the Google account from Mail")) }
         }
-        AndroidView({ c -> FrameLayout(c).also { it.setBackgroundColor(android.graphics.Color.BLACK); Engine.attach(accId, it, ctx) } }, Modifier.fillMaxSize().background(Color.Black))
+        AndroidView({ c -> FrameLayout(c).also { it.setBackgroundColor(android.graphics.Color.BLACK); Engine.attach(accId, it, ctx) } }, Modifier.weight(1f).fillMaxWidth().background(Color.Black))
+        if (box) LoginMail(accId, true) else if (!loggedIn && title.isBlank()) LoginMail(accId)
     }
 }
 
@@ -662,6 +688,7 @@ fun AppearanceScreen() {
         }
     }
     SubPage(L("Appearance")) {
+        item { ExtraRows("look") }
         item { Header(L("Theme")) }
         item {
             Row(Modifier.padding(horizontal = 26.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -705,7 +732,7 @@ fun AppearanceScreen() {
             Column(Modifier.padding(horizontal = 32.dp, vertical = 8.dp)) {
                 Text(L("Background animation"))
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(L("Off"), L("Cherry blossoms"), L("Supernova"), L("Snow"), L("Hearts"), L("Stars"), L("Bubbles")).forEachIndexed { i, n ->
+                    listOf(L("Off"), L("Cherry blossoms"), L("Supernova"), L("Snow"), L("Hearts"), L("Stars"), L("Bubbles"), L("Black hole"), L("Sakura tree")).forEachIndexed { i, n ->
                         androidx.compose.material3.FilterChip(s.bgAnim == i, { set { it.copy(bgAnim = i) } }, { Text(n) })
                     }
                 }
@@ -721,6 +748,7 @@ fun AppearanceScreen() {
                 BSlider(s.fontScale, { v -> set { it.copy(fontScale = v) } }, 0.8f..1.3f)
             }
         }
+        item { SwitchRow(Icons.Outlined.AutoAwesome, L("Show AI chats in the inbox too"), L("Off: Claude, ChatGPT and Gemini chats are on the AI screens only"), AiInbox.show) { v -> AiInbox.show = v } }
         item { SwitchRow(Icons.Outlined.AutoAwesome, L("AI chats look like normal chats"), L("Claude, ChatGPT and Gemini with bubbles in your colors instead of their own look"), s.aiBubbles) { v -> set { it.copy(aiBubbles = v) } } }
         item { SwitchRow(Icons.Outlined.ChatBubbleOutline, L("Bubble tails"), null, s.bubbleTails) { v -> set { it.copy(bubbleTails = v) } } }
         item { PreviewBubbles(s) }
@@ -760,6 +788,7 @@ fun CustomizeScreen() {
         })
     if (menuPick) MenuPicker { menuPick = false }
     SubPage(L("Customize")) {
+        item { ExtraRows("customize") }
         item { Header(L("Swipe actions")) }
         item { SwitchRow(Icons.Outlined.Swipe, L("Swipe between Inbox and Archive"), L("Off: a chat has an action on both sides"), s.swipePages) { v -> Prefs.update { it.copy(swipePages = v) } } }
         if (s.swipePages) item { MenuRow(Icons.Outlined.Swipe, L("Swipe right"), sub = actionLabel(s.rowRight)) { swipe = "rr" } }
@@ -773,6 +802,8 @@ fun CustomizeScreen() {
         item { MenuRow(Icons.Outlined.MoreHoriz, L("Long-press menu"), sub = L("Which actions appear when a chat is held")) { menuPick = true } }
         item { MenuRow(Icons.Outlined.MoreHoriz, L("Chat info rows"), sub = L("Holding a row on that page hides it too")) { infoPick = true } }
         item { SwitchRow(Icons.Outlined.VerticalSplit, L("Open beside another chat"), L("Adds it to chat info: two chats on the screen at once"), s.secondChat) { v -> set { it.copy(secondChat = v) } } }
+        item { SwitchRow(Icons.Outlined.ViewAgenda, L("Recap"), L("A line on top of the inbox; made on this phone, nothing is sent"), Recap.on) { Recap.on = it } }
+        item { MenuRow(Icons.Outlined.ViewAgenda, L("Open the recap"), sub = L("Who wrote what, and about what")) { Nav.push(Screen.Recap) } }
         item { SwitchRow(Icons.Outlined.FavoriteBorder, L("Favorites row"), L("Pinned chats as big avatars on top"), s.showFavorites) { v -> set { it.copy(showFavorites = v) } } }
         if (s.showFavorites) item { SwitchRow(Icons.Outlined.ViewAgenda, L("Favorites in one row"), L("Off: two rows when there are more than 4"), s.favRows == 1) { v -> set { it.copy(favRows = if (v) 1 else 0) } } }
         item { SwitchRow(Icons.Outlined.Link, L("Merge chats automatically"), L("Link the same person's chats on different networks by name"), s.autoMerge) { v -> set { it.copy(autoMerge = v) } } }
@@ -822,11 +853,20 @@ fun CustomizeScreen() {
         item { Header(L("Chat")) }
         item { SwitchRow(Icons.Outlined.CameraAlt, L("Camera button in composer"), null, s.cameraButton) { v -> set { it.copy(cameraButton = v) } } }
         item { SwitchRow(Icons.Outlined.Link, L("Link previews"), null, s.linkPreviews) { v -> set { it.copy(linkPreviews = v) } } }
+        item { Header(L("Message menu")) }
+        item { androidx.compose.material3.TextButton({ MessageMenu.showAll() }, Modifier.padding(horizontal = 12.dp)) { Text(L("Show all")) } }
+        items(MessageMenu.rows.size) { i ->
+            val (id, name) = MessageMenu.rows[i]
+            Row(Modifier.fillMaxWidth().clickable { MessageMenu.show(id, id in MessageMenu.hidden()) }.padding(horizontal = 24.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(L(name), Modifier.weight(1f), fontSize = 16.sp)
+                androidx.compose.material3.Switch(id !in MessageMenu.hidden(), { MessageMenu.show(id, it) })
+            }
+        }
         item {
             Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp)) {
                 Text(L("People without a photo"), fontSize = 16.sp)
                 Row(Modifier.padding(top = 8.dp).horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
-                    listOf(L("Simple") to app.booper.engine.Faces.SIMPLE, L("Colour") to app.booper.engine.Faces.COLOUR, L("Drawn") to app.booper.engine.Faces.DRAWN, L("Letters") to app.booper.engine.Faces.LETTERS)
+                    listOf(L("Letters") to app.booper.engine.Faces.LETTERS, L("Simple") to app.booper.engine.Faces.SIMPLE, L("Colour") to app.booper.engine.Faces.COLOUR, L("Drawn") to app.booper.engine.Faces.DRAWN)
                         .forEach { (n, v) -> Pill(n, app.booper.engine.Faces.style == v) { app.booper.engine.Faces.style = v } }
                 }
                 // what the chosen style looks like
@@ -992,11 +1032,23 @@ fun NotificationsScreen() {
             SwitchRow(Icons.Outlined.Mail, L("New mail"), L("For this alone Booper need not stay connected: Android wakes it at the pause chosen below. Works with an app password or Gmail's own page."), on) { v -> on = v; app.booper.engine.MailWatch.enabled = v; app.booper.service.MailJob.plan(ctx) }
             var every by remember { mutableStateOf(app.booper.engine.MailWatch.minutes) }
             var pick by remember { mutableStateOf(false) }
-            fun label(n: Int) = if (n == 0) L("While the chats are connected: every 3 minutes") else L("Every %d minutes").format(n)
+            fun label(n: Int) = if (n == 0) L("While the chats are connected: every minute") else L("Every %d minutes").format(n)
             if (on) MenuRow(Icons.Outlined.Mail, L("How often mail is looked for"), sub = label(every)) { pick = true }
             if (pick) LanguageDialog(L("How often mail is looked for"), listOf(0, 15, 30, 60, 180).map { "$it" to label(it) }, "$every", { pick = false }) { v -> every = v.toInt(); app.booper.engine.MailWatch.minutes = every; app.booper.service.MailJob.plan(ctx); pick = false }
         }
         item { MenuRow(Icons.Outlined.Key, L("Notification keywords"), sub = s.keywords.ifBlank { L("None") }) { kw = true } }
+        item {
+            var ask by remember { mutableStateOf(false) }
+            MenuRow(Icons.Outlined.Key, L("Ready answers in notifications"), sub = app.booper.engine.Notifier.words().joinToString(", ")) { ask = true }
+            if (ask) {
+                var t by remember { mutableStateOf(app.booper.engine.Notifier.words().joinToString(", ")) }
+                AlertDialog(onDismissRequest = { ask = false }, title = { Text(L("Ready answers in notifications")) }, text = { OutlinedTextField(t, { t = it }, singleLine = true) },
+                    confirmButton = { TextButton({ app.booper.data.Extra.put("quickWords", t.trim()); ask = false }) { Text(L("Save")) } })
+            }
+        }
+        item { SwitchRow(Icons.Outlined.Key, L("Emojis on notification buttons"), L("Off: plain signs, a tick, a cross and a heart"), app.booper.data.Extra.flag("emojiButtons")) { app.booper.data.Extra.set("emojiButtons", it) } }
+        item { SwitchRow(Icons.Outlined.Key, L("Hide content on the lock screen"), L("Only \"New message\" shows while the phone is locked"), app.booper.data.Extra.flag("hideOnLock")) { app.booper.data.Extra.set("hideOnLock", it) } }
+        item { SwitchRow(Icons.Outlined.Key, L("Missed call reminder"), L("Half an hour after a missed call"), app.booper.data.Extra.flag("callReminder")) { app.booper.data.Extra.set("callReminder", it) } }
         item {
             var d by remember { mutableStateOf(app.booper.engine.Nudge.days) }
             var pick by remember { mutableStateOf(false) }
@@ -1058,6 +1110,10 @@ fun PrivacyScreen() {
         item { SwitchRow(Icons.Outlined.VisibilityOff, L("Incognito mode"), L("No read receipts until you mark a chat read"), s.incognito) { v -> set { it.copy(incognito = v) } } }
         item { SwitchRow(Icons.Outlined.Contrast, L("Blur all messages"), null, s.obscureAll) { v -> set { it.copy(obscureAll = v) } } }
         item { SwitchRow(Icons.Outlined.Screenshot, L("Block screenshots"), null, s.secureScreen) { v -> set { it.copy(secureScreen = v) } } }
+        item { SwitchRow(Icons.Outlined.VisibilityOff, L("Appear offline on WhatsApp"), L("Booper does not send that you are online, and still asks who else is. WhatsApp may not answer while you are offline."), app.booper.data.Extra.flag("invisible", true)) { app.booper.data.Extra.set("invisible", it); app.booper.engine.Native.applyAutoDownload() } }
+        item { SwitchRow(Icons.Outlined.VisibilityOff, L("Hide that you are typing"), null, app.booper.data.Extra.flag("hideTyping")) { app.booper.data.Extra.set("hideTyping", it) } }
+        item { SwitchRow(Icons.Outlined.Contrast, L("Shoulder surfing filter"), L("In chats only the lines around your finger can be read"), app.booper.data.Extra.flag("shoulder")) { app.booper.data.Extra.set("shoulder", it) } }
+        item { SwitchRow(Icons.Outlined.Lock, L("Shake to lock"), L("Three hard shakes; unlocks with biometrics"), app.booper.data.Extra.flag("shakeLock")) { app.booper.data.Extra.set("shakeLock", it) } }
         item {
             var keep by remember { mutableStateOf(Store.keepDeleted) }
             SwitchRow(Icons.Outlined.Delete, L("Keep deleted messages"), L("What others take back stays here, marked as deleted"), keep) { v -> keep = v; Store.keepDeleted = v }
@@ -1293,6 +1349,9 @@ fun StorageScreen() {
         item { SwitchRow(Icons.Outlined.Mic, L("Voice messages"), null, st.autoAudio) { v -> set { it.copy(autoAudio = v) } } }
         item { SwitchRow(Icons.Outlined.Groups, L("Photos and videos in groups"), L("Off: on Wi-Fi photos you look at still load in full; on mobile data a preview, tap to load it"), st.autoGroups) { v -> set { it.copy(autoGroups = v) } } }
         item { SwitchRow(Icons.Outlined.Wifi, L("Only on Wi-Fi"), L("Don't auto-download on mobile data"), st.wifiOnly) { v -> set { it.copy(wifiOnly = v) } } }
+        item { SwitchRow(Icons.Outlined.Wifi, L("Not while roaming"), null, app.booper.data.Extra.flag("noRoaming")) { app.booper.data.Extra.set("noRoaming", it); app.booper.engine.Native.applyAutoDownload() } }
+        item { SwitchRow(Icons.Outlined.Wifi, L("Not below 20% battery"), null, app.booper.data.Extra.flag("noLowBattery")) { app.booper.data.Extra.set("noLowBattery", it); app.booper.engine.Native.applyAutoDownload() } }
+        item { SwitchRow(Icons.Outlined.Wifi, L("Sort saved files into folders"), L("Downloads/Booper/PDF, Documents, Archives and so on"), app.booper.data.Extra.flag("fileFolders")) { app.booper.data.Extra.set("fileFolders", it) } }
         item { Header(L("Media visibility")) }
         item { SwitchRow(Icons.Outlined.Image, L("Save to gallery"), L("Only what people send you on WhatsApp; groups stay out unless you turn it on in the group"), st.saveToGallery) { v -> set { it.copy(saveToGallery = v) } } }
         item { Header(L("Per account")) }
@@ -1327,6 +1386,16 @@ fun AppIconScreen() {
     val ctx = LocalContext.current
     SubPage(L("App icon")) {
         item { Text(L("Pick an icon"), Modifier.padding(start = 28.dp, bottom = 12.dp), fontSize = 22.sp) }
+        item {
+            SwitchRow(Icons.Outlined.VisibilityOff, L("Show as \"Notes\""), L("Another name and icon on the home screen"), app.booper.data.Extra.flag("asNotes")) { on ->
+                val pm = ctx.packageManager
+                (iconSpecs.map { it.first } + "Notes").forEach { n ->
+                    pm.setComponentEnabledSetting(ComponentName(ctx, "app.booper.Icon$n"),
+                        if (n == (if (on) "Notes" else s.icon.ifBlank { "Default" })) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)
+                }
+                app.booper.data.Extra.set("asNotes", on)
+            }
+        }
         iconSpecs.chunked(4).forEach { row ->
             item {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
@@ -1338,6 +1407,8 @@ fun AppIconScreen() {
                                     pm.setComponentEnabledSetting(ComponentName(ctx, "app.booper.Icon$n"),
                                         if (n == name) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)
                                 }
+                                pm.setComponentEnabledSetting(ComponentName(ctx, "app.booper.IconNotes"), PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)
+                                app.booper.data.Extra.set("asNotes", false)
                                 set { it.copy(icon = name) }
                                 Toast.makeText(ctx, L("Icon changed (the launcher updates in a few seconds)"), Toast.LENGTH_SHORT).show()
                             }, contentAlignment = Alignment.Center) {
@@ -1435,6 +1506,8 @@ private fun settingsIndex(): List<Triple<String, String, Screen>> {
         Triple(L("Theme"), ap, Screen.Appearance), Triple(L("AMOLED black"), ap, Screen.Appearance), Triple("Material You", ap, Screen.Appearance),
         Triple(L("Accent color"), ap, Screen.Appearance), Triple(L("Outgoing bubble"), ap, Screen.Appearance), Triple(L("Incoming bubble"), ap, Screen.Appearance),
         Triple(L("Chat background"), ap, Screen.Appearance), Triple(L("Bubble corners"), ap, Screen.Appearance), Triple(L("Message text size"), ap, Screen.Appearance),
+        Triple(L("Font"), ap, Screen.Appearance), Triple(L("One-hand mode"), ap, Screen.Customize), Triple(L("Bottom bar"), ap, Screen.Customize), Triple(L("Double tap on a message"), ap, Screen.Customize),
+        Triple(L("Reply later"), ap, Screen.Customize), Triple(L("Show their time zone"), ap, Screen.Customize), Triple(L("Weekly card"), ap, Screen.Usage), Triple(L("My notes"), ap, Screen.Notes),
         Triple(L("App text scale"), ap, Screen.Appearance), Triple(L("Bubble tails"), ap, Screen.Appearance),
         Triple(L("Swipe right"), cu, Screen.Customize), Triple(L("Swipe left"), cu, Screen.Customize), Triple(L("Favorites row"), cu, Screen.Customize),
         Triple(L("Compact list"), cu, Screen.Customize), Triple(L("Dividers"), cu, Screen.Customize), Triple(L("Network badges on avatars"), cu, Screen.Customize),

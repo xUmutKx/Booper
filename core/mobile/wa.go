@@ -19,6 +19,7 @@ import (
 	"booper/core/meowcaller"
 
 	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/appstate"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waHistorySync"
 	"go.mau.fi/whatsmeow/store/sqlstore"
@@ -377,6 +378,8 @@ func (a *waAccount) handle(evt any) {
 		a.avatarLater(e.Info.Chat)
 	case *events.ChatPresence:
 		emit("typing", a.id, map[string]any{"chat": a.canon(e.Chat, types.EmptyJID).String(), "on": e.State == types.ChatPresenceComposing})
+	case *events.Star:
+		emit("star", a.id, map[string]any{"chat": a.canon(e.ChatJID, types.EmptyJID).String(), "id": e.MessageID, "on": e.Action.GetStarred()})
 	case *events.MarkChatAsRead:
 		// marked on the phone; the full list that comes after linking tells about the past
 		if !e.FromFullSync && e.Action.GetRead() {
@@ -407,9 +410,9 @@ func (a *waAccount) handle(evt any) {
 				fail(a.id, "unavailable", err)
 			}(e.Info)
 		}
-		if e.IsUnavailable && e.UnavailableType == events.UnavailableTypeViewOnce && !e.Info.IsFromMe {
+		if e.IsUnavailable && e.UnavailableType == events.UnavailableTypeViewOnce {
 			chat := a.canon(e.Info.Chat, e.Info.SenderAlt).String()
-			m := jMsg{ID: e.Info.ID, Text: "vo:pending", VO: true, Time: hm(e.Info.Timestamp), Date: dmy(e.Info.Timestamp), TS: e.Info.Timestamp.UnixMilli()}
+			m := jMsg{ID: e.Info.ID, Out: e.Info.IsFromMe, Text: "vo:pending", VO: true, Time: hm(e.Info.Timestamp), Date: dmy(e.Info.Timestamp), TS: e.Info.Timestamp.UnixMilli()}
 			emit("message", a.id, map[string]any{"chat": chat, "msg": m})
 		}
 	case *events.CallOffer:
@@ -574,6 +577,10 @@ func (a *waAccount) chatName(jid types.JID, pushName string, fromMe bool) string
 		}
 		return jid.User
 	}
+	// a hidden id is not a phone number: the person behind it is looked up first
+	if jid.Server == types.HiddenUserServer {
+		jid = a.canon(jid, types.EmptyJID)
+	}
 	if c, err := a.client.Store.Contacts.GetContact(ctx, jid); err == nil && c.Found {
 		for _, n := range []string{c.FullName, c.FirstName, c.BusinessName, c.PushName} {
 			if n != "" {
@@ -583,6 +590,9 @@ func (a *waAccount) chatName(jid types.JID, pushName string, fromMe bool) string
 	}
 	if !fromMe && pushName != "" {
 		return pushName
+	}
+	if jid.Server == types.HiddenUserServer {
+		return ""
 	}
 	return "+" + jid.User
 }
@@ -730,7 +740,8 @@ func textOf(m *waE2E.Message) (string, string) {
 
 func (a *waAccount) toMsg(e *events.Message) (jMsg, bool) {
 	msg := e.Message
-	if msg == nil || msg.GetProtocolMessage() != nil {
+	// the moving part of a motion photo is not a message of its own
+	if msg == nil || msg.GetProtocolMessage() != nil || msg.GetMessageContextInfo().GetMessageAssociation().GetAssociationType() == waE2E.MessageAssociation_MOTION_PHOTO {
 		return jMsg{}, false
 	}
 	a.mu.Lock()
@@ -738,6 +749,14 @@ func (a *waAccount) toMsg(e *events.Message) (jMsg, bool) {
 		a.oldest[e.Info.Chat.String()] = e.Info
 	}
 	a.mu.Unlock()
+	if p := msg.GetPinInChatMessage(); p != nil {
+		alt := types.EmptyJID
+		if !e.Info.IsFromMe && !e.Info.IsGroup {
+			alt = e.Info.SenderAlt
+		}
+		emit("pin", a.id, map[string]any{"chat": a.canon(e.Info.Chat, alt).String(), "id": p.GetKey().GetID(), "on": p.GetType() == waE2E.PinInChatMessage_PIN_FOR_ALL})
+		return jMsg{}, false
+	}
 	if r := msg.GetReactionMessage(); r != nil {
 		alt := types.EmptyJID
 		if !e.Info.IsFromMe && !e.Info.IsGroup {
@@ -825,6 +844,8 @@ func (a *waAccount) toMsg(e *events.Message) (jMsg, bool) {
 		m.Text = liveText(l.GetDegreesLatitude(), l.GetDegreesLongitude(), e.Info.Timestamp, 0)
 	case msg.GetContactMessage() != nil:
 		m.Text = "Contact: " + msg.GetContactMessage().GetDisplayName()
+	case msg.GetEventMessage() != nil:
+		m.Text = eventText(msg.GetEventMessage())
 	case pollOf(msg) != nil:
 		m.Text = a.learnPoll(e.Info, pollOf(msg))
 	}
@@ -979,6 +1000,13 @@ func (a *waAccount) sendMediaCtx(ctx context.Context, chat, mime, name string, d
 	}
 	mt := map[string]whatsmeow.MediaType{"image": whatsmeow.MediaImage, "video": whatsmeow.MediaVideo, "audio": whatsmeow.MediaAudio, "document": whatsmeow.MediaDocument}[kind]
 	channel := jid.Server == types.NewsletterServer
+	// a motion photo goes as the still picture, and its moving part follows as a child of it
+	var clip []byte
+	if kind == "image" && !viewOnce && !channel {
+		if at := motionStart(data); at > 0 {
+			clip, data = data[at:], data[:at]
+		}
+	}
 	upload := a.client.Upload
 	if channel {
 		upload = a.client.UploadNewsletter
@@ -1020,9 +1048,13 @@ func (a *waAccount) sendMediaCtx(ctx context.Context, chat, mime, name string, d
 		msg = &waE2E.Message{DocumentMessage: &waE2E.DocumentMessage{ContextInfo: who, Caption: proto.String(caption), FileName: proto.String(name), Title: proto.String(name), Mimetype: proto.String(mime),
 			URL: &up.URL, DirectPath: &up.DirectPath, MediaKey: up.MediaKey, FileEncSHA256: up.FileEncSHA256, FileSHA256: up.FileSHA256, FileLength: ln}}
 	}
+	// a photo or video is opened once only when it travels inside the view-once envelope; the flag alone is not enough
+	if viewOnce && (kind == "image" || kind == "video") {
+		msg = &waE2E.Message{ViewOnceMessageV2: &waE2E.FutureProofMessage{Message: msg}}
+	}
 	if !channel {
 		at := proto.Int64(time.Now().Unix()) // without it an iPhone may take the file for one that is long gone
-		for _, m := range []*waE2E.Message{msg, msg.GetViewOnceMessageV2Extension().GetMessage()} {
+		for _, m := range []*waE2E.Message{msg, msg.GetViewOnceMessageV2().GetMessage(), msg.GetViewOnceMessageV2Extension().GetMessage()} {
 			switch {
 			case m.GetImageMessage() != nil:
 				m.ImageMessage.MediaKeyTimestamp = at
@@ -1035,6 +1067,12 @@ func (a *waAccount) sendMediaCtx(ctx context.Context, chat, mime, name string, d
 			}
 		}
 	}
+	if clip != nil {
+		if msg.ImageMessage.ContextInfo == nil {
+			msg.ImageMessage.ContextInfo = &waE2E.ContextInfo{}
+		}
+		msg.ImageMessage.ContextInfo.PairedMediaType = waE2E.ContextInfo_MOTION_PHOTO_PARENT.Enum()
+	}
 	var extra []whatsmeow.SendRequestExtra
 	if channel {
 		extra = []whatsmeow.SendRequestExtra{{MediaHandle: up.Handle}}
@@ -1043,12 +1081,13 @@ func (a *waAccount) sendMediaCtx(ctx context.Context, chat, mime, name string, d
 	if err != nil {
 		return "", err
 	}
+	if clip != nil {
+		fail(a.id, "motion photo", a.sendMotion(ctx, jid, resp.ID, clip))
+	}
 	key := "wa_" + safe(resp.ID)
 	caption = shown
-	if viewOnce {
-		caption = strings.TrimSpace("View once " + caption)
-	}
-	m := jMsg{ID: resp.ID, Out: true, Text: caption, Time: hm(resp.Timestamp), Date: dmy(resp.Timestamp), TS: resp.Timestamp.UnixMilli()}
+	once := viewOnce && (kind == "image" || kind == "video" || kind == "audio")
+	m := jMsg{ID: resp.ID, Out: true, VO: once, Text: caption, Time: hm(resp.Timestamp), Date: dmy(resp.Timestamp), TS: resp.Timestamp.UnixMilli()}
 	ext := map[string]string{"image": ".jpg", "video": ".mp4", "audio": ".ogg"}[kind]
 	if ext != "" {
 		_ = os.WriteFile(mediaPath(key+ext), data, 0o600)
@@ -1334,7 +1373,7 @@ func (a *waAccount) chatOpen(chat string, on bool) {
 	}
 	ctx := context.Background()
 	if on {
-		_ = a.client.SendPresence(ctx, types.PresenceAvailable)
+		a.online(ctx)
 		if jid.Server != types.GroupServer {
 			_ = a.client.SubscribePresence(ctx, jid)
 			// WhatsApp answers for the other address of the person in newer accounts
@@ -1604,4 +1643,22 @@ func (a *waAccount) sharpen(name string) {
 	if os.WriteFile(p+".full.part", data, 0o600) == nil && os.Rename(p+".full.part", p+".full") == nil {
 		emit("media", a.id, map[string]any{"key": name})
 	}
+}
+
+// setMyName changes the name other people see for this account, as the phone's profile page does.
+func (a *waAccount) setMyName(name string) error {
+	if err := a.init(); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := a.client.SendAppState(ctx, appstate.BuildSettingPushName(name)); err != nil {
+		return err
+	}
+	a.client.Store.PushName = name
+	if err := a.client.Store.Save(ctx); err != nil {
+		return err
+	}
+	a.online(ctx)
+	return nil
 }

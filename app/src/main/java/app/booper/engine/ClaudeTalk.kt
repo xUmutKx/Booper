@@ -14,6 +14,8 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
+import kotlinx.coroutines.withTimeoutOrNull
+import android.util.Base64
 
 data class ClaudeStep(val id: String, val tool: String, val title: String, val input: String = "", val output: String = "", val done: Boolean = false, val failed: Boolean = false,
                       val file: String = "", val plus: Int = 0, val minus: Int = 0, val diff: List<String> = emptyList())
@@ -21,14 +23,35 @@ data class ClaudeTodo(val text: String, val state: String)
 data class ClaudeQuestion(val text: String, val head: String, val options: List<ClaudeOption>, val many: Boolean)
 
 sealed class ClaudeItem { abstract val id: String
-    data class Said(override val id: String, val text: String, val files: List<String>, val at: Long, val waiting: Boolean = false, val failed: Boolean = false) : ClaudeItem()
+    /** [sent]: Claude's server has taken it, Claude has not picked it up yet. [data]: the attached files that are at hand. */
+    data class Said(override val id: String, val text: String, val files: List<String>, val at: Long, val waiting: Boolean = false, val failed: Boolean = false, val sent: Boolean = false, val data: List<ClaudeFile> = emptyList()) : ClaudeItem()
     data class Answer(override val id: String, val text: String, val at: Long, val live: Boolean = false) : ClaudeItem()
     data class Thought(override val id: String, val text: String, val live: Boolean = false) : ClaudeItem()
     data class Work(override val id: String, val steps: List<ClaudeStep>) : ClaudeItem()
+    /** A page or document that was made (an artifact); [kind]: html, svg, md or the name of a language. */
+    data class Doc(override val id: String, val title: String, val kind: String, val body: String) : ClaudeItem()
     data class Note(override val id: String, val text: String, val bad: Boolean = false) : ClaudeItem()
     /** Claude waits for a yes or no. [raw] is the request as it came. */
     data class Ask(override val id: String, val tool: String, val title: String, val about: String, val raw: JSONObject) : ClaudeItem()
     data class Choose(override val id: String, val questions: List<ClaudeQuestion>, val raw: JSONObject) : ClaudeItem()
+}
+
+/** The artifact or file a tool call writes, when it is one to open. */
+fun claudeDoc(id: String, tool: String, i: JSONObject): ClaudeItem.Doc? {
+    val path = i.str("path").ifBlank { i.str("file_path") }
+    val body = when (tool) { "artifacts" -> i.str("content"); "create_file" -> i.str("file_text"); "Write" -> i.str("content"); "show_widget" -> i.str("widget_code"); else -> "" }
+    if (body.isBlank()) return null
+    val type = i.str("type"); val ext = path.substringAfterLast('.', "").lowercase()
+    val kind = when {
+        tool == "show_widget" -> if (body.trimStart().startsWith("<svg")) "svg" else "html"
+        "html" in type || ext == "html" || ext == "htm" -> "html"
+        "svg" in type || ext == "svg" -> "svg"
+        "markdown" in type || ext == "md" -> "md"
+        else -> i.str("language").ifBlank { ext }
+    }
+    // a Code session writes files all the time: only what reads as a page or a text gets a card there
+    if (tool == "Write" && kind !in listOf("html", "svg", "md")) return null
+    return ClaudeItem.Doc("doc-$id", i.str("title").ifBlank { path.substringAfterLast('/') }.ifBlank { "Artifact" }, kind, body)
 }
 
 /** What a tool call is about, in one line, with the changed lines of an edit. */
@@ -91,6 +114,9 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
 
     /** Its screen is there. */
     private var shown = false
+    val visible get() = shown
+    /** Its events are being listened to, so that it tells of its end by itself. */
+    val listening get() = follow?.isActive == true
     private val address get() = "/$kind/" + if (kind == "code") "session_" + id.removePrefix("cse_").removePrefix("session_") else id
     private var watch: Job? = null
     @Volatile private var halted = false
@@ -101,7 +127,9 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
     private fun ended() {
         val last = items.lastOrNull { it is ClaudeItem.Answer || it is ClaudeItem.Ask || it is ClaudeItem.Choose }
         val text = when (last) { is ClaudeItem.Answer -> last.text; is ClaudeItem.Ask -> L("Claude asks for permission") + ": " + last.title; is ClaudeItem.Choose -> last.questions.firstOrNull()?.text.orEmpty(); else -> null }
-        if (text != null && !halted && !temp && kind != "duet" && id.isNotEmpty() && last?.id != told && !(shown && Engine.front.value > 0)) Store.account(app.accId)?.let { told = last?.id.orEmpty(); Notifier.answer(it, address, title, text) }
+        val seen = shown && Engine.front.value > 0
+        if (kind == "code" && last != null && id.isNotEmpty() && !ClaudeWatch.tell(app.accId, id, last.id)) { if (!shown) { follow?.cancel(); follow = null }; return }
+        if (text != null && !halted && !temp && kind != "duet" && id.isNotEmpty() && last?.id != told && !seen) Store.account(app.accId)?.let { told = last?.id.orEmpty(); Notifier.answer(it, address, title, text) }
         if (!shown) { follow?.cancel(); follow = null }
     }
 
@@ -118,6 +146,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
                     when (kind) { "code" -> followCode(); "duet" -> followDuet(); else -> { if (answer?.isActive != true) loadChat(); problem = ""; loading = false; delay(if (working) 3000 else 9_000) } }
                     wait = 1500L; bad = 0L
                 } catch (e: CancellationException) { throw e } catch (e: Throwable) {
+                    if (fine) { fine = false; bad = 0L; wait = 1500L }
                     if (bad == 0L) bad = System.currentTimeMillis()
                     // a moment's noise is not shown: only what still fails after a while, or will not change
                     if (app.lasting(e) || System.currentTimeMillis() - bad > 18_000) { loading = false; problem = e.message.orEmpty() } else wait = 1500L
@@ -130,11 +159,15 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
     fun close() {
         shown = false
         val f = follow ?: return
-        if (kind != "code" || !working) { f.cancel(); follow = null; return }
+        if (kind != "code" || !working && synchronized(waiting) { waiting.values.none { !it.failed } }) { f.cancel(); follow = null; return }
         // a session at work is listened to a while longer, so that its end can be told
         scope.launch { delay(30 * 60_000L); if (!shown && follow === f) { f.cancel(); follow = null } }
     }
-    private fun fail(e: Throwable) { problem = e.message ?: L("Did not work") }
+    /** The conversation was read since the last failure. */
+    private var fine = false
+    /** Claude no longer takes messages for this chat from here: it was moved to its new form. */
+    var moved by mutableStateOf(false)
+    private fun fail(e: Throwable) { problem = e.message ?: L("Did not work"); if ("new Claude experience" in problem) moved = true }
     private fun act(f: suspend () -> Unit) = scope.launch { try { app.start(); f() } catch (e: CancellationException) { throw e } catch (e: Throwable) { fail(e) } }
 
     // ---------- chats
@@ -156,6 +189,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
                     if (b.str("message").isNotBlank()) s = s.copy(title = b.str("message"))
                     val wants = r == null && b.optJSONArray("approval_options").let { it != null && it.length() > 0 } && synchronized(answered) { s.id !in answered }
                     if (wants) { flush(); out += ClaudeItem.Ask(s.id, s.tool, s.title, s.input, b); return@forEachIndexed }
+                    claudeDoc(s.id, b.str("name"), b.optJSONObject("input") ?: JSONObject())?.let { d -> flush(); out += d }
                     steps += if (r == null) s.copy(done = !live) else s.copy(done = true, failed = r.optBoolean("is_error"), output = said(r.opt("content")).take(8000))
                 }
             }
@@ -163,7 +197,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         flush(); return out
     }
 
-    private suspend fun loadChat() {
+    private suspend fun loadChat(mine: Boolean = false) {
         var c: JSONObject? = null; var err: Throwable? = null
         for (o in app.orgsFor(org)) try { c = app.ask("GET", "/api/organizations/$o/chat_conversations/$id?tree=True&rendering_mode=messages&render_all_tools=true", org = o); org = o; break } catch (e: ClaudeApp.Failed) { err = e; if (e.code != 404 && e.code != 403) throw e }
         val o = c ?: throw (err ?: ClaudeApp.Failed(0, L("No answer")))
@@ -172,19 +206,22 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         val line = ArrayList<JSONObject>(); var m = by[o.str("current_leaf_message_uuid")]
         while (m != null && m !in line) { line.add(0, m); m = by[m.str("parent_message_uuid")] }
         val list = line.ifEmpty { all }
-        if (answer?.isActive == true) return
+        if (!mine && answer?.isActive == true) return
         leaf = list.lastOrNull().str("uuid")
         spoken = list.flatMap { x ->
             val at = isoTime(x.str("created_at")); val cont = x.optJSONArray("content").objects()
             if (x.str("sender") == "human") listOf(ClaudeItem.Said(x.str("uuid"), cont.filter { it.str("type") == "text" }.joinToString("\n") { it.str("text") }.ifBlank { x.str("text") }.trim(),
-                (x.optJSONArray("attachments").objects() + x.optJSONArray("files").objects()).map { it.str("file_name") }.filter { it.isNotEmpty() }.distinct(), at))
+                (x.optJSONArray("attachments").objects() + x.optJSONArray("files").objects()).map { it.str("file_name") }.filter { it.isNotEmpty() }.distinct(), at,
+                data = (x.optJSONArray("attachments").objects() + x.optJSONArray("files").objects()).let { l -> l.mapNotNull { local[it.str("file_name")] }.ifEmpty { AiSent.of(app.accId, cont.filter { it.str("type") == "text" }.joinToString("\n") { it.str("text") }.ifBlank { x.str("text") }, l.map { it.str("file_name") }.filter { it.isNotEmpty() }.distinct()) }.distinct() }))
             else blocks(x.str("uuid"), cont, at, false)
         }
-        items = spoken; working = false; doing = ""
+        items = spoken + items.filter { it is ClaudeItem.Said && it.failed }; working = false; doing = ""
     }
 
     private fun sendChat(text: String, files: List<ClaudeFile>) {
-        val mine = ClaudeItem.Said("me" + System.nanoTime(), text, files.map { it.name }, System.currentTimeMillis(), true)
+        files.forEach { local[it.name] = it }
+        AiSent.keep(app.accId, text, files)
+        val mine = ClaudeItem.Said("me" + System.nanoTime(), text, files.map { it.name }, System.currentTimeMillis(), true, data = files)
         items = items + mine
         answer = scope.launch {
             var begun = false; var good = false
@@ -236,13 +273,52 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
                 if (!temp) runCatching { app.loadChats() }
                 good = true
             } catch (e: CancellationException) { throw e } catch (e: Throwable) {
-                fail(e); if (!begun) items = items.map { if (it.id == mine.id) mine.copy(waiting = false, failed = true) else it }
+                // refused from outside: the same message is written into claude.ai's own box
+                val refused = e is ClaudeApp.Failed && (e.code in 400..499 && e.code != 401 && e.code != 429 || "new Claude experience" in e.message.orEmpty())
+                if (!begun && refused && id.isNotEmpty() && !temp && onPage(text, files)) { good = true; begun = true; problem = ""; moved = false }
+                else { fail(e); if (!begun) items = items.map { if (it.id == mine.id) mine.copy(waiting = false, failed = true) else it } }
             } finally { working = false; doing = "" }
             answer = null
             if (begun) runCatching { loadChat() }
             if (good) ended()
             if (follow?.isActive != true) return@launch
         }
+    }
+    /** Sends through claude.ai's own screen and follows the answer by reading the chat. False when it did not go. */
+    private suspend fun onPage(text: String, files: List<ClaudeFile>): Boolean {
+        try {
+            working = true; doing = L("Sending through Claude's page…")
+            val path = "/chat/$id"
+            fun q(s: String) = JSONObject.quote(s)
+            Engine.openPage(app.accId, path)
+            delay(2000)
+            if (withTimeoutOrNull(30_000) { while (app.page("at(${q(path)})") != "y") delay(500); true } != true) return false
+            delay(1200)
+            val f = JSONArray(); files.forEach { f.put(JSONObject().put("name", it.name).put("mime", it.mime).put("data", Base64.encodeToString(it.bytes, Base64.NO_WRAP))) }
+            if (app.page("write(${q(text)},$f)") != "y") return false
+            // files go up first: the button waits for them
+            var gone = false
+            for (i in 0 until if (files.isEmpty()) 12 else 60) {
+                delay(1000)
+                val pressed = app.page("press()") == "y"
+                delay(700)
+                if (if (text.isBlank()) pressed else app.page("left()") == "y") { gone = true; break }
+            }
+            if (!gone) return false
+            doing = L("Thinking…")
+            var last = ""; var same = 0
+            for (i in 0 until 100) {
+                delay(3000)
+                runCatching { loadChat(true) }.onFailure { if (it is CancellationException) throw it }
+                working = true
+                // an answer that stayed as it is through two looks is finished
+                val ours = items.indexOfLast { it is ClaudeItem.Said && !it.failed && (text.isBlank() || it.text == text.trim()) }
+                val now = items.lastOrNull()?.takeIf { ours >= 0 && it !is ClaudeItem.Said }?.toString().orEmpty()
+                same = if (now.isNotEmpty() && now == last) same + 1 else 0; last = now
+                if (same >= 2) break
+            }
+            return true
+        } catch (e: CancellationException) { throw e } catch (e: Throwable) { return false }
     }
     @Volatile private var throwLater: String? = null
     private fun isText(f: ClaudeFile) = f.mime.startsWith("text/") || f.mime in setOf("application/json", "application/xml", "application/javascript") || f.name.substringAfterLast('.').lowercase() in setOf("kt", "java", "go", "py", "js", "ts", "md", "csv", "yml", "yaml", "toml", "sh", "c", "cpp", "h", "rs", "gradle")
@@ -259,6 +335,62 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
     private val waiting = LinkedHashMap<String, ClaudeItem.Said>()
     private val caps = "foreground_v1,sable_curlew_v1"
 
+    // ---------- what was written here
+    /** Messages sent from this phone. The history does not always give them back: one written while Claude works comes hidden, or not at all. */
+    private val mine = LinkedHashMap<String, ClaudeItem.Said>()
+    private var mineRead = false
+    private fun box() = Engine.appContext().getSharedPreferences("booper_clsent", 0)
+    private fun bare() = app.accId + "|" + id.removePrefix("cse_").removePrefix("session_")
+    private fun readMine() {
+        if (mineRead || id.isEmpty()) return
+        mineRead = true
+        val a = runCatching { JSONArray(Safe.unlock(box().getString(bare(), "").orEmpty())) }.getOrNull().objects()
+        synchronized(mine) { a.forEach { o -> mine.getOrPut(o.str("id")) { ClaudeItem.Said(o.str("id"), o.str("text"), o.optJSONArray("files").strings(), o.optLong("at")) } } }
+    }
+    private fun keepMine(s: ClaudeItem.Said) {
+        val l = synchronized(mine) { mine[s.id] = s.copy(waiting = false, sent = false, failed = false); while (mine.size > 40) mine.remove(mine.keys.first()); mine.values.toList() }
+        if (id.isEmpty()) return
+        val e = box().edit(); val all = box().all.keys
+        // only the sessions of late are worth keeping
+        if (all.size > 60 && bare() !in all) e.remove(all.first())
+        e.putString(bare(), Safe.lock(JSONArray(l.map { JSONObject().put("id", it.id).put("text", it.text.take(20_000)).put("files", JSONArray(it.files)).put("at", it.at) }).toString())).apply()
+    }
+    private val worded = HashMap<String, String>()
+    /** The words of an event that is a message of the user, null for one that is not to be seen. */
+    private fun words(p: JSONObject): String? {
+        val c = p.optJSONObject("message")?.opt("content"); val b = (c as? JSONArray).objects()
+        if (c !is String && b.none { it.str("type") == "text" || it.str("type") == "image" }) return null
+        val raw = worded.getOrPut(p.str("uuid")) {
+            val t = if (c is String) c else b.filter { it.str("type") == "text" && !FILE.containsMatchIn(it.str("text")) }.joinToString("\n") { it.str("text") }
+            // written while Claude was at work: the harness wraps it up as a notice
+            (BETWEEN.find(t)?.groupValues?.get(1) ?: t).replace(HIDDEN, "").trim()
+        }
+        if ((p.optBoolean("isMeta") || p.optBoolean("isSynthetic") || p.optBoolean("isVisibleInTranscriptOnly"))) return null
+        return if (raw.isEmpty() && b.none { it.str("type") == "image" } && p.optJSONArray("file_attachments").objects().isEmpty() && b.none { FILE.containsMatchIn(it.str("text")) }) null else raw
+    }
+    /** The events with my own messages in their place, also those the history leaves out. */
+    private fun whole(l: List<JSONObject>): List<JSONObject> {
+        val sent = synchronized(mine) { mine.values.toList() } + synchronized(waiting) { waiting.values.filter { it.sent } }
+        if (sent.isEmpty()) return l
+        val said = l.filter { it.str("type") == "user" }.mapNotNull { p -> words(p)?.let { Triple(p.str("uuid"), it, p.optLong("_at")) } }.toMutableList()
+        val first = l.firstOrNull { it.optLong("_at") > 0 }?.optLong("_at") ?: 0L
+        val more = ArrayList<JSONObject>(); val hidden = HashSet<String>()
+        for (m in sent.distinctBy { it.id }) {
+            val there = said.firstOrNull { it.first == m.id } ?: said.firstOrNull { it.second == m.text.trim() && m.text.isNotBlank() && kotlin.math.abs(it.third - m.at) < 15 * 60_000 }
+            if (there != null) { said.remove(there); synchronized(waiting) { waiting.remove(m.id) }; continue }
+            val echo = l.firstOrNull { it.str("uuid") == m.id }
+            // not picked up yet: it stands at the end until then
+            if (echo == null && synchronized(waiting) { m.id in waiting } && l.none { it.str("type") == "result" && it.optLong("_at") > m.at + 2000 }) continue
+            synchronized(waiting) { waiting.remove(m.id) }
+            if (older && m.at < first) continue
+            if (echo != null) hidden += m.id
+            synchronized(attached) { attached[m.id] = m.data }
+            more += JSONObject().put("type", "user").put("uuid", m.id).put("_at", m.at).put("_n", echo?.optLong("_n") ?: l.lastOrNull { it.optLong("_at") in 1..m.at }?.optLong("_n") ?: 0L)
+                .put("file_attachments", JSONArray(m.files.map { JSONObject().put("file_name", it) })).put("message", JSONObject().put("content", m.text))
+        }
+        return if (more.isEmpty()) l else (l.filter { it.str("uuid") !in hidden } + more).sortedBy { it.optLong("_n") }
+    }
+
     private fun take(e: JSONObject): Boolean {
         val p = e.optJSONObject("payload") ?: e
         val n = e.optLong("sequence_num"); if (n > seq) seq = n
@@ -269,7 +401,6 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         p.put("_n", if (n > 0) n else Long.MAX_VALUE)
         synchronized(events) { events[key] = p }
         if (p.str("type") == "assistant" || p.str("type") == "result") { live.setLength(0); liveKind = "" }
-        if (p.str("type") == "user") synchronized(waiting) { waiting.remove(key) }
         return true
     }
     /** Words as they are being written. */
@@ -312,12 +443,14 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
     private suspend fun followCode() {
         // after a break only the newest page is read again; what is known stays
         runCatching { about() }.onFailure { if (it is CancellationException || it is ClaudeApp.Failed && it.code == 404) throw it }
-        page(""); draw(); loading = false; problem = ""
+        page(""); draw(); loading = false; problem = ""; fine = true
         // the stream alone falls behind now and then (it can stall without ending): the newest events are asked for too,
         // and words held back by the drawing limit are drawn a moment later
         val watch = scope.launch {
             var n = 0
-            launch { while (isActive) { delay(if (working) 2_000 else 7_000); if (shown && Engine.front.value > 0) runCatching { if (latest()) draw() } } }
+            launch { while (isActive) {
+                val near = shown && Engine.front.value > 0; val busy = working || synchronized(waiting) { waiting.isNotEmpty() }
+                delay(if (near) (if (busy) 1_500 else 5_000) else 12_000); if (near || busy) runCatching { if (!near) Engine.wakeWeb(30_000); if (latest()) draw(); problem = ""; fine = true } } }
             while (isActive) { delay(250); if (late) { late = false; draw() }; if (++n % 60 == 0) { runCatching { about() }; draw() } }
         }
         try {
@@ -346,13 +479,13 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
 
     private fun said(c: Any?): String = when (c) {
         is String -> c
-        is JSONArray -> c.objects().joinToString("\n") { if (it.str("type") == "text") it.str("text") else if (it.str("title").isNotEmpty()) it.str("title") + " " + it.str("url") else if (it.str("type") == "image") "🖼" else "" }.trim()
+        is JSONArray -> c.objects().joinToString("\n") { if (it.str("type") == "text") it.str("text") else if (it.str("title").isNotEmpty()) it.str("title") + " " + it.str("url") else if (it.str("type") == "image") L("Photo") else "" }.trim()
         else -> ""
     }
 
     @Synchronized private fun draw() {
-        drawnAt = System.currentTimeMillis()
-        val list = synchronized(events) { events.values.toList() }.sortedBy { it.optLong("_n") }
+        drawnAt = System.currentTimeMillis(); readMine()
+        val list = whole(synchronized(events) { events.values.toList() }.sortedBy { it.optLong("_n") })
         val out = ArrayList<ClaudeItem>(); val steps = LinkedHashMap<String, ClaudeStep>(); var group = ""
         fun flush() { if (steps.isNotEmpty()) { out += ClaudeItem.Work(group, steps.values.toList()); steps.clear() } }
         val results = HashMap<String, JSONObject>()
@@ -365,14 +498,13 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
             if (p.str("parent_tool_use_id").isNotEmpty() && p.str("type") != "control_request") return@forEach
             when (p.str("type")) {
                 "user" -> {
-                    if (p.optBoolean("isMeta") || p.optBoolean("isSynthetic") || p.optBoolean("isVisibleInTranscriptOnly")) return@forEach
-                    val c = p.optJSONObject("message")?.opt("content"); val b = (c as? JSONArray).objects()
-                    val t = (if (c is String) c else b.filter { it.str("type") == "text" }.joinToString("\n") { it.str("text") }).replace(HIDDEN, "").trim()
-                    val pics = b.count { it.str("type") == "image" }
-                    val files = p.optJSONArray("file_attachments").objects().map { it.str("file_name").ifBlank { it.str("filename") } }.filter { it.isNotEmpty() } + List(pics) { L("Photo") }
+                    val t = words(p) ?: return@forEach
+                    val b = (p.optJSONObject("message")?.opt("content") as? JSONArray).objects()
+                    val here = synchronized(attached) { attached.getOrPut(uuid) { attachments(b) } }
+                    val files = (p.optJSONArray("file_attachments").objects().map { it.str("file_name").ifBlank { it.str("filename") } }.filter { it.isNotEmpty() } + here.map { it.name }).distinct()
                     if (t.isEmpty() && files.isEmpty()) return@forEach
                     flush(); if (!on) from = at; on = true
-                    out += if (t.startsWith("[Request interrupted")) ClaudeItem.Note(uuid, L("Stopped")).also { on = false } else ClaudeItem.Said(uuid, t, files, at)
+                    out += if (t.startsWith("[Request interrupted")) ClaudeItem.Note(uuid, L("Stopped")).also { on = false } else ClaudeItem.Said(uuid, t, files, at, data = here)
                 }
                 "assistant" -> {
                     if (!on) { on = true; from = at }
@@ -385,14 +517,19 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
                             val i = x.optJSONObject("input") ?: JSONObject(); val name = x.str("name")
                             if (name == "TodoWrite") todo = i.optJSONArray("todos").objects().map { ClaudeTodo(it.str("content"), it.str("status")) }
                             if (steps.isEmpty()) group = "$uuid$n"
-                            val r = results[x.str("id")]; val s = claudeStep(x.str("id"), name.substringAfterLast("__"), i)
+                            val r = results[x.str("id")]; val s = made.getOrPut(x.str("id")) { claudeStep(x.str("id"), name.substringAfterLast("__"), i) }
                             steps[s.id] = if (r == null) s else s.copy(done = true, failed = r.optBoolean("is_error"), output = said(r.opt("content")).take(8000))
+                            claudeDoc(s.id, name, i)?.let { d -> flush(); out += d }
                         }
                     } }
                 }
                 "result" -> {
                     flush(); on = false
-                    if (p.optBoolean("is_error") || p.str("subtype").startsWith("error")) out += ClaudeItem.Note(uuid, p.str("result").ifBlank { p.optJSONArray("errors").strings().joinToString("\n") }.ifBlank { L("Did not work") }, true)
+                    if (p.optBoolean("is_error") || p.str("subtype").startsWith("error")) {
+                        val why = p.str("result").ifBlank { p.optJSONArray("errors").strings().joinToString("\n") }.ifBlank { L("Did not work") }
+                        (out.lastOrNull() as? ClaudeItem.Answer)?.let { if (it.text == why.trim()) out.removeAt(out.lastIndex) }
+                        out += ClaudeItem.Note(uuid, localTimes(why), true)
+                    }
                 }
                 "system" -> when (p.str("subtype")) {
                     "compact_boundary" -> { flush(); out += ClaudeItem.Note(uuid, L("Earlier messages were summarized")) }
@@ -425,6 +562,21 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         if (working) { if (!was) halted = false; awake() } else if (was) scope.launch { delay(2500); if (!working) ended() }
     }
     private var liveStatus = ""
+    /** A call never changes: what it is about is worked out once, not with every word that comes. */
+    private val made = HashMap<String, ClaudeStep>()
+    /** Files sent from this phone, to show them again when the history only names them. */
+    private val local = HashMap<String, ClaudeFile>()
+    private val attached = HashMap<String, List<ClaudeFile>>()
+    private fun attachments(b: List<JSONObject>): List<ClaudeFile> {
+        var n = 0
+        return b.mapNotNull { x ->
+            when (x.str("type")) {
+                "image" -> x.optJSONObject("source")?.let { s -> runCatching { ClaudeFile(L("Photo") + " ${++n}." + s.str("media_type").substringAfter('/'), s.str("media_type"), android.util.Base64.decode(s.str("data"), android.util.Base64.DEFAULT)) }.getOrNull() }?.takeIf { it.bytes.isNotEmpty() }
+                "text" -> FILE.find(x.str("text"))?.let { m -> ClaudeFile(m.groupValues[1], "text/plain", x.str("text").substring(m.range.last + 1).toByteArray()) }
+                else -> null
+            }
+        }
+    }
 
     private suspend fun post(vararg p: JSONObject) {
         app.ask("POST", "/v1/code/sessions/${cse()}/events", JSONObject().put("session_id", cse()).put("events", JSONArray(p.map { JSONObject().put("payload", it) })), org)
@@ -467,12 +619,20 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
             else -> if (id.isEmpty()) {
                 if (loading) return false
                 loading = true
-                items = listOf(ClaudeItem.Said("me", text, files.map { it.name }, System.currentTimeMillis(), true))
-                act { try { id = app.newSession(text, files, env, at, onBranch); org = app.org; open(); runCatching { app.loadSessions() } } catch (e: Throwable) { items = items.map { if (it is ClaudeItem.Said) it.copy(waiting = false, failed = true) else it }; throw e } finally { loading = false } }
+                items = listOf(ClaudeItem.Said("me", text, files.map { it.name }, System.currentTimeMillis(), true, data = files))
+                val first = ClaudeItem.Said("me-" + UUID.randomUUID(), text, files.map { it.name }, System.currentTimeMillis(), data = files)
+                act { try { id = app.newSession(text, files, env, at, onBranch); org = app.org; keepMine(first); ClaudeWatch.poke(); open(); runCatching { app.loadSessions() } } catch (e: Throwable) { items = items.map { if (it is ClaudeItem.Said) it.copy(waiting = false, failed = true) else it }; throw e } finally { loading = false } }
             } else {
                 val e = app.userEvent(text, files, cse()); val u = e.str("uuid")
-                synchronized(waiting) { waiting[u] = ClaudeItem.Said(u, text, files.map { it.name }, System.currentTimeMillis(), true) }; draw()
-                act { try { post(e) } catch (x: Throwable) { synchronized(waiting) { waiting[u]?.let { waiting[u] = it.copy(waiting = false, failed = true) } }; draw(); throw x } }
+                val said = ClaudeItem.Said(u, text, files.map { it.name }, System.currentTimeMillis(), true, data = files)
+                synchronized(waiting) { waiting[u] = said }
+                // on the screen with the tap, whatever the conversation is busy with
+                items = items + said
+                act { try {
+                    post(e); keepMine(said); ClaudeWatch.poke()
+                    synchronized(waiting) { waiting[u]?.let { waiting[u] = it.copy(sent = true) } }; draw()
+                    delay(2000); runCatching { about() }; draw()
+                } catch (x: Throwable) { synchronized(waiting) { waiting[u]?.let { waiting[u] = it.copy(waiting = false, failed = true) } }; draw(); throw x } }
             }
         }
         return true
@@ -482,7 +642,10 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
     // ---------- Duet and projects
     private val posts = LinkedHashMap<String, JSONObject>()
     private suspend fun timeline(cursor: String = "") {
-        val r = app.ask("GET", "/v1/code/channels/$id/timeline?limit=50" + (if (cursor.isEmpty()) "" else "&cursor=" + java.net.URLEncoder.encode(cursor, "UTF-8")), org = org, caps = "channel_rows_v1")
+        var got: JSONObject? = null; var err: Throwable? = null
+        for (o in app.orgsFor(org)) try { got = app.ask("GET", "/v1/code/channels/$id/timeline?limit=50" + (if (cursor.isEmpty()) "" else "&cursor=" + java.net.URLEncoder.encode(cursor, "UTF-8")), org = o, caps = "channel_rows_v1"); org = o; break }
+            catch (e: ClaudeApp.Failed) { err = e; if (e.code !in 400..404) throw e }
+        val r = got ?: throw (err ?: ClaudeApp.Failed(0, L("No answer")))
         r.optJSONObject("channel").str("name").let { if (it.isNotBlank()) title = it }
         synchronized(posts) { r.optJSONArray("data").objects().forEach { posts[it.str("id")] = it } }
         if (cursor.isNotEmpty() || next.isEmpty()) next = r.str("next_cursor"); older = next.isNotEmpty()
@@ -497,9 +660,10 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         } + synchronized(waiting) { waiting.values.toList() }
     }
     private suspend fun followDuet() {
-        timeline(); loading = false; problem = ""
+        timeline(); loading = false; problem = ""; fine = true
         var due: Job? = null
-        app.stream("GET", "/v1/code/channels/$id/messages/stream", null, org, "channel_rows_v1") { due?.cancel(); due = scope.launch { delay(400); runCatching { timeline() } } }
+        try { app.stream("GET", "/v1/code/channels/$id/messages/stream", null, org, "channel_rows_v1") { due?.cancel(); due = scope.launch { delay(400); runCatching { timeline() } } } }
+        catch (e: CancellationException) { throw e } catch (e: Throwable) { delay(5000) }
         delay(1500)
     }
     private fun sendDuet(text: String) {
@@ -515,5 +679,11 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
     fun changes(): List<ClaudeStep> = items.filterIsInstance<ClaudeItem.Work>().flatMap { it.steps }.filter { it.diff.isNotEmpty() && !it.failed }.groupBy { it.file }.map { (f, l) ->
         l.last().copy(plus = l.sumOf { it.plus }, minus = l.sumOf { it.minus }, diff = l.flatMapIndexed { i, s -> (if (i > 0) listOf("@@") else emptyList()) + s.diff }, file = f) }
 
-    companion object { private val HIDDEN = Regex("<(system-reminder|task-notification|local-command-caveat)[\\s\\S]*?</\\1>") }
+    private fun localTimes(t: String) = UTC.replace(t) { m ->
+        val c = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"))
+        c.set(java.util.Calendar.HOUR_OF_DAY, m.groupValues[1].toInt() % 12 + if (m.groupValues[3] == "pm") 12 else 0); c.set(java.util.Calendar.MINUTE, m.groupValues[2].toIntOrNull() ?: 0)
+        java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(c.time)
+    }
+
+    companion object { private val BETWEEN = Regex("^<system-reminder>\\s*The user sent (?:a new|the following) message[^\\n]*\\n([\\s\\S]*?)(?:\\n\\s*\\nIMPORTANT:[\\s\\S]*)?</system-reminder>\\s*$"); private val UTC = Regex("(\\d{1,2})(?::(\\d\\d))?(am|pm) \\(UTC\\)"); private val FILE = Regex("^File ([^\n]{1,200}):\n\n"); private val HIDDEN = Regex("<(system-reminder|task-notification|local-command-caveat)[\\s\\S]*?</\\1>") }
 }

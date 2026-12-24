@@ -134,7 +134,7 @@ fun HidePartsDialog(uri: Uri, onDismiss: () -> Unit, onDone: (Uri) -> Unit) {
         if (b == null) { Toast.makeText(ctx, L("This picture could not be opened"), Toast.LENGTH_SHORT).show(); onDismiss() } else { src = b; shown = b }
     }
     LaunchedEffect(parts, src) { src?.let { b -> shown = if (parts.isEmpty()) b else withContext(Dispatchers.Default) { Mosaic.hide(b, parts.flatten()) } } }
-    Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+    Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false)) {
         Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding()) {
             Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onDismiss) { Icon(Icons.Outlined.Close, L("Close"), tint = Color.White) }

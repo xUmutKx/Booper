@@ -40,7 +40,9 @@ class ImapSession(private val host: String, private val user: String, private va
 
     @Synchronized override fun connect() {
         close()
-        val s = SSLSocketFactory.getDefault().createSocket(host, 993)
+        // a server that cannot be reached is given up after a moment, not after minutes
+        val raw = java.net.Socket().apply { connect(java.net.InetSocketAddress(host, 993), 12_000); soTimeout = 20_000 }
+        val s = (SSLSocketFactory.getDefault() as SSLSocketFactory).createSocket(raw, host, 993, true)
         s.soTimeout = 30000
         sock = s; ins = BufferedInputStream(s.getInputStream(), 1 shl 16); out = s.getOutputStream()
         readLine() // greeting

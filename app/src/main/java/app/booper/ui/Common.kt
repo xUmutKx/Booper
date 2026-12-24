@@ -1,5 +1,6 @@
 package app.booper.ui
 
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.luminance
 import android.os.Build
 import androidx.compose.ui.graphics.graphicsLayer
@@ -71,6 +72,8 @@ sealed class Screen {
     data class ClaudeTalk(val accId: String, val kind: String, val id: String, val org: String, val temp: Boolean = false, val no: Long = if (id.isEmpty()) System.nanoTime() else 0L) : Screen()
     /** ChatGPT or Gemini with an account; a talk without an id is a new one, inside [path] when that is a project, gem or notebook. [no] tells new ones apart. */
     data class Ai(val accId: String) : Screen()
+    data class Notebooks(val accId: String) : Screen()
+    data class Notebook(val accId: String, val id: String, val title: String) : Screen()
     data class AiTalk(val accId: String, val id: String, val title: String, val path: String = "", val temp: Boolean = false, val no: Long = if (id.isEmpty()) System.nanoTime() else 0L) : Screen()
     data class LocalGroup(val id: String) : Screen()
     data class LocalGroupEdit(val id: String) : Screen()
@@ -93,6 +96,8 @@ sealed class Screen {
     data object AppIcon : Screen()
     data object SendLater : Screen()
     data object NewChat : Screen()
+    data object Notes : Screen()
+    data object Usage : Screen()
     data object CreateGroup : Screen()
     data object About : Screen()
     data object CrashLog : Screen()
@@ -109,11 +114,13 @@ sealed class Screen {
     data class Place(val key: String, val id: String, val text: String) : Screen()
     data object Stories : Screen()
     data object Blast : Screen()
+    data object Recap : Screen()
     data object Feed : Screen()
     /** A GitHub repository; [tab] is code, issues, pulls, builds, releases or commits. */
     data class GitRepo(val repo: String, val tab: String = "code") : Screen()
     data class GitTalk(val repo: String, val n: Int) : Screen()
-    data class GitRun(val repo: String, val id: Long) : Screen()
+    /** [get]: opened from a notification, the APK is downloaded without asking. */
+    data class GitRun(val repo: String, val id: Long, val get: Boolean = false) : Screen()
     data class GitFile(val repo: String, val path: String, val ref: String, val push: Boolean, val fresh: Boolean = false) : Screen()
     data class GitDiff(val repo: String, val what: String, val title: String) : Screen()
     data class IgProfile(val accId: String, val user: String) : Screen()
@@ -132,7 +139,7 @@ sealed class Screen {
 fun Long.color() = Color(this.toInt())
 
 /** Display name: local nickname wins over the network title. */
-fun Chat.name(): String = Store.meta(key).nick.ifBlank { title }
+fun Chat.name(): String = Store.meta(key).nick.ifBlank { app.booper.engine.Contacts.clean(title) }
 fun Chat.avatarSrc(): String? = Engine.avatarOverride(key) ?: avatar
 
 @Composable
@@ -155,7 +162,7 @@ fun Avatar(src: String?, title: String, size: Dp = 56.dp, network: Network? = nu
             // signed addresses change all the time, the picture behind them does not: it is kept under its own name
             val ctx = androidx.compose.ui.platform.LocalContext.current
             val pic = remember(model) { (model as? String)?.let { u -> Engine.stableUrl(u)?.let { k -> coil.request.ImageRequest.Builder(ctx).data(u).memoryCacheKey("av:$k").diskCacheKey("av:$k").placeholderMemoryCacheKey("av:$k").build() } } ?: model }
-            if (pic != null && v >= 0) AsyncImage(pic, null, Modifier.size(size).clip(CircleShape), contentScale = ContentScale.Crop)
+            if (pic != null && v >= 0) AsyncImage(pic, null, Modifier.size(size).clip(CircleShape), contentScale = ContentScale.Crop, onError = { (model as? String)?.let { app.booper.engine.Native.pictureLost(it) } })
             if (clip && size >= 72.dp) ClipView(own!!, Modifier.size(size).clip(CircleShape))
         }
         if (network != null && badge) NetBadge(network, Modifier.align(Alignment.BottomEnd).offset(x = 2.dp, y = 2.dp), (size * 0.414f).coerceAtLeast(18.dp), accId)
@@ -271,14 +278,13 @@ fun bytes(b: Long): String = when {
 }
 
 /** Turns web-client time labels ("21:17", "Dün", "Mon", "12.11.2026", "3h") into a sortable epoch. */
-/** How a time is written in lists: today the clock, this month the day, this year day and month, before that with the year. */
+/** How a time is written in lists: today the clock, this year day and month, before that with the year. */
 fun stamp(t: Long): String {
     if (t <= 0) return ""
     val now = Calendar.getInstance(); val then = Calendar.getInstance().apply { timeInMillis = t }
     val year = now.get(Calendar.YEAR) == then.get(Calendar.YEAR)
     val pattern = when {
         year && now.get(Calendar.DAY_OF_YEAR) == then.get(Calendar.DAY_OF_YEAR) -> "HH:mm"
-        year && now.get(Calendar.MONTH) == then.get(Calendar.MONTH) -> "d"
         year -> "d MMM"
         else -> "d MMM yyyy"
     }
@@ -432,25 +438,55 @@ fun Modifier.vScrollbar(state: androidx.compose.foundation.lazy.LazyListState): 
     }
 }
 
-/** Soft animated particles behind the chat: 1 cherry blossoms, 2 supernova, 3 snow, 4 hearts, 5 stars, 6 bubbles. */
+/** Soft animated particles behind the chat: 1 cherry blossoms, 2 supernova, 3 snow, 4 hearts, 5 stars, 6 bubbles, 7 black hole, 8 sakura tree. */
 @androidx.compose.runtime.Composable
 fun androidx.compose.ui.Modifier.bgAnimation(kind: Int): androidx.compose.ui.Modifier {
     if (kind == 0) return this
     val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "bga")
-    val ph = t.animateFloat(0f, 1f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(if (kind == 2) 14000 else 9000, easing = androidx.compose.animation.core.LinearEasing)), label = "ph")
+    val ph = t.animateFloat(0f, 1f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(if (kind == 2 || kind == 7) 14000 else 9000, easing = androidx.compose.animation.core.LinearEasing)), label = "ph")
     val seeds = androidx.compose.runtime.remember { List(34) { i -> floatArrayOf(((i * 37) % 100) / 100f, ((i * 53) % 100) / 100f, 0.5f + ((i * 29) % 50) / 100f, ((i * 71) % 100) / 100f) } }
     return this.drawBehind {
         val phase = ph.value
+        if (kind == 7) {
+            // the hole itself, with its ring of light
+            val core = size.minDimension * 0.09f
+            drawCircle(androidx.compose.ui.graphics.Brush.radialGradient(listOf(Color(0x66FF9A3C), Color(0x22FF5A1F), Color.Transparent), center, core * 3.4f), core * 3.4f, center)
+            drawCircle(Color.Black, core, center)
+            drawCircle(Color(0xCCFFB066), core * 1.08f, center, style = androidx.compose.ui.graphics.drawscope.Stroke(2.5f * density))
+        }
+        if (kind == 8) {
+            // a tree leaning in from the right, in bloom
+            val w = size.width; val h = size.height
+            val wood = Color(0xFF5A3A34).copy(alpha = 0.75f)
+            fun branch(x0: Float, y0: Float, x1: Float, y1: Float, thick: Float) = drawLine(wood, Offset(w * x0, h * y0), Offset(w * x1, h * y1), strokeWidth = thick * density, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+            branch(0.96f, 1.0f, 0.90f, 0.62f, 16f); branch(0.90f, 0.62f, 0.93f, 0.34f, 11f); branch(0.90f, 0.62f, 0.66f, 0.46f, 8f)
+            branch(0.92f, 0.44f, 0.72f, 0.24f, 6f); branch(0.93f, 0.34f, 1.0f, 0.20f, 5f); branch(0.72f, 0.50f, 0.55f, 0.52f, 4f)
+            listOf(0.66f to 0.46f, 0.72f to 0.24f, 0.93f to 0.33f, 0.55f to 0.52f, 1.0f to 0.20f, 0.80f to 0.36f, 0.84f to 0.55f).forEachIndexed { i, (bx, by) ->
+                for (k in 0 until 14) {
+                    val a = k * 2.4f + i; val r = (6f + (k * 7 % 23)) * density
+                    drawCircle(Color(if (k % 3 == 0) 0xFFFFD1DC else 0xFFF59BB4).copy(alpha = 0.55f), (3.5f + k % 4) * density, Offset(w * bx + kotlin.math.cos(a) * r, h * by + kotlin.math.sin(a) * r * 0.7f))
+                }
+            }
+        }
         seeds.forEach { sd ->
             val x0 = sd[0]; val y0 = sd[1]; val sz = sd[2]; val sp = sd[3]
             val p = (phase * (0.6f + sp) + y0) % 1f
             when (kind) {
-                1 -> {
+                1, 8 -> {
                     val x = ((x0 + kotlin.math.sin((p * 6.28f) + sp * 6f) * 0.06f).mod(1f)) * size.width
                     val y = p * size.height
                     rotate(p * 360f * (0.5f + sp), Offset(x, y)) {
                         drawOval(Color(0xFFFFB7C5).copy(alpha = 0.55f), Offset(x, y), Size(14f * sz * density, 9f * sz * density))
                     }
+                }
+                7 -> {
+                    // stars spiral inwards, faster the closer they come
+                    val far = 1f - p
+                    val ang = x0 * 6.283f + p * p * 9f + sp
+                    val r = size.minDimension * 0.09f + far * far * size.maxDimension * 0.55f
+                    val at = Offset(center.x + kotlin.math.cos(ang) * r, center.y + kotlin.math.sin(ang) * r * 0.62f)
+                    val tail = Offset(center.x + kotlin.math.cos(ang - 0.18f) * r * 1.02f, center.y + kotlin.math.sin(ang - 0.18f) * r * 0.63f)
+                    drawLine(Color(if (sp > 0.6f) 0xFFFFC27A else 0xFFBFD4FF).copy(alpha = 0.25f + 0.55f * p), tail, at, strokeWidth = 1.6f * sz * density)
                 }
                 2 -> {
                     val ang = (x0 * 6.283f) + sp
@@ -541,4 +577,21 @@ fun addToContacts(ctx: android.content.Context, c: Chat) {
         .putExtra(android.provider.ContactsContract.Intents.Insert.PHONE, p)
     c.title.takeIf { it.isNotBlank() && !it.removePrefix("+").all { ch -> ch.isDigit() || ch == ' ' } }?.let { i.putExtra(android.provider.ContactsContract.Intents.Insert.NAME, it) }
     runCatching { ctx.startActivity(i) }
+}
+
+/** Against someone looking over the shoulder: only a band around the finger can be read. */
+@androidx.compose.runtime.Composable
+fun androidx.compose.ui.Modifier.shoulderFilter(): androidx.compose.ui.Modifier {
+    if (!app.booper.data.Extra.flag("shoulder")) return this
+    val at = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(-1f) }
+    return this.pointerInput(Unit) {
+        awaitPointerEventScope { while (true) { awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial).changes.firstOrNull()?.let { at.value = it.position.y } } }
+    }.drawWithContent {
+        drawContent()
+        val c = if (at.value < 0) size.height * 0.82f else at.value
+        val half = 70f * density
+        val dim = Color.Black.copy(alpha = 0.93f)
+        drawRect(dim, size = Size(size.width, (c - half).coerceAtLeast(0f)))
+        drawRect(dim, topLeft = Offset(0f, c + half), size = Size(size.width, (size.height - c - half).coerceAtLeast(0f)))
+    }
 }

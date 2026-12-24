@@ -75,7 +75,7 @@ fun StarredScreen(key: String) {
                 m.media.firstOrNull { it.type == "image" || it.type == "video" || it.type == "sticker" }?.src?.substringBefore("#v=")?.let { src -> Engine.mediaFile(src) ?: src.takeIf { it.startsWith("http") } }?.let {
                     AsyncImage(it, null, Modifier.padding(start = 10.dp).size(52.dp).clip(RoundedCornerShape(8.dp)), contentScale = ContentScale.Crop)
                 }
-                IconButton({ Store.star(s.key, m) }) { Icon(Icons.Outlined.Bookmark, L("Remove bookmark"), Modifier.size(20.dp)) }
+                IconButton({ Store.star(s.key, m) }) { Icon(Icons.Outlined.Bookmark, L("Unstar"), Modifier.size(20.dp)) }
             }
         }
     }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -25,6 +26,25 @@ func (a *waAccount) picIDs() map[string]string {
 		_ = json.Unmarshal(b, &m)
 	}
 	return m
+}
+
+// LostPictures asks again for pictures whose address no longer works, the given order first.
+func LostPictures(acc, network, ids string) {
+	if network != "whatsapp" {
+		return
+	}
+	a := waEnsure(acc)
+	list := strings.Split(ids, ",")
+	picMu.Lock()
+	m := a.picIDs()
+	for _, id := range list {
+		delete(m, id)
+	}
+	if b, err := json.Marshal(m); err == nil {
+		_ = os.WriteFile(a.picFile(), b, 0o600)
+	}
+	picMu.Unlock()
+	go a.refreshPics(list)
 }
 
 // freshPic asks for the picture of one chat and tells the app when it is another one than before.

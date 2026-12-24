@@ -1,5 +1,14 @@
 package app.booper.ui
 
+import androidx.compose.animation.scaleIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import androidx.compose.ui.platform.LocalDensity
@@ -51,26 +60,35 @@ import androidx.compose.ui.unit.sp
  */
 @Composable
 internal fun LiftRow(up: Boolean, others: Boolean, close: () -> Unit, actions: @Composable () -> Unit, row: @Composable () -> Unit) {
-    val scale by animateFloatAsState(if (up) 1.03f else 1f, spring(dampingRatio = 0.5f, stiffness = 500f), label = "lift")
-    val dim by animateFloatAsState(if (others) 0.35f else 1f, label = "dim")
-    val shape = RoundedCornerShape(20.dp)
+    row()
+    // the menu of the inbox: the row floats over black, what can be done with it under it
+    if (up) Floating(close) {
+        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(30.dp)).background(Color.Black).border(1.dp, Color(0xFF222222), RoundedCornerShape(30.dp))) { row() }
+        Spacer(Modifier.height(10.dp))
+        Column(Modifier.fillMaxWidth(0.7f).clip(RoundedCornerShape(30.dp)).background(Color.Black).border(1.dp, Color(0xFF222222), RoundedCornerShape(30.dp)).padding(vertical = 10.dp)) { actions() }
+    }
+}
+
+/** What a long press lifts out of a screen: in the middle, on black. */
+@Composable
+internal fun Floating(close: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     val hap = LocalHapticFeedback.current
-    androidx.compose.runtime.LaunchedEffect(up) { if (up && app.booper.data.Prefs.v.haptics) hap.performHapticFeedback(HapticFeedbackType.LongPress) }
-    if (up) BackHandler(onBack = close)
-    Column(Modifier.fillMaxWidth().graphicsLayer { scaleX = scale; scaleY = scale; alpha = dim }
-        .padding(vertical = if (up) 6.dp else 0.dp)
-        .then(if (up) Modifier.shadow(14.dp, shape).clip(shape).background(Color(0xFF151515)).border(1.dp, Color(0xFF2C2C2C), shape) else Modifier)) {
-        row()
-        AnimatedVisibility(up, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-            Row(Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, bottom = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly) { actions() }
+    androidx.compose.runtime.LaunchedEffect(Unit) { if (app.booper.data.Prefs.v.haptics) hap.performHapticFeedback(HapticFeedbackType.LongPress) }
+    var shown by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(Unit) { shown = true }
+    Dialog(close, DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.88f)).clickable(interactionSource = null, indication = null) { close() }.padding(14.dp), contentAlignment = Alignment.Center) {
+            AnimatedVisibility(shown, enter = scaleIn(initialScale = 0.92f) + fadeIn()) {
+                Column(Modifier.verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally, content = content)
+            }
         }
     }
 }
 
 @Composable
 internal fun LiftAction(icon: ImageVector, name: String, color: Color = Color.White, onClick: () -> Unit) =
-    Column(Modifier.clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Icon(icon, null, Modifier.size(20.dp), tint = color); Text(name, color = color, fontSize = 11.5.sp, maxLines = 1)
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(name, Modifier.weight(1f), color = color, fontSize = 16.sp, maxLines = 1); Icon(icon, null, Modifier.size(21.dp), tint = color)
     }
 
 /** A row that is put away, or brought back, by swiping it to either side. */

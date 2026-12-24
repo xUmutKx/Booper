@@ -116,7 +116,7 @@ class SyncService : Service() {
         }
         fun start(c: Context) {
             // a live location runs in the service also when background sync is off
-            if ((!Prefs.v.backgroundSync && app.booper.engine.Native.sharing.isEmpty()) || Store.accounts.value.isEmpty()) return
+            if ((!Prefs.v.backgroundSync && app.booper.engine.Native.sharing.isEmpty() && !app.booper.engine.AiQueue.busy) || Store.accounts.value.isEmpty()) return
             scheduleWake(c)
             if (QuietKeep.works(c) && runCatching { c.startService(Intent(c, SyncService::class.java)) }.getOrNull() != null) return
             runCatching { androidx.core.content.ContextCompat.startForegroundService(c, Intent(c, SyncService::class.java).putExtra("fg", true)) }
@@ -141,11 +141,26 @@ class ActionReceiver : BroadcastReceiver() {
                     pr.finish()
                 }
             }
+            PICK -> Notifier.pick(i.getStringExtra("chat") ?: return, i.getStringExtra("set") ?: return)
             MUTE -> { val key = i.getStringExtra("chat") ?: return; Store.editMeta(key) { it.copy(muted = true) }; Notifier.cancel(key) }
             READ -> { val key = i.getStringExtra("chat") ?: return; Store.linked(key).let { l -> l.forEach { Engine.markRead(it); Notifier.cancel(it) }; Store.markSeen(l, true) } }
             DECLINE -> { val id = i.getStringExtra("x") ?: return; if (app.booper.engine.Voip.now.value?.let { it.id == id && it.step == app.booper.engine.Voip.Step.RINGING } == true) app.booper.engine.Voip.decline() else { app.booper.engine.Native.declineCall(i.getStringExtra("acc") ?: return, id); Notifier.callEnd(id) } }
             HANGUP -> app.booper.engine.Voip.hangup()
             CALL_MUTE -> app.booper.engine.Voip.mute()
+            GIT_REPLY -> {
+                val text = RemoteInput.getResultsFromIntent(i)?.getCharSequence("reply")?.toString()?.takeIf { it.isNotBlank() } ?: return
+                val user = i.getStringExtra("user").orEmpty(); val repo = i.getStringExtra("repo") ?: return; val no = i.getIntExtra("no", 0)
+                val pr = goAsync()
+                Thread {
+                    val err = try {
+                        // written by the account the notification was for, never by another one
+                        if (app.booper.engine.GitHub.me?.user != user) L("Another GitHub account is in use now")
+                        else { kotlinx.coroutines.runBlocking { app.booper.engine.GitHub.send("POST", "repos/$repo/issues/$no/comments", org.json.JSONObject().put("body", text)) }; null }
+                    } catch (e: Exception) { e.message ?: "Error" }
+                    Notifier.gitTalk(user, repo, no, i.getStringExtra("title").orEmpty(), i.getBooleanExtra("pull", false), L(if (err == null) "You" else "Not sent"), if (err == null) text else "$text ($err)", i.getBooleanExtra("quiet", false), true)
+                    runCatching { pr.finish() }
+                }.start()
+            }
             MAIL_REPLY -> {
                 val uid = i.getLongExtra("uid", 0); val subject = i.getStringExtra("subject").orEmpty()
                 val text = RemoteInput.getResultsFromIntent(i)?.getCharSequence("reply")?.toString()?.takeIf { it.isNotBlank() } ?: return
@@ -181,18 +196,21 @@ class ActionReceiver : BroadcastReceiver() {
                 Store.editMeta(key) { it.copy(reminderAt = 0) }
                 Notifier.reminder(key, Store.chat(key)?.title ?: L("Chat"))
             }
+            EXPIRE -> app.booper.engine.Expire.run(i.getStringExtra("x") ?: return)
+            AI_LATER -> app.booper.engine.AiQueue.run(i.getStringExtra("x") ?: return)
             SEND_LATER -> {
                 val id = i.getStringExtra("x") ?: return
                 val s = Store.scheduled.value.firstOrNull { it.id == id } ?: return
-                Engine.send(s.chatKey, s.text); Store.unschedule(id)
+                if (!app.booper.engine.Later.answered(id, s.chatKey)) Engine.send(s.chatKey, s.text)
+                Store.unschedule(id)
             }
         }
     }
     companion object {
         const val DECLINE = "app.booper.DECLINE"
-        const val HANGUP = "app.booper.HANGUP"; const val CALL_MUTE = "app.booper.CALL_MUTE"; const val REPLY = "app.booper.REPLY"; const val READ = "app.booper.READ"; const val MUTE = "app.booper.MUTE"
-        const val MAIL_READ = "app.booper.MAIL_READ"; const val MAIL_REPLY = "app.booper.MAIL_REPLY"
-        const val NUDGE_OFF = "app.booper.NUDGE_OFF"; const val REMIND = "app.booper.REMIND"; const val SEND_LATER = "app.booper.SEND_LATER"
+        const val HANGUP = "app.booper.HANGUP"; const val CALL_MUTE = "app.booper.CALL_MUTE"; const val REPLY = "app.booper.REPLY"; const val PICK = "app.booper.PICK"; const val READ = "app.booper.READ"; const val MUTE = "app.booper.MUTE"
+        const val MAIL_READ = "app.booper.MAIL_READ"; const val MAIL_REPLY = "app.booper.MAIL_REPLY"; const val GIT_REPLY = "app.booper.GIT_REPLY"
+        const val NUDGE_OFF = "app.booper.NUDGE_OFF"; const val REMIND = "app.booper.REMIND"; const val SEND_LATER = "app.booper.SEND_LATER"; const val AI_LATER = "app.booper.AI_LATER"; const val EXPIRE = "app.booper.EXPIRE"
     }
 }
 

@@ -52,8 +52,15 @@ object Native : Listener {
             !cm.isActiveNetworkMetered
         }.getOrDefault(true)
         Mobile.setAutoGroups(Prefs.v.autoGroups)
-        Prefs.v.let { Mobile.setAutoDownload(ok && it.autoPhotos, ok && it.autoVideos, ok && it.autoAudio) }
+        Mobile.setInvisible(app.booper.data.Extra.flag("invisible", true))
+        val calm = ok && !(app.booper.data.Extra.flag("noRoaming") && roaming()) && !(app.booper.data.Extra.flag("noLowBattery") && battery() < 20)
+        Prefs.v.let { Mobile.setAutoDownload(calm && it.autoPhotos, calm && it.autoVideos, calm && it.autoAudio) }
     }
+    private fun roaming() = runCatching {
+        val cm = Engine.appContext().getSystemService(android.net.ConnectivityManager::class.java)
+        android.os.Build.VERSION.SDK_INT >= 28 && cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING) == false
+    }.getOrDefault(false)
+    private fun battery() = runCatching { Engine.appContext().getSystemService(android.os.BatteryManager::class.java).getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY) }.getOrDefault(100)
     /** Not on mobile data. */
     fun freeNet() = runCatching { !Engine.appContext().getSystemService(android.net.ConnectivityManager::class.java).isActiveNetworkMetered }.getOrDefault(false)
     private var netWatch = false
@@ -182,7 +189,8 @@ object Native : Listener {
     /** Hands the chats with "tell me when online" to the core, when they changed. */
     fun watch(acc: String) = io.launch {
         val a = Store.account(acc)?.takeIf { it.network.native } ?: return@launch
-        val ids = Store.meta.value.filter { it.value.watch && it.key.startsWith("$acc|") }.keys.map { chatId(it) }.sorted().joinToString(",")
+        val ids = (Store.meta.value.filter { it.value.watch && it.key.startsWith("$acc|") }.keys + Later.waiting().filter { it.startsWith("$acc|") })
+            .map { chatId(it) }.distinct().sorted().joinToString(",")
         if (watching.getOrDefault(acc, "") == ids) return@launch
         watching[acc] = ids
         runCatching { Mobile.watch(acc, a.network.id, ids) }.onFailure { watching.remove(acc) }
@@ -192,6 +200,7 @@ object Native : Listener {
         val on = o.optBoolean("on"); val was = presence[key]; val now = System.currentTimeMillis()
         presence[key] = on to when { on -> now; o.optLong("seen") > 0 -> o.optLong("seen"); was?.first == true -> now; else -> was?.second ?: 0L }
         if (on && was?.first != true && Store.linked(key).any { Store.meta(it).watch }) Notifier.online(account, key)
+        if (on) Later.online(key)
     }
 
     fun instagram(acc: String, user: String, pw: String) = io.launch {
@@ -252,6 +261,7 @@ object Native : Listener {
         val t = System.currentTimeMillis()
         if (on && t - lastTyping < 4000) return
         lastTyping = if (on) t else 0
+        if (app.booper.data.Extra.flag("hideTyping")) return
         io.launch { runCatching { Mobile.typing(key.substringBefore('|'), net(key), chatId(key), on) } }
     }
     /** Chats a live location is being shared with. */
@@ -351,6 +361,12 @@ object Native : Listener {
         val r = runCatching { Mobile.votePoll(key.substringBefore('|'), net(key), chatId(key), id, JSONArray(picks).toString()) }
         kotlinx.coroutines.withContext(Dispatchers.Main) { done(r.exceptionOrNull()?.let { it.message ?: "Failed" }) }
     }
+    /** WhatsApp has events of its own; elsewhere the same is written as a message. */
+    fun sendEvent(key: String, name: String, about: String, place: String, start: Long, plain: String, done: (String?) -> Unit) = io.launch {
+        if (net(key) != "whatsapp") { kotlinx.coroutines.withContext(Dispatchers.Main) { Engine.send(key, plain) }; return@launch }
+        val error = runCatching { Mobile.sendEvent(key.substringBefore('|'), net(key), chatId(key), name, about, place, start / 1000) }.exceptionOrNull()?.let { it.message ?: "" }
+        kotlinx.coroutines.withContext(Dispatchers.Main) { done(error) }
+    }
     fun sendPoll(key: String, question: String, options: List<String>, multi: Boolean, done: (String?) -> Unit) = io.launch {
         AutoArchive.onOutgoing(key)
         val r = runCatching { Mobile.sendPoll(key.substringBefore('|'), net(key), chatId(key), question, JSONArray(options).toString(), multi) }
@@ -388,6 +404,11 @@ object Native : Listener {
         val net = net(key)
         runCatching { Mobile.sharpPreview(key.substringBefore('|'), net, src.removePrefix("bm:")) }
     }
+    /** The name WhatsApp shows to others; [done] gets the reason when it did not work. */
+    fun setMyName(accId: String, name: String, done: (String?) -> Unit) = io.launch {
+        val error = runCatching { Mobile.setMyName(accId, "whatsapp", name) }.exceptionOrNull()?.let { it.message ?: "" }
+        kotlinx.coroutines.withContext(Dispatchers.Main) { done(error) }
+    }
     fun downloadMedia(key: String, src: String) = io.launch {
         val net = net(key)
         runCatching { Mobile.downloadMedia(key.substringBefore('|'), net, src.removePrefix("bm:").replace(".thumb.jpg", ".mp4")) }
@@ -406,6 +427,8 @@ object Native : Listener {
     fun igUserPosts(acc: String, id: String, maxId: String): String = Mobile.igUserPosts(acc, id, maxId)
     fun igStoryLike(acc: String, media: String, on: Boolean) = Mobile.igStoryLike(acc, media, on)
     fun igLike(acc: String, media: String, on: Boolean) = Mobile.igLike(acc, media, on)
+    fun igSave(acc: String, media: String, on: Boolean) = Mobile.igSave(acc, media, on)
+    fun igSaved(acc: String, maxId: String): String = Mobile.igSaved(acc, maxId)
     fun igComments(acc: String, media: String): String = Mobile.igComments(acc, media)
     fun igComment(acc: String, media: String, text: String) = Mobile.igComment(acc, media, text)
     fun igHighlights(acc: String, user: String): String = Mobile.igHighlights(acc, user)
@@ -416,7 +439,11 @@ object Native : Listener {
     fun igMusic(acc: String, q: String): String = Mobile.igMusic(acc, q)
     fun igShare(acc: String, kind: String, data: ByteArray, w: Int, h: Int, caption: String, track: String) = Mobile.igShare(acc, kind, data, w.toLong(), h.toLong(), caption, track)
     fun igAccount(acc: String): String = Mobile.igAccount(acc)
-    fun igEdit(acc: String, name: String, bio: String, link: String) = Mobile.igEdit(acc, name, bio, link)
+    fun igEdit(acc: String, user: String, name: String, bio: String, links: String) = Mobile.igEdit(acc, user, name, bio, links)
+    fun igPrivate(acc: String, on: Boolean) = Mobile.igPrivate(acc, on)
+    fun igDelete(acc: String, media: String) = Mobile.igDelete(acc, media)
+    fun igInstantDelete(acc: String, media: String) = Mobile.igInstantDelete(acc, media)
+    fun igOwnInstants(acc: String): String = Mobile.igOwnInstants(acc)
     fun igPicture(acc: String, data: ByteArray) = Mobile.igPicture(acc, data)
     fun igShareVideo(acc: String, kind: String, data: ByteArray, cover: ByteArray, caption: String) = Mobile.igShareVideo(acc, kind, data, cover, caption)
     fun igNotes(acc: String): String = Mobile.igNotes(acc)
@@ -488,7 +515,7 @@ object Native : Listener {
     /** Phone number (digits) behind a WhatsApp LID id, or "". */
     fun lidPhone(acc: String, id: String): String {
         if (!id.endsWith("@lid")) return ""
-        return runCatching { Mobile.resolveLids(acc, id) }.getOrDefault("").substringAfter('=', "").substringBefore('@').filter { it.isDigit() }
+        return runCatching { Mobile.resolveLids(acc, id) }.getOrDefault("").substringAfter('=', "").substringBefore('@').filter { it.isDigit() }.also { Contacts.learn(id, it) }
     }
 
     /** WhatsApp chats that are still a LID: ask the core which phone number they belong to and link them to that chat. */
@@ -514,9 +541,20 @@ object Native : Listener {
         }
         return true
     }
-    fun send(key: String, text: String, replyTo: String = "") = io.launch {
+    fun send(key: String, text: String, replyTo: String = "") {
         AutoArchive.onOutgoing(key)
-        sendParts(key, text, replyTo)
+        Outbox.add(key, parts(key, text), replyTo)
+    }
+    fun star(key: String, id: String, out: Boolean, on: Boolean) = io.launch {
+        if (net(key) == "whatsapp") runCatching { Mobile.starMessage(key.substringBefore('|'), net(key), chatId(key), id, out, on) }
+            .onFailure { android.util.Log.w("booper", "star", it) }
+    }
+    /** One message of the outbox; false: not taken, it will be tried again. */
+    fun sendOne(key: String, text: String, replyTo: String): Boolean {
+        if ('@' in text && !peopleAt.containsKey(key)) loadPeople(key)
+        val acc = key.substringBefore('|')
+        return runCatching { Mobile.sendText(acc, net(key), chatId(key), text, replyTo) }
+            .onFailure { Store.setStatus(acc, sendErr(key, it)); connect(acc) }.isSuccess
     }
     /** Sends right away; when the connection is still coming up it reconnects and tries again for a few seconds. */
     fun sendNow(key: String, text: String, done: (Boolean) -> Unit) = io.launch {
@@ -530,13 +568,16 @@ object Native : Listener {
             if (runCatching { Mobile.sendText(acc, net(key), chatId(key), left.first(), "") }.isSuccess) left.removeFirst()
             else { tries++; connect(acc); kotlinx.coroutines.delay(1200) }
         }
-        done(left.isEmpty())
+        // still not gone: it waits in the outbox, visible in the chat, until it can leave
+        if (left.isNotEmpty()) Outbox.add(key, left.toList())
+        done(true)
     }
     private val cancelled = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     /** The ✕ on an uploading photo/video/file/voice message: aborts the upload and drops the bubble. */
     fun cancelUpload(key: String, pid: String) {
         cancelled.add(pid)
         runCatching { Mobile.cancelUpload(pid) }
+        Outbox.cancel(pid)
         Store.removeMessage(key, pid)
     }
     fun sendMedia(key: String, mime0: String, name0: String, raw0: ByteArray, caption0: String, wave: String = "", once: Boolean = false) = io.launch {
@@ -588,6 +629,29 @@ object Native : Listener {
     /** {name, description, members, photo, channel, joined} — throws when the link is invalid/expired. */
     fun invitePreview(acc: String, link: String): String = Mobile.invitePreview(acc, Store.account(acc)?.network?.id ?: "", link)
     fun instagramUA(ua: String) = runCatching { Mobile.instagramUserAgent(ua) }
+    private val lost = java.util.LinkedHashSet<String>()
+    private val asked = java.util.Collections.synchronizedSet(HashSet<String>())
+    private var asking: kotlinx.coroutines.Job? = null
+    /** A saved picture address that no longer loads: the picture is asked for again, pinned and newest chats first. */
+    fun pictureLost(url: String) {
+        if (!url.startsWith("http") || !asked.add(url)) return
+        synchronized(lost) { lost.add(url) }
+        if (asking?.isActive == true) return
+        asking = io.launch {
+            while (true) {
+                kotlinx.coroutines.delay(1500)
+                val urls = synchronized(lost) { lost.toSet().also { lost.clear() } }
+                if (urls.isEmpty()) break
+                for ((acc, chats) in Store.chats.value) {
+                    if (Store.account(acc)?.network?.id != "whatsapp") continue
+                    val ids = chats.filter { it.avatar in urls && it.id.isNotBlank() }
+                        .sortedWith(compareByDescending<Chat> { Store.meta(it.key).pinned }.thenByDescending { it.order }).map { it.id }
+                    if (ids.isNotEmpty()) runCatching { Mobile.lostPictures(acc, "whatsapp", ids.joinToString(",")) }
+                }
+                kotlinx.coroutines.delay(5000)
+            }
+        }
+    }
     fun logout(acc: String) = io.launch { Store.account(acc)?.let { runCatching { Mobile.logout(acc, it.network.id) } } }
     fun interval(acc: String, sec: Int) = runCatching { Mobile.instagramInterval(acc, sec.toLong()) }
 
@@ -614,26 +678,17 @@ object Native : Listener {
             o.optString("react"), Contacts.tags(o.optString("quote")), o.optString("date"), o.optLong("ts"), viewOnce = o.optBoolean("vo"), replyId = o.optString("qid"), mention = o.optBoolean("me"), seen = o.optBoolean("seen"), delivered = o.optBoolean("dl"))
             .also { m -> if (o.optLong("dlAt") > 0) receipt(m.id, false, o.optLong("dlAt")); if (o.optLong("seenAt") > 0) receipt(m.id, true, o.optLong("seenAt")) }
             .also { m -> if (m.viewOnce) m.media.forEach { md -> voFiles.add(md.src.removePrefix("bm:").substringBefore('.')) } }
-            .let { m -> if (m.viewOnce && m.id in voOpened()) m.copy(media = emptyList(), text = "vo:opened") else m }
     }
     /** What Discord shows for things that are not messages; the core writes them in English. */
     private val dcNotes = setOf("Added someone to the group", "Left the group", "Call", "Pinned a message", "Joined the server")
-    private fun voOpened(): Set<String> = appCtx.getSharedPreferences("booper", 0).getStringSet("vo_opened", emptySet()) ?: emptySet()
     /** View-once files never go to the gallery. */
     val voFiles: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
-    /** Opens a view-once photo/video one time; the file is deleted shortly after (an open video keeps playing). */
+    /** Opens a view-once photo, video or voice message. It stays here and can be opened again; the service hears of the first time only. */
     fun openViewOnce(key: String, m: Message, open: () -> Unit) {
         open()
-        io.launch { runCatching { Mobile.viewOnceOpened(key.substringBefore('|'), net(key), chatId(key), m.id) } }
-        Store.editMessage(key, m.id) { it.copy(media = emptyList(), text = "vo:opened") }
-        runCatching { val p = appCtx.getSharedPreferences("booper", 0); p.edit().putStringSet("vo_opened", (voOpened() + m.id).toList().takeLast(500).toSet()).apply() }
-        io.launch {
-            kotlinx.coroutines.delay(20_000)
-            m.media.forEach { md -> val n = md.src.removePrefix("bm:").substringBefore('.')
-                Engine.mediaDir().listFiles()?.filter { it.name.startsWith(n) }?.forEach { it.delete() } }
-            Engine.mediaVersion.value++
-        }
+        if (!m.out && voTold.add(key + m.id)) io.launch { runCatching { Mobile.viewOnceOpened(key.substringBefore('|'), net(key), chatId(key), m.id) } }
     }
+    private val voTold: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
     /** WhatsApp only sends "typing…" while this device is online in the chat. */
     fun close(key: String) = io.launch {
         if (Prefs.v.incognito) return@launch
@@ -670,7 +725,8 @@ object Native : Listener {
                 if (li && account.network.id == "whatsapp") io.launch {
                     for (d in longArrayOf(6000, 25000, 60000, 120000)) {
                         kotlinx.coroutines.delay(d)
-                        val ids = Store.chats.value[acc].orEmpty().filter { it.avatar == null && it.id.isNotBlank() }.map { it.id }
+                        val ids = Store.chats.value[acc].orEmpty().filter { it.avatar == null && it.id.isNotBlank() }
+                            .sortedWith(compareByDescending<Chat> { Store.meta(it.key).pinned }.thenByDescending { it.order }).map { it.id }
                         if (ids.isNotEmpty()) runCatching { Mobile.fetchAvatars(acc, "whatsapp", ids.joinToString(",")) }
                     }
                     // pictures changed while Booper was not connected: once a day the chats of the last time are looked through
@@ -730,8 +786,14 @@ object Native : Listener {
             "message" -> {
                 val key = "$acc|${o.getString("chat")}"
                 val m = msgOf(o.getJSONObject("msg"))
+                if (m.id.startsWith("call_") && !m.out && app.booper.data.Extra.flag("callReminder") && !Store.knows(key, m.id)) {
+                    val at = System.currentTimeMillis() + 30 * 60_000L
+                    Store.editMeta(key) { it.copy(reminderAt = at) }; Notifier.alarm(at, app.booper.service.ActionReceiver.REMIND, key, key.hashCode() + 11)
+                }
                 // delivered once more after a restart: neither counted nor announced a second time
                 val again = Store.knows(key, m.id)
+                // written down before anything that could still go wrong
+                if (!again && System.currentTimeMillis() - m.ts < 24 * 3600_000L) Store.journal(key, m)
                 Store.mergeMessages(key, listOf(m))
                 if (again) { if (!m.out) repeated.add("$key|${m.ts}") }
                 else if (!m.out) {
@@ -782,6 +844,8 @@ object Native : Listener {
             "senderAvatar" -> { val n = o.optString("name"); val u = o.optString("url"); if (n.isNotBlank() && u.isNotBlank()) { senderAvatars[Contacts.name(n)] = u; senderAvatars[n] = u } }
             "avatar" -> Store.setChatField("$acc|${o.getString("chat")}") { it.copy(avatar = o.getString("url").ifBlank { null }) }
             "title" -> o.optString("title").takeIf { it.isNotBlank() }?.let { t -> Store.setChatField("$acc|${o.getString("chat")}") { it.copy(title = t) } }
+            "star" -> Store.starred("$acc|${o.getString("chat")}", o.getString("id"), o.optBoolean("on"))
+            "pin" -> app.booper.data.Extra.setPin("$acc|${o.getString("chat")}", o.getString("id"), o.optBoolean("on"))
             "alias" -> Store.addAlias("$acc|${o.getString("lid")}", "$acc|${o.getString("pn")}")
             "names" -> {
                 val n = o.getJSONObject("names")

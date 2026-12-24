@@ -7,7 +7,6 @@ Object.assign(B.A, {
   rowPreview(el) { const n = el.querySelector('[class*="SpanInfoExtract"]'); return n ? B.txt(n).replace(/\n/g, ' ') : ''; },
   rowId(el) { return el.getAttribute('data-conv-id') || (el.parentElement && el.parentElement.getAttribute('data-conversation-id')) || this.rowTitle(el); },
   rowUnread(el) { const u = el.querySelector('[class*="Badge" i], [class*="Unread" i], sup'); return u ? (parseInt(B.txt(u)) || 1) : 0; },
-  open(id) { const r = this.findRow(id); if (r) B.fire(r); },
   paneSel: '[data-e2e="dm-new-chatbox"], [class*="DivChatBox"], [class*="DivChatMain"]',
   msgSel: '[data-e2e="dm-new-chat-item"]',
   msgText(el) {
@@ -65,25 +64,57 @@ Object.assign(B.A, {
   },
   composerSel: '[data-e2e="message-input-area"] [contenteditable="true"], .public-DraftEditor-content[contenteditable="true"]',
   sendSel: null,
-  // the box empties when a message has left: until it does, try the next way, and say so if none worked
-  send(text) {
-    const box = () => this.composer();
-    const left = () => { const c = box(); return !!c && !B.txt(c).includes(text.slice(0, 40).trim()); };
-    const c = box(); if (!c) { B.post('sendFailed', {}); return; }
-    B.typeInto(c, text);
-    setTimeout(() => {
-      // the editor did not take the typed text: let the phone's own text input write it
-      if (left()) { c.focus(); B.post('typeText', { text }); }
-      setTimeout(() => {
-        const b = document.querySelector('[data-e2e="message-send"], [data-e2e="chat-send"], [data-e2e="dm-new-send-button"], [data-e2e="message-input-area"] [aria-label*="Send" i], [data-e2e="message-input-area"] [data-e2e*="send" i]');
-        if (b) B.fire(b.closest('button,[role="button"]') || b); else B.enter(c);
-        setTimeout(() => {
-          if (left()) return;
-          c.focus(); B.post('pressEnter', {});
-          setTimeout(() => { if (!left()) B.post('sendFailed', {}); }, 1200);
-        }, 900);
-      }, 600);
-    }, 250);
+  open(id) { const r = this.findRow(id); if (r) { B.fire(r); B.ttAt = id; } },
+  // Written into the page's own box, as by hand. Said to have worked only when the text was seen in the box
+  // and then seen to leave it: a box that never took the text must not count as sent.
+  async typeSend(text) {
+    const wait = (ms) => new Promise(r => setTimeout(r, ms));
+    // letters and digits only: emoji may be drawn as pictures, line breaks as blocks
+    const bare = (x) => String(x).replace(/[^\p{L}\p{N}]+/gu, '');
+    const words = bare(text);
+    const empty = () => { const c = this.composer(); return !c || (!B.txt(c) && !c.querySelector('img')); };
+    // the box has these words and no others: what an earlier try left must not go along
+    const holds = () => { const c = this.composer(); return !!c && (words ? bare(B.txt(c)) === words : !empty() && !bare(B.txt(c))); };
+    const clear = async () => {
+      for (const how of ['delete', 'key', 'insertText']) {
+        const c = this.composer(); if (empty()) return true;
+        c.focus(); document.execCommand('selectAll', false, null); await wait(120);
+        if (how === 'key') c.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', code: 'Backspace', keyCode: 8, which: 8, bubbles: true, cancelable: true }));
+        else document.execCommand(how, false, '');
+        await wait(150);
+      }
+      return empty();
+    };
+    const at = B.active;
+    // never type into whatever chat happens to be on the page
+    const row = this.findRow(B.active);
+    if (row) { B.fire(row); B.ttAt = B.active; await wait(900); }
+    else if (B.ttAt !== B.active) return 'this chat is not open on the page';
+    let c = this.composer();
+    for (let i = 0; !c && i < 12; i++) { await wait(500); c = this.composer(); }
+    if (!c) return 'no message box on the page';
+    const gone = async (ms) => { const end = Date.now() + ms; while (Date.now() < end) { await wait(200); if (empty()) return true; } return false; };
+    if (!holds()) {
+      c.focus();
+      // what an earlier try left behind; a box that can not be emptied is made anew
+      if (!await clear()) { setTimeout(() => location.reload(), 300); return 'the message box held other text'; }
+      // the editor keeps its own copy of the text and learns of a paste for certain; typed text it may only show
+      const dt = new DataTransfer(); dt.setData('text/plain', text);
+      c.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+      await wait(300);
+    }
+    if (!holds()) { await clear(); B.typeInto(this.composer(), text); await wait(300); }
+    // the editor did not take it: let the phone's own text input write it
+    if (!holds()) { await clear(); this.composer().focus(); B.post('typeText', { text }); await wait(900); }
+    if (!holds()) { await clear(); return 'the message box did not take the text'; }
+    // another chat was opened meanwhile: the words must not go there
+    if (B.active && B.active !== at) { await clear(); return 'another chat was opened'; }
+    const b = document.querySelector('[data-e2e="message-send"], [data-e2e="chat-send"], [data-e2e="dm-new-send-button"], [data-e2e="message-input-area"] [aria-label*="Send" i], [data-e2e="message-input-area"] [data-e2e*="send" i]');
+    if (b) B.fire(b.closest('button,[role="button"]') || b); else B.enter(this.composer());
+    if (await gone(2500)) return '';
+    if (b) { B.enter(this.composer()); if (await gone(1500)) return ''; }
+    this.composer().focus(); B.post('pressEnter', {});
+    return await gone(2000) ? '' : 'the message box kept the text';
   }
 });
 // TikTok often lands on the For You feed after login: jump to the DM inbox so chats load.
@@ -91,6 +122,16 @@ Object.assign(B.A, {
   const base = B.A.chats;
   B.A.chats = function () {
     const list = base.call(B.A);
+    // a chat asked for before its row was there is opened as soon as it is
+    if (B.active && B.ttAt !== B.active && list.some(c => c.id === B.active)) B.A.open(B.active);
+    // TikTok answers with an empty page when it is asked too often: tried again a few times, each later than the last
+    if (list.length) B.ttSome = true;
+    else if (/^\/messages/.test(location.pathname) && !B.ttSome && !B.A.composer()) {
+      B.ttEmpty = B.ttEmpty || Date.now();
+      let n = 0; try { n = +sessionStorage.getItem('booperTtAgain') || 0; } catch (e) {}
+      if (n < 4 && Date.now() - B.ttEmpty > 30000 * (n + 1)) { B.ttEmpty = Date.now(); try { sessionStorage.setItem('booperTtAgain', n + 1); } catch (e) {} location.reload(); }
+    }
+    if (list.length) try { sessionStorage.removeItem('booperTtAgain'); } catch (e) {}
     if (!list.length && !/^\/messages/.test(location.pathname) && Date.now() - (B.ttGo || 0) > 15000) {
       B.ttGo = Date.now();
       const n = B.$('[data-e2e="nav-messages"], [data-e2e="top-dm-icon"], [data-e2e="dm-icon"]');
@@ -180,10 +221,17 @@ Object.assign(B.A, {
     B.tick(false);
   };
   const uuid = () => 'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g, () => Math.floor(Math.random() * 16).toString(16));
-  const typed = B.A.send, open = B.open, more = B.loadMore;
+  const open = B.open, more = B.loadMore;
+  // the page's own way first: it carries whatever TikTok asks of a sender today. Its message server is asked
+  // directly only when the page would not send.
   B.A.send = async function (text) {
     const conv = B.active, c = convs[conv];
-    if (!c) return typed.call(B.A, text);
+    let page = '';
+    try { page = await B.A.typeSend(text); } catch (e) { page = String(e.message || e); }
+    if (!page) return '';
+    console.log('[booper] tiktok page send: ' + page);
+    const fail = (why) => [page, B.ttWhy, why].filter(Boolean).join('; ');
+    if (!c || B.active !== conv) return fail('');
     const mine = uuid();
     try {
       const a = await ask(100, '/v1/message/send', [].concat(put(1, conv), put(2, BigInt(c.type)), put(3, BigInt(c.short)), put(4, JSON.stringify({ aweType: 0, text })),
@@ -191,14 +239,13 @@ Object.assign(B.A, {
       const id = a[1] && a[1][0], bad = (a[3] && a[3][0] !== '0') || (a[5] && a[5][0] !== '0');
       if (!id || id === '0' || bad) throw new Error('refused ' + (a[6] ? str(a[6][0]) : ''));
       const my = me(); if (my) (chats[conv] = chats[conv] || {})[id] = { id, by: my, at: Date.now(), body: { text }, kind: '7', index: '' };
+      // the text the box kept is out already
+      const box = B.A.composer(); if (box && B.txt(box)) B.typeInto(box, '');
       B.tick(true);
+      return '';
     } catch (e) {
       console.log('[booper] tiktok send ' + e.message);
-      // an answer that got lost must not send the message twice: look before typing it
-      const since = Date.now() - 60000, my = me();
-      try { await past(conv); } catch (x) {}
-      if (Object.values(chats[conv] || {}).some(m => m.by === my && m.at > since && m.body.text === text)) return;
-      if (B.active === conv) typed.call(B.A, text); else B.post('sendFailed', {});
+      return fail('TikTok said: ' + e.message);
     }
   };
   B.open = (id) => { open(id); [1500, 6000].forEach(t => setTimeout(() => { if (B.active === id && Object.keys(chats[id] || {}).length < 20) past(id).catch(e => console.log('[booper] tiktok past ' + e.message)); }, t)); };
@@ -208,10 +255,27 @@ Object.assign(B.A, {
   };
   const me = () => {
     if (B.ttMe) return B.ttMe;
-    try { const u = JSON.parse(document.getElementById('__UNIVERSAL_DATA_FOR_REHYDRATION__').textContent).__DEFAULT_SCOPE__['webapp.app-context'].user; if (u && u.uid) return B.ttMe = String(u.uid); } catch (e) {}
+    try { const u = JSON.parse(document.getElementById('__UNIVERSAL_DATA_FOR_REHYDRATION__').textContent).__DEFAULT_SCOPE__['webapp.app-context'].user; if (u && u.uid) { try { localStorage.setItem('booperTtMe', String(u.uid)); } catch (e) {} return B.ttMe = String(u.uid); } } catch (e) {}
     // the one person who is in every conversation
     const n = Object.keys(chats).length, l = Object.keys(uids).filter(u => uids[u].size === n);
-    return n > 1 && l.length === 1 ? l[0] : '';
+    if (n > 1 && l.length === 1) return l[0];
+    try { return localStorage.getItem('booperTtMe') || ''; } catch (e) { return ''; }
+  };
+  // a chat of two is named after both: the other one's number is the address of the chat on the page
+  const other = (id) => { const p = String(id).split(':'), my = me(); if (p.length !== 4 || !my || !p.slice(2).includes(my)) return ''; return p.slice(2).find(u => u !== my) || ''; };
+  B.A.address = (id) => { const u = other(id); return 'https://www.tiktok.com/messages' + (u ? '?lang=en&u=' + u : ''); };
+  // how far the page is with chat [id]
+  B.A.standing = (id) => {
+    if (!/^\/messages/.test(location.pathname)) return /login/.test(location.pathname) ? 'login' : 'away';
+    if (B.A.findRow(id)) return 'ready';
+    const u = other(id);
+    if (u && new URLSearchParams(location.search).get('u') === u && B.A.composer() && (!B.ttAt || B.ttAt === id)) { B.ttAt = id; return 'ready'; }
+    return B.A.rows().length ? 'list' : 'empty';
+  };
+  B.A.deliver = async (no, id, text) => {
+    let why;
+    try { if (B.active !== id) { B.active = id; try { sessionStorage.setItem('booperActive', id); } catch (e) {} } why = await B.A.send(text); } catch (e) { why = String((e && e.message) || e); }
+    B.post('ttSent', { no, why: why || '' }); setTimeout(() => B.tick(true), 800);
   };
   const deepFind = (o, re, d) => { if (!o || d > 6) return ''; for (const k of Object.keys(o)) { const v = o[k]; if (re.test(k) && (typeof v === 'string' || typeof v === 'number') && String(v)) return String(v); if (v && typeof v === 'object') { const r = deepFind(v, re, d + 1); if (r) return r; } } return ''; };
   const pic = (o, d) => { if (!o || d > 7) return ''; if (typeof o === 'string') return /^https:\/\/.*(tiktokcdn|byteimg|ibyteimg|muscdn)/.test(o) ? o : ''; if (typeof o !== 'object') return ''; for (const k of Object.keys(o)) { const r = pic(o[k], d + 1); if (r) return r; } return ''; };
@@ -236,5 +300,51 @@ Object.assign(B.A, {
     }).filter(m => m.text || m.media.length);
     // the page may show more than was heard so far
     return list.length >= page.length ? list : page;
+  };
+})();
+// Message requests sit behind their own entry of the list. Their rows are read now and then and shown as
+// "name · Request"; writing back presses TikTok's own "Accept" first, as one has to on the page.
+(function () {
+  const KEY = 'booperTtReq';
+  const saved = () => { try { return JSON.parse(sessionStorage.getItem(KEY)) || { at: 0, rows: [] }; } catch (e) { return { at: 0, rows: [] }; } };
+  const keep = (v) => { try { sessionStorage.setItem(KEY, JSON.stringify(v)); } catch (e) {} };
+  const pressable = (re) => B.$$('button, [role="button"], [data-e2e], p, span, div').find(e => e.children.length < 3 && re.test((e.textContent || '').trim()) && e.offsetParent !== null);
+  const entry = () => pressable(/^(message requests?|mesaj istekleri|mesaj istekleri \(\d+\)|message requests? \(\d+\))$/i);
+  const accept = () => pressable(/^(accept|kabul et|onayla)$/i);
+  const press = (e) => B.fire(e.closest('button, [role="button"]') || e);
+  let reading = false;
+  const list = B.A.chats;
+  B.A.chats = function () {
+    const l = list.call(B.A), had = saved(), e = entry();
+    if (e && !B.active && !reading && Date.now() - had.at > 10 * 60000) {
+      reading = true;
+      const before = new Set(l.map(c => c.id));
+      press(e);
+      setTimeout(() => {
+        const rows = list.call(B.A).filter(c => !before.has(c.id)).map(c => Object.assign(c, { title: c.title + ' · Request' }));
+        keep({ at: Date.now(), rows }); reading = false;
+        // back to the ordinary list
+        location.href = 'https://www.tiktok.com/messages';
+      }, 3000);
+      return l;
+    }
+    const known = new Set(l.map(c => c.id));
+    return l.concat(had.rows.filter(c => !known.has(c.id)));
+  };
+  const open = B.A.open;
+  B.A.open = function (id) {
+    if (!B.A.findRow(id) && saved().rows.some(c => c.id === id)) {
+      const e = entry(); if (e) { press(e); setTimeout(() => open.call(B.A, id), 1500); return; }
+    }
+    open.call(B.A, id);
+  };
+  const send = B.A.send;
+  B.A.send = function (text) {
+    B.ttWhy = '';
+    const a = accept();
+    if (!a) return send.call(B.A, text);
+    press(a);
+    const had = saved(); had.rows = had.rows.filter(c => c.id !== B.active); had.at = 0; keep(had);
+    return new Promise(r => setTimeout(r, 1800)).then(() => send.call(B.A, text));
   };
 })();

@@ -92,7 +92,7 @@ func (a *waAccount) watchAgain() {
 		return
 	}
 	ctx := context.Background()
-	_ = a.client.SendPresence(ctx, types.PresenceAvailable)
+	a.online(ctx)
 	for _, c := range l {
 		if jid, err := parseJID(c); err == nil && jid.Server != types.GroupServer {
 			_ = a.client.SubscribePresence(ctx, jid)

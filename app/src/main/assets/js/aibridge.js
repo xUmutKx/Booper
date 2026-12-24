@@ -88,7 +88,7 @@ window.__bai = (function () {
   const note = () => line($$('[role="alert"], snack-bar-container, .mat-mdc-snack-bar-label').filter(e => e.getClientRects().length).map(e => e.innerText).filter(Boolean).join(' ')).slice(0, 300);
 
   /** The state of the page with its last [n] messages. */
-  X.snap = n => { const t = turns(); return JSON.stringify({ host: location.hostname, path: location.pathname, id: convId(), box: !!composer(), busy: !!stopBtn() || !!$('li[data-message-role="assistant"]:not([data-message-complete])') || (X.gem && !!$('model-response .markdown[aria-busy="true"], section[data-test-id="model-response"][data-turn-status]:not([data-turn-status="settled"]):not([data-turn-status="error"])')), signed: signedIn(), count: t.length,
+  X.snap = n => { const t = turns(); return JSON.stringify({ wall: wall(), host: location.hostname, path: location.pathname, id: convId(), box: !!composer(), busy: !!stopBtn() || !!$('li[data-message-role="assistant"]:not([data-message-complete])') || (X.gem && !!$('model-response .markdown[aria-busy="true"], section[data-test-id="model-response"][data-turn-status]:not([data-turn-status="settled"]):not([data-turn-status="error"])')), signed: signedIn(), count: t.length,
     mine: t.filter(isMe).length, note: note(), temp: /temporary-chat=true/.test(location.search) || !!$('[data-test-id="temp-chat-on"], .temp-chat-on, temp-chat-indicator'), msgs: t.slice(Math.max(0, t.length - n)).map((e, i) => turn(e, Math.max(0, t.length - n) + i)) }); };
 
   // ---------- longer work; answers come through the bridge
@@ -104,17 +104,27 @@ window.__bai = (function () {
       if (!id && X.gem) id = /c_([0-9a-f]{8,})/.exec(el.getAttribute('jslog') || '');
       if (!id || seen[id[1]]) return null; seen[id[1]] = 1;
       const t = $('.conversation-title, [dir="auto"]', el) || el;
-      return { id: id[1], title: line(t.innerText || t.textContent).slice(0, 200), at: 0, star: !!$('mat-icon[fonticon="push_pin"], mat-icon[data-mat-icon-name="push_pin"], .pin-icon', el), el };
+      return { id: id[1], title: named(t).slice(0, 200), at: 0, star: !!$('mat-icon[fonticon="push_pin"], mat-icon[data-mat-icon-name="push_pin"], .pin-icon', el), el };
     }).filter(r => r && r.title);
+  }
+  // the row's text without its icons: these are drawn from words ("more_vert"), which would end up in the title
+  function named(t) {
+    const icons = 'mat-icon, .mat-icon, .google-symbols, button, svg, [aria-hidden="true"]';
+    const w = document.createTreeWalker(t, NodeFilter.SHOW_TEXT); let out = '';
+    while (w.nextNode()) if (!w.currentNode.parentElement.closest(icons)) out += w.currentNode.nodeValue + ' ';
+    return line(out).replace(/\b(more_vert|more_horiz|push_pin)\b/g, '').trim();
   }
   const plain = l => l.map(({ el, ...r }) => r);
   const openSide = async () => { if (side().length) return; const b = $('[data-test-id="side-nav-menu-button"], button[data-testid="open-sidebar-button"], button[aria-label="Open sidebar"], button[aria-label="Main menu"]'); if (b && $('bard-sidenav.collapsed, .sidenav-closed, bard-sidenav') || (!X.gem && b)) { click(b); await until(() => side().length, 4000); } };
 
   // ChatGPT: the page's own requests for the account's conversations
   let pass = null, passAt = 0;
+  // the site asks for a person before it shows anything: only the person can answer that, on the site itself
+  const wall = () => !X.gem && !composer() && (!!$('#challenge-form, #challenge-stage, #challenge-running, #cf-challenge-running, script[src*="/cdn-cgi/challenge-platform/h/"][src*="orchestrate"]') || !!window._cf_chl_opt || /^just a moment/i.test(document.title));
   async function key() {
     if (pass && Date.now() - passAt < 600000) return pass;
-    const r = await fetch('/api/auth/session', { credentials: 'include' }); const j = await r.json();
+    if (wall()) throw new Error('human');
+    const r = await fetch('/api/auth/session', { credentials: 'include' }); if (r.status === 403) throw new Error('human'); const j = await r.json();
     if (!j || !j.accessToken) throw new Error('signed out');
     passAt = Date.now(); X.user = j.user || {}; return pass = j.accessToken;
   }
@@ -123,6 +133,7 @@ window.__bai = (function () {
     if (body) h['Content-Type'] = 'application/json';
     const r = await fetch('/backend-api' + path, { method: method || 'GET', credentials: 'include', headers: h, body: body ? JSON.stringify(body) : undefined });
     if (r.status === 401) pass = null;
+    if (r.status === 403 && (r.headers.get('cf-mitigated') === 'challenge' || /html/.test(r.headers.get('content-type') || ''))) throw new Error('human');
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const t = await r.text(); return t ? JSON.parse(t) : {};
   }
@@ -187,7 +198,10 @@ window.__bai = (function () {
     }
     await openSide(); const seen = {};
     return $$('bard-sidenav a[href], side-navigation-v2 a[href], side-navigation-content a[href], side-nav-action-button a[href]').map(a => {
-      const p = a.getAttribute('href'); const t = line(a.getAttribute('aria-label') || a.innerText); if (!/^\//.test(p) || /^\/(app|u\/\d+\/app)(\/|$|\?)/.test(p) || seen[p] || !t) return null; seen[p] = 1;
+      const p = a.getAttribute('href');
+      // an icon is a word in the page's symbol font: it is no part of the name
+      const bare = a.cloneNode(true); bare.querySelectorAll('mat-icon, .google-symbols, .material-symbols-outlined').forEach(x => x.remove());
+      const t = line(a.getAttribute('aria-label') || bare.textContent); if (!/^\//.test(p) || /^\/(app|u\/\d+\/app)(\/|$|\?)/.test(p) || seen[p] || !t) return null; seen[p] = 1;
       const kind = /^\/(u\/\d+\/)?gem\//.test(p) ? 'gem' : /notebook/.test(p) ? 'notebook' : 'page'; return { kind, title: t.slice(0, 80), path: p, id: '' };
     }).filter(Boolean);
   };
@@ -228,19 +242,19 @@ window.__bai = (function () {
   F.model = async a => { if (!X.pick) await F.models(); if (X.pick) await X.pick(a.id); };
 
   /** Shows conversation [id], a [path], or a new one, on the page. */
-  X.go = (id, path, temp, model) => {
+  X.go = (id, path, temp, model, hard) => {
     if (X.gem) {
-      if (id) { if (convId() === id) return 'here'; const r = side().find(s => s.id === id); if (r) { click(r.el.closest('a') || $('a', r.el) || r.el); return 'moved'; } location.href = '/app/' + id; return 'loads'; }
+      if (id) { if (convId() === id && !hard) return composer() ? 'here' : 'waits'; const r = hard ? null : side().find(s => s.id === id); if (r) { click(r.el.closest('a') || $('a', r.el) || r.el); return 'moved'; } location.href = '/app/' + id; return 'loads'; }
       if (path) { location.href = path; return 'loads'; }
-      if (!convId() && !turns().length && !temp && !X.wasTemp && location.pathname.replace(/\/$/, '').endsWith('/app')) return 'here';
+      if (!hard && !convId() && !turns().length && !temp && !X.wasTemp && location.pathname.replace(/\/$/, '').endsWith('/app')) return composer() ? 'here' : 'waits';
       X.wasTemp = false; location.href = '/app?hl=en'; return 'loads';
     }
-    if (id && convId() === id && !model) return 'here';
+    if (id && convId() === id && !model && !hard) return 'here';
     if (!id && !path && !model && location.pathname === '/' && !turns().length && composer() && /temporary-chat=true/.test(location.search) === !!temp) return 'here';
     const q = []; if (temp) q.push('temporary-chat=true'); if (model) q.push('model=' + encodeURIComponent(model));
     const to = (id ? '/c/' + id : path || '/') + (q.length ? '?' + q.join('&') : '');
     if (location.pathname + location.search === to && !turns().length) return 'here';
-    const a = id && !q.length ? $('a[href$="/c/' + id + '"]') : null; if (a) { click(a); return 'moved'; }
+    const a = id && !q.length && !hard ? $('a[href$="/c/' + id + '"]') : null; if (a) { click(a); return 'moved'; }
     location.href = to; return 'loads';
   };
   F.temp = async () => {
@@ -260,7 +274,7 @@ window.__bai = (function () {
     if (/^(TEXTAREA|INPUT)$/.test(c.tagName)) { Object.getOwnPropertyDescriptor(c.tagName === 'INPUT' ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype, 'value').set.call(c, text); c.dispatchEvent(new Event('input', { bubbles: true })); return; }
     if (!text) return;
     const there = () => until(() => line(c.innerText), 700);
-    const paste = () => { const dt = new DataTransfer(); dt.setData('text/plain', text); c.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); };
+    const paste = () => { document.execCommand('selectAll', false, null); const dt = new DataTransfer(); dt.setData('text/plain', text); c.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); };
     const type = () => { document.execCommand('selectAll', false, null); document.execCommand('insertText', false, text); };
     // these two lose the line breaks of typed text
     const l = c.hasAttribute('data-lexical-editor') || c.classList.contains('ProseMirror') ? [paste, type] : [type, paste];
@@ -294,7 +308,9 @@ window.__bai = (function () {
   }
   F.fill = async a => { await fill(composer(), a.text); await sleep(200); return composer().innerText; };
   F.send = async a => {
-    const c = composer(); if (!c) throw new Error('no box');
+    // the box is drawn a while after the page itself, and a menu that was left open keeps what is typed
+    if (X.gem) $$('.cdk-overlay-backdrop').forEach(d => d.click());
+    const c = composer() || (X.gem ? await until(composer, 12000) : null); if (!c) throw new Error(wall() ? 'human' : 'no box');
     const files = X.files || []; X.files = [];
     if (files.length) {
       const dt = new DataTransfer(); files.forEach(f => dt.items.add(f));
@@ -309,12 +325,44 @@ window.__bai = (function () {
       await sleep(1500);
     }
     await fill(c, a.text);
-    const was = turns().length;
+    const was = turns().length, at = convId();
+    // the message is on its way once the box is empty, an answer is being written, or the conversation grew
+    const left = () => { const n = composer(); return !!a.text && !!n && !line(/^(TEXTAREA|INPUT)$/.test(n.tagName) ? n.value : n.innerText); };
+    const gone = () => !!stopBtn() || turns().length > was || convId() !== at || left();
     // files go up first: the button waits for them
     const b = await until(() => { const s = sendBtn(); return ready(s) && !stopBtn() ? s : null; }, files.length ? 90000 : 6000);
     if (b) click(b); else if (files.length) throw new Error(note() || 'file not taken');
-    if (!await until(() => stopBtn() || turns().length > was, b ? 9000 : 300)) { c.focus(); ['keydown', 'keypress', 'keyup'].forEach(t => c.dispatchEvent(new KeyboardEvent(t, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }))); if (!await until(() => stopBtn() || turns().length > was, 9000)) throw new Error(note() || 'not sent'); }
-    return true;
+    if (await until(gone, b ? 8000 : 300)) return true;
+    const n = composer() || c; n.focus(); ['keydown', 'keypress', 'keyup'].forEach(t => n.dispatchEvent(new KeyboardEvent(t, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true })));
+    if (await until(gone, 4000)) return true;
+    const form = n.closest('form'); if (form && form.requestSubmit) { form.requestSubmit(); if (await until(gone, 5000)) return true; }
+    throw new Error(note() || 'not sent');
+  };
+  // Gemini's second way: what the page itself sends when its button is pressed. The answer comes when it is complete.
+  F.direct = async a => {
+    const w = window.WIZ_global_data || {}; if (!X.gem) throw new Error('not sent'); if (!w.SNlM0e) throw new Error('signed out');
+    const prefix = (/^\/u\/\d+/.exec(location.pathname) || [''])[0];
+    const ask = async (path, more, req) => {
+      const q = new URLSearchParams(Object.assign({ hl: 'en', _reqid: String(100000 + Math.floor(Math.random() * 800000)), rt: 'c' }, more)); if (w.cfb2h) q.set('bl', w.cfb2h); if (w.FdrFJe) q.set('f.sid', w.FdrFJe);
+      const r = await fetch(prefix + '/_/BardChatUi/data/' + path + '?' + q, { method: 'POST', credentials: 'include', headers: { 'X-Same-Domain': '1' }, body: new URLSearchParams({ 'f.req': JSON.stringify(req), at: w.SNlM0e }) });
+      if (!r.ok) throw new Error('HTTP ' + r.status); return r.text();
+    };
+    let at = null;
+    if (a.id) {
+      // an answer belongs to a conversation by the ids of the one before it
+      const s = await ask('batchexecute', { rpcids: 'hNvQHb', 'source-path': prefix + '/app/' + a.id }, [[['hNvQHb', JSON.stringify(['c_' + a.id, 1, null, 1, [1], [4], null, 1]), null, 'generic']]]);
+      const r = /[^\w]r_[0-9a-f]{10,}/.exec(s), rc = /rc_[0-9a-f]{10,}/.exec(s); if (!r || !rc) throw new Error('not sent');
+      at = ['c_' + a.id, r[0].slice(1), rc[0]];
+    }
+    const s = await ask('assistant.lamda.BardFrontendService/StreamGenerate', {}, [null, JSON.stringify([[a.text], null, at])]);
+    let id = '', text = '';
+    for (const l of s.split('\n')) {
+      if (l[0] !== '[') continue; let parts; try { parts = JSON.parse(l); } catch (e) { continue; }
+      for (const p of parts) { if (!p || p[0] !== 'wrb.fr' || !p[2]) continue; let j; try { j = JSON.parse(p[2]); } catch (e) { continue; }
+        if (j[1] && j[1][0]) id = String(j[1][0]).replace(/^c_/, ''); const t = j[4] && j[4][0] && j[4][0][1] && j[4][0][1][0]; if (t) text = t; }
+    }
+    if (!id) throw new Error('not sent');
+    return { id, text };
   };
   X.stop = () => { const b = stopBtn(); if (b) click(b.closest('button') || b); return !!b; };
   X.older = () => { const t = turns()[0]; if (!t) return false; t.scrollIntoView(); let n = t; while ((n = n.parentElement)) if (n.scrollHeight > n.clientHeight + 40 && /auto|scroll/.test(getComputedStyle(n).overflowY)) { n.scrollTop = 0; break; } return true; };

@@ -46,6 +46,11 @@ func IgInstants(acc string) (string, error) {
 	if code >= 400 || !found {
 		return "", fmt.Errorf("instagram: Instants could not be read (%d)", code)
 	}
+	return igInstantGroups(list, "Instagram")
+}
+
+// igInstantGroups puts Instants together by who shared them; nameless ones belong to who.
+func igInstantGroups(list []any, who string) (string, error) {
 	byUser := map[string]*igInstantGroup{}
 	order := []string{}
 	for _, x := range list {
@@ -56,7 +61,7 @@ func IgInstants(acc string) (string, error) {
 		}
 		name := str(u["username"])
 		if name == "" {
-			name = "Instagram"
+			name = who
 		}
 		it := igStoryItem{TS: num(m["taken_at"]) * 1000, ID: str(m["pk"])}
 		c := arr(obj(m["image_versions2"])["candidates"])

@@ -8,7 +8,10 @@ Object.assign(B.A, {
     const a = el.closest('a') || el.querySelector('a'); const m = (a && /\/app\/([0-9a-f]{8,})/.exec(a.getAttribute('href') || '')) || /c_([0-9a-f]{8,})/.exec(el.getAttribute('jslog') || '');
     return m ? '/app/' + m[1] : '';
   },
-  rowTitle(el) { return B.txt(el.querySelector('.conversation-title') || el).split('\n')[0]; },
+  rowTitle(el) {
+    // icons are words in this page's font ("more_vert"): they are no part of the title
+    return B.txt(el.querySelector('.conversation-title') || el).split('\n').map(l => l.replace(/\b(more_vert|more_horiz|push_pin)\b/g, '').trim()).filter(Boolean)[0] || '';
+  },
   rowPreview() { return ''; },
   paneSel: 'main, chat-window',
   msgSel: 'user-query, model-response, section[data-test-id="user-query"], section[data-test-id="model-response"]',

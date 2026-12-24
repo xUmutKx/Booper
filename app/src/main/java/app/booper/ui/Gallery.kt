@@ -1,5 +1,7 @@
 package app.booper.ui
 
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.text.font.FontWeight
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.async
 import androidx.compose.material.icons.outlined.ModeComment
@@ -19,6 +21,8 @@ import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.animation.core.animateDecay
+import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -234,7 +238,7 @@ private fun fetchedVideo(url: String): File? = if (url.startsWith("http")) File(
 private suspend fun preload(ctx: Context, items: List<GalleryItem>, from: Int) {
     val metered = ctx.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered == true
     if (app.booper.data.Prefs.v.wifiOnly && metered) return
-    for (i in listOf(from + 1, from + 2, from + 3)) {
+    for (i in (from + 1..from + 6) + (from - 1)) {
         val item = items.getOrNull(i) ?: continue
         val tt = tiktokId.find(item.src)?.groupValues?.get(1)
         if (tt != null) {
@@ -376,6 +380,11 @@ fun GalleryScreen(items: List<GalleryItem>, start: Int) {
     var zoom by remember { mutableFloatStateOf(1f) }
     var off by remember { mutableStateOf(Offset.Zero) }
     var dragY by remember { mutableFloatStateOf(0f) }
+    // what still moves after the finger left: the picture running out, or the page going back to its place
+    var glide by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var back by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    fun within(o: Offset, z: Float, w: Int, h: Int): Offset { val x = w * (z - 1f).coerceAtLeast(0f) / 2f; val y = h * (z - 1f).coerceAtLeast(0f) / 2f; return Offset(o.x.coerceIn(-x, x), o.y.coerceIn(-y, y)) }
+    fun rise() { back = scope.launch { androidx.compose.animation.core.animate(dragY, 0f) { v, _ -> dragY = v } } }
     var paused by remember { mutableStateOf(false) }
     var fast by remember { mutableStateOf(false) }
     var sharing by remember { mutableStateOf(false) }
@@ -383,7 +392,7 @@ fun GalleryScreen(items: List<GalleryItem>, start: Int) {
     val mv by Engine.mediaVersion.collectAsState()
     val item = items.getOrNull(pager.currentPage) ?: return
     LaunchedEffect(pager.settledPage) { preload(ctx, items, pager.settledPage) }
-    LaunchedEffect(pager.settledPage) { zoom = 1f; off = Offset.Zero; paused = false; video.pos = 0; video.dur = 0 }
+    LaunchedEffect(pager.settledPage) { glide?.cancel(); zoom = 1f; off = Offset.Zero; paused = false; video.pos = 0; video.dur = 0 }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         HorizontalPager(pager, Modifier.fillMaxSize().graphicsLayer { translationY = dragY; alpha = 1f - (dragY / 1200f).coerceIn(0f, 0.6f) },
@@ -395,6 +404,8 @@ fun GalleryScreen(items: List<GalleryItem>, start: Int) {
                     // two fingers zoom (up to 8x), one finger pans while zoomed; otherwise swiping belongs to the pager
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false)
+                        glide?.cancel()
+                        val speed = androidx.compose.ui.input.pointer.util.VelocityTracker()
                         // the slight shake of a tap is not a drag: taking it would cancel the double tap that zooms out
                         var moved = false
                         var way = Offset.Zero
@@ -404,20 +415,40 @@ fun GalleryScreen(items: List<GalleryItem>, start: Int) {
                             way += ev.calculatePan()
                             if (down >= 2 || way.getDistance() > viewConfiguration.touchSlop) moved = true
                             if (moved && (down >= 2 || zoom > 1.01f)) {
-                                if (down >= 2) zoom = (zoom * ev.calculateZoom()).coerceIn(1f, 8f)
-                                off = if (zoom > 1f) off + ev.calculatePan() else Offset.Zero
+                                // the spot between the fingers stays between them
+                                val z = if (down >= 2) (zoom * ev.calculateZoom()).coerceIn(1f, 8f) else zoom
+                                val mid = if (down >= 2) ev.calculateCentroid(useCurrent = false).takeIf { it != Offset.Unspecified }?.minus(Offset(size.width / 2f, size.height / 2f)) ?: Offset.Zero else Offset.Zero
+                                off = if (z > 1f) within(mid - (mid - off) * (z / zoom) + ev.calculatePan(), z, size.width, size.height) else Offset.Zero
+                                zoom = z
                                 ev.changes.forEach { if (it.positionChanged()) it.consume() }
                             }
+                            if (down == 1) ev.changes.firstOrNull { it.pressed }?.let { speed.addPosition(it.uptimeMillis, it.position) } else if (down > 1) speed.resetTracking()
                         } while (ev.changes.any { it.pressed })
+                        // let go in the middle of a push: the picture runs on and slows down by itself
+                        if (moved && zoom > 1.01f) {
+                            val v = speed.calculateVelocity(); val w = size.width; val h = size.height
+                            if (kotlin.math.hypot(v.x, v.y) > 100f) glide = scope.launch {
+                                val run = androidx.compose.animation.core.exponentialDecay<Float>(frictionMultiplier = 0.9f)
+                                launch { with(run) { androidx.compose.animation.core.AnimationState(off.x, v.x).animateDecay(this) { val to = within(Offset(value, off.y), zoom, w, h); off = to; if (to.x != value) cancelAnimation() } } }
+                                launch { with(run) { androidx.compose.animation.core.AnimationState(off.y, v.y).animateDecay(this) { val to = within(Offset(off.x, value), zoom, w, h); off = to; if (to.y != value) cancelAnimation() } } }
+                            }
+                        }
                     }
                 }
                 .pointerInput(page) {
-                    detectVerticalDragGestures(onDragEnd = { if (dragY > 260f) Nav.pop(); dragY = 0f }, onDragCancel = { dragY = 0f }) { _, d -> if (zoom <= 1.01f) dragY = (dragY + d).coerceAtLeast(0f) }
+                    detectVerticalDragGestures(onDragStart = { back?.cancel() }, onDragEnd = { if (dragY > 260f) Nav.pop() else rise() }, onDragCancel = { rise() }) { _, d -> if (zoom <= 1.01f) dragY = (dragY + d).coerceAtLeast(0f) }
                 }
                 .pointerInput(page) {
                     detectTapGestures(
                         onTap = { controls = !controls },
-                        onDoubleTap = if (it0.video) null else { _ -> if (zoom > 1f) { zoom = 1f; off = Offset.Zero } else zoom = 2.5f },
+                        onDoubleTap = if (it0.video) null else { at ->
+                            // to the spot that was tapped, or back to the whole picture
+                            val z0 = zoom; val o0 = off; val z1 = if (zoom > 1f) 1f else 2.5f
+                            val spot = at - Offset(size.width / 2f, size.height / 2f)
+                            val o1 = if (z1 == 1f) Offset.Zero else within(spot - spot * z1, z1, size.width, size.height)
+                            glide?.cancel()
+                            glide = scope.launch { androidx.compose.animation.core.animate(0f, 1f, animationSpec = androidx.compose.animation.core.tween(220)) { t, _ -> zoom = z0 + (z1 - z0) * t; off = o0 + (o1 - o0) * t } }
+                        },
                         onLongPress = { if (it0.video) fast = true },
                         onPress = { tryAwaitRelease(); fast = false })
                 }, contentAlignment = Alignment.Center) {
@@ -433,17 +464,23 @@ fun GalleryScreen(items: List<GalleryItem>, start: Int) {
                         val low = remember(it0.src, mv) { Engine.isPreview(it0.src) }
                         if (low && current) LaunchedEffect(it0.src) { Native.downloadMedia(Ui.chatKey, it0.src) }
                         if (model != null && mv >= 0) {
-                            androidx.compose.runtime.key(low) { AsyncImage(model, null, zm, contentScale = ContentScale.Fit) }
+                            androidx.compose.runtime.key(low) { RetryImage(model, zm) }
                             if (low) CircularProgressIndicator(color = Color.White)
                         }
                         else { LaunchedEffect(it0.src) { Native.downloadMedia(Ui.chatKey, it0.src) }; CircularProgressIndicator(color = Color.White) }
                     }
                     else -> {
                         val url = if (mv >= 0) videoUrl(it0.src)?.let { u -> remember(u, current) { fetchedVideo(u)?.absolutePath ?: u } } else null
-                        if (current && url != null) VideoPlayer(url, emptyMap(), !paused, if (fast) 2f else 1f, video, zm,
-                            onError = { Toast.makeText(ctx, L("Could not play video"), Toast.LENGTH_SHORT).show() }, onEnd = { video.seek(0); paused = true; controls = true })
+                        // a video that does not start is tried twice more before it is given up
+                        var tries by remember(url) { mutableStateOf(0) }
+                        var dead by remember(url) { mutableStateOf(false) }
+                        if (current && url != null && !dead) androidx.compose.runtime.key(tries) {
+                            VideoPlayer(url, emptyMap(), !paused, if (fast) 2f else 1f, video, zm,
+                                onError = { if (tries < 2) tries++ else dead = true }, onEnd = { video.seek(0); paused = true; controls = true })
+                        }
+                        else if (current && dead) LoadFailed(L("Could not play video")) { tries = 0; dead = false }
                         else {
-                            imageModel(it0.src)?.let { m -> AsyncImage(m, null, zm, contentScale = ContentScale.Fit) }
+                            imageModel(it0.src)?.let { m -> RetryImage(m, zm) }
                             if (current) { LaunchedEffect(it0.src) { Native.downloadMedia(Ui.chatKey, it0.src) }; CircularProgressIndicator(color = Color.White) }
                         }
                     }
@@ -493,6 +530,34 @@ fun GalleryScreen(items: List<GalleryItem>, start: Int) {
 }
 
 private fun androidx.compose.ui.input.pointer.PointerInputChange.positionChanged() = position != previousPosition
+
+/** A picture that is asked for again by itself when it does not come, and says so instead of staying black. */
+@Composable
+private fun RetryImage(model: Any, modifier: Modifier) {
+    var tries by remember(model) { mutableStateOf(0) }
+    var failed by remember(model) { mutableStateOf(false) }
+    var shown by remember(model) { mutableStateOf(false) }
+    LaunchedEffect(model, failed) { if (failed && tries < 3) { delay(900L * (tries + 1)); failed = false; tries++ } }
+    // addresses copied out of a page may still carry "&amp;"; Reddit's preview host refuses some, the original then works
+    val data: Any = if (model is String) model.replace("&amp;", "&").let { u ->
+        if (tries >= 2 && "://preview.redd.it/" in u) u.substringBefore('?').replace("://preview.redd.it/", "://i.redd.it/") else u
+    } else model
+    val ctx = LocalContext.current
+    Box(contentAlignment = Alignment.Center) {
+        androidx.compose.runtime.key(tries) {
+            val request = coil.request.ImageRequest.Builder(ctx).data(data).apply { if (tries > 0) { addHeader("Accept", "image/*"); memoryCachePolicy(coil.request.CachePolicy.WRITE_ONLY); diskCachePolicy(coil.request.CachePolicy.WRITE_ONLY) } }.build()
+            AsyncImage(request, null, modifier, contentScale = ContentScale.Fit, onSuccess = { shown = true }, onError = { failed = true })
+        }
+        if (failed && tries >= 3) LoadFailed(L("Could not load")) { tries = 0; failed = false }
+        else if (!shown) CircularProgressIndicator(color = Color.White)
+    }
+}
+
+@Composable
+private fun LoadFailed(what: String, again: () -> Unit) = Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    Text(what, color = Color(0xFF9A9A9E), fontSize = 14.sp)
+    Text(L("Try again"), Modifier.clip(CircleShape).clickable(onClick = again).padding(horizontal = 18.dp, vertical = 10.dp), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+}
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
@@ -613,17 +678,22 @@ fun mimeOf(name: String): String = android.webkit.MimeTypeMap.getSingleton().get
 fun saveFile(ctx: Context, f: File, name: String, mime: String = mimeOf(name)): Boolean = runCatching {
     val image = mime.startsWith("image/"); val vid = mime.startsWith("video/")
     val dir = if (image) Environment.DIRECTORY_PICTURES else if (vid) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_DOWNLOADS
+    // files sorted into folders by their kind, when that is switched on
+    val folder = if (app.booper.data.Extra.flag("fileFolders") && !image && !vid) "Booper/" + when (name.substringAfterLast('.', "").lowercase()) {
+        "pdf" -> "PDF"; "doc", "docx", "txt", "odt", "rtf", "epub" -> "Documents"; "xls", "xlsx", "csv", "ods" -> "Tables"
+        "ppt", "pptx" -> "Slides"; "zip", "rar", "7z", "tar", "gz" -> "Archives"; "mp3", "m4a", "ogg", "opus", "wav", "flac" -> "Audio"; "apk" -> "Apps"; else -> "Other"
+    } else "Booper"
     if (Build.VERSION.SDK_INT >= 29) {
         val base = if (image) MediaStore.Images.Media.EXTERNAL_CONTENT_URI else if (vid) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Downloads.EXTERNAL_CONTENT_URI
         val cv = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
             put(MediaStore.MediaColumns.MIME_TYPE, mime)
-            put(MediaStore.MediaColumns.RELATIVE_PATH, "$dir/Booper")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "$dir/$folder")
         }
         val uri = ctx.contentResolver.insert(base, cv)!!
         ctx.contentResolver.openOutputStream(uri)!!.use { o -> f.inputStream().use { it.copyTo(o) } }
     } else {
-        @Suppress("DEPRECATION") val d = File(Environment.getExternalStoragePublicDirectory(dir), "Booper").apply { mkdirs() }
+        @Suppress("DEPRECATION") val d = File(Environment.getExternalStoragePublicDirectory(dir), folder).apply { mkdirs() }
         f.copyTo(File(d, name), overwrite = true)
     }
     true

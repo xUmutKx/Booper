@@ -130,7 +130,7 @@ fun DrawPhotoDialog(uri: Uri, onDismiss: () -> Unit, onDone: (Uri) -> Unit) {
     fun change(i: Int, f: (Ink.Words) -> Ink.Words) { all = all.mapIndexed { j, x -> if (j == i && x is Ink.Words) f(x) else x } }
     fun penWidth(b: Bitmap) = maxOf(b.width, b.height) * (0.002f + 0.028f * thick)
     fun textSize(b: Bitmap) = maxOf(b.width, b.height) * (0.02f + 0.13f * thick)
-    Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+    Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false)) {
         Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding()) {
             Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onDismiss) { Icon(Icons.Outlined.Close, L("Close"), tint = Color.White) }

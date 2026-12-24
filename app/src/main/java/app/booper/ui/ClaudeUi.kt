@@ -10,6 +10,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.widget.Toast
+import app.booper.engine.AiDrafts
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -404,15 +405,45 @@ internal fun readFile(ctx: Context, u: Uri): ClaudeFile? = runCatching {
     } else ClaudeFile(name, mime, raw)
 }.getOrNull()
 
+/** An attached file as a small picture of itself; a tap opens it. */
+@Composable
+internal fun FileThumb(f: ClaudeFile, size: Int, remove: (() -> Unit)? = null) {
+    val ctx = LocalContext.current
+    var big by remember { mutableStateOf(false) }
+    val picture = f.mime.startsWith("image/")
+    Box {
+        Box(Modifier.size(size.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFF161616)).clickable {
+            if (picture) big = true else runCatching {
+                val out = java.io.File(java.io.File(ctx.cacheDir, "media/claude").apply { mkdirs() }, f.name.substringAfterLast('/')); out.writeBytes(f.bytes); openFile(ctx, out, out.name)
+            }.onFailure { Toast.makeText(ctx, L("Did not work"), Toast.LENGTH_SHORT).show() }
+        }, contentAlignment = Alignment.Center) {
+            if (picture) coil.compose.AsyncImage(f.bytes, f.name, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+            else Column(Modifier.padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(Icons.Outlined.Description, null, Modifier.size(22.dp), tint = Dim)
+                Text(f.name, color = Color.White, fontSize = 10.sp, lineHeight = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (remove != null) Box(Modifier.align(Alignment.TopEnd).padding(3.dp).size(22.dp).clip(CircleShape).background(Color(0xCC000000)).clickable(onClick = remove), contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Close, L("Remove"), Modifier.size(14.dp), tint = Color.White) }
+    }
+    if (big) androidx.compose.ui.window.Dialog({ big = false }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize().background(Color.Black).clickable { big = false }) { coil.compose.AsyncImage(f.bytes, f.name, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Fit) }
+    }
+}
+
 /** One conversation with Claude, a Code session or Duet. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatKey: String = "", temp: Boolean = false, no: Long = 0) {
     val app = remember(accId) { ClaudeApp.of(accId) }
     val t = remember(accId, kind, id, temp, no) { app.talk(id, kind, org, temp, no) }
     val ctx = LocalContext.current; val scope = rememberCoroutineScope()
     DisposableEffect(t) { t.open(); if (chatKey.isNotEmpty()) Engine.seen(chatKey); onDispose { t.close(); app.keep(t) } }
-    var text by rememberSaveable(id) { mutableStateOf("") }
-    val files = remember { mutableStateListOf<ClaudeFile>() }
+    // what is not sent yet stays: also after leaving the chat or closing the app
+    val draft = if (temp) "" else "cl|$accId|$kind|" + id.ifEmpty { "new" }
+    var text by rememberSaveable(id) { mutableStateOf(if (draft.isEmpty()) "" else AiDrafts.text(draft)) }
+    val files = remember(draft) { mutableStateListOf<ClaudeFile>().apply { if (draft.isNotEmpty()) addAll(AiDrafts.files(draft)) } }
+    KeepDraft(draft, text, files)
+    var later by remember { mutableStateOf(false) }
     var sheet by remember { mutableStateOf("") }
     var env by rememberSaveable { mutableStateOf("") }; var repo by remember { mutableStateOf<ClaudeRepo?>(null) }; var branch by rememberSaveable { mutableStateOf("") }
     val fresh = t.id.isEmpty()
@@ -420,7 +451,14 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
     LaunchedEffect(app.environments) { if (env.isEmpty()) env = app.environments.firstOrNull()?.id.orEmpty() }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { l -> scope.launch(Dispatchers.IO) { l.take(10).forEach { u -> val f = readFile(ctx, u); withContext(Dispatchers.Main) { if (f != null) files += f else Toast.makeText(ctx, L("This file is too big"), Toast.LENGTH_SHORT).show() } } } }
     val list = rememberLazyListState()
-    val shown = t.items
+    // the same conversation of another account, when the two are merged
+    var join by remember(accId, kind, t.id) { mutableStateOf(ClaudeJoin.of(accId, kind, t.id)) }
+    val mate = remember(join?.acc, join?.id) { join?.let { ClaudeApp.of(it.acc).talk(it.id, kind, it.org) } }
+    DisposableEffect(mate) { mate?.open(); onDispose { mate?.let { it.close(); it.app.keep(it) } } }
+    var toMate by rememberSaveable(id) { mutableStateOf(false) }
+    var joining by remember { mutableStateOf("") }
+    val to = if (toMate && mate != null) mate else t
+    val shown = ClaudeJoin.merged(t, mate)
     // something shared from another app waits in the box until it is sent
     LaunchedEffect(Unit) {
         val sh = Ui.share ?: return@LaunchedEffect
@@ -442,6 +480,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                 val w = 3.dp.toPx(); val i = 7.dp.toPx(); val sz = androidx.compose.ui.geometry.Size(size.width - 2 * i, size.height - 2 * i); val o = androidx.compose.ui.geometry.Offset(i, i)
                 drawArc(Color(0xFF2A2A2A), 0f, 360f, false, o, sz, style = Stroke(w)); drawArc(if (part > 0.75f) Warn else Blue, -90f, 360f * part.coerceAtMost(1f), false, o, sz, style = Stroke(w, cap = StrokeCap.Round))
             }, contentAlignment = Alignment.Center) { Text("${(part * 100).toInt()}", color = Color.White, fontSize = 11.sp) } }
+            if (kind != "duet" && !(t.room > 0 && t.used * 10 > t.room * 6)) Round(Icons.Outlined.DataUsage, L("Usage")) { sheet = "usage" }
             if (kind == "code" && !fresh) Round(Icons.Outlined.Archive, L("Archive")) {
                 app.run { app.archive(row); withContext(Dispatchers.Main) { Nav.pop() } }
             }
@@ -457,12 +496,23 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                 }
             }
         }
-        if (t.problem.isNotBlank()) Problem(t.problem, { t.problem = ""; t.close(); t.open() }) { Nav.push(Screen.Login(accId)) }
+        if (t.moved && kind == "chat") Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFF1A0D0D)).padding(14.dp)) {
+            Text(L("Claude moved this chat to its new form and does not take messages for it here. You can go on in a new chat that gets this one as a file."), color = Color(0xFFFFB4B4), fontSize = 13.5.sp)
+            TextButton({
+                val last = t.items.lastOrNull { it is ClaudeItem.Said && it.failed } as? ClaudeItem.Said
+                val past = t.items.filter { it !== last }.mapNotNull { x -> when (x) { is ClaudeItem.Said -> "Me: " + x.text; is ClaudeItem.Answer -> "Claude: " + x.text; else -> null } }.joinToString("\n\n")
+                val next = "cl|$accId|chat|new"
+                AiDrafts.setText(next, last?.text.orEmpty())
+                AiDrafts.setFiles(next, listOf(ClaudeFile("previous-chat.txt", "text/plain", past.takeLast(150_000).toByteArray())) + last?.data.orEmpty())
+                Nav.replace(Screen.ClaudeTalk(accId, "chat", "", ""))
+            }) { Text(L("Go on in a new chat"), color = Color.White) }
+        }
+        else if (t.problem.isNotBlank()) Problem(t.problem, { t.problem = ""; t.close(); t.open() }) { Nav.push(Screen.Login(accId)) }
         else if (fresh && app.problem.isNotBlank()) Problem(app.problem, { app.run { if (kind == "code") app.loadPlaces() } }) { Nav.push(Screen.Login(accId)) }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(Modifier.fillMaxSize(), state = list, reverseLayout = true, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                if (t.working) item(key = "doing") { Doing(t) }
-                items(shown.asReversed(), key = { it.id }) { x -> ItemView(t, x, app) }
+                if (to.working) item(key = "doing") { Doing(to) }
+                items(shown.asReversed(), key = { it.first.app.accId + "|" + it.second.id }) { (who, x) -> ItemView(who, x, who.app) { q -> text = quoted(q, text) } }
                 if (t.older) item(key = "older") { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { TextButton({ t.more() }, enabled = !t.loading) { Text(L("Earlier messages"), color = Dim) } } }
                 if (shown.isEmpty()) item(key = "none") { Box(Modifier.fillMaxWidth().padding(vertical = 60.dp), contentAlignment = Alignment.Center) {
                     if (t.loading && t.problem.isBlank()) CircularProgressIndicator(Modifier.size(26.dp), color = Clay, strokeWidth = 2.dp) else Text(if (kind == "code") L("What should Claude build?") else if (fresh) L("What can I help with?") else L("No messages yet"), color = Dim, fontSize = 20.sp) } }
@@ -483,28 +533,42 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                 Tag(Icons.Outlined.Folder, repo?.full ?: L("No repository")) { sheet = "repo" }
                 if (repo != null) Tag(Icons.Outlined.Code, branch.ifBlank { repo!!.branch.ifBlank { L("Branch") } }) { sheet = "branch" }
             }
-            if (files.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { files.toList().forEach { f -> Tag(Icons.Outlined.Close, f.name) { files.remove(f) } } }
-            BasicTextField(text, { text = it }, Modifier.fillMaxWidth().heightIn(min = 26.dp, max = 190.dp).padding(horizontal = 12.dp, vertical = 8.dp), textStyle = TextStyle(color = Color.White, fontSize = 16.5.sp, lineHeight = 22.sp), cursorBrush = SolidColor(Clay),
-                decorationBox = { inner -> Box { if (text.isEmpty()) Text(if (kind == "code") (if (t.working) L("Add something while it works") else L("Tell Claude what to do")) else if (kind == "duet") L("Write to Duet") else L("Ask Claude"), color = Dim, fontSize = 16.5.sp); inner() } })
+            if (kind != "duet" && !temp) AccountPills(accId, join?.acc, toMate && mate != null, { toMate = false }, { other ->
+                when {
+                    join?.acc == other -> toMate = true
+                    fresh -> Nav.replace(Screen.ClaudeTalk(other, kind, "", ""))
+                    else -> joining = other
+                }
+            }) { ClaudeJoin.cut(accId, kind, t.id); join = null; toMate = false }
+            if (files.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { files.toList().forEach { f -> FileThumb(f, 72) { files.remove(f) } } }
+            PasteTarget({ u, _ -> scope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { readFile(ctx, u) }.getOrNull()?.let { f -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { files.add(f) } } } }, Modifier.fillMaxWidth()) {
+                BasicTextField(text, { text = it }, Modifier.fillMaxWidth().heightIn(min = 26.dp, max = 190.dp).padding(horizontal = 12.dp, vertical = 8.dp), textStyle = TextStyle(color = Color.White, fontSize = 16.5.sp, lineHeight = 22.sp), cursorBrush = SolidColor(Clay),
+                    decorationBox = { inner -> Box { if (text.isEmpty()) Text(if (kind == "code") (if (t.working) L("Add something while it works") else L("Tell Claude what to do")) else if (kind == "duet") L("Write to Duet") else L("Ask Claude"), color = Dim, fontSize = 16.5.sp); inner() } })
+            }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (kind != "duet") Round(Icons.Outlined.Add, L("Attach")) { pick.launch("*/*") }
                 val s = if (kind == "chat") "chat" else "code"
                 if (kind != "duet") {
                     val m = t.model.ifEmpty { app.model[s].orEmpty() }; val e = (if (kind == "chat") app.effort["chat"] else t.effort.ifEmpty { app.effort["code"] }).orEmpty()
-                    Row(Modifier.weight(1f, false).height(44.dp).clip(CircleShape).background(Color(0xFF161616)).clickable { sheet = "model" }.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    // the box takes all that is left, so that sending stands at the right edge
+                    Box(Modifier.weight(1f)) { Row(Modifier.height(44.dp).clip(CircleShape).background(Color(0xFF161616)).clickable { sheet = "model" }.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(if (m.isEmpty()) L("Model") else app.modelName(s, m), color = Color.White, fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         app.find(s, m)?.efforts?.firstOrNull { it.id == e }?.let { Text("  " + it.name, color = Dim, fontSize = 14.5.sp, maxLines = 1) }
-                    }
-                }
-                Spacer(Modifier.weight(0.01f))
-                if (t.working && kind != "duet") Round(Icons.Outlined.Stop, L("Stop")) { t.stop() }
-                val can = (text.isNotBlank() || files.isNotEmpty()) && !(kind == "chat" && t.working) && !(kind == "code" && fresh && (env.isEmpty() || t.loading))
-                if (can || !t.working) Box(Modifier.size(44.dp).clip(CircleShape).background(if (can) Color.White else Color(0xFF1E1E1E)).clickable(enabled = can) {
-                    if (t.send(text.trim(), files.toList(), env, repo, branch.ifBlank { repo?.branch.orEmpty() })) { text = ""; files.clear(); scope.launch { list.scrollToItem(0) } }
+                    } }
+                } else Spacer(Modifier.weight(1f))
+                if (to.working && kind != "duet") Round(Icons.Outlined.Stop, L("Stop")) { to.stop() }
+                val can = (text.isNotBlank() || files.isNotEmpty()) && !(kind == "chat" && to.working) && !(kind == "code" && fresh && (env.isEmpty() || t.loading))
+                if (can || !to.working) Box(Modifier.size(44.dp).clip(CircleShape).background(if (can) Color.White else Color(0xFF1E1E1E)).combinedClickable(onLongClick = { if (kind != "duet") later = true }) {
+                    if (can && to.send(text.trim(), files.toList(), env, repo, branch.ifBlank { repo?.branch.orEmpty() })) { text = ""; files.clear(); scope.launch { list.scrollToItem(0) } }
                 }, contentAlignment = Alignment.Center) { Icon(Icons.Outlined.ArrowUpward, L("Send"), tint = if (can) Color.Black else Dim) }
             }
         }
     }
+    if (later) AiScheduleSheet(AiTarget(to.app.accId, true, kind, to.id, to.org, to.title), text, files.toList(), { text = ""; files.clear() }) { later = false }
+    if (joining.isNotEmpty()) JoinPicker(joining, kind, t.title, t.repo, { r ->
+        val with = ClaudeJoin.Ref(joining, r.id, r.org)
+        ClaudeJoin.set(accId, kind, t.id, t.org, with); join = with; toMate = true; joining = ""
+    }, { val o = joining; joining = ""; Nav.replace(Screen.ClaudeTalk(o, kind, "", "")) }) { joining = "" }
     when (sheet) {
         "model" -> ModelSheet(app, t) { sheet = "" }
         "usage" -> UsageSheet(app, t) { sheet = "" }
@@ -592,22 +656,24 @@ private fun WorkView(w: ClaudeItem.Work, live: Boolean) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ItemView(t: ClaudeTalk, x: ClaudeItem, app: ClaudeApp) {
+private fun ItemView(t: ClaudeTalk, x: ClaudeItem, app: ClaudeApp, quote: (String) -> Unit) {
     val clip = LocalClipboardManager.current; val ctx = LocalContext.current
     fun copy(s: String) { clip.setText(AnnotatedString(s)); Toast.makeText(ctx, L("Copied"), Toast.LENGTH_SHORT).show() }
     when (x) {
         is ClaudeItem.Said -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
             val look = aiLook(true)
-            Column(Modifier.widthIn(max = 320.dp).clip(look.shape).background(look.back).combinedClickable(onLongClick = { copy(x.text) }) { }.graphicsLayer { alpha = if (x.waiting) 0.6f else 1f }.padding(horizontal = 16.dp, vertical = 11.dp)) {
-                x.files.forEach { f -> Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Outlined.Description, null, Modifier.size(15.dp), tint = Dim); Spacer(Modifier.width(6.dp)); Text(f, color = Dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) } }
+            AiHold(x.text, app.accId + "|ai", quote, Modifier.widthIn(max = 320.dp).clip(look.shape).background(look.back).graphicsLayer { alpha = if (x.waiting) 0.6f else 1f }.padding(horizontal = 16.dp, vertical = 11.dp)) {
+                if (x.data.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { x.data.forEach { f -> FileThumb(f, 108) } }
+                x.files.filter { n -> x.data.none { it.name == n } }.forEach { f -> Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Outlined.Description, null, Modifier.size(15.dp), tint = Dim); Spacer(Modifier.width(6.dp)); Text(f, color = Dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) } }
                 var all by remember(x.id) { mutableStateOf(false) }
                 if (x.text.isNotBlank()) Text(remember(x.text) { markdownInline(x.text, Color(0xFF7FB2FF)) }, color = look.ink, fontSize = 16.sp, lineHeight = 22.sp, maxLines = if (all) Int.MAX_VALUE else 14, overflow = TextOverflow.Ellipsis)
                 if (!all && (x.text.length > 700 || x.text.count { it == '\n' } > 13)) Text(L("Show more"), Modifier.clickable { all = true }.padding(top = 6.dp), color = Dim, fontSize = 14.sp)
             }
+            if (x.waiting && !x.failed) Text(if (x.sent) L("Sent, waiting for Claude…") else L("Sending…"), Modifier.padding(top = 3.dp, end = 6.dp), color = Dim, fontSize = 12.sp)
             if (x.failed) Row(verticalAlignment = Alignment.CenterVertically) { Text(L("Not sent"), color = Minus, fontSize = 13.sp); TextButton({ t.retry(x) }) { Text(L("Try again"), color = Color.White) } }
         }
         is ClaudeItem.Answer -> Column(Modifier.fillMaxWidth()) {
-            AiAnswer(x.text)
+            AiHold(x.text, app.accId + "|ai", quote) { AiAnswer(x.text) }
             if (!x.live) Icon(Icons.Outlined.ContentCopy, L("Copy"), Modifier.padding(top = 4.dp).size(34.dp).clip(CircleShape).clickable { copy(x.text) }.padding(9.dp), tint = Color(0xFF6E6E72))
         }
         is ClaudeItem.Thought -> { var open by rememberSaveable(x.id) { mutableStateOf(false) }
@@ -615,6 +681,7 @@ private fun ItemView(t: ClaudeTalk, x: ClaudeItem, app: ClaudeApp) {
                 Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Outlined.Psychology, null, Modifier.size(17.dp), tint = Dim); Spacer(Modifier.width(9.dp)); Text(if (x.live) L("Thinking…") else L("Thought"), color = Dim, fontSize = 14.sp) }
                 if (open && x.text.isNotBlank()) Text(x.text, Modifier.padding(start = 26.dp, top = 6.dp), color = Dim, fontSize = 14.sp, lineHeight = 20.sp, fontStyle = FontStyle.Italic)
             } }
+        is ClaudeItem.Doc -> ArtifactCard(x.title, x.kind, x.body)
         is ClaudeItem.Work -> WorkView(x, t.working && t.items.lastOrNull { it !is ClaudeItem.Said || !it.waiting }?.id == x.id)
         is ClaudeItem.Note -> Text(x.text, Modifier.fillMaxWidth().padding(vertical = 2.dp), color = if (x.bad) Color(0xFFFF9C9C) else Dim, fontSize = 13.5.sp)
         is ClaudeItem.Ask -> Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Card).border(1.dp, Warn.copy(alpha = 0.5f), RoundedCornerShape(20.dp)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

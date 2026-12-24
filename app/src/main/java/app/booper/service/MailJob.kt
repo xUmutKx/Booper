@@ -19,7 +19,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 class MailJob : JobService() {
     private var work: Job? = null
     override fun onStartJob(p: JobParameters): Boolean {
-        work = CoroutineScope(Dispatchers.IO).launch { runCatching { withTimeoutOrNull(90_000) { MailWatch.look(true) } }; jobFinished(p, false) }
+        work = CoroutineScope(Dispatchers.IO).launch { runCatching { withTimeoutOrNull(90_000) { MailWatch.look(true); app.booper.engine.GitWatch.look() } }; jobFinished(p, false) }
         return true
     }
     override fun onStopJob(p: JobParameters): Boolean { work?.cancel(); return true }
@@ -30,7 +30,8 @@ class MailJob : JobService() {
         private fun arrange(c: Context) {
             val js = c.getSystemService(JobScheduler::class.java)
             // while the chats are kept connected anyway, their service looks for mail too, unless a longer pause was chosen
-            val needed = MailWatch.enabled && (MailWatch.minutes > 0 || !Prefs.v.backgroundSync || Store.accounts.value.isEmpty())
+            val mail = MailWatch.enabled && (MailWatch.minutes > 0 || !Prefs.v.backgroundSync || Store.accounts.value.isEmpty())
+            val needed = mail || app.booper.engine.GitWatch.on
             if (!needed) { js.cancel(ID); return }
             val every = MailWatch.minutes.coerceAtLeast(15) * 60_000L
             if (js.getPendingJob(ID)?.intervalMillis == every) return

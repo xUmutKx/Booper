@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,6 +24,9 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,7 +48,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.booper.engine.Engine
 
-/** A piece of an answer: [kind] is p, h1..h6, li, q, code, table or hr. */
+/** The text around is one selection already, so "select all" takes every paragraph of it. */
+internal val LocalWhole = androidx.compose.runtime.compositionLocalOf { false }
+private val picture = Regex("^!\\[([^\\]]*)]\\((https?://[^)\\s]+)[^)]*\\)$")
+
+/** A piece of an answer: [kind] is p, h1..h6, li, q, code, table, hr or img. */
 internal data class MdPart(val kind: String, val text: String, val mark: String = "", val deep: Int = 0, val rows: List<List<String>> = emptyList())
 
 internal fun markdownParts(src: String): List<MdPart> {
@@ -62,6 +70,7 @@ internal fun markdownParts(src: String): List<MdPart> {
                 out += MdPart("code", code.joinToString("\n"), t.drop(end.length).trim().substringBefore(' '))
             }
             l.isBlank() -> flush()
+            picture.matches(t.trimEnd()) -> { flush(); val m = picture.find(t.trimEnd())!!; out += MdPart("img", m.groupValues[2], m.groupValues[1]) }
             rule.matches(l) -> { flush(); out += MdPart("hr", "") }
             head.matches(t) -> { flush(); val m = head.find(t)!!; out += MdPart("h" + m.groupValues[1].length, m.groupValues[2]) }
             '|' in l && i + 1 < lines.size && '|' in lines[i + 1] && sep.matches(lines[i + 1]) -> {
@@ -82,24 +91,87 @@ internal fun markdownParts(src: String): List<MdPart> {
 
 private val inline = Regex("(`+)(.+?)\\1|\\*\\*(.+?)\\*\\*|__(.+?)__|~~(.+?)~~|\\[([^\\]\\n]+)]\\((https?://[^)\\s]+)[^)]*\\)|(https?://[^\\s<>)\\]]+)|(?<![\\w*])\\*([^*\\s][^*\\n]*?)\\*(?!\\w)|(?<!\\w)_([^_\\s][^_\\n]*?)_(?!\\w)", RegexOption.DOT_MATCHES_ALL)
 
-internal fun markdownInline(t: String, link: Color): AnnotatedString = buildAnnotatedString { marks(t, link, 0) }
-private fun AnnotatedString.Builder.marks(t: String, link: Color, deep: Int) {
+/** [open] takes a tapped link instead of the browser. */
+internal fun markdownInline(t: String, link: Color, open: ((String) -> Unit)? = null): AnnotatedString = buildAnnotatedString { marks(t, link, 0, open) }
+private fun AnnotatedString.Builder.marks(t: String, link: Color, deep: Int, open: ((String) -> Unit)? = null) {
     var at = 0
     fun url(u: String, name: AnnotatedString.Builder.() -> Unit) = withLink(LinkAnnotation.Clickable(u, TextLinkStyles(SpanStyle(color = link, textDecoration = TextDecoration.Underline))) {
-        runCatching { Engine.appContext().startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }) { name() }
+        if (open != null) open(u) else runCatching { Engine.appContext().startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }) { name() }
     if (deep < 4) inline.findAll(t).forEach { m ->
         append(t.substring(at, m.range.first)); at = m.range.last + 1
         val g = m.groups
         when {
             g[2] != null -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = Color(0xFF1C1C1C), color = Color(0xFFE8B49F), fontSize = 14.sp)) { append(g[2]!!.value.trim()) }
-            g[3] != null || g[4] != null -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { marks((g[3] ?: g[4])!!.value, link, deep + 1) }
-            g[5] != null -> withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) { marks(g[5]!!.value, link, deep + 1) }
+            g[3] != null || g[4] != null -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { marks((g[3] ?: g[4])!!.value, link, deep + 1, open) }
+            g[5] != null -> withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) { marks(g[5]!!.value, link, deep + 1, open) }
             g[6] != null -> url(g[7]!!.value) { append(g[6]!!.value) }
             g[8] != null -> { val u = g[8]!!.value.trimEnd('.', ',', ';', ':', '!', '?'); url(u) { append(u) }; append(g[8]!!.value.substring(u.length)) }
-            else -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { marks((g[9] ?: g[10])!!.value, link, deep + 1) }
+            else -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { marks((g[9] ?: g[10])!!.value, link, deep + 1, open) }
         }
     }
     append(t.substring(at))
+}
+
+@Composable
+private fun MdPicture(url: String, about: String) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var bad by remember(url) { mutableStateOf(false) }
+    if (bad) { Text(markdownInline("[" + about.ifBlank { url.substringAfterLast('/') } + "](" + url + ")", Color(0xFF7FB2FF)), fontSize = 14.sp); return }
+    val request = remember(url) {
+        val b = coil.request.ImageRequest.Builder(ctx).data(url)
+        // a picture inside a private repository is only given to who is signed in; the token goes to GitHub alone
+        if (url.startsWith("https://raw.githubusercontent.com/")) app.booper.engine.GitHub.me?.let { b.addHeader("Authorization", "token " + it.token) }
+        b.build()
+    }
+    coil.compose.AsyncImage(request, about, Modifier.fillMaxWidth().heightIn(max = 520.dp), contentScale = androidx.compose.ui.layout.ContentScale.Inside,
+        alignment = Alignment.CenterStart, onError = { bad = true })
+}
+
+/**
+ * A readme or issue of a GitHub repository as Markdown: its HTML put into Markdown's own words, and addresses
+ * that are relative to the repository made whole. Code blocks are left as they are.
+ */
+internal fun githubText(src: String, repo: String, ref: String, dir: String = ""): String {
+    val at = ref.ifBlank { "HEAD" }
+    fun whole(u: String, pic: Boolean): String {
+        if (u.startsWith("http") || u.startsWith("#") || u.startsWith("mailto:")) return u
+        val path = if (u.startsWith("/")) u.trimStart('/') else (if (dir.isEmpty()) "" else "$dir/") + u.removePrefix("./")
+        return if (pic) "https://raw.githubusercontent.com/$repo/$at/" + path.substringBefore('?') else "https://github.com/$repo/blob/$at/$path"
+    }
+    fun attr(tag: String, name: String) = Regex("\\b$name\\s*=\\s*(\"([^\"]*)\"|'([^']*)')", RegexOption.IGNORE_CASE).find(tag)?.let { it.groupValues[2].ifEmpty { it.groupValues[3] } }.orEmpty()
+    val i = RegexOption.IGNORE_CASE
+    fun plain(part: String): String {
+        var s = part.replace(Regex("<!--.*?-->", RegexOption.DOT_MATCHES_ALL), "")
+        s = s.replace(Regex("<img\\b[^>]*>", i)) { m -> val u = attr(m.value, "src"); if (u.isEmpty()) "" else "![" + attr(m.value, "alt").replace("]", "") + "](" + u + ")" }
+        // a badge or picture that is a link is shown as the picture
+        s = s.replace(Regex("\\[\\s*(!\\[[^\\]]*]\\([^)]*\\))\\s*]\\([^)]*\\)")) { it.groupValues[1] }
+        s = s.replace(Regex("<a\\b[^>]*>(.*?)</a>", setOf(i, RegexOption.DOT_MATCHES_ALL))) { m ->
+            val u = attr(m.value.substringBefore('>') + ">", "href"); val inner = m.groupValues[1].trim()
+            if (u.isEmpty() || inner.isEmpty() || inner.startsWith("![")) inner else "[$inner]($u)"
+        }
+        s = s.replace(Regex("<h([1-6])\\b[^>]*>(.*?)</h\\1>", setOf(i, RegexOption.DOT_MATCHES_ALL))) { m -> "\n\n" + "#".repeat(m.groupValues[1].toInt()) + " " + m.groupValues[2].trim().replace('\n', ' ') + "\n\n" }
+        s = s.replace(Regex("<summary\\b[^>]*>(.*?)</summary>", setOf(i, RegexOption.DOT_MATCHES_ALL))) { "\n**" + it.groupValues[1].trim() + "**\n" }
+        s = s.replace(Regex("<br\\s*/?>", i), "\n").replace(Regex("<li\\b[^>]*>", i), "\n- ").replace(Regex("<hr\\b[^>]*>", i), "\n---\n")
+        s = s.replace(Regex("</?(b|strong)>", i), "**").replace(Regex("</?(i|em)>", i), "*").replace(Regex("</?(code|kbd|tt)>", i), "`")
+        s = s.replace(Regex("</(p|div|tr|ul|ol|table|details|blockquote)>", i), "\n\n").replace(Regex("</(td|th)>", i), "\n")
+        s = s.replace(Regex("</?(p|div|span|a|sub|sup|picture|source|table|thead|tbody|tr|td|th|ul|ol|li|details|blockquote|center|font|video)\\b[^>]*>", i), "")
+        s = s.replace("&nbsp;", " ").replace("&middot;", "·").replace("&bull;", "•").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&")
+        // relative addresses of pictures and links
+        s = s.replace(Regex("(!?)\\[([^\\]\\n]*)]\\(\\s*<?([^)\\s>]+)>?([^)]*)\\)")) { m -> val pic = m.groupValues[1] == "!"; "${m.groupValues[1]}[${m.groupValues[2]}](${whole(m.groupValues[3], pic)})" }
+        // every picture gets a line of its own, and HTML's indentation is not a code block
+        return s.lines().joinToString("\n") { l ->
+            if (l.trimStart().startsWith("|")) l else l.replace(Regex("!\\[[^\\]]*]\\(https?://[^)\\s]+\\)")) { "\n" + it.value + "\n" }.let { x -> if (x.trimStart().startsWith("![") || x.trimStart().startsWith("#")) x.trimStart() else x }
+        }
+    }
+    val out = StringBuilder(); val normal = StringBuilder(); var fence = ""
+    for (l in src.replace("\r", "").split('\n')) {
+        val t = l.trimStart()
+        if (fence.isEmpty() && (t.startsWith("```") || t.startsWith("~~~"))) { out.append(plain(normal.toString())); normal.setLength(0); fence = t.take(3); out.append('\n').append(l).append('\n') }
+        else if (fence.isNotEmpty()) { out.append(l).append('\n'); if (t.startsWith(fence)) fence = "" }
+        else normal.append(l).append('\n')
+    }
+    out.append(plain(normal.toString()))
+    return out.toString()
 }
 
 @Composable
@@ -110,7 +182,8 @@ fun CodeBlock(text: String, lang: String = "") {
             Text(lang, Modifier.weight(1f), color = Color(0xFF8A8A8E), fontSize = 12.sp)
             Icon(Icons.Outlined.ContentCopy, L("Copy"), Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).clickable { clip.setText(AnnotatedString(text)) }.padding(8.dp), tint = Color(0xFF8A8A8E))
         }
-        SelectionContainer { Text(text, Modifier.horizontalScroll(rememberScrollState()).padding(start = 14.dp, end = 14.dp, bottom = 12.dp), color = Color(0xFFE4E4E4), fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 18.sp, softWrap = false) }
+        val code = @Composable { Text(text, Modifier.horizontalScroll(rememberScrollState()).padding(start = 14.dp, end = 14.dp, bottom = 12.dp), color = Color(0xFFE4E4E4), fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 18.sp, softWrap = false) }
+        if (LocalWhole.current) code() else SelectionContainer { code() }
     }
 }
 
@@ -123,10 +196,11 @@ fun MarkdownText(src: String, size: Float = 16f, color: Color = Color.White) {
             val t = if (p.kind == "code" || p.kind == "table") AnnotatedString("") else remember(p.text) { markdownInline(p.text, link) }
             when (p.kind) {
                 "code" -> CodeBlock(p.text, p.mark)
+                "img" -> MdPicture(p.text, p.mark)
                 "hr" -> Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).height(1.dp).background(Color(0xFF2A2A2A)))
                 "li" -> Row(Modifier.padding(start = (p.deep * 16).dp)) {
                     Text(p.mark, Modifier.width(if (p.mark == "•") 18.dp else 28.dp), color = Color(0xFF9A9A9E), fontSize = size.sp, lineHeight = (size * 1.45f).sp)
-                    SelectionContainer { Text(t, color = color, fontSize = size.sp, lineHeight = (size * 1.45f).sp) }
+                    Pickable { Text(t, color = color, fontSize = size.sp, lineHeight = (size * 1.45f).sp) }
                 }
                 "q" -> Text(t, Modifier.border(0.dp, Color.Transparent).padding(start = 14.dp), color = Color(0xFFB5B5B9), fontStyle = FontStyle.Italic, fontSize = size.sp, lineHeight = (size * 1.45f).sp)
                 "table" -> Column(Modifier.horizontalScroll(rememberScrollState()).clip(RoundedCornerShape(12.dp)).border(1.dp, Color(0xFF2A2A2A), RoundedCornerShape(12.dp))) {
@@ -136,9 +210,12 @@ fun MarkdownText(src: String, size: Float = 16f, color: Color = Color.White) {
                         (0 until n).forEach { c -> Text(markdownInline(row.getOrElse(c) { "" }, link), Modifier.width(wide[c].dp).padding(horizontal = 12.dp, vertical = 8.dp), color = color, fontSize = 14.sp, fontWeight = if (r == 0) FontWeight.SemiBold else FontWeight.Normal) }
                     } }
                 }
-                "p" -> SelectionContainer { Text(t, color = color, fontSize = size.sp, lineHeight = (size * 1.45f).sp) }
+                "p" -> Pickable { Text(t, color = color, fontSize = size.sp, lineHeight = (size * 1.45f).sp) }
                 else -> { val big = when (p.kind) { "h1" -> 1.45f; "h2" -> 1.28f; "h3" -> 1.14f; else -> 1.04f }; Text(t, Modifier.padding(top = 4.dp), color = color, fontWeight = FontWeight.Bold, fontSize = (size * big).sp, lineHeight = (size * big * 1.3f).sp) }
             }
         }
     }
 }
+
+@Composable
+private fun Pickable(content: @Composable () -> Unit) { if (LocalHold.current || LocalWhole.current) content() else SelectionContainer { content() } }

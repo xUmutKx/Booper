@@ -78,6 +78,8 @@ internal class IgPerson(o: JSONObject) {
     val private = o.optBoolean("private"); val verified = o.optBoolean("verified")
     val following = o.optBoolean("following"); val requested = o.optBoolean("requested"); val followsMe = o.optBoolean("followsMe")
     val bio: String = o.optString("bio"); val link: String = o.optString("link")
+    /** Every link with its title; the title may be empty. */
+    val links: List<Pair<String, String>> = o.optJSONArray("links")?.let { a -> (0 until a.length()).map { a.getJSONObject(it).let { l -> l.optString("url") to l.optString("title") } } } ?: listOf(link to "").filter { link.isNotBlank() }
     val posts = o.optLong("posts"); val followers = o.optLong("followers"); val follows = o.optLong("follows")
     /** How the user and this person are connected, in words. */
     fun relation() = listOfNotNull(
@@ -119,6 +121,14 @@ private val pages = object : LinkedHashMap<String, ProfilePage>(8, 0.75f, true) 
     override fun removeEldestEntry(e: MutableMap.MutableEntry<String, ProfilePage>?) = size > 6
 }
 
+/** A deleted post leaves the opened profiles, and the page that shows only it closes. */
+internal fun igForget(id: String) {
+    val listed = pages.values.any { v -> v.posts.any { it.id == id } }
+    pages.values.forEach { v -> v.posts.removeAll { it.id == id } }
+    if (igOpened?.first == id) igOpened = null
+    if (!listed && Nav.top is Screen.IgPost) Nav.pop()
+}
+
 /** An Instagram account inside Booper: who it is, whether you follow it, its stories and posts. Looking leaves no trace. */
 @Composable
 fun IgProfileScreen(accId: String, user: String) {
@@ -132,7 +142,7 @@ fun IgProfileScreen(accId: String, user: String) {
     var editing by remember { mutableStateOf(false) }
     var reload by remember { mutableStateOf(0) }
     var mine by remember { mutableStateOf(false) }
-    LaunchedEffect(accId, user) { mine = withContext(Dispatchers.IO) { runCatching { JSONObject(Native.igMe(accId)).optString("user") == user }.getOrDefault(false) } }
+    LaunchedEffect(accId, user) { mine = withContext(Dispatchers.IO) { runCatching { JSONObject(Native.igMe(accId)).also { ownCache.value += accId to (it.optString("user") to it.optString("pic")) }.optString("user") == user }.getOrDefault(false) } }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val closed = page.person?.let { it.private && !it.following && it.user != Store.account(accId)?.name } == true
     LaunchedEffect(page, reload) {
@@ -180,7 +190,7 @@ fun IgProfileScreen(accId: String, user: String) {
                             Text(p.relation(), Modifier.padding(start = 8.dp).border(1.dp, MaterialTheme.colorScheme.outline, CircleShape).padding(horizontal = 8.dp, vertical = 1.dp), fontSize = 11.sp, maxLines = 1)
                         }
                         if (p.bio.isNotBlank()) Text(p.bio, fontSize = 14.sp)
-                        if (p.link.isNotBlank()) Text(linkified(p.link), fontSize = 14.sp)
+                        p.links.forEach { (url, title) -> if (title.isNotBlank()) Text(title, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant); Text(linkified(url), fontSize = 14.sp) }
                         if (mine) androidx.compose.material3.OutlinedButton({ editing = true }, Modifier.fillMaxWidth().padding(top = 8.dp)) { Text(L("Edit profile")) }
                     } else if (page.err.isBlank()) Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                     if (page.kept.isNotEmpty()) androidx.compose.foundation.lazy.LazyRow(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -217,7 +227,11 @@ fun IgProfileScreen(accId: String, user: String) {
     val st = page.story
     if (showStory && st != null) StoryViewer(listOf(st), 0) { showStory = false }
     opened?.let { g -> StoryViewer(listOf(g), 0) { opened = null } }
-    if (editing) IgEditDialog(accId) { changed -> editing = false; if (changed) reload++ }
+    if (editing) IgEditDialog(accId) { changed, name ->
+        editing = false
+        // under a new username the page has another address
+        if (name.isNotBlank() && name != user) { pages.remove("$accId|$user"); ownCache.value -= accId; Nav.replace(Screen.IgProfile(accId, name)) } else if (changed) reload++
+    }
     val who = page.person
     follows?.let { kind -> if (who != null) FollowSheet(accId, who.id, kind) { follows = null } }
 }
