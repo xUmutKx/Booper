@@ -336,6 +336,8 @@ private const val SWIPE_AT = 0.22f
 
 @Composable
 fun InboxScreen() {
+    val ringsOn by Prefs.s.collectAsState()
+    if (ringsOn.inboxRings) RingsKeeper()
     val groups by LocalGroups.all.collectAsState()
     androidx.activity.compose.BackHandler(Ui.space == HiddenVault.SPACE) { HiddenVault.close() }
     // back from a space, locked chats among them, or from a filter returns to the inbox instead of leaving the app
@@ -727,6 +729,7 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
             { if (Ui.selected.isNotEmpty()) Ui.toggle(c.key) else Ui.sheetFor = c.key }) { if (c.group && gsrc == null) GroupHead(c.key, 44.dp) else Avatar(gsrc, c.name(), 44.dp, acc?.network, m.locked, true, c.accountId) }) {
             if (c.group && gsrc == null) GroupHead(c.key, av)
             else Avatar(gsrc, c.name(), av, acc?.network, m.locked, s.netBadges, c.accountId)
+            if (s.inboxRings && ringed(c)) Box(Modifier.matchParentSize().border(2.dp, androidx.compose.ui.graphics.Brush.sweepGradient(listOf(Color(0xFFFEDA75), Color(0xFFFA7E1E), Color(0xFFD62976), Color(0xFF962FBF), Color(0xFFFEDA75))), CircleShape))
             if (!c.group) OnlineDot(listOf(c.key), 14.dp, Modifier.align(Alignment.TopEnd))
             if (c.key in Ui.selected) Icon(Icons.Outlined.CheckCircle, null, Modifier.align(Alignment.BottomStart).size(22.dp).clip(CircleShape).background(Color.Black), tint = Color.White)
         }

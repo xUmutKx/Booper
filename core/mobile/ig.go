@@ -67,6 +67,7 @@ type igSession struct {
 }
 
 type igAccount struct {
+	handles map[string]string // one-to-one thread -> the other's username, which stories and notes go by
 	cursors map[string]string // oldest message of a page -> where the page before it begins
 	id      string
 	mu      sync.Mutex
@@ -550,6 +551,16 @@ func (a *igAccount) thread(th map[string]any) (jChat, []jMsg, bool) {
 		}
 	}
 	title := str(th["thread_title"])
+	if len(users) == 1 {
+		if h := str(obj(users[0])["username"]); h != "" {
+			a.mu.Lock()
+			if a.handles == nil {
+				a.handles = map[string]string{}
+			}
+			a.handles[id] = h
+			a.mu.Unlock()
+		}
+	}
 	group := th["is_group"] == true
 	if !group && len(users) == 1 {
 		a.mu.Lock()
@@ -1491,4 +1502,13 @@ func igShortToID(code string) string {
 		id = id*64 + uint64(i)
 	}
 	return strconv.FormatUint(id, 10)
+}
+
+// IgHandles tells which username stands behind each one-to-one thread seen so far, as JSON.
+func IgHandles(acc string) string {
+	a := igEnsure(acc)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	b, _ := json.Marshal(a.handles)
+	return string(b)
 }

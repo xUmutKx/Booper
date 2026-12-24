@@ -478,6 +478,7 @@ fun StoriesRow(instagram: Boolean = false) {
 
     val left = instant.associateBy { it.who.lowercase() }.toMutableMap()
     val says = told.filter { !it.mine }.associateBy { it.user.lowercase() }.toMutableMap()
+    hiddenStories().forEach { says.remove(it.lowercase()) }
     fun note(g: StoryGroup) = if (g.network == app.booper.data.Network.INSTAGRAM) says.remove(g.who.lowercase()) else null
     val line = (groups.map { g -> Circle(g.who, g, if (g.network == app.booper.data.Network.INSTAGRAM) left.remove(g.who.lowercase()) else null, note(g)) } +
         left.values.toList().map { g -> Circle(g.who, null, g, note(g)) }).let { l ->
@@ -536,3 +537,35 @@ fun StoriesRow(instagram: Boolean = false) {
         }
     }
 }
+
+/** For the rings in the inbox: usernames and names with a story not looked at yet, or a song up. Muted ones are not among them. */
+private val handles = mutableStateOf(mapOf<String, String>())
+private val rings = mutableStateOf(setOf<String>())
+private var ringsAt = 0L
+/** Kept once by the inbox, not by each row: Instagram is asked no more often than every ten minutes, and looking at the tray tells nobody anything. */
+@Composable
+internal fun RingsKeeper() {
+    val msgs by Store.messages.collectAsState()
+    val chats by Store.chats.collectAsState()
+    val accs by Store.accounts.collectAsState()
+    val ids = accs.filter { it.enabled && it.network == app.booper.data.Network.INSTAGRAM }.map { it.id }
+    var ig by igStoryCache
+    LaunchedEffect(ids) {
+        if (ids.isEmpty() || System.currentTimeMillis() - ringsAt < 10 * 60_000L) return@LaunchedEffect
+        ringsAt = System.currentTimeMillis()
+        val stories = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { igStoryGroups() }
+        if (stories.isNotEmpty()) ig = stories
+        readNotes(ids.first())
+    }
+    LaunchedEffect(ids, chats.size, msgs.size) {
+        handles.value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            ids.flatMap { a -> val o = org.json.JSONObject(app.booper.engine.Native.igHandles(a)); o.keys().asSequence().map { "$a|$it" to o.getString(it).lowercase() }.toList() }.toMap()
+        }
+    }
+    val hidden = hiddenStories().map { it.lowercase() }.toSet()
+    val songs = singing()
+    val seenCount = seenItems.size
+    LaunchedEffect(msgs, ig, seenCount, hidden, songs) { rings.value = (storyGroups() + ig).filter { !it.seen }.map { it.who.lowercase() }.toSet() + songs - hidden }
+}
+/** Whether the face of this chat gets the ring. */
+internal fun ringed(c: app.booper.data.Chat) = !c.group && rings.value.let { it.isNotEmpty() && (handles.value[c.key] in it || c.title.lowercase() in it) }
