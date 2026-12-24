@@ -1,6 +1,28 @@
 package app.booper.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.runtime.getValue
@@ -16,7 +38,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -63,7 +84,7 @@ internal object ClaudeJoin {
         if (b == null) return a.items.map { a to it }
         fun timed(t: ClaudeTalk): List<Triple<Long, ClaudeTalk, ClaudeItem>> {
             var at = 0L
-            return t.items.map { x -> when (x) { is ClaudeItem.Said -> at = x.at; is ClaudeItem.Answer -> at = x.at; else -> {} }; Triple(at, t, x) }
+            return t.items.map { x -> when (x) { is ClaudeItem.Said -> if (x.at > 0) at = x.at; is ClaudeItem.Answer -> if (x.at > 0) at = x.at; else -> {} }; Triple(at, t, x) }
         }
         return (timed(a) + timed(b)).sortedBy { it.first }.map { it.second to it.third }
     }
@@ -92,18 +113,65 @@ internal fun AccountPills(accId: String, mate: String?, toMate: Boolean, onSelf:
 }
 
 /** Which conversation of the other account is the same one as this. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-internal fun JoinPicker(other: String, kind: String, title: String, pick: (ClaudeRow) -> Unit, fresh: () -> Unit, close: () -> Unit) {
+internal fun JoinPicker(other: String, kind: String, title: String, repo: String = "", pick: (ClaudeRow) -> Unit, fresh: () -> Unit, close: () -> Unit) {
     val app = ClaudeApp.of(other)
     LaunchedEffect(other) { app.run { if (kind == "code") app.loadSessions() else app.loadChats() } }
-    val rows = (if (kind == "code") app.sessions else app.chats).filter { it.kind == kind }.sortedByDescending { it.title.equals(title, true) }
-    AlertDialog(close, { TextButton(close) { Text(L("Close")) } }, containerColor = Color.Black,
-        title = { Text(L("Merge with a chat of %s").format(ClaudeJoin.name(other)), fontSize = 18.sp) },
-        dismissButton = { TextButton(fresh) { Text(L("New chat")) } },
-        text = {
-            Column(Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
-                if (rows.isEmpty()) Text(if (app.busy) L("Loading…") else L("Nothing here yet"), color = Color.Gray)
-                rows.take(60).forEach { r -> Text(r.title.ifBlank { L("Chat") }, Modifier.fillMaxWidth().clickable { pick(r) }.padding(vertical = 11.dp), maxLines = 2, fontSize = 15.sp) }
+    var q by remember { mutableStateOf("") }
+    // the same name, then the same repository, come first
+    fun like(r: ClaudeRow) = if (title.isNotBlank() && r.title.equals(title, true)) 2 else if (repo.isNotBlank() && r.repo.equals(repo, true)) 1 else 0
+    val rows = (if (kind == "code") app.sessions else app.chats).filter { it.kind == kind && (q.isBlank() || it.title.contains(q.trim(), true) || it.sub.contains(q.trim(), true)) }.sortedByDescending { like(it) }
+    val dim = Color(0xFF8E8E93); val card = Color(0xFF111111); val line = Color(0xFF242424); val clay = Color(0xFFD97757)
+    ModalBottomSheet(close, containerColor = Color.Black, contentColor = Color.White, sheetState = rememberModalBottomSheetState(true)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+            // the two accounts that become one conversation
+            Row(Modifier.fillMaxWidth().padding(bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(width = 66.dp, height = 44.dp)) {
+                    Box(Modifier.size(44.dp).clip(CircleShape).background(clay), contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Link, null, tint = Color.White) }
+                    Box(Modifier.align(Alignment.CenterEnd).size(44.dp).border(3.dp, Color.Black, CircleShape).padding(3.dp).clip(CircleShape).background(Color(0xFF2A2A2A)), contentAlignment = Alignment.Center) {
+                        Text(ClaudeJoin.name(other).take(1).uppercase(), color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold) }
+                }
+                Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                    Text(L("Merge with a chat of %s").format(ClaudeJoin.name(other)), fontSize = 18.sp, fontWeight = FontWeight.SemiBold, lineHeight = 22.sp)
+                    if (title.isNotBlank()) Text(title, color = dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
-        })
+            Row(Modifier.fillMaxWidth().clip(CircleShape).background(card).border(1.dp, line, CircleShape).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.Search, null, Modifier.size(19.dp), tint = dim)
+                BasicTextField(q, { q = it }, Modifier.weight(1f).padding(start = 10.dp), singleLine = true, textStyle = TextStyle(color = Color.White, fontSize = 15.sp), cursorBrush = SolidColor(Color.White),
+                    decorationBox = { inner -> Box { if (q.isEmpty()) Text(L("Search"), color = dim, fontSize = 15.sp); inner() } })
+            }
+            LazyColumn(Modifier.fillMaxWidth().padding(top = 10.dp).heightIn(max = 460.dp), verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
+                item(key = "new") {
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).border(1.dp, line, RoundedCornerShape(18.dp)).clickable(onClick = fresh).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(42.dp).clip(RoundedCornerShape(13.dp)).background(Color.White), contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Add, null, tint = Color.Black) }
+                        Text(if (kind == "code") L("New session") else L("New chat"), Modifier.padding(start = 12.dp), fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+                if (rows.isEmpty()) item(key = "none") { Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                    if (app.busy) CircularProgressIndicator(Modifier.size(24.dp), color = clay, strokeWidth = 2.dp) else Text(app.problem.ifBlank { L("Nothing here yet") }, color = dim) } }
+                items(rows.take(80), key = { it.id }) { r ->
+                    val best = like(r) > 0
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(card).border(1.dp, if (best) clay else line, RoundedCornerShape(18.dp)).clickable { pick(r) }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(42.dp).clip(RoundedCornerShape(13.dp)).background(tint(r.repo.ifBlank { r.title })), contentAlignment = Alignment.Center) {
+                            Text(r.repo.substringAfter('/').ifBlank { r.title }.trim().take(1).uppercase(), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            // the owner's picture on GitHub lies over the letter once it is there
+                            if (r.repo.contains('/')) coil.compose.AsyncImage("https://github.com/" + r.repo.substringBefore('/') + ".png?size=120", null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                        }
+                        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                            Text(r.title.ifBlank { L("Chat") }, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (r.sub.isNotBlank()) Text(r.sub, color = dim, fontSize = 13.sp, maxLines = 2, lineHeight = 17.sp, overflow = TextOverflow.Ellipsis)
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            if (r.at > 0) Text(stamp(r.at), color = dim, fontSize = 12.sp)
+                            if (r.state == "working") Text(L("Working…"), color = clay, fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
+/** A quiet colour that stays with a name. */
+private fun tint(n: String) = Color.hsv(((n.hashCode() % 360) + 360) % 360f, 0.45f, 0.45f)

@@ -103,7 +103,8 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 internal data class FeedMedia(val url: String, val video: Boolean)
-internal data class FeedPost(val id: String, val user: String, val pic: String, val caption: String, val likes: Long, val ts: Long, val media: List<FeedMedia>, val net: Network = Network.INSTAGRAM, val extra: String = "", val link: String = "", val nsfw: Boolean = false, val flair: String = "", val spoiler: Boolean = false, val site: String = "", val joined: Boolean = false, val suggested: Boolean = false, /** Its number on the own Lemmy server; 0 for the other networks. */ val lemmy: Long = 0)
+internal data class FeedPost(val id: String, val user: String, val pic: String, val caption: String, val likes: Long, val ts: Long, val media: List<FeedMedia>, val net: Network = Network.INSTAGRAM, val extra: String = "", val link: String = "", val nsfw: Boolean = false, val flair: String = "", val spoiler: Boolean = false, val site: String = "", val joined: Boolean = false, val suggested: Boolean = false, /** Its number on the own Lemmy server; 0 for the other networks. */ val lemmy: Long = 0,
+    /** The little pictures of its flair: "code<tab>address" on each line. */ val marks: String = "")
 
 /** Social tab: posts of the people you follow (Instagram), loaded on demand, nothing is marked as seen. */
 /** The accounts of a network Social can show; the chosen one is kept, else it is the first. */
@@ -446,6 +447,51 @@ private suspend fun savePost(p: FeedPost, on: Boolean): Boolean =
     if (p.net == Network.REDDIT) redditPost(if (on) "save" else "unsave", "id=" + p.id)
     else withContext(Dispatchers.IO) { val acc = igAcc(); acc != null && runCatching { Native.igSave(acc, p.id, on) }.isSuccess }
 
+/** A code that stands for a little picture, such as :DC1: or :a1:. */
+private val flairCode = Regex(""":(?=[\w-]*[A-Za-z])[\w-]+:""")
+private fun flairMarks(rich: org.json.JSONArray?): String = if (rich == null) "" else (0 until rich.length()).mapNotNull { rich.optJSONObject(it) }
+    .filter { it.optString("e") == "emoji" && it.optString("u").startsWith("http") }.joinToString("\n") { it.optString("a") + "\t" + unesc(it.optString("u")) }
+/** A flair in pieces: words, and pictures (second is their address). A code nobody has a picture for is left out. */
+private fun flairParts(text: String, marks: String): List<Pair<String, String?>> {
+    val map = marks.lines().filter { '\t' in it }.associate { it.substringBefore('\t') to it.substringAfter('\t') }
+    val out = ArrayList<Pair<String, String?>>(); var at = 0
+    fun words(s: String) { if (s.isNotBlank()) out.add(s.trim() to null) }
+    flairCode.findAll(text).forEach { m -> words(text.substring(at, m.range.first)); map[m.value]?.let { out.add(m.value to it) }; at = m.range.last + 1 }
+    words(text.substring(at))
+    return out
+}
+@Composable
+private fun FlairRow(parts: List<Pair<String, String?>>, modifier: Modifier = Modifier) = Row(modifier, horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+    parts.forEach { (t, pic) ->
+        if (pic != null) AsyncImage(pic, null, Modifier.size(16.dp), contentScale = ContentScale.Fit)
+        else Text(t, Modifier.weight(1f, fill = false), fontSize = 12.sp, lineHeight = 14.sp, fontWeight = FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** A picture in a text: a sticker is drawn small. */
+internal class TextPic(val url: String, val small: Boolean, val ratio: Float)
+private val picCode = Regex("""!\[[^\]]*]\(([^)\s]+)[^)]*\)""")
+private val picLink = Regex("""(?:\[[^\]]*]\()?(https://(?:preview|i)\.redd\.it/[\w-]+\.(?:jpe?g|png|gif|webp)[^\s)]*)\)?""")
+/** Takes the pictures and stickers out of a text of Reddit: what is left of it, and them. */
+private fun textPics(raw: String, meta: JSONObject?): Pair<String, List<TextPic>> {
+    if ("](" !in raw && "redd.it/" !in raw) return raw to emptyList()
+    val out = ArrayList<TextPic>()
+    fun put(key: String): Boolean {
+        val m = meta?.optJSONObject(key); val s = m?.optJSONObject("s")
+        val url = unesc(s?.optString("u").orEmpty().ifBlank { s?.optString("gif").orEmpty() })
+            .ifBlank { if (key.startsWith("giphy|")) "https://media.giphy.com/media/" + key.split('|')[1] + "/giphy.gif" else if (key.startsWith("http")) key else "" }
+        if (url.isBlank()) return key.startsWith("emote|")
+        if (out.none { it.url == url }) out.add(TextPic(url, key.startsWith("emote|"), s?.let { val x = it.optInt("x"); val y = it.optInt("y"); if (x > 0 && y > 0) x.toFloat() / y else 0f } ?: 0f))
+        return true
+    }
+    var t = picCode.replace(raw) { if (put(it.groupValues[1])) "" else it.value }
+    t = picLink.replace(t) { m ->
+        val id = m.groupValues[1].substringAfter("redd.it/").substringBefore('.')
+        if (meta?.optJSONObject(id) != null) put(id) else put(unesc(m.groupValues[1])); ""
+    }
+    return t.trim() to out
+}
+
 /** The posts of a Reddit listing and where it goes on. */
 private fun redditPosts(json: String): Pair<List<FeedPost>, String> {
     val root = JSONObject(json).getJSONObject("data")
@@ -453,6 +499,9 @@ private fun redditPosts(json: String): Pair<List<FeedPost>, String> {
     for (i in 0 until ch.length()) {
         val d = ch.getJSONObject(i).getJSONObject("data")
         val media = ArrayList<FeedMedia>()
+        val shot = d.optJSONObject("preview")?.optJSONArray("images")?.optJSONObject(0)?.optJSONObject("source")
+        fun shape(x: Int, y: Int) { if (x > 0 && y > 0) mediaRatios.putIfAbsent(d.optString("name"), (x.toFloat() / y).coerceIn(0.66f, 1.91f)) }
+        val (body, inText) = textPics(d.optString("selftext"), d.optJSONObject("media_metadata"))
         val rv = d.optJSONObject("secure_media")?.optJSONObject("reddit_video") ?: d.optJSONObject("media")?.optJSONObject("reddit_video")
         val gd = d.optJSONObject("gallery_data"); val mm = d.optJSONObject("media_metadata")
         if (rv != null) media.add(FeedMedia((d.optJSONObject("preview")?.optJSONArray("images")?.optJSONObject(0)?.optJSONObject("source")?.optString("url")?.let { unesc(it) } ?: "") + "#v=" + rv.optString("fallback_url"), true))
@@ -464,13 +513,17 @@ private fun redditPosts(json: String): Pair<List<FeedPost>, String> {
             if (Regex("""\.(jpe?g|png|webp|gif)(\?.*)?$""", RegexOption.IGNORE_CASE).containsMatchIn(url)) media.add(FeedMedia(url, false))
             else d.optJSONObject("preview")?.optJSONArray("images")?.optJSONObject(0)?.optJSONObject("source")?.optString("url")?.takeIf { it.isNotBlank() }?.let { media.add(FeedMedia(unesc(it), false)) }
         }
-        val body = d.optString("selftext")
+        // the first picture decides the height: known before it is loaded, nothing jumps while scrolling
+        if (gd != null && mm != null) mm.optJSONObject(gd.getJSONArray("items").optJSONObject(0)?.optString("media_id").orEmpty())?.optJSONObject("s")?.let { shape(it.optInt("x"), it.optInt("y")) }
+        else if (inText.isNotEmpty() && d.optBoolean("is_self")) { media.clear(); inText.forEach { media.add(FeedMedia(it.url, false)) }; inText[0].ratio.let { if (it > 0) shape((it * 1000).toInt(), 1000) } }
+        else if (shot != null) shape(shot.optInt("width"), shot.optInt("height"))
+        else if (rv != null) shape(rv.optInt("width"), rv.optInt("height"))
         if (d.optBoolean("saved")) savedMarks[d.optString("name")] = true
         val sr = d.optJSONObject("sr_detail")
         val icon = unesc(sr?.optString("community_icon")?.takeIf { it.startsWith("http") } ?: sr?.optString("icon_img").orEmpty())
         out.add(FeedPost(d.optString("name"), "r/" + d.optString("subreddit"), icon, d.optString("title") + if (body.isNotBlank()) "\n\n" + body else "", d.optLong("score"), d.optLong("created_utc") * 1000,
             media, Network.REDDIT, "u/" + d.optString("author"), "https://www.reddit.com" + d.optString("permalink"), d.optBoolean("over_18"),
-            d.optString("link_flair_text").takeIf { it != "null" }.orEmpty(), d.optBoolean("spoiler"), site = d.optString("url").lowercase(), joined = sr?.optBoolean("user_is_subscriber") == true))
+            d.optString("link_flair_text").takeIf { it != "null" }.orEmpty(), d.optBoolean("spoiler"), site = d.optString("url").lowercase(), joined = sr?.optBoolean("user_is_subscriber") == true, marks = flairMarks(d.optJSONArray("link_flair_richtext"))))
     }
     val next = if (root.isNull("after")) "" else root.optString("after")
     return out to next
@@ -669,6 +722,7 @@ internal object FeedCache {
     val searching = mutableStateOf(false)
     private val lists = object : LinkedHashMap<String, FeedState>(16, 0.75f, true) { override fun removeEldestEntry(e: MutableMap.MutableEntry<String, FeedState>?) = size > 12 }
     internal fun of(name: String): FeedState = lists.getOrPut(name) { FeedState(name) }
+    fun gone(id: String) = lists.values.forEach { f -> f.posts.removeAll { it.id == id } }
     fun used() = java.io.File(app.booper.engine.Engine.appContext().filesDir, "feed").list()?.isNotEmpty() == true
     /** The saved lists were deleted: the ones in memory begin again too. */
     fun forget() = feedScope.launch { lists.clear(); warmedAt = System.currentTimeMillis() }
@@ -680,7 +734,7 @@ internal object FeedCache {
         val seen = if (app.booper.data.Prefs.v.feedHideSeen) SeenPosts.all() else emptySet()
         val keep = f.posts.filter { it.id !in seen }.take(250)
         val o = JSONObject().put("at", f.at).put("ig", f.igNext.value).put("igm", f.igMore.value).put("rdm", f.rdMore.value).put("lm", f.lmNext.value).put("lmm", f.lmMore.value)
-            .put("posts", org.json.JSONArray(keep.map { p -> org.json.JSONArray(listOf(p.id, p.user, p.pic, p.caption, p.likes, p.ts, org.json.JSONArray(p.media.map { (if (it.video) "v" else "i") + it.url }), p.net.id, p.extra, p.link, p.nsfw, p.flair, p.spoiler, p.site, p.joined, p.suggested, p.lemmy)) }))
+            .put("posts", org.json.JSONArray(keep.map { p -> org.json.JSONArray(listOf(p.id, p.user, p.pic, p.caption, p.likes, p.ts, org.json.JSONArray(p.media.map { (if (it.video) "v" else "i") + it.url }), p.net.id, p.extra, p.link, p.nsfw, p.flair, p.spoiler, p.site, p.joined, p.suggested, p.lemmy, p.marks)) }))
         Thread { runCatching {
             val to = file(f.name)
             to.parentFile?.listFiles()?.filter { System.currentTimeMillis() - it.lastModified() > 7 * 86_400_000L }?.forEach { it.delete() }
@@ -692,7 +746,7 @@ internal object FeedCache {
         val l = runCatching { val a = o.getJSONArray("posts"); (0 until a.length()).map { a.getJSONArray(it) }.map { p ->
             val m = p.getJSONArray(6)
             FeedPost(p.getString(0), p.getString(1), p.getString(2), p.getString(3), p.getLong(4), p.getLong(5), (0 until m.length()).map { k -> m.getString(k).let { FeedMedia(it.drop(1), it[0] == 'v') } },
-                Network.of(p.getString(7)), p.getString(8), p.getString(9), p.getBoolean(10), p.getString(11), p.getBoolean(12), p.getString(13), p.getBoolean(14), p.getBoolean(15), p.getLong(16)) } }.getOrDefault(emptyList())
+                Network.of(p.getString(7)), p.getString(8), p.getString(9), p.getBoolean(10), p.getString(11), p.getBoolean(12), p.getString(13), p.getBoolean(14), p.getBoolean(15), p.getLong(16), p.optString(17)) } }.getOrDefault(emptyList())
         if (l.isEmpty() || f.at != 0L) return
         f.hiddenSeen.value = if (app.booper.data.Prefs.v.feedHideSeen) SeenPosts.all() else emptySet()
         f.posts.clear(); f.posts.addAll(l.distinctBy { it.id })
@@ -736,13 +790,24 @@ private object SeenPosts {
         if (young.remove(id) != null) keepYoung()
         add(listOf(id))
     }
+    private var saving: kotlinx.coroutines.Job? = null
+    /** Thousands of numbers: written once the hand rests, never while the list moves. */
+    private fun keep() {
+        if (saving?.isActive == true) return
+        saving = feedScope.launch {
+            kotlinx.coroutines.delay(2500)
+            val now = ids.toTypedArray()
+            withContext(Dispatchers.IO) { sp().edit().putString("ids", now.joinToString("\n")).commit() }
+            if (ids.size != now.size || ids.lastOrNull() != now.lastOrNull()) { saving = null; keep() }
+        }
+    }
     fun add(new: List<String>) {
         var changed = false
         new.forEach { if (ids.add(it)) changed = true }
         if (!changed) return
         val old = ids.iterator()
         while (ids.size > MAX && old.hasNext()) { old.next(); old.remove() }
-        sp().edit().putString("ids", ids.joinToString("\n")).apply()
+        keep()
         if (rsp().contains("feedSeen")) rsp().edit().remove("feedSeen").apply()
     }
 }
@@ -846,7 +911,9 @@ fun FeedScreen() {
             val from = posts.indexOfFirst { it.id == last }
             if (from < 0) return@collect
             posts.asSequence().drop(from + 1).filter { visible(it) }.take(if (app.booper.engine.Native.freeNet()) 10 else 4).flatMap { it.media.take(1) }.map { it.url.substringBefore("#v=") }
-                .filter { it.startsWith("http") && asked.add(it) }.toList().forEach { coil.Coil.imageLoader(ctx).enqueue(coil.request.ImageRequest.Builder(ctx).data(it).build()) }
+                .filter { it.startsWith("http") && asked.add(it) }.toList().forEach { coil.Coil.imageLoader(ctx).enqueue(coil.request.ImageRequest.Builder(ctx).data(it)
+                    // no larger than it is shown: a full-size picture of a camera stops the list for a moment
+                    .size(coil.size.Size(coil.size.Dimension.Pixels(ctx.resources.displayMetrics.widthPixels), coil.size.Dimension.Undefined)).build()) }
         }
     }
     androidx.compose.runtime.DisposableEffect(Unit) {
@@ -996,21 +1063,12 @@ fun FeedScreen() {
         }
         if (inR) SubTools(asked, posts, subSort, { subSort = it; rsp().edit().putString("redditSubSort", it).apply() }, top, { top = it; rsp().edit().putString("feedTop", it).apply() },
             seek, { seek = it; if (it.isBlank() && !find.startsWith("flair:")) find = "" }, find, { find = it })
-        // the pictures of the posts below are fetched before they are scrolled to
-        val ahead by androidx.compose.runtime.rememberUpdatedState(shown)
-        val ctx = androidx.compose.ui.platform.LocalContext.current
-        LaunchedEffect(state) {
-            snapshotFlow { (state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) to ahead.size }.collect { (at, _) ->
-                ahead.drop((at - 2).coerceAtLeast(0)).take(10).flatMap { it.media }.map { it.url.substringBefore("#v=") }.filter { it.startsWith("http") }
-                    .forEach { coil.Coil.imageLoader(ctx).enqueue(coil.request.ImageRequest.Builder(ctx).data(it).build()) }
-            }
-        }
         androidx.compose.material3.pulltorefresh.PullToRefreshBox(refreshing, { refreshing = true; scope.launch { load(true) } }, Modifier.weight(1f)) {
         LazyColumn(Modifier.fillMaxSize(), state = state) {
             // stories belong to Instagram and WhatsApp, so they step aside on the Reddit filters
             // Instagram and WhatsApp stories; without an Instagram account the WhatsApp ones are still there
             if ((src == "ig" || ig == null) && !nsfwOnly && query.isBlank()) item(key = "stories") { Column { StoriesRow(instagram = src == "ig" && ig != null) } }
-            itemsIndexed(shown, key = { _, p -> p.id }) { _, p ->
+            itemsIndexed(shown, key = { _, p -> p.id }, contentType = { _, p -> p.media.size.coerceAtMost(2) + if (p.net == Network.REDDIT) 10 else 0 }) { _, p ->
                 PostCard(p, covered(p), { revealed.add(p.id) }, { sub -> goTo(sub) }, hide = { SeenPosts.done(p.id); cache.hiddenSeen.value += p.id },
                     onFlair = if (inR) { x: String -> seek = ""; find = "flair:$x" } else null) { url ->
                     // the viewer holds this post's own photos and videos
@@ -1053,12 +1111,13 @@ private fun SubTools(sub: String, posts: List<FeedPost>, sort: String, pickSort:
     val name = sub.substring(2).trim('/')
     val orange = androidx.compose.material3.FilterChipDefaults.filterChipColors(selectedContainerColor = Color(0xFFFF4500), selectedLabelColor = Color.White)
     val flairs = remember(sub) { androidx.compose.runtime.mutableStateListOf<String>() }
+    val marks = remember(sub) { androidx.compose.runtime.mutableStateMapOf<String, String>() }
     fun add(l: List<String>) { l.forEach { x -> if (x.isNotBlank() && x !in flairs) flairs.add(x) } }
     // the subreddit's own list where Reddit hands it out, and whatever the posts carry
     LaunchedEffect(sub) {
-        runCatching { val a = org.json.JSONArray(redditGet("r/" + enc(name) + "/api/link_flair_v2.json?raw_json=1")); add((0 until a.length()).map { a.getJSONObject(it).optString("text").trim() }) }
+        runCatching { val a = org.json.JSONArray(redditGet("r/" + enc(name) + "/api/link_flair_v2.json?raw_json=1")); (0 until a.length()).map { a.getJSONObject(it) }.let { l -> l.forEach { o -> marks[o.optString("text").trim()] = flairMarks(o.optJSONArray("richtext")) }; add(l.map { it.optString("text").trim() }) } }
     }
-    LaunchedEffect(sub, posts.size) { add(posts.filter { it.user.equals(sub, true) }.map { it.flair.trim() }) }
+    LaunchedEffect(sub, posts.size) { posts.filter { it.user.equals(sub, true) }.let { l -> l.forEach { if (it.marks.isNotBlank()) marks[it.flair.trim()] = it.marks }; add(l.map { it.flair.trim() }) } }
     androidx.compose.material3.OutlinedTextField(typed, type, Modifier.fillMaxWidth().padding(horizontal = 12.dp), singleLine = true, shape = CircleShape,
         placeholder = { Text(L("Search in") + " " + sub) }, leadingIcon = { Icon(Icons.Outlined.Search, null) },
         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
@@ -1070,7 +1129,7 @@ private fun SubTools(sub: String, posts: List<FeedPost>, sort: String, pickSort:
         }
     }
     if (flairs.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        flairs.forEach { x -> FilterChip(find == "flair:$x", { type(""); pick(if (find == "flair:$x") "" else "flair:$x") }, { Text(x, maxLines = 1) }, colors = orange) }
+        flairs.forEach { x -> FilterChip(find == "flair:$x", { type(""); pick(if (find == "flair:$x") "" else "flair:$x") }, { flairParts(x, marks[x].orEmpty()).let { if (it.isEmpty()) Text(x.trim(':'), maxLines = 1) else FlairRow(it) } }, colors = orange) }
     }
 }
 
@@ -1140,12 +1199,23 @@ internal fun PostCard(p: FeedPost, covered: Boolean, reveal: () -> Unit, openSub
             Box {
                 var menu by remember { mutableStateOf(false) }
                 var word by remember { mutableStateOf(false) }
+                var away by remember { mutableStateOf(false) }
+                val own = if (p.net == Network.INSTAGRAM) ownIg(p.user) else null
+                if (away && own != null) DeleteAsk(L("Delete this post?"), { away = false }) {
+                    away = false
+                    feedScope.launch {
+                        withContext(Dispatchers.IO) { runCatching { Native.igDelete(own, p.id) } }
+                            .onSuccess { cacheGone(p.id); igForget(p.id); android.widget.Toast.makeText(app.booper.engine.Engine.appContext(), L("Deleted"), android.widget.Toast.LENGTH_SHORT).show() }
+                            .onFailure { android.widget.Toast.makeText(app.booper.engine.Engine.appContext(), it.message, android.widget.Toast.LENGTH_LONG).show() }
+                    }
+                }
                 if (word) RedditWordDialog { word = false }
                 val ctx = androidx.compose.ui.platform.LocalContext.current
                 IconButton({ menu = true }, Modifier.size(34.dp)) { Icon(Icons.Outlined.MoreVert, L("More"), Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
                 androidx.compose.material3.DropdownMenu(menu, { menu = false }, containerColor = Color.Black, border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF333333))) {
                     @Composable fun entry(t: String, f: () -> Unit) = androidx.compose.material3.DropdownMenuItem({ Text(t) }, { menu = false; f() })
                     if (hide != null) entry(L("Hide this post")) { hide() }
+                    if (own != null) entry(L("Delete")) { away = true }
                     entry((if (isPinnedPerson(p.user)) L("Unpin") else L("Pin")) + " " + p.user) { pinPost(p.user) }
                     if (p.net == Network.REDDIT && p.nsfw) RedditBlockEntries(p, { menu = false }) { word = true }
                     if (p.link.isNotBlank()) {
@@ -1158,30 +1228,35 @@ internal fun PostCard(p: FeedPost, covered: Boolean, reveal: () -> Unit, openSub
         // Reddit and Lemmy: title first and bold, then the flair, the picture and only then the text
         val talk = p.net == Network.REDDIT
         val text = if (talk) p.caption.substringAfter("\n\n", "") else p.caption
+        // a tap on the words opens all of them right here, another one folds them again
+        var full by androidx.compose.runtime.saveable.rememberSaveable(p.id) { mutableStateOf(false) }
         val caption = @Composable {
-            if (text.isNotBlank()) Text(if (talk) redditText(text, MaterialTheme.colorScheme.primary) else androidx.compose.ui.text.AnnotatedString(text.replace(Regex("\\n\\s*\\n"), "\n")), Modifier.padding(horizontal = 12.dp), fontSize = 14.sp,
-                maxLines = if (whole) Int.MAX_VALUE else if (talk) 3 else 4, overflow = TextOverflow.Ellipsis)
+            if (text.isNotBlank()) Text(if (talk) redditText(if (whole || full) text else text.take(600), MaterialTheme.colorScheme.primary) else androidx.compose.ui.text.AnnotatedString(text.replace(Regex("\\n\\s*\\n"), "\n")),
+                Modifier.fillMaxWidth().then(if (whole) Modifier else Modifier.clickable { full = !full }).padding(horizontal = 12.dp, vertical = 4.dp), fontSize = 14.sp,
+                maxLines = if (whole || full) Int.MAX_VALUE else if (talk) 3 else 4, overflow = TextOverflow.Ellipsis)
         }
         if (talk) {
             val title = p.caption.substringBefore("\n\n")
             // the flair stands right after the last word of the title and only goes to a new line when there is no room
+            val flair = remember(p.flair, p.marks) { flairParts(p.flair, p.marks) }
             val measure = androidx.compose.ui.text.rememberTextMeasurer()
             val wide = with(androidx.compose.ui.platform.LocalDensity.current) {
-                if (p.flair.isBlank()) 0.sp else (measure.measure(p.flair, androidx.compose.ui.text.TextStyle(fontSize = 12.sp), maxLines = 1).size.width.toDp() + 20.dp).coerceAtMost(240.dp).toSp()
+                if (flair.isEmpty()) 0.sp else remember(flair) { flair.map { (t, pic) -> if (pic != null) 16.dp else measure.measure(t, androidx.compose.ui.text.TextStyle(fontSize = 12.sp), maxLines = 1).size.width.toDp() + 1.dp }
+                    .fold(20.dp) { a, b -> a + b } + (4 * (flair.size - 1)).dp }.coerceAtMost(240.dp).toSp()
             }
             val line = androidx.compose.ui.text.buildAnnotatedString {
                 append(title)
-                if (p.flair.isNotBlank()) { if (title.isNotBlank()) append(' '); appendInlineContent("flair", p.flair) }
+                if (flair.isNotEmpty()) { if (title.isNotBlank()) append(' '); appendInlineContent("flair", p.flair) }
             }
-            val chip = if (p.flair.isBlank()) emptyMap() else mapOf("flair" to androidx.compose.foundation.text.InlineTextContent(
+            val chip = if (flair.isEmpty()) emptyMap() else mapOf("flair" to androidx.compose.foundation.text.InlineTextContent(
                 androidx.compose.ui.text.Placeholder(wide, 20.sp, androidx.compose.ui.text.PlaceholderVerticalAlign.TextCenter)) {
                 Box(Modifier.fillMaxSize().clip(CircleShape).then(if (onFlair != null) Modifier.clickable { onFlair(p.flair.trim()) } else Modifier)
                     .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape), contentAlignment = Alignment.Center) {
-                    Text(p.flair, fontSize = 12.sp, lineHeight = 14.sp, fontWeight = FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    FlairRow(flair, Modifier.padding(horizontal = 9.dp))
                 }
             })
-            if (line.isNotEmpty()) Text(line, Modifier.padding(start = 12.dp, end = 12.dp, bottom = 6.dp), fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold,
-                maxLines = if (whole) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis, inlineContent = chip)
+            if (line.isNotEmpty()) Text(line, Modifier.fillMaxWidth().then(if (whole) Modifier else Modifier.clickable { full = !full }).padding(start = 12.dp, end = 12.dp, bottom = 6.dp), fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold,
+                maxLines = if (whole || full) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis, inlineContent = chip)
         }
         if (p.media.isEmpty()) caption()
         val pager = rememberPagerState { p.media.size }
@@ -1191,7 +1266,7 @@ internal fun PostCard(p: FeedPost, covered: Boolean, reveal: () -> Unit, openSub
         val base = androidx.compose.ui.platform.LocalViewConfiguration.current
         val firm = remember(base) { object : androidx.compose.ui.platform.ViewConfiguration by base { override val touchSlop: Float get() = base.touchSlop * 4f } }
         if (p.media.isNotEmpty()) Box {
-        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalViewConfiguration provides firm) { HorizontalPager(pager, Modifier.fillMaxWidth().aspectRatio(ratio).background(Color.Black)) { i ->
+        val shot = @Composable { i: Int ->
             val m = p.media[i]
             Box(Modifier.fillMaxSize().clickable { if (covered) reveal() else onOpen(m.url) }, contentAlignment = Alignment.Center) {
                 // system blur needs Android 12; older phones get a plain black cover
@@ -1204,7 +1279,10 @@ internal fun PostCard(p: FeedPost, covered: Boolean, reveal: () -> Unit, openSub
                     Icon(Icons.Outlined.PlayArrow, null, tint = Color.White, modifier = Modifier.size(34.dp))
                 }
             }
-        } }
+        }
+        // one picture needs nothing to turn: a lighter card, a smoother list
+        if (p.media.size == 1) Box(Modifier.fillMaxWidth().aspectRatio(ratio).background(Color.Black)) { shot(0) }
+        else androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalViewConfiguration provides firm) { HorizontalPager(pager, Modifier.fillMaxWidth().aspectRatio(ratio).background(Color.Black)) { i -> shot(i) } }
         if (p.media.size > 1) Text("${pager.currentPage + 1}/${p.media.size}", Modifier.align(Alignment.TopEnd).padding(10.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 10.dp, vertical = 3.dp), color = Color.White, fontSize = 12.sp)
         }
         Row(Modifier.padding(horizontal = 12.dp).height(40.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1237,6 +1315,15 @@ internal fun PostCard(p: FeedPost, covered: Boolean, reveal: () -> Unit, openSub
         if (!talk && p.flair.isNotBlank()) Text(p.flair, Modifier.padding(start = 12.dp, top = 6.dp).border(1.dp, MaterialTheme.colorScheme.outline, CircleShape).padding(horizontal = 10.dp, vertical = 3.dp), fontSize = 12.sp, maxLines = 1)
     }
 }
+
+/** Asks before something of the own is taken down for good. */
+@Composable
+internal fun DeleteAsk(title: String, close: () -> Unit, yes: () -> Unit) = androidx.compose.material3.AlertDialog(close, containerColor = Color.Black, title = { Text(title) },
+    text = { Text(L("This cannot be undone.")) },
+    confirmButton = { androidx.compose.material3.TextButton(yes) { Text(L("Delete"), color = Color(0xFFFF453A)) } }, dismissButton = { androidx.compose.material3.TextButton(close) { Text(L("Cancel")) } })
+
+/** A post that was deleted disappears from every list at once. */
+private fun cacheGone(id: String) = FeedCache.gone(id)
 
 /** Hearts on Instagram posts, by post id. */
 internal val igLiked = androidx.compose.runtime.mutableStateMapOf<String, Boolean>()
@@ -1292,22 +1379,23 @@ private fun IgCommentSheet(post: String, close: () -> Unit) {
 }
 
 /** Height of each post's picture as seen once, so a post keeps its size when scrolled back to. */
-private val mediaRatios = HashMap<String, Float>()
+private val mediaRatios = java.util.concurrent.ConcurrentHashMap<String, Float>()
 
-internal class RComment(val depth: Int, val author: String, val body: String, val op: Boolean, val mod: Boolean)
+internal class RComment(val depth: Int, val author: String, val body: String, val op: Boolean, val mod: Boolean, val pics: List<TextPic> = emptyList())
 
 private fun readComments(list: org.json.JSONArray, depth: Int, out: MutableList<RComment>) {
     for (i in 0 until list.length()) {
         val o = list.getJSONObject(i)
         if (o.optString("kind") != "t1") continue
         val d = o.getJSONObject("data")
-        out.add(RComment(depth, d.optString("author"), d.optString("body"), d.optBoolean("is_submitter"), d.optString("distinguished") == "moderator"))
+        val (body, pics) = textPics(d.optString("body"), d.optJSONObject("media_metadata"))
+        out.add(RComment(depth, d.optString("author"), body, d.optBoolean("is_submitter"), d.optString("distinguished") == "moderator", pics))
         d.optJSONObject("replies")?.optJSONObject("data")?.optJSONArray("children")?.let { readComments(it, depth + 1, out) }
     }
 }
 
 /** Comments of a post, read only. */
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun RedditComments(link: String, lemmy: Long = 0, close: () -> Unit) {
     var list by remember(link) { mutableStateOf<List<RComment>?>(null) }
@@ -1350,7 +1438,14 @@ fun RedditComments(link: String, lemmy: Long = 0, close: () -> Unit) {
                             Text("+" + (n + 1), Modifier.padding(start = 8.dp), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
-                    if (!closed) Text(redditText(c.body, MaterialTheme.colorScheme.primary), Modifier.padding(top = 2.dp), fontSize = 14.sp)
+                    if (!closed && c.body.isNotBlank()) Text(redditText(c.body, MaterialTheme.colorScheme.primary), Modifier.padding(top = 2.dp), fontSize = 14.sp)
+                    if (!closed && c.pics.isNotEmpty()) androidx.compose.foundation.layout.FlowRow(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        c.pics.forEach { x ->
+                            if (x.small) AsyncImage(x.url, null, Modifier.size(56.dp), contentScale = ContentScale.Fit)
+                            else AsyncImage(x.url, null, Modifier.height(200.dp).then(if (x.ratio > 0) Modifier.aspectRatio(x.ratio.coerceIn(0.4f, 1.5f), matchHeightConstraintsFirst = true) else Modifier.fillMaxWidth())
+                                .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp)).clickable { close(); Nav.push(Screen.Gallery(listOf(GalleryItem(x.url, false, link = link)), 0)) }, contentScale = ContentScale.Fit, alignment = Alignment.CenterStart)
+                        }
+                    }
                 }
             }
         }

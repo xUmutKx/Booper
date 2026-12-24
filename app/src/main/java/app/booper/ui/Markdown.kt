@@ -89,21 +89,22 @@ internal fun markdownParts(src: String): List<MdPart> {
 
 private val inline = Regex("(`+)(.+?)\\1|\\*\\*(.+?)\\*\\*|__(.+?)__|~~(.+?)~~|\\[([^\\]\\n]+)]\\((https?://[^)\\s]+)[^)]*\\)|(https?://[^\\s<>)\\]]+)|(?<![\\w*])\\*([^*\\s][^*\\n]*?)\\*(?!\\w)|(?<!\\w)_([^_\\s][^_\\n]*?)_(?!\\w)", RegexOption.DOT_MATCHES_ALL)
 
-internal fun markdownInline(t: String, link: Color): AnnotatedString = buildAnnotatedString { marks(t, link, 0) }
-private fun AnnotatedString.Builder.marks(t: String, link: Color, deep: Int) {
+/** [open] takes a tapped link instead of the browser. */
+internal fun markdownInline(t: String, link: Color, open: ((String) -> Unit)? = null): AnnotatedString = buildAnnotatedString { marks(t, link, 0, open) }
+private fun AnnotatedString.Builder.marks(t: String, link: Color, deep: Int, open: ((String) -> Unit)? = null) {
     var at = 0
     fun url(u: String, name: AnnotatedString.Builder.() -> Unit) = withLink(LinkAnnotation.Clickable(u, TextLinkStyles(SpanStyle(color = link, textDecoration = TextDecoration.Underline))) {
-        runCatching { Engine.appContext().startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }) { name() }
+        if (open != null) open(u) else runCatching { Engine.appContext().startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }) { name() }
     if (deep < 4) inline.findAll(t).forEach { m ->
         append(t.substring(at, m.range.first)); at = m.range.last + 1
         val g = m.groups
         when {
             g[2] != null -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = Color(0xFF1C1C1C), color = Color(0xFFE8B49F), fontSize = 14.sp)) { append(g[2]!!.value.trim()) }
-            g[3] != null || g[4] != null -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { marks((g[3] ?: g[4])!!.value, link, deep + 1) }
-            g[5] != null -> withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) { marks(g[5]!!.value, link, deep + 1) }
+            g[3] != null || g[4] != null -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { marks((g[3] ?: g[4])!!.value, link, deep + 1, open) }
+            g[5] != null -> withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) { marks(g[5]!!.value, link, deep + 1, open) }
             g[6] != null -> url(g[7]!!.value) { append(g[6]!!.value) }
             g[8] != null -> { val u = g[8]!!.value.trimEnd('.', ',', ';', ':', '!', '?'); url(u) { append(u) }; append(g[8]!!.value.substring(u.length)) }
-            else -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { marks((g[9] ?: g[10])!!.value, link, deep + 1) }
+            else -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { marks((g[9] ?: g[10])!!.value, link, deep + 1, open) }
         }
     }
     append(t.substring(at))

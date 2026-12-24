@@ -228,12 +228,12 @@ object Engine {
     private val io = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
 
     fun startAll() {
-        Outbox.start()
+        Outbox.start(); ClaudeWatch.start()
         main.post { Store.accounts.value.filter { it.enabled && it.network.kind == Kind.WEB }.forEach { ensure(it) } }
         Native.connectAll()
     }
     /** Web pages that are not on screen are loaded again, e.g. after the connection came back. */
-    fun reloadHidden() = main.post { wakeWeb(45_000); sessions.values.filter { it.web.parent == null }.forEach { runCatching { it.web.reload() } } }
+    fun reloadHidden() = main.post { wakeWeb(45_000); sessions.values.filter { it.web.parent == null && it.account.network != Network.CHATGPT_WEB }.forEach { runCatching { it.web.reload() } } }
     private fun kind(key: String) = Store.account(key.substringBefore('|'))?.network?.kind ?: Kind.WEB
 
     fun session(accId: String): Session? = sessions[accId]
@@ -259,7 +259,7 @@ object Engine {
             setSupportZoom(true)
             cacheMode = WebSettings.LOAD_DEFAULT
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-            userAgentString = DESKTOP_UA
+            userAgentString = agent(a.network, false)
             setSupportMultipleWindows(false)
             textZoom = 100
         }
@@ -378,7 +378,7 @@ object Engine {
         val w = WebView(app)
         try {
             useProfile(w, accId)
-            w.settings.apply { javaScriptEnabled = true; domStorageEnabled = true; userAgentString = DESKTOP_UA }
+            w.settings.apply { javaScriptEnabled = true; domStorageEnabled = true; userAgentString = Store.account(accId)?.let { agent(it.network, false) } ?: DESKTOP_UA }
             cookies(accId).setAcceptThirdPartyCookies(w, true)
             w.webViewClient = QuietClient()
             val d = app.resources.displayMetrics.density
@@ -405,9 +405,17 @@ object Engine {
         if (!s.mobile && !s.account.loggedIn && !(Store.account(accId)?.loggedIn ?: false) && s.account.network.mobileLogin) setMobile(s, true, s.account.network.loginUrl)
     }
 
+    /** The phone's own browser, as it is. */
+    private val ownUa by lazy { runCatching { WebSettings.getDefaultUserAgent(app).replace("; wv)", ")").replace(Regex(" Version/[\\d.]+"), "") }.getOrDefault(MOBILE_UA) }
+    /**
+     * As what a page is opened. ChatGPT's site remembers that a person passed its check for the very browser that passed it:
+     * signing in as a phone and going on as a computer made it ask again and again. It always sees the same, real one.
+     */
+    private fun agent(n: Network, mobile: Boolean) = if (n == Network.CHATGPT_WEB) ownUa else if (mobile) MOBILE_UA else DESKTOP_UA
+
     private fun setMobile(s: Session, on: Boolean, url: String) {
         s.mobile = on
-        s.web.settings.userAgentString = if (on) MOBILE_UA else DESKTOP_UA
+        s.web.settings.userAgentString = agent(s.account.network, on)
         s.web.loadUrl(url)
     }
 
@@ -424,7 +432,10 @@ object Engine {
         (s.web.parent as? ViewGroup)?.removeView(s.web)
         s.ctx.baseContext = app
         s.visible = false
-        if (s.mobile && Store.account(accId)?.loggedIn == true) setMobile(s, false, s.account.network.url)
+        // a check that was passed, or a sign-in, must outlive the app
+        runCatching { cookies(s).flush() }
+        if (s.account.network == Network.CHATGPT_WEB) { if (Store.account(accId)?.loggedIn == true) s.mobile = false }
+        else if (s.mobile && Store.account(accId)?.loggedIn == true) setMobile(s, false, s.account.network.url)
         offscreen(s)
     }
 

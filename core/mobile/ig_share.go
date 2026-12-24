@@ -169,37 +169,6 @@ func IgShare(acc, kind string, data []byte, width, height int, caption, track st
 	return err
 }
 
-// IgAccount reads what can be edited of the own profile.
-func IgAccount(acc string) (string, error) {
-	a := igEnsure(acc)
-	res, err := a.ask("GET", "accounts/current_user/?edit=true", nil)
-	if err != nil {
-		return "", err
-	}
-	u := obj(res["user"])
-	b, err := json.Marshal(map[string]any{"name": str(u["full_name"]), "bio": str(u["biography"]), "link": str(u["external_url"])})
-	return string(b), err
-}
-
-// IgEdit changes the own name, bio and link. Instagram wants the whole profile back, so the rest is read first and
-// sent as it is.
-func IgEdit(acc, name, bio, link string) error {
-	a := igEnsure(acc)
-	res, err := a.ask("GET", "accounts/current_user/?edit=true", nil)
-	if err != nil {
-		return err
-	}
-	u := obj(res["user"])
-	if str(u["username"]) == "" {
-		return fmt.Errorf("instagram: the profile could not be read")
-	}
-	_, err = a.ask("POST", "accounts/edit_profile/", signed(map[string]any{
-		"username": str(u["username"]), "email": str(u["email"]), "phone_number": str(u["phone_number"]),
-		"full_name": name, "biography": bio, "external_url": link, "_uuid": a.s.UUID, "_uid": a.s.UserID, "device_id": a.s.AndroidID,
-	}))
-	return err
-}
-
 // IgPicture changes the own profile picture to a JPEG.
 func IgPicture(acc string, data []byte) error {
 	a := igEnsure(acc)

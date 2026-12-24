@@ -16,9 +16,9 @@ import kotlinx.coroutines.launch
 
 /** Looks for new mail every few minutes while the background connection runs, and shows a notification for it. */
 object MailWatch {
-    /** Minutes between two looks; 0: every three while the chats are connected. */
+    /** Minutes between two looks; 0: every one while the chats are connected. */
     var minutes: Int get() = sp().getInt("mailEvery", 0); set(v) { sp().edit().putInt("mailEvery", v).apply() }
-    private val every get() = if (minutes > 0) minutes * 60_000L else 3 * 60_000L
+    private val every get() = if (minutes > 0) minutes * 60_000L else 60_000L
     private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var loop: Job? = null
     @Volatile private var last = 0L
@@ -40,7 +40,7 @@ object MailWatch {
     suspend fun look(woken: Boolean = false) {
         val now = System.currentTimeMillis()
         synchronized(this) {
-            val pause = if (Engine.front.value > 0) 8_000L else every - 20_000
+            val pause = if (Engine.front.value > 0) 8_000L else every - 15_000
             if (!enabled || (!woken && !Prefs.v.backgroundSync) || now - last in 0 until (if (woken) every / 2 else pause)) return
             last = now
         }
@@ -58,7 +58,7 @@ object MailWatch {
     private fun imap(a: MailStore.Account) {
         // a sign-in each time: mail servers do not like that every few seconds
         val now = System.currentTimeMillis()
-        if (now - (imapAt[a.user] ?: 0L) < 30_000) return
+        if (now - (imapAt[a.user] ?: 0L) < if (Engine.front.value > 0) 25_000 else 150_000) return
         imapAt[a.user] = now
         // its own connection: the open mail screen keeps using the shared one
         val s = ImapSession(a.imap, a.user, a.pass)

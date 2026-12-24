@@ -1,0 +1,66 @@
+package app.booper.engine
+
+import app.booper.data.Network
+import app.booper.data.Store
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** Claude Code works on for minutes or hours. Its sessions are looked at while Booper is out of sight, and an answer comes as a message. */
+object ClaudeWatch {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var job: Job? = null
+    private val nudge = Channel<Unit>(Channel.CONFLATED)
+    /** State and time of the last event of each session at the last look. */
+    private val was = HashMap<String, Pair<String, Long>>()
+    private fun sp() = Engine.appContext().getSharedPreferences("booper_clwatch", 0)
+    private fun key(acc: String, id: String) = acc + "|" + id.removePrefix("cse_").removePrefix("session_")
+
+    /** True when [what] was not told of yet; from then on it counts as told. */
+    @Synchronized fun tell(acc: String, id: String, what: String): Boolean {
+        val k = key(acc, id); val sp = sp()
+        if (sp.getString(k, "") == what) return false
+        val e = sp.edit(); if (sp.all.size > 200) e.clear()
+        e.putString(k, what).apply(); return true
+    }
+
+    /** Something was sent just now: looked at more often from here on. */
+    fun poke() { start(); nudge.trySend(Unit) }
+
+    @Synchronized fun start() {
+        if (job?.isActive == true) return
+        job = scope.launch {
+            var wait = 20_000L
+            while (isActive) {
+                if (withTimeoutOrNull(wait) { nudge.receive() } != null) { wait = 25_000L; continue }
+                wait = 15 * 60_000L
+                for (a in Store.accounts.value.filter { it.network == Network.CLAUDE_WEB && it.enabled && it.loggedIn }) try { wait = minOf(wait, look(a.id)) }
+                    catch (e: CancellationException) { throw e } catch (e: Throwable) { wait = minOf(wait, 3 * 60_000L) }
+            }
+        }
+    }
+
+    /** One look; how long the next one can wait. */
+    private suspend fun look(acc: String): Long {
+        val app = ClaudeApp.of(acc)
+        if (Engine.front.value <= 0) Engine.wakeWeb(40_000)
+        app.start(); app.loadSessions()
+        val l = app.sessions; val now = System.currentTimeMillis()
+        for (r in l.take(30)) {
+            val k = key(acc, r.id); val before = was[k]; was[k] = r.state to r.at
+            if (before == null || r.state == "working") continue
+            val done = before.first == "working" || r.unread && r.at > before.second
+            // one that is open tells of it by itself
+            if (!done || app.listening(r.id) || app.looking(r.id) && Engine.front.value > 0) continue
+            val (id, text) = app.lastWords(r.id) ?: continue
+            if (tell(acc, r.id, id)) Store.account(acc)?.let { Notifier.answer(it, "/code/session_" + r.id.removePrefix("cse_").removePrefix("session_"), r.title, text) }
+        }
+        return when { l.any { it.state == "working" } -> 25_000L; l.any { now - it.at < 6 * 3600_000L } -> 3 * 60_000L; else -> 15 * 60_000L }
+    }
+}

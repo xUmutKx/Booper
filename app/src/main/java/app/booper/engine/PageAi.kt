@@ -99,8 +99,12 @@ class PageAi private constructor(val accId: String) {
     }
     internal suspend fun snap(n: Int): JSONObject? = now("snap($n)").takeIf { it.startsWith("{") }?.let { JSONObject(it) }
 
+    /** What is said when the site wants to see a person first. */
+    val human get() = L("%s wants to check that you are a person. Open its page, tick the box, then come back.").format(name)
+    fun passed() { problem = ""; holder = null }
     private fun words(e: String) = when {
         e == "signed out" || e == "HTTP 401" -> L("Login required")
+        e == "human" || e == "HTTP 403" -> human
         e == "no box" -> L("The page has no message box at the moment")
         e == "file not taken" -> L("The file was not taken")
         e == "no temporary chat" -> L("This account offers no temporary chat")
@@ -119,7 +123,7 @@ class PageAi private constructor(val accId: String) {
     private fun rowsOf(a: JSONArray?): List<AiRow> = (0 until (a?.length() ?: 0)).map { a!!.getJSONObject(it) }.map { AiRow(it.optString("id"), aiTitle(it.optString("title")), it.optLong("at"), it.optBoolean("star")) }.filter { it.id.isNotEmpty() }
     private fun keep() = sp(accId).edit().putString("rows", Safe.lock(JSONArray(rows.take(100).map { JSONObject().put("id", it.id).put("title", it.title).put("at", it.at).put("star", it.star) }).toString())).apply()
 
-    suspend fun load() = quietly { loadNow() }
+    suspend fun load() = quietly({ it.message == human }) { loadNow() }
     private suspend fun loadNow() {
         val o = call("list") as? JSONObject ?: return
         val l = rowsOf(o.optJSONArray("rows"))
@@ -207,7 +211,7 @@ class AiTalk(val app: PageAi, id0: String, title0: String, private val path: Str
                 val ok = withTimeoutOrNull(35_000) {
                     val from = System.currentTimeMillis(); var again = app.gem || id.isEmpty()
                     while (true) {
-                        app.ready(); val s = app.snap(0); val waited = System.currentTimeMillis() - from
+                        app.ready(); val s = app.snap(0); if (s?.optBoolean("wall") == true) throw IOException(app.human); val waited = System.currentTimeMillis() - from
                         // an empty conversation, or a page drawn in a way the messages are not found in, is taken after a while
                         if (s != null && s.optBoolean("box") && (if (id.isNotEmpty()) s.optString("id") == id && (s.optInt("count") > 0 || waited > 12_000) else path.isNotEmpty() || s.optInt("count") == 0)) break
                         // a press on the side bar does not always move a page that is not on screen: it is loaded instead

@@ -80,9 +80,10 @@ internal object MailBoxes {
     suspend fun next(l: MailList) { if (l.more.value) load(l, false) }
 
     /** Runs on when the screen is left. */
+    private var waited = 0
     private suspend fun load(l: MailList, first: Boolean): Boolean {
         if (l.busy.value) return false
-        l.busy.value = true
+        l.busy.value = true; waited++
         return withContext(scope.coroutineContext) {
             try {
                 val from = if (first) 0 else l.low
@@ -91,7 +92,7 @@ internal object MailBoxes {
                 l.err.value = ""; l.at = System.currentTimeMillis(); save(l)
                 true
             } catch (e: CancellationException) { throw e } catch (e: Exception) { l.err.value = if (e is java.net.UnknownHostException || e is java.net.SocketTimeoutException || e is java.net.ConnectException) L("The server does not answer") else e.message ?: L("The server does not answer"); false }
-            finally { l.busy.value = false }
+            finally { l.busy.value = false; waited-- }
         }
     }
     /** The page takes the place of what was known of the time it covers: mails deleted elsewhere disappear. */
@@ -109,6 +110,8 @@ internal object MailBoxes {
         scope.launch {
             l.heads.value.take(40).sortedByDescending { it.unread }.take(15).forEach { h ->
                 if (withContext(Dispatchers.IO) { bodyFile(l.acc, l.folder, h.uid).exists() }) return@forEach
+                // whoever waits for the list or for a mail goes first: there is one page for all of it
+                if (waited > 0) return@launch
                 val b = runCatching { MailStore.run(l.acc) { it.peek(l.folder, h.uid) } }.getOrNull() ?: return@launch
                 keep(l.acc, l.folder, h.uid, b)
             }
@@ -118,6 +121,8 @@ internal object MailBoxes {
     /** What the look for new mail in the background found, from any thread. [all]: nothing else in the inbox is unread. */
     fun found(acc: String, new: List<MailHead>, all: Boolean) { scope.launch {
         val l = of(acc, "INBOX"); restore(l)
+        // the account answers again: the old complaint goes, and the list is read anew
+        if (l.err.value.isNotBlank()) { l.err.value = ""; scope.launch { refresh(l, true) } }
         fun same(a: MailHead, b: MailHead) = a.uid == b.uid || (a.subject == b.subject && kotlin.math.abs(a.date - b.date) < 90_000L)
         val add = new.filter { n -> n.uid !in l.gone && l.heads.value.none { same(it, n) } }
         val changed = l.heads.value.map { h -> val n = new.firstOrNull { same(it, h) }; if (n != null) h.copy(unread = n.unread) else if (all && h.unread) h.copy(unread = false) else h }
@@ -167,7 +172,7 @@ internal object MailBoxes {
         val o = JSONObject(Safe.unlock(bodyFile(acc, folder, uid).readText()))
         MailBody(o.getString("t"), o.getString("h"), Engine.stringsOf(o.getJSONArray("a")), o.getString("r"), o.getString("to"), o.getString("cc"), o.getString("id"))
     }.getOrNull() }
-    suspend fun body(acc: String, folder: String, uid: Long): MailBody = MailStore.run(acc) { it.body(folder, uid) }.also { b -> scope.launch { keep(acc, folder, uid, b) } }
+    suspend fun body(acc: String, folder: String, uid: Long): MailBody = (try { waited++; MailStore.run(acc) { it.body(folder, uid) } } finally { waited-- }).also { b -> scope.launch { keep(acc, folder, uid, b) } }
 
     // the folders hardly ever change
     private fun sp() = Engine.appContext().getSharedPreferences("booper_mail", 0)

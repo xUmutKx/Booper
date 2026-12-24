@@ -21,6 +21,8 @@ import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.animation.core.animateDecay
+import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -378,6 +380,11 @@ fun GalleryScreen(items: List<GalleryItem>, start: Int) {
     var zoom by remember { mutableFloatStateOf(1f) }
     var off by remember { mutableStateOf(Offset.Zero) }
     var dragY by remember { mutableFloatStateOf(0f) }
+    // what still moves after the finger left: the picture running out, or the page going back to its place
+    var glide by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var back by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    fun within(o: Offset, z: Float, w: Int, h: Int): Offset { val x = w * (z - 1f).coerceAtLeast(0f) / 2f; val y = h * (z - 1f).coerceAtLeast(0f) / 2f; return Offset(o.x.coerceIn(-x, x), o.y.coerceIn(-y, y)) }
+    fun rise() { back = scope.launch { androidx.compose.animation.core.animate(dragY, 0f) { v, _ -> dragY = v } } }
     var paused by remember { mutableStateOf(false) }
     var fast by remember { mutableStateOf(false) }
     var sharing by remember { mutableStateOf(false) }
@@ -385,7 +392,7 @@ fun GalleryScreen(items: List<GalleryItem>, start: Int) {
     val mv by Engine.mediaVersion.collectAsState()
     val item = items.getOrNull(pager.currentPage) ?: return
     LaunchedEffect(pager.settledPage) { preload(ctx, items, pager.settledPage) }
-    LaunchedEffect(pager.settledPage) { zoom = 1f; off = Offset.Zero; paused = false; video.pos = 0; video.dur = 0 }
+    LaunchedEffect(pager.settledPage) { glide?.cancel(); zoom = 1f; off = Offset.Zero; paused = false; video.pos = 0; video.dur = 0 }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         HorizontalPager(pager, Modifier.fillMaxSize().graphicsLayer { translationY = dragY; alpha = 1f - (dragY / 1200f).coerceIn(0f, 0.6f) },
@@ -397,6 +404,8 @@ fun GalleryScreen(items: List<GalleryItem>, start: Int) {
                     // two fingers zoom (up to 8x), one finger pans while zoomed; otherwise swiping belongs to the pager
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false)
+                        glide?.cancel()
+                        val speed = androidx.compose.ui.input.pointer.util.VelocityTracker()
                         // the slight shake of a tap is not a drag: taking it would cancel the double tap that zooms out
                         var moved = false
                         var way = Offset.Zero
@@ -406,20 +415,40 @@ fun GalleryScreen(items: List<GalleryItem>, start: Int) {
                             way += ev.calculatePan()
                             if (down >= 2 || way.getDistance() > viewConfiguration.touchSlop) moved = true
                             if (moved && (down >= 2 || zoom > 1.01f)) {
-                                if (down >= 2) zoom = (zoom * ev.calculateZoom()).coerceIn(1f, 8f)
-                                off = if (zoom > 1f) off + ev.calculatePan() else Offset.Zero
+                                // the spot between the fingers stays between them
+                                val z = if (down >= 2) (zoom * ev.calculateZoom()).coerceIn(1f, 8f) else zoom
+                                val mid = if (down >= 2) ev.calculateCentroid(useCurrent = false).takeIf { it != Offset.Unspecified }?.minus(Offset(size.width / 2f, size.height / 2f)) ?: Offset.Zero else Offset.Zero
+                                off = if (z > 1f) within(mid - (mid - off) * (z / zoom) + ev.calculatePan(), z, size.width, size.height) else Offset.Zero
+                                zoom = z
                                 ev.changes.forEach { if (it.positionChanged()) it.consume() }
                             }
+                            if (down == 1) ev.changes.firstOrNull { it.pressed }?.let { speed.addPosition(it.uptimeMillis, it.position) } else if (down > 1) speed.resetTracking()
                         } while (ev.changes.any { it.pressed })
+                        // let go in the middle of a push: the picture runs on and slows down by itself
+                        if (moved && zoom > 1.01f) {
+                            val v = speed.calculateVelocity(); val w = size.width; val h = size.height
+                            if (kotlin.math.hypot(v.x, v.y) > 100f) glide = scope.launch {
+                                val run = androidx.compose.animation.core.exponentialDecay<Float>(frictionMultiplier = 0.9f)
+                                launch { with(run) { androidx.compose.animation.core.AnimationState(off.x, v.x).animateDecay(this) { val to = within(Offset(value, off.y), zoom, w, h); off = to; if (to.x != value) cancelAnimation() } } }
+                                launch { with(run) { androidx.compose.animation.core.AnimationState(off.y, v.y).animateDecay(this) { val to = within(Offset(off.x, value), zoom, w, h); off = to; if (to.y != value) cancelAnimation() } } }
+                            }
+                        }
                     }
                 }
                 .pointerInput(page) {
-                    detectVerticalDragGestures(onDragEnd = { if (dragY > 260f) Nav.pop(); dragY = 0f }, onDragCancel = { dragY = 0f }) { _, d -> if (zoom <= 1.01f) dragY = (dragY + d).coerceAtLeast(0f) }
+                    detectVerticalDragGestures(onDragStart = { back?.cancel() }, onDragEnd = { if (dragY > 260f) Nav.pop() else rise() }, onDragCancel = { rise() }) { _, d -> if (zoom <= 1.01f) dragY = (dragY + d).coerceAtLeast(0f) }
                 }
                 .pointerInput(page) {
                     detectTapGestures(
                         onTap = { controls = !controls },
-                        onDoubleTap = if (it0.video) null else { _ -> if (zoom > 1f) { zoom = 1f; off = Offset.Zero } else zoom = 2.5f },
+                        onDoubleTap = if (it0.video) null else { at ->
+                            // to the spot that was tapped, or back to the whole picture
+                            val z0 = zoom; val o0 = off; val z1 = if (zoom > 1f) 1f else 2.5f
+                            val spot = at - Offset(size.width / 2f, size.height / 2f)
+                            val o1 = if (z1 == 1f) Offset.Zero else within(spot - spot * z1, z1, size.width, size.height)
+                            glide?.cancel()
+                            glide = scope.launch { androidx.compose.animation.core.animate(0f, 1f, animationSpec = androidx.compose.animation.core.tween(220)) { t, _ -> zoom = z0 + (z1 - z0) * t; off = o0 + (o1 - o0) * t } }
+                        },
                         onLongPress = { if (it0.video) fast = true },
                         onPress = { tryAwaitRelease(); fast = false })
                 }, contentAlignment = Alignment.Center) {

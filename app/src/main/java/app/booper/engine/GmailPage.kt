@@ -71,20 +71,30 @@ class GmailPage(private var n: Int, private val user: String = "") : MailBox {
         }
         val w = page()
         w.loadUrl("$base?hl=en#inbox")
-        val ok = withTimeoutOrNull(45_000) {
+        var away = 0L; var again = false
+        val ok = withTimeoutOrNull(60_000) {
             while (true) {
                 delay(400)
                 val host = Uri.parse(w.url.orEmpty()).host.orEmpty()
                 if (host.isNotEmpty() && host != "mail.google.com") {
-                    delay(2500) // it may only be passing through the sign-in
-                    if (Uri.parse(w.url.orEmpty()).host != "mail.google.com") return@withTimeoutOrNull false
+                    // Google renews a sign-in by passing through its own pages, and that can take a while: only a page that
+                    // stays there, or one that asks for the password, is a sign-in that is over
+                    if (away == 0L) away = System.currentTimeMillis()
+                    val asks = js(w, "(function(){return document.querySelector('input[type=password],input[type=email],input[name=identifier],[data-identifier]')||/\\/about/.test(location.pathname)?'y':''})()") == "y"
+                    if (System.currentTimeMillis() - away < (if (asks) 3_000 else 15_000)) continue
+                    // the account's own list still answers: the page is asked once more before the user is
+                    if (!again && runCatching { unread(n) }.getOrNull()?.user.equals(user, true)) { again = true; away = 0L; w.loadUrl("$base?hl=en#inbox"); delay(1500); continue }
+                    return@withTimeoutOrNull false
                 }
+                away = 0L
                 if (js(w, "(function(){return document.querySelector('tr.zA,td.TC')||document.querySelector('a[href$=\"#sent\"]')&&document.querySelector('div[role=main]')?'y':''})()") == "y") break
             }
             true
         }
         if (ok != true) { w.destroy(); throw IOException(if (ok == false) L("Sign in to Gmail again") else L("Gmail did not answer")) }
         web = w
+        // what Google renewed on the way must outlive the app
+        runCatching { Engine.cookies(MAIL_PROFILE).flush() }
         return w
     }
 
@@ -93,7 +103,10 @@ class GmailPage(private var n: Int, private val user: String = "") : MailBox {
         val w = WebView(Engine.appContext())
         Engine.useProfile(w, MAIL_PROFILE)
         w.settings.apply { javaScriptEnabled = true; domStorageEnabled = true; userAgentString = Engine.DESKTOP_UA; blockNetworkImage = true; useWideViewPort = true }
-        w.webViewClient = WebViewClient()
+        w.webViewClient = object : WebViewClient() {
+            // the system took the page's memory: the next look opens a new one instead of asking a dead one
+            override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean { if (web === view) web = null; view.destroy(); return true }
+        }
         w.webChromeClient = WebChromeClient()
         // the page only lays its list out when it has a size
         val x = View.MeasureSpec.makeMeasureSpec(1400, View.MeasureSpec.EXACTLY); val y = View.MeasureSpec.makeMeasureSpec(2400, View.MeasureSpec.EXACTLY)
@@ -126,7 +139,9 @@ class GmailPage(private var n: Int, private val user: String = "") : MailBox {
             else "(function(){location.hash=${JSONObject.quote("#$where")};return ''})()")
         val before = old?.optJSONArray("rows")?.toString()
         var got = JSONObject()
+        val end = System.currentTimeMillis() + 25_000
         for (i in 0 until 50) {
+            if (System.currentTimeMillis() > end) { if (got.length() == 0) throw IOException(L("Gmail did not answer")); break }
             delay(if (i == 0) 500 else 250)
             got = runCatching { JSONObject(js(w, ROWS)) }.getOrNull() ?: continue
             val rows = got.optJSONArray("rows")
@@ -154,7 +169,7 @@ class GmailPage(private var n: Int, private val user: String = "") : MailBox {
             val w = ready()
             js(w, "(function(){window.__bm='';var k=window.GM_ID_KEY||(window.GLOBALS&&GLOBALS[9])||'';fetch('/mail/u/$n/?ui=2'+(k?'&ik='+k:'')+'&view=att&th=$id&attid=0&disp=comp&safe=1&zw',{credentials:'include'})" +
                 ".then(function(r){if(!r.ok)throw 0;return r.blob()}).then(function(b){var f=new FileReader();f.onload=function(){window.__bm=String(f.result).split('base64,')[1]||'-'};f.readAsDataURL(b.slice(0,9000000))}).catch(function(){window.__bm='-'});return ''})()")
-            withTimeoutOrNull(25_000) { var r = ""; while (r.isEmpty()) { delay(250); r = js(w, "window.__bm") }; r }.orEmpty()
+            withTimeoutOrNull(12_000) { var r = ""; while (r.isEmpty()) { delay(250); r = js(w, "window.__bm") }; r }.orEmpty()
         }
         val bytes = if (raw.length > 8) runCatching { Base64.decode(raw, Base64.DEFAULT) }.getOrNull() else null
         if (bytes != null && Regex("(?im)^(from|received|message-id|delivered-to):").containsMatchIn(String(bytes, 0, minOf(bytes.size, 6000), Charsets.ISO_8859_1))) return parseMessage(bytes)
@@ -264,8 +279,12 @@ class GmailPage(private var n: Int, private val user: String = "") : MailBox {
             return withContext(Dispatchers.IO) {
                 val cn = URL(url).openConnection() as HttpURLConnection
                 cn.connectTimeout = 12_000; cn.readTimeout = 15_000; cn.instanceFollowRedirects = false
-                cn.setRequestProperty("Cookie", cookie); cn.setRequestProperty("User-Agent", Engine.MOBILE_UA)
-                val xml = try { if (cn.responseCode != 200) return@withContext null; cn.inputStream.bufferedReader().readText() } finally { cn.disconnect() }
+                cn.setRequestProperty("Cookie", cookie); cn.setRequestProperty("User-Agent", Engine.DESKTOP_UA)
+                val xml = try {
+                    // Google renews the sign-in's cookies with its answers: thrown away, the sign-in would run out
+                    val new = cn.responseCode.let { cn.headerFields.entries.filter { (k, _) -> k.equals("Set-Cookie", true) }.flatMap { it.value } }
+                    if (new.isNotEmpty() && cn.responseCode == 200) withContext(Dispatchers.Main) { runCatching { Engine.cookies(MAIL_PROFILE).let { jar -> new.forEach { c -> jar.setCookie(url, c) } } } }
+                    if (cn.responseCode != 200) return@withContext null; cn.inputStream.bufferedReader().readText() } finally { cn.disconnect() }
                 val head = xml.substringBefore("<entry>")
                 val who = Regex("[\\w.+-]+@[\\w-]+(\\.[\\w-]+)+").find(head.substringAfter("<title>", ""))?.value ?: return@withContext null
                 Unread(who, Regex("<entry>(.*?)</entry>", RegexOption.DOT_MATCHES_ALL).findAll(xml).map { it.groupValues[1] }.toList())

@@ -10,7 +10,9 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -30,8 +32,8 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.PhotoCamera
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -50,6 +52,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -117,8 +124,15 @@ internal fun OwnIgMenu(accId: String, user: String, pic: String? = null, note: (
     var share by remember { mutableStateOf<String?>(null) }
     val kind = share
     if (kind != null) { IgShareDialog(accId, kind) { share = null; close() }; return }
+    var seen by remember { mutableStateOf<StoryGroup?>(null) }
+    val scope = rememberCoroutineScope()
+    seen?.let { g -> StoryViewer(listOf(g), 0) { seen = null; close() }; return }
+    /** What is shared right now, to look at or to delete. */
+    fun own(read: () -> StoryGroup?) { scope.launch { withContext(Dispatchers.IO) { runCatching(read) }.onSuccess { if (it == null) tell(L("Nothing here")) else seen = it }.onFailure { tell(it.message) } } }
     PersonSheet(user.ifBlank { "Instagram" }, pic, close) {
         if (user.isNotBlank()) SheetRow(Icons.Outlined.Person, L("My profile")) { close(); Nav.push(Screen.IgProfile(accId, user)) }
+        if (user.isNotBlank()) SheetRow(Icons.Outlined.PlayArrow, L("Your story")) { own { JSONObject(Native.igProfile(accId, user)).optJSONObject("story")?.let { igStoryGroup(accId, it) } } }
+        if (user.isNotBlank()) SheetRow(Icons.Outlined.Image, L("Your Instants")) { own { instantGroups(Native.igOwnInstants(accId), accId).firstOrNull()?.copy(who = user) } }
         if (note != null) SheetRow(Icons.Outlined.MusicNote, L("Your note")) { close(); note() }
         SheetRow(Icons.Outlined.Image, L("New post")) { share = "post" }
         SheetRow(Icons.Outlined.Add, L("New story")) { share = "story" }
@@ -179,49 +193,137 @@ internal fun IgShareDialog(accId: String, kind: String, close: () -> Unit) {
     }
 }
 
-/** Name, bio, link and picture of the own profile. */
+/** Everything of the own profile that can be changed. [done]: whether something was, and the username it has now. */
 @Composable
-internal fun IgEditDialog(accId: String, done: (Boolean) -> Unit) {
+internal fun IgEditDialog(accId: String, done: (Boolean, String) -> Unit) {
+    class Line(val id: String, url: String, title: String) { var url by mutableStateOf(url); var title by mutableStateOf(title) }
     val scope = rememberCoroutineScope()
+    var user by remember { mutableStateOf("") }
+    var had by remember { mutableStateOf("") }
     var name by remember { mutableStateOf("") }
     var bio by remember { mutableStateOf("") }
-    var link by remember { mutableStateOf("") }
+    var pic by remember { mutableStateOf<Any?>(null) }
+    var closed by remember { mutableStateOf(false) }
+    val links = remember { androidx.compose.runtime.mutableStateListOf<Line>() }
     var ready by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var changed by remember { mutableStateOf(false) }
+    var cut by remember { mutableStateOf<Uri?>(null) }
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) { runCatching { JSONObject(Native.igAccount(accId)) } }
-            .onSuccess { name = it.optString("name"); bio = it.optString("bio"); link = it.optString("link"); ready = true }.onFailure { tell(it.message); done(false) }
+            .onSuccess { o ->
+                user = o.optString("user"); had = user; name = o.optString("name"); bio = o.optString("bio"); pic = o.optString("pic"); closed = o.optBoolean("private")
+                o.optJSONArray("links")?.let { a -> (0 until a.length()).map { a.getJSONObject(it) }.forEach { links.add(Line(it.optString("id"), it.optString("url"), it.optString("title"))) } }
+                ready = true
+            }.onFailure { tell(it.message); done(false, "") }
     }
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { u ->
-        if (u != null) {
-            busy = true
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { u -> if (u != null) cut = u }
+    androidx.compose.ui.window.Dialog({ if (!busy) done(changed, had) }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) { Amoled {
+        Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().imePadding()) {
+            Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton({ if (!busy) done(changed, had) }) { Icon(Icons.Outlined.Close, L("Close")) }
+                Text(L("Edit profile"), Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                if (busy) CircularProgressIndicator(Modifier.padding(end = 16.dp).size(24.dp), strokeWidth = 2.dp)
+                else OutlinedButton({
+                    busy = true
+                    scope.launch {
+                        val list = org.json.JSONArray(links.filter { it.url.isNotBlank() }.map { JSONObject().put("id", it.id).put("url", it.url.trim().let { u -> if ("://" in u) u else "https://$u" }).put("title", it.title.trim()) }).toString()
+                        val r = withContext(Dispatchers.IO) { runCatching { Native.igEdit(accId, user.trim(), name.trim(), bio.trim(), list) } }
+                        busy = false
+                        r.onSuccess { tell(L("Saved")); done(true, user.trim()) }.onFailure { tell(it.message) }
+                    }
+                }, Modifier.padding(end = 12.dp), enabled = ready && user.isNotBlank()) { Text(L("Save")) }
+            }
+            if (!ready) Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.align(Alignment.CenterHorizontally).clip(RoundedCornerShape(16.dp)).clickable(enabled = !busy) { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    AsyncImage(pic, null, Modifier.size(104.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Color(0xFF1C1C1C)), contentScale = ContentScale.Crop)
+                    Text(L("Change profile picture"), Modifier.padding(top = 8.dp), fontSize = 14.sp)
+                }
+                OutlinedTextField(user, { user = it.lowercase().filter { c -> c in 'a'..'z' || c in '0'..'9' || c == '.' || c == '_' }.take(30) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(L("Username")) }, prefix = { Text("@") })
+                OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(L("Name")) })
+                OutlinedTextField(bio, { bio = it.take(150) }, Modifier.fillMaxWidth(), maxLines = 6, label = { Text(L("Bio")) }, supportingText = { Text("${bio.length}/150") })
+                Text(L("Links"), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                links.toList().forEach { l ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            OutlinedTextField(l.url, { l.url = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(L("Link")) })
+                            OutlinedTextField(l.title, { l.title = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(L("Title")) })
+                        }
+                        IconButton({ links.remove(l) }) { Icon(Icons.Outlined.Close, L("Remove")) }
+                    }
+                }
+                if (links.size < 5) OutlinedButton({ links.add(Line("", "", "")) }, Modifier.fillMaxWidth()) { Icon(Icons.Outlined.Add, null, Modifier.size(18.dp)); Text(L("Add a link"), Modifier.padding(start = 8.dp)) }
+                SwitchRow(Icons.Outlined.Person, L("Private account"), L("Only followers you accept see your posts and stories"), closed) { v ->
+                    closed = v
+                    scope.launch { withContext(Dispatchers.IO) { runCatching { Native.igPrivate(accId, v) } }.onSuccess { changed = true }.onFailure { closed = !v; tell(it.message) } }
+                }
+            }
+        }
+        cut?.let { u -> CropPicture(u, { cut = null }) { bytes ->
+            cut = null; busy = true
             scope.launch {
-                val r = withContext(Dispatchers.IO) { runCatching { Native.igPicture(accId, prepared(u, "picture").first) } }
+                val r = withContext(Dispatchers.IO) { runCatching { Native.igPicture(accId, bytes) } }
                 busy = false
-                r.onSuccess { changed = true; tell(L("Saved")) }.onFailure { tell(it.message) }
+                r.onSuccess { changed = true; pic = java.nio.ByteBuffer.wrap(bytes); tell(L("Saved")) }.onFailure { tell(it.message) }
+            }
+        } }
+    } }
+}
+
+/** The part of a picture that becomes the round one: moved with a finger, zoomed with two, turned with the button. */
+@Composable
+private fun CropPicture(uri: Uri, close: () -> Unit, done: (ByteArray) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var full by remember { mutableStateOf<Bitmap?>(null) }
+    var zoom by remember { mutableStateOf(1f) }
+    var off by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+    var side by remember { mutableStateOf(1f) }
+    LaunchedEffect(uri) { withContext(Dispatchers.IO) { runCatching { decoded(uri) } }.onSuccess { full = it }.onFailure { tell(it.message); close() } }
+    /** Where the picture lies in a square of [to]; the same on the screen and in the result. */
+    fun place(b: Bitmap, to: Float): android.graphics.RectF {
+        val s = to / minOf(b.width, b.height) * zoom; val w = b.width * s; val h = b.height * s
+        val x = to / 2 + off.x * to / side; val y = to / 2 + off.y * to / side
+        return android.graphics.RectF(x - w / 2, y - h / 2, x + w / 2, y + h / 2)
+    }
+    androidx.compose.ui.window.Dialog(close, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(close) { Icon(Icons.Outlined.Close, L("Close"), tint = Color.White) }
+                Text(L("Move and zoom"), Modifier.weight(1f), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                TextButton({ full?.let { b -> full = Bitmap.createBitmap(b, 0, 0, b.width, b.height, android.graphics.Matrix().apply { postRotate(90f) }, true); zoom = 1f; off = androidx.compose.ui.geometry.Offset.Zero } }) { Text(L("Rotate"), color = Color.White) }
+                OutlinedButton({
+                    val b = full ?: return@OutlinedButton
+                    scope.launch { done(withContext(Dispatchers.IO) {
+                        val n = (minOf(b.width, b.height) / zoom).toInt().coerceIn(320, 1080)
+                        val out = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888)
+                        Canvas(out).apply { drawColor(android.graphics.Color.BLACK); drawBitmap(b, null, place(b, n.toFloat()), android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)) }
+                        ByteArrayOutputStream().also { out.compress(Bitmap.CompressFormat.JPEG, 92, it) }.toByteArray()
+                    }) }
+                }, Modifier.padding(end = 12.dp), enabled = full != null) { Text(L("Done"), color = Color.White) }
+            }
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                val b = full
+                if (b == null) CircularProgressIndicator(color = Color.White)
+                else androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().aspectRatio(1f).clipToBounds().onSizeChanged { side = it.width.toFloat().coerceAtLeast(1f) }.pointerInput(b) {
+                    detectTransformGestures { at, pan, by, _ ->
+                        val z = (zoom * by).coerceIn(1f, 6f)
+                        val c = at - androidx.compose.ui.geometry.Offset(side / 2, side / 2)
+                        val o = c - (c - off) * (z / zoom) + pan
+                        val s = side / minOf(b.width, b.height) * z
+                        // the frame is always filled
+                        val x = ((b.width * s - side) / 2).coerceAtLeast(0f); val y = ((b.height * s - side) / 2).coerceAtLeast(0f)
+                        zoom = z; off = androidx.compose.ui.geometry.Offset(o.x.coerceIn(-x, x), o.y.coerceIn(-y, y))
+                    }
+                }) {
+                    drawIntoCanvas { it.nativeCanvas.drawBitmap(b, null, place(b, size.width), android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)) }
+                    drawPath(androidx.compose.ui.graphics.Path().apply {
+                        fillType = androidx.compose.ui.graphics.PathFillType.EvenOdd
+                        addRect(androidx.compose.ui.geometry.Rect(0f, 0f, size.width, size.height)); addOval(androidx.compose.ui.geometry.Rect(0f, 0f, size.width, size.height))
+                    }, Color.Black.copy(alpha = 0.6f))
+                    drawCircle(Color.White, size.width / 2 - 1.dp.toPx(), style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
+                }
             }
         }
     }
-    AlertDialog(onDismissRequest = { if (!busy) done(changed) }, title = { Text(L("Edit profile")) },
-        text = {
-            if (!ready) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-            else Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                MenuRow(Icons.Outlined.PhotoCamera, L("Change profile picture")) { if (!busy) pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
-                OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(L("Name")) })
-                OutlinedTextField(bio, { bio = it.take(150) }, Modifier.fillMaxWidth(), maxLines = 5, label = { Text(L("Bio")) })
-                OutlinedTextField(link, { link = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(L("Link")) })
-            }
-        },
-        confirmButton = {
-            TextButton({
-                busy = true
-                scope.launch {
-                    val r = withContext(Dispatchers.IO) { runCatching { Native.igEdit(accId, name.trim(), bio.trim(), link.trim()) } }
-                    busy = false
-                    r.onSuccess { tell(L("Saved")); done(true) }.onFailure { tell(it.message) }
-                }
-            }, enabled = ready && !busy) { Text(L("Save")) }
-        },
-        dismissButton = { TextButton({ if (!busy) done(changed) }) { Text(L("Cancel")) } })
 }

@@ -1028,7 +1028,7 @@ fun NotificationsScreen() {
             SwitchRow(Icons.Outlined.Mail, L("New mail"), L("For this alone Booper need not stay connected: Android wakes it at the pause chosen below. Works with an app password or Gmail's own page."), on) { v -> on = v; app.booper.engine.MailWatch.enabled = v; app.booper.service.MailJob.plan(ctx) }
             var every by remember { mutableStateOf(app.booper.engine.MailWatch.minutes) }
             var pick by remember { mutableStateOf(false) }
-            fun label(n: Int) = if (n == 0) L("While the chats are connected: every 3 minutes") else L("Every %d minutes").format(n)
+            fun label(n: Int) = if (n == 0) L("While the chats are connected: every minute") else L("Every %d minutes").format(n)
             if (on) MenuRow(Icons.Outlined.Mail, L("How often mail is looked for"), sub = label(every)) { pick = true }
             if (pick) LanguageDialog(L("How often mail is looked for"), listOf(0, 15, 30, 60, 180).map { "$it" to label(it) }, "$every", { pick = false }) { v -> every = v.toInt(); app.booper.engine.MailWatch.minutes = every; app.booper.service.MailJob.plan(ctx); pick = false }
         }

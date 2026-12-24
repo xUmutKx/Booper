@@ -32,7 +32,7 @@ fun isoTime(s: String): Long = runCatching { OffsetDateTime.parse(s).toInstant()
 data class ClaudeOption(val id: String, val name: String, val about: String = "", val best: Boolean = false)
 data class ClaudeModel(val id: String, val name: String, val about: String, val more: Boolean, val off: Boolean, val efforts: List<ClaudeOption>, val modes: List<ClaudeOption>)
 data class ClaudeProject(val id: String, val name: String, val about: String, val org: String)
-data class ClaudeRow(val id: String, val kind: String, val title: String, val sub: String, val at: Long, val state: String = "", val unread: Boolean = false, val model: String = "", val org: String = "", val star: Boolean = false)
+data class ClaudeRow(val id: String, val kind: String, val title: String, val sub: String, val at: Long, val state: String = "", val unread: Boolean = false, val model: String = "", val org: String = "", val star: Boolean = false, val repo: String = "")
 data class ClaudeLimit(val name: String, val percent: Int, val resets: Long, val hot: Boolean)
 data class ClaudeRepo(val owner: String, val name: String, val branch: String, val url: String) { val full get() = "$owner/$name" }
 
@@ -225,10 +225,11 @@ class ClaudeApp private constructor(val accId: String) {
     private fun row(s: JSONObject): ClaudeRow {
         val x = s.optJSONObject("external_metadata"); val sum = x?.optJSONObject("post_turn_summary") ?: s.optJSONObject("post_turn_summary")
         val task = x.str("task_summary").ifBlank { s.str("task_summary") }.takeIf { !it.startsWith("{") }.orEmpty()
-        val repo = s.optJSONObject("config")?.optJSONArray("sources").objects().firstOrNull().str("url").trimEnd('/').removeSuffix(".git").substringAfterLast('/')
+        val full = s.optJSONObject("config")?.optJSONArray("sources").objects().firstOrNull().str("url").trimEnd('/').removeSuffix(".git").split('/').takeLast(2).joinToString("/")
+        val repo = full.substringAfterLast('/')
         val state = s.str("status_bucket").ifBlank { if (s.str("worker_status").contains("processing", true) || s.str("worker_status").contains("running", true)) "working" else "" }.lowercase()
         val what = if (state == "working") task else sum.str("needs_action").ifBlank { sum.str("recent_action") }.ifBlank { task }
-        return ClaudeRow(s.str("id"), "code", s.str("title").ifBlank { L("New session") }, listOf(repo, what).filter { it.isNotBlank() }.joinToString(" · "), isoTime(s.str("last_event_at").ifBlank { s.str("updated_at") }), state, s.optBoolean("unread"), s.optJSONObject("config").str("model"), org)
+        return ClaudeRow(s.str("id"), "code", s.str("title").ifBlank { L("New session") }, listOf(repo, what).filter { it.isNotBlank() }.joinToString(" · "), isoTime(s.str("last_event_at").ifBlank { s.str("updated_at") }), state, s.optBoolean("unread"), s.optJSONObject("config").str("model"), org, repo = full)
     }
     suspend fun loadSessions() {
         // the list also carries what was archived: that stays out, as does what was archived from here
@@ -238,6 +239,28 @@ class ClaudeApp private constructor(val accId: String) {
         sessions = open.map(::row).sortedByDescending { it.at }
         shelved = put.map(::row).sortedByDescending { it.at }
     }
+    private fun bare(id: String) = id.removePrefix("cse_").removePrefix("session_")
+    /** The session is open here, or still listened to. */
+    fun listening(id: String) = talks.values.any { it.kind == "code" && bare(it.id) == bare(id) && it.listening }
+    fun looking(id: String) = talks.values.any { it.kind == "code" && bare(it.id) == bare(id) && it.visible }
+    /** The last thing Claude said or asked in a session: its id and the words. Null while the last word is the user's. */
+    suspend fun lastWords(id: String): Pair<String, String>? {
+        val l = ask("GET", "/v1/code/sessions/cse_${bare(id)}/events?limit=40&sort_order=desc", caps = "foreground_v1,sable_curlew_v1").optJSONArray("data").objects().map { it.optJSONObject("payload") ?: it }
+        val closed = l.filter { it.str("type") == "control_response" }.map { it.optJSONObject("response").str("request_id") }
+        for (p in l) {
+            if (p.str("type") == "control_request" && p.str("request_id") !in closed) p.optJSONObject("request")?.takeIf { it.str("subtype") == "can_use_tool" }?.let { r ->
+                val q = r.optJSONObject("input")?.optJSONArray("questions").objects().firstOrNull().str("question")
+                return p.str("request_id") to q.ifBlank { L("Claude asks for permission") + ": " + r.str("title").ifBlank { r.str("description") }.ifBlank { r.str("tool_name") } }
+            }
+            if (p.str("parent_tool_use_id").isNotEmpty() || p.str("type") != "assistant") continue
+            val c = p.optJSONObject("message")?.opt("content")
+            val b = if (c is String) listOf(JSONObject().put("type", "text").put("text", c)) else (c as? JSONArray).objects()
+            val n = b.indexOfLast { it.str("type") == "text" && it.str("text").isNotBlank() }
+            if (n >= 0) return p.str("uuid") + n to b[n].str("text").trim()
+        }
+        return null
+    }
+
     suspend fun loadSpaces() {
         val found = LinkedHashMap<String, ClaudeRow>(); var err: Throwable? = null
         // the rooms may belong to another of the account's organizations, and Duet's own conversation is not always among the joined ones

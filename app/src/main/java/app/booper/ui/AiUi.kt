@@ -186,10 +186,24 @@ private fun Round(icon: ImageVector, name: String, on: Boolean = false, onClick:
 @Composable private fun Head(t: String) = Text(t, Modifier.padding(start = 14.dp, top = 16.dp, bottom = 4.dp), color = Dim, fontSize = 13.5.sp)
 
 @Composable
-private fun Trouble(t: String, retry: () -> Unit, web: () -> Unit) = Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFF1A0D0D)).padding(start = 14.dp, top = 6.dp, bottom = 6.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun Trouble(t: String, retry: () -> Unit, human: Boolean = false, web: () -> Unit) = Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFF1A0D0D)).padding(start = 14.dp, top = 6.dp, bottom = 6.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
     Text(t, Modifier.weight(1f), color = Bad, fontSize = 13.5.sp, maxLines = 5, overflow = TextOverflow.Ellipsis)
-    TextButton(retry) { Text(L("Try again"), color = Color.White) }; TextButton(web) { Text("Web", color = Color.White) }
+    if (human) Text(L("Open the check"), Modifier.padding(6.dp).clip(CircleShape).background(Color.White).clickable(onClick = web).padding(horizontal = 14.dp, vertical = 9.dp), color = Color.Black, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+    else { TextButton(retry) { Text(L("Try again"), color = Color.White) }; TextButton(web) { Text("Web", color = Color.White) } }
 }
+/** After the site's human check: asks again as soon as this screen is back. */
+@Composable
+private fun AfterCheck(app: PageAi, again: () -> Unit) {
+    val there = Nav.top is Screen.Web
+    LaunchedEffect(there) { if (!there && checking == app.accId) { checking = ""; app.passed(); again() } }
+}
+/** The page is loaded anew so that the check stands there, and shown. */
+private fun openPage(app: PageAi, check: Boolean) {
+    if (check) { checking = app.accId; Engine.reload(app.accId) }
+    Nav.push(Screen.Web(app.accId))
+}
+/** The account whose human check is open on its page. */
+private var checking = ""
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -244,7 +258,8 @@ fun AiHome(accId: String) {
                 Icon(Icons.Outlined.ExpandMore, L("Accounts"), Modifier.padding(start = 8.dp).size(24.dp), tint = Dim)
             }
         if (!acc.loggedIn) Trouble(L("Login required"), { Engine.reload(accId) }) { Nav.push(Screen.Login(accId)) }
-        else if (app.problem.isNotBlank()) Trouble(app.problem, { app.run { app.load() } }) { Nav.push(Screen.Web(accId)) }
+        else if (app.problem.isNotBlank()) Trouble(app.problem, { app.run { app.load() } }, app.problem == app.human) { openPage(app, app.problem == app.human) }
+        AfterCheck(app) { app.run { app.load() } }
         val list = rememberLazyListState()
         val q = find.orEmpty().trim()
         val rows = if (q.isEmpty()) app.rows else (app.rows.filter { it.title.contains(q, true) } + hits.orEmpty()).distinctBy { it.id }
@@ -368,7 +383,8 @@ fun AiTalkScreen(accId: String, id: String, title: String, path: String = "", te
             if (!t.fresh) Round(Icons.Outlined.Edit, L("New chat")) { Nav.replace(Screen.AiTalk(accId, "", "", temp = false)) }
             if (t.id.isNotEmpty() && !temp) Round(Icons.Outlined.MoreVert, L("Info")) { sheet = "row" }
         }
-        if (t.problem.isNotBlank()) Trouble(t.problem, { t.retryOpen() }) { Nav.push(Screen.Web(accId)) }
+        if (t.problem.isNotBlank()) Trouble(t.problem, { t.retryOpen() }, t.problem == app.human) { openPage(app, t.problem == app.human) }
+        AfterCheck(app) { t.retryOpen() }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             val shown = t.items
             LazyColumn(Modifier.fillMaxSize(), state = list, reverseLayout = true, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -394,10 +410,9 @@ fun AiTalkScreen(accId: String, id: String, title: String, path: String = "", te
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Round(Icons.Outlined.Add, L("Attach")) { sheet = "plus" }
                 val on = app.models.firstOrNull { it.id == t.model } ?: app.models.firstOrNull { it.on }
-                if (app.models.isNotEmpty()) Row(Modifier.weight(1f, false).height(44.dp).clip(CircleShape).background(Color(0xFF161616)).clickable { sheet = "model" }.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { if (app.models.isNotEmpty()) Row(Modifier.height(44.dp).clip(CircleShape).background(Color(0xFF161616)).clickable { sheet = "model" }.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Outlined.Tune, null, Modifier.size(17.dp), tint = Dim); Spacer(Modifier.width(8.dp)); Text(on?.name ?: L("Model"), color = Color.White, fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Spacer(Modifier.weight(0.01f))
+                } }
                 val can = (text.isNotBlank() || files.isNotEmpty()) && !t.working && !t.loading
                 if (t.working) Round(Icons.Outlined.Stop, L("Stop"), true) { t.stop() }
                 if (!t.working || text.isNotBlank()) Box(Modifier.size(44.dp).clip(CircleShape).background(if (can) Color.White else Color(0xFF1E1E1E)).combinedClickable(onLongClick = { later = true }) {

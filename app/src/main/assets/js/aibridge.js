@@ -88,7 +88,7 @@ window.__bai = (function () {
   const note = () => line($$('[role="alert"], snack-bar-container, .mat-mdc-snack-bar-label').filter(e => e.getClientRects().length).map(e => e.innerText).filter(Boolean).join(' ')).slice(0, 300);
 
   /** The state of the page with its last [n] messages. */
-  X.snap = n => { const t = turns(); return JSON.stringify({ host: location.hostname, path: location.pathname, id: convId(), box: !!composer(), busy: !!stopBtn() || !!$('li[data-message-role="assistant"]:not([data-message-complete])') || (X.gem && !!$('model-response .markdown[aria-busy="true"], section[data-test-id="model-response"][data-turn-status]:not([data-turn-status="settled"]):not([data-turn-status="error"])')), signed: signedIn(), count: t.length,
+  X.snap = n => { const t = turns(); return JSON.stringify({ wall: wall(), host: location.hostname, path: location.pathname, id: convId(), box: !!composer(), busy: !!stopBtn() || !!$('li[data-message-role="assistant"]:not([data-message-complete])') || (X.gem && !!$('model-response .markdown[aria-busy="true"], section[data-test-id="model-response"][data-turn-status]:not([data-turn-status="settled"]):not([data-turn-status="error"])')), signed: signedIn(), count: t.length,
     mine: t.filter(isMe).length, note: note(), temp: /temporary-chat=true/.test(location.search) || !!$('[data-test-id="temp-chat-on"], .temp-chat-on, temp-chat-indicator'), msgs: t.slice(Math.max(0, t.length - n)).map((e, i) => turn(e, Math.max(0, t.length - n) + i)) }); };
 
   // ---------- longer work; answers come through the bridge
@@ -119,9 +119,12 @@ window.__bai = (function () {
 
   // ChatGPT: the page's own requests for the account's conversations
   let pass = null, passAt = 0;
+  // the site asks for a person before it shows anything: only the person can answer that, on the site itself
+  const wall = () => !X.gem && !composer() && (!!$('#challenge-form, #challenge-stage, #challenge-running, #cf-challenge-running, script[src*="/cdn-cgi/challenge-platform/h/"][src*="orchestrate"]') || !!window._cf_chl_opt || /^just a moment/i.test(document.title));
   async function key() {
     if (pass && Date.now() - passAt < 600000) return pass;
-    const r = await fetch('/api/auth/session', { credentials: 'include' }); const j = await r.json();
+    if (wall()) throw new Error('human');
+    const r = await fetch('/api/auth/session', { credentials: 'include' }); if (r.status === 403) throw new Error('human'); const j = await r.json();
     if (!j || !j.accessToken) throw new Error('signed out');
     passAt = Date.now(); X.user = j.user || {}; return pass = j.accessToken;
   }
@@ -130,6 +133,7 @@ window.__bai = (function () {
     if (body) h['Content-Type'] = 'application/json';
     const r = await fetch('/backend-api' + path, { method: method || 'GET', credentials: 'include', headers: h, body: body ? JSON.stringify(body) : undefined });
     if (r.status === 401) pass = null;
+    if (r.status === 403 && (r.headers.get('cf-mitigated') === 'challenge' || /html/.test(r.headers.get('content-type') || ''))) throw new Error('human');
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const t = await r.text(); return t ? JSON.parse(t) : {};
   }
@@ -304,7 +308,7 @@ window.__bai = (function () {
   }
   F.fill = async a => { await fill(composer(), a.text); await sleep(200); return composer().innerText; };
   F.send = async a => {
-    const c = composer(); if (!c) throw new Error('no box');
+    const c = composer(); if (!c) throw new Error(wall() ? 'human' : 'no box');
     const files = X.files || []; X.files = [];
     if (files.length) {
       const dt = new DataTransfer(); files.forEach(f => dt.items.add(f));

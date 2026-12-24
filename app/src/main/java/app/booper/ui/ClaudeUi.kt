@@ -550,12 +550,12 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                 val s = if (kind == "chat") "chat" else "code"
                 if (kind != "duet") {
                     val m = t.model.ifEmpty { app.model[s].orEmpty() }; val e = (if (kind == "chat") app.effort["chat"] else t.effort.ifEmpty { app.effort["code"] }).orEmpty()
-                    Row(Modifier.weight(1f, false).height(44.dp).clip(CircleShape).background(Color(0xFF161616)).clickable { sheet = "model" }.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    // the box takes all that is left, so that sending stands at the right edge
+                    Box(Modifier.weight(1f)) { Row(Modifier.height(44.dp).clip(CircleShape).background(Color(0xFF161616)).clickable { sheet = "model" }.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(if (m.isEmpty()) L("Model") else app.modelName(s, m), color = Color.White, fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         app.find(s, m)?.efforts?.firstOrNull { it.id == e }?.let { Text("  " + it.name, color = Dim, fontSize = 14.5.sp, maxLines = 1) }
-                    }
-                }
-                Spacer(Modifier.weight(0.01f))
+                    } }
+                } else Spacer(Modifier.weight(1f))
                 if (to.working && kind != "duet") Round(Icons.Outlined.Stop, L("Stop")) { to.stop() }
                 val can = (text.isNotBlank() || files.isNotEmpty()) && !(kind == "chat" && to.working) && !(kind == "code" && fresh && (env.isEmpty() || t.loading))
                 if (can || !to.working) Box(Modifier.size(44.dp).clip(CircleShape).background(if (can) Color.White else Color(0xFF1E1E1E)).combinedClickable(onLongClick = { if (kind != "duet") later = true }) {
@@ -565,7 +565,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
         }
     }
     if (later) AiScheduleSheet(AiTarget(to.app.accId, true, kind, to.id, to.org, to.title), text, files.toList(), { text = ""; files.clear() }) { later = false }
-    if (joining.isNotEmpty()) JoinPicker(joining, kind, t.title, { r ->
+    if (joining.isNotEmpty()) JoinPicker(joining, kind, t.title, t.repo, { r ->
         val with = ClaudeJoin.Ref(joining, r.id, r.org)
         ClaudeJoin.set(accId, kind, t.id, t.org, with); join = with; toMate = true; joining = ""
     }, { val o = joining; joining = ""; Nav.replace(Screen.ClaudeTalk(o, kind, "", "")) }) { joining = "" }

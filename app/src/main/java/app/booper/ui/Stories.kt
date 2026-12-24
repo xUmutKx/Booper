@@ -51,6 +51,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Favorite
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Notifications
@@ -88,7 +89,10 @@ fun isStoryChat(id: String) = id == "status@broadcast" || id.endsWith("@status")
 
 /** One person's stories across networks. */
 /** Extra facts about an Instagram story item: its own link and the post shared into it. */
-private class StoryExtra(val acc: String, val link: String, val post: String, val media: String)
+private class StoryExtra(val acc: String, val link: String, val post: String, val media: String, /** The number of an Instant. */ val quick: String = "") { val key get() = media.ifBlank { quick } }
+/** What was just deleted, by its key or message id: gone from an open viewer and from what is read next. */
+private val storyGone = androidx.compose.runtime.mutableStateListOf<String>()
+private fun gone(m: Message) = m.id in storyGone || storyExtra[m.id]?.key.orEmpty().let { it.isNotBlank() && it in storyGone }
 private val storyExtra = java.util.concurrent.ConcurrentHashMap<String, StoryExtra>()
 /** Story items liked, by Instagram's id. */
 private val storyLikes = androidx.compose.runtime.mutableStateMapOf<String, Boolean>()
@@ -202,7 +206,8 @@ fun StoryRing(name: String, size: Int, pic: String? = null, muted: Boolean = fal
 
 /** Full-screen story player: tap right/left to move, hold to pause, auto-advance, slide between people. */
 @Composable
-fun StoryViewer(groups: List<StoryGroup>, start: Int, onClose: () -> Unit) {
+fun StoryViewer(all: List<StoryGroup>, start: Int, onClose: () -> Unit) {
+    val groups = remember(all, storyGone.size) { if (storyGone.isEmpty()) all else all.map { g -> g.copy(items = g.items.filterNot { gone(it) }) } }
     var gi by remember { mutableIntStateOf(start) }
     var ii by remember { mutableIntStateOf(0) }
     val g = groups.getOrNull(gi) ?: run { onClose(); return }
@@ -222,7 +227,10 @@ fun StoryViewer(groups: List<StoryGroup>, start: Int, onClose: () -> Unit) {
     val extra = storyExtra[m.id]
     var typing by remember(gi) { mutableStateOf(false) }
     var reply by remember(gi, ii) { mutableStateOf("") }
-    val paused = held || sharing || typing
+    var away by remember(gi, ii) { mutableStateOf(false) }
+    // the own story, the own Instant, or the own status on WhatsApp
+    val own = if (extra != null) (extra.quick.isNotBlank() || extra.media.isNotBlank()) && ownIg(g.who) == extra.acc else m.out
+    val paused = held || sharing || typing || away
     var clean by remember { mutableStateOf(false) }
     LaunchedEffect(held) { if (held) kotlinx.coroutines.delay(220); clean = held }
     LaunchedEffect(gi, ii, paused) {
@@ -290,6 +298,7 @@ fun StoryViewer(groups: List<StoryGroup>, start: Int, onClose: () -> Unit) {
                         if (md != null) IconButton({
                             scope.launch { android.widget.Toast.makeText(ctx, if (saveItem(ctx, GalleryItem(md.src, isVideo))) L("Saved to gallery") else L("Could not save"), android.widget.Toast.LENGTH_SHORT).show() }
                         }) { Icon(Icons.Outlined.Download, L("Save"), tint = Color.White) }
+                        if (own) IconButton({ away = true }) { Icon(Icons.Outlined.Delete, L("Delete"), tint = Color.White) }
                         if (md != null) IconButton({ sharing = true }) { Icon(Icons.Outlined.Share, L("Share"), tint = Color.White) }
                         IconButton(onClose) { Icon(Icons.Outlined.Close, null, tint = Color.White) }
                     }
@@ -315,6 +324,17 @@ fun StoryViewer(groups: List<StoryGroup>, start: Int, onClose: () -> Unit) {
                 if (extra != null && extra.post.isNotBlank()) Text(L("View post"), color = Color.Black, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.align(Alignment.BottomCenter).imePadding().padding(bottom = 84.dp).clip(RoundedCornerShape(22.dp)).background(Color.White)
                         .clickable { onClose(); Nav.push(Screen.IgPost(extra.acc, extra.post)) }.padding(horizontal = 22.dp, vertical = 11.dp))
+            }
+        }
+        if (away) DeleteAsk(L("Delete this story?"), { away = false }) {
+            away = false
+            fun tell(t: String?) = android.widget.Toast.makeText(ctx, t, android.widget.Toast.LENGTH_SHORT).show()
+            if (extra == null) {
+                Store.messages.value.entries.firstOrNull { (k, l) -> isStoryChat(k.substringAfter('|')) && l.any { it.id == m.id } }?.let { app.booper.engine.Native.deleteMsg(it.key, m.id, true); storyGone.add(m.id) }
+            } else scope.launch {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching {
+                    if (extra.quick.isNotBlank()) app.booper.engine.Native.igInstantDelete(extra.acc, extra.quick) else app.booper.engine.Native.igDelete(extra.acc, extra.media) } }
+                    .onSuccess { tell(L("Deleted")); storyGone.add(extra.key) }.onFailure { tell(it.message) }
             }
         }
         if (sharing && md != null) ShareMediaDialog(GalleryItem(md.src, isVideo, link = "")) { sharing = false }
@@ -346,7 +366,9 @@ private class Circle(val who: String, val story: StoryGroup?, val instant: Story
     val parts get() = listOfNotNull(story, instant)
 }
 
-private val ownCache = mutableStateOf(mapOf<String, Pair<String, String>>())
+/** The account that goes by this name on Instagram and is signed in here, else null. */
+internal fun ownIg(user: String): String? = ownCache.value.entries.firstOrNull { it.value.first.isNotBlank() && it.value.first.equals(user, true) }?.key
+internal val ownCache = mutableStateOf(mapOf<String, Pair<String, String>>())
 /** The menu of the own circle: account and name, drawn outside the row so a picker coming back finds it. */
 private val ownMenu = mutableStateOf<Pair<String, String>?>(null)
 
@@ -381,7 +403,7 @@ private fun instants(): Pair<List<StoryGroup>, String> {
     var err by remember { mutableStateOf("") }
     LaunchedEffect(Unit) {
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            Store.accounts.value.filter { it.enabled && it.network == app.booper.data.Network.INSTAGRAM }.map { a -> runCatching { instantGroups(app.booper.engine.Native.igInstants(a.id)) } }
+            Store.accounts.value.filter { it.enabled && it.network == app.booper.data.Network.INSTAGRAM }.map { a -> runCatching { instantGroups(app.booper.engine.Native.igInstants(a.id), a.id) } }
         }.let { got ->
             err = got.firstNotNullOfOrNull { it.exceptionOrNull()?.message }.orEmpty()
             if (got.any { it.isSuccess }) groups = got.flatMap { it.getOrDefault(emptyList()) }
@@ -390,13 +412,15 @@ private fun instants(): Pair<List<StoryGroup>, String> {
     return groups to err
 }
 
-private fun instantGroups(json: String): List<StoryGroup> {
+internal fun instantGroups(json: String, accId: String): List<StoryGroup> {
     val a = org.json.JSONArray(json)
     return (0 until a.length()).map { i ->
         val o = a.getJSONObject(i); val its = o.getJSONArray("items"); val who = o.optString("user")
         StoryGroup(who, "Instagram", (0 until its.length()).map { k ->
             val it = its.getJSONObject(k); val ts = it.optLong("ts")
-            Message("qs_${who}_${it.optString("id")}_$k", false, "", java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(ts)), who,
+            val mid = "qs_${who}_${it.optString("id")}_$k"
+            storyExtra[mid] = StoryExtra(accId, "", "", "", it.optString("id"))
+            Message(mid, false, "", java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(ts)), who,
                 media = listOf(app.booper.data.Media(it.optString("type"), it.optString("url"))), ts = ts)
         }, o.optString("pic").ifBlank { null }, instant = true)
     }
