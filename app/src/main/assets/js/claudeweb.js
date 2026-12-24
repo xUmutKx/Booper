@@ -3,7 +3,8 @@ Object.assign(B.A, {
   // so they are OFF unless localStorage.booperDuet === '1'; Booper never sends anything to Duet by itself.
   get rowSel() { return localStorage.getItem('booperDuet') === '1' ? 'a[href^="/chat/"], a[href^="/code/"], a[data-part="room-row"][href*="/duet/"]' : 'a[href^="/chat/"], a[href^="/code/"]'; },
   loggedInSel: 'a[href^="/chat/"], a[href="/new"], div[contenteditable="true"]',
-  rowTitle(el) { return B.txt(el).split('\n')[0]; },
+  // A row of a page that is not drawn has no line breaks: what claude.ai says about the session sticks to its name.
+  rowTitle(el) { const t = B.txt(el).split('\n')[0]; return t.replace(/\s*(Code session|Updated (now|just now|\d)|Waiting for you)[\s\S]*$/, '') || t; },
   rowPreview(el) { const l = B.lines(el); return l.length > 1 ? l.slice(1).join(' ') : ''; },
   open(id) {
     if (location.pathname === id) return;
