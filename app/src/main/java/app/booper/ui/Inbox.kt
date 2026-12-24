@@ -2,6 +2,7 @@
 
 package app.booper.ui
 
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.BarChart
 import app.booper.engine.LocalGroups
@@ -848,7 +849,14 @@ private fun BottomBar(unreadOnly: Boolean, here: String = "") {
                     aiSites.forEach { n -> DropdownMenuItem(leadingIcon = { NetBadge(n, size = 24.dp) }, text = { Text(aiName(n), fontSize = 17.sp) }, onClick = { ais = false; openAi(n, ctx) }) }
                 }
             }
-            "claude" -> Box(Modifier.clip(RoundedCornerShape(26.dp)).clickable { goShortcut("claude", ctx) { Nav.push(it) } }.padding(horizontal = 13.dp, vertical = 12.dp)) { NetBadge(app.booper.data.Network.CLAUDE_WEB, size = 28.dp) }
+            "claude" -> {
+                var moved by remember { mutableFloatStateOf(0f) }
+                Box(Modifier.clip(RoundedCornerShape(26.dp)).pointerInput(Unit) {
+                    sideways(onStart = { moved = 0f }, onEnd = {
+                        if (kotlin.math.abs(moved) > 40.dp.toPx()) goShortcut(claudeSwipe(if (moved < 0) "swipeL" else "swipeR"), ctx) { Nav.push(it) }
+                    }) { _, d -> moved += d }
+                }.combinedClickable(onLongClick = { choose = true }) { goShortcut("claude", ctx) { Nav.push(it) } }.padding(horizontal = 13.dp, vertical = 12.dp)) { NetBadge(app.booper.data.Network.CLAUDE_WEB, size = 28.dp) }
+            }
             "settings" -> BarBtn(Icons.Outlined.Settings, false) { Nav.push(Screen.Settings) }
         } }
     }

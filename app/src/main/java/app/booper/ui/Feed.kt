@@ -1139,6 +1139,11 @@ fun FeedScreen() {
                     Nav.push(Screen.Gallery(all, all.indexOfFirst { it.src == url }.coerceAtLeast(0)))
                 }
             }
+            if (src == "rd" && !loading && shown.isEmpty()) item {
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    androidx.compose.material3.TextButton({ Nav.push(Screen.Look(query.trim().removePrefix("/").takeIf { it.startsWith("r/", true) }.orEmpty())) }) { Text(L("Show Reddit's own page")) }
+                }
+            }
             if (loading && (!cache.quiet.value || shown.isEmpty())) item { Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.dp) } }
             else if (shown.isEmpty() && err.isBlank() && pages.isNotEmpty()) item {
                 Text(if (nsfwOnly && posts.isEmpty()) L("No NSFW posts from your subreddits. Join some, and switch mature content on in your Reddit account.") else if (query.isNotBlank()) L("Nothing here") else L("No new posts. Pull down to try again."),

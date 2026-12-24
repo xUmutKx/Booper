@@ -380,7 +380,7 @@ val barItems = listOf("filter" to "Filters", "inbox" to "Inbox", "archive" to "A
 
 fun barOrder(): List<String> {
     val v = Extra.text("bar")
-    if (v.isEmpty()) return barItems.map { it.first }.filter { it != "ai" && it != "claude" }
+    if (v.isEmpty()) return listOf("filter", "inbox", "archive", "claude", "feed", "search", "settings")
     val l = v.split(',').filter { id -> barItems.any { it.first == id } }
     return if ("settings" in l) l else l + "settings"
 }
@@ -396,6 +396,14 @@ fun BarDialog(close: () -> Unit) {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 (listOf("" to "Off") + barItems.filter { it.first in setOf("mail", "feed", "ai", "claude") }).forEach { (id, n) ->
                     androidx.compose.material3.FilterChip(Extra.text("corner") == id, { Extra.put("corner", id) }, { Text(L(n)) })
+                }
+            }
+            listOf("swipeL" to "Swipe left on Claude", "swipeR" to "Swipe right on Claude").forEach { (k, title) ->
+                Text(L(title))
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    (listOf("none" to "Off") + barItems.filter { it.first in setOf("mail", "feed", "ai") }).forEach { (id, n) ->
+                        androidx.compose.material3.FilterChip(claudeSwipe(k) == id, { Extra.put(k, id) }, { Text(L(n)) })
+                    }
                 }
             }
             order.forEachIndexed { i, id ->
@@ -443,3 +451,5 @@ internal fun goShortcut(id: String, ctx: android.content.Context, open: (Screen)
     "claude" -> aiAccount(app.booper.data.Network.CLAUDE_WEB, Store.accounts.value)?.let { open(aiHome(app.booper.data.Network.CLAUDE_WEB, it.id)) } ?: openAi(app.booper.data.Network.CLAUDE_WEB, ctx)
     else -> Unit
 }
+
+internal fun claudeSwipe(k: String) = Extra.text(k).ifEmpty { if (k == "swipeL") "mail" else "feed" }

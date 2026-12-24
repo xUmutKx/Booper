@@ -1509,11 +1509,11 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
                 }
             }
         }
-        if (msg.reactions.isNotBlank() || bookmarked || (msg.time.isNotBlank() && (lastOfRun || msg.out))) Row(Modifier.padding(horizontal = 10.dp, vertical = 1.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (msg.reactions.isNotBlank() || bookmarked || (msg.time.isNotBlank() && lastOfRun)) Row(Modifier.padding(horizontal = 10.dp, vertical = 1.dp), verticalAlignment = Alignment.CenterVertically) {
             if (bookmarked) Icon(Icons.Outlined.Bookmark, null, Modifier.size(13.dp), tint = MaterialTheme.colorScheme.primary)
             if (msg.reactions.isNotBlank()) Text(msg.reactions, fontSize = 15.sp, modifier = Modifier.padding(end = 6.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 6.dp))
-            // every message of mine carries its ticks; the time stands under the last of a run only
-            if (msg.time.isNotBlank() && (lastOfRun || msg.out)) {
+            // the time and the ticks stand under the last of a run only
+            if (msg.time.isNotBlank() && lastOfRun) {
                 // a tap on the ticks tells when it was delivered and read
                 var info by remember(msg.id) { mutableStateOf(false) }
                 Box {

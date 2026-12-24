@@ -204,7 +204,7 @@ private var tabAfterSwitch = ""
 @Composable
 fun ClaudeHome(accId: String) {
     val app = remember(accId) { ClaudeApp.of(accId) }
-    var tab by rememberSaveable { mutableStateOf(tabAfterSwitch.ifEmpty { Extra.text("claude_tab", "chat") }) }
+    var tab by rememberSaveable { mutableStateOf(tabAfterSwitch.ifEmpty { Extra.text("claude_tab", "code") }) }
     LaunchedEffect(Unit) { tabAfterSwitch = "" }
     LaunchedEffect(tab) { Extra.put("claude_tab", tab) }
     var peek by remember { mutableStateOf<String?>(null) }

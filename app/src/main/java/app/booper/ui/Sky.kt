@@ -45,7 +45,7 @@ private fun ink(rgb: Long, a: Float) = Color(0xFF000000 or rgb).copy(alpha = a.c
 internal fun DrawScope.stars(ph: Float) {
     for (i in 0 until 90) {
         val tw = 0.5f + 0.5f * sin(ph * TURN * (2 + i % 3) + i * 2.4f)
-        drawCircle(ink(0xFFFFFF, (0.15f + 0.5f * rnd(i + 3)) * (0.35f + 0.65f * tw)), (0.5f + rnd(i + 7) * 0.8f) * density, Offset(rnd(i) * size.width, rnd(i + 999) * size.height))
+        drawCircle(ink(0xFFFFFF, (0.2f + 0.65f * rnd(i + 3)) * (0.2f + 0.8f * tw)), (0.5f + rnd(i + 7) * 0.8f) * density, Offset(rnd(i) * size.width, rnd(i + 999) * size.height))
     }
     for (i in 0 until 9) {
         val x = rnd(i + 501) * size.width; val y = rnd(i + 777) * size.height
@@ -187,7 +187,7 @@ internal fun Modifier.blackHole(speed: Float = 1f, light: Float = 1f, tint: Long
     }
     return drawBehind {
         val t = sec.floatValue
-        stars(t / 14f % 1f)
+        stars(t / 4f % 1f)
         val w = size.width; val high = w * TALL / WIDE
         // on a low screen, as in a preview, the middle of it is what is seen
         // on a low screen, as in a preview or above the keyboard, the middle of it is what is seen
