@@ -22,7 +22,7 @@ object Faces {
     private var read: Int? by mutableStateOf(null)
     /** What people without a photo are shown as. */
     var style: Int
-        get() = read ?: sp().getInt("faceStyle", SIMPLE)
+        get() = read ?: sp().getInt("faceStyle", LETTERS)
         set(v) { read = v; sp().edit().putInt("faceStyle", v).apply() }
 
     private val grounds = intArrayOf(0xFF000000.toInt(), 0xFF1C1C1E.toInt(), 0xFF3A3A3C.toInt(), 0xFF636366.toInt(), 0xFFAEAEB2.toInt(), 0xFFF2F2F7.toInt(),

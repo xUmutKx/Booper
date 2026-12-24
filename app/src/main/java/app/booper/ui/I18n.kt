@@ -674,6 +674,7 @@ private val TR: Map<String, String> = hashMapOf(
     "Bookmarks" to "Kaydedilenler",
     "Sent, waiting for Claude…" to "Gönderildi, Claude bekleniyor…",
     "Sending…" to "Gönderiliyor…",
+    "Sending… tap to cancel" to "Gönderiliyor… iptal için dokun",
     "Votes" to "Oylar",
     "Votes are anonymous" to "Oylar gizli",
     "Color by sender" to "Gönderene göre renk",

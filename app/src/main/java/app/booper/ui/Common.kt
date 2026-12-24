@@ -276,14 +276,13 @@ fun bytes(b: Long): String = when {
 }
 
 /** Turns web-client time labels ("21:17", "Dün", "Mon", "12.11.2026", "3h") into a sortable epoch. */
-/** How a time is written in lists: today the clock, this month the day, this year day and month, before that with the year. */
+/** How a time is written in lists: today the clock, this year day and month, before that with the year. */
 fun stamp(t: Long): String {
     if (t <= 0) return ""
     val now = Calendar.getInstance(); val then = Calendar.getInstance().apply { timeInMillis = t }
     val year = now.get(Calendar.YEAR) == then.get(Calendar.YEAR)
     val pattern = when {
         year && now.get(Calendar.DAY_OF_YEAR) == then.get(Calendar.DAY_OF_YEAR) -> "HH:mm"
-        year && now.get(Calendar.MONTH) == then.get(Calendar.MONTH) -> "d"
         year -> "d MMM"
         else -> "d MMM yyyy"
     }

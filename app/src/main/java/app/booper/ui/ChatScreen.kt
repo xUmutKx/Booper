@@ -1339,7 +1339,7 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
         // what they answer of mine stands on my side, above their answer
         val quoteApart = msg.quoted.isNotBlank() && (msg.text.isBlank() || (!msg.out && quotedMsg?.out == true))
         if (quoteApart) QuoteBox(msg.quoted, quotedMsg, mv, Modifier.align(if (msg.out || quotedMsg?.out == true) Alignment.End else Alignment.Start).padding(horizontal = 8.dp, vertical = 2.dp).widthIn(max = 300.dp), onQuote)
-        val upl = msg.id.startsWith("pending_") && !msg.text.startsWith("⚠")
+        val upl = msg.id.startsWith("pending_") && !msg.id.startsWith("pending_w") && !msg.text.startsWith("⚠")
         Box(contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = if (msg.out) Alignment.End else Alignment.Start) {
         if (msg.viewOnce) ViewOnceCard(chatKey, msg, bg, fg, shape, onLong)
@@ -1395,6 +1395,7 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
                 }
             }
         }
+        if (msg.id.startsWith("pending_w")) Text(L("Sending… tap to cancel"), Modifier.clickable { Native.cancelUpload(chatKey, msg.id) }.padding(horizontal = 14.dp, vertical = 2.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
         }
         if (upl) Box(Modifier.size(56.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.7f)).clickable { Native.cancelUpload(chatKey, msg.id) }, contentAlignment = Alignment.Center) {
             androidx.compose.material3.CircularProgressIndicator(Modifier.size(48.dp), color = Color.White, strokeWidth = 3.dp)

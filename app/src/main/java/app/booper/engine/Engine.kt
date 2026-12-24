@@ -228,6 +228,7 @@ object Engine {
     private val io = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
 
     fun startAll() {
+        Outbox.start()
         main.post { Store.accounts.value.filter { it.enabled && it.network.kind == Kind.WEB }.forEach { ensure(it) } }
         Native.connectAll()
     }
@@ -497,17 +498,18 @@ object Engine {
         val text = Clean.text(typed)
         AutoArchive.onOutgoing(key)
         when (kind(key)) { Kind.NATIVE -> { Native.send(key, text, replyTo); return }; Kind.AI -> { Ai.send(key, text); return }; else -> {} }
+        // too long for the network: several messages, one after the other
+        Outbox.add(key, splitText(text, Store.account(key.substringBefore('|'))?.network?.textLimit ?: 20000))
+    }
+
+    /** Puts one message into the box of the chat's page and sends it there (main thread). */
+    fun sendPage(key: String, text: String) {
         val acc = key.substringBefore('|')
-        val s = sessions[acc]
-        // too long for the network: several messages, with a moment between them
-        val parts = splitText(text, Store.account(acc)?.network?.textLimit ?: 20000)
-        val open = s?.activeChat == key
+        Store.account(acc)?.let { ensure(it) }
+        val open = sessions[acc]?.activeChat == key
         if (!open) openChat(key)
-        parts.forEachIndexed { i, p ->
-            val wait = (if (open) 0L else 2500L) + i * 1200L
-            if (wait == 0L) js(acc, "__booper.send(${q(p)})") else main.postDelayed({ js(acc, "__booper.send(${q(p)})") }, wait)
-        }
-        if (!open) main.postDelayed({ if (!isOpen(key)) closeChat(key) }, 6000 + (parts.size - 1) * 1200L)
+        main.postDelayed({ js(acc, "__booper.send(${q(text)})") }, if (open) 0L else 2500L)
+        if (!open) main.postDelayed({ if (!isOpen(key)) closeChat(key) }, 8000)
     }
 
     /** A reply typed in the notification: goes out at once and reports whether it left. */
@@ -574,7 +576,7 @@ object Engine {
             } }
             // what a keyboard app does: the page cannot tell it from real typing
             "typeText" -> { val t = JSONObject(json).optString("text"); main.post { sessions[accId]?.web?.let { w -> w.requestFocus(); w.onCreateInputConnection(android.view.inputmethod.EditorInfo())?.commitText(t, 1) } } }
-            "sendFailed" -> main.post { android.widget.Toast.makeText(app, acc.network.title + ": " + L("Not sent") + JSONObject(json).optString("why").let { if (it.isBlank()) "" else " ($it)" }, android.widget.Toast.LENGTH_LONG).show() }
+            "sendFailed" -> main.post { Outbox.refused(accId); android.widget.Toast.makeText(app, acc.network.title + ": " + L("Not sent") + JSONObject(json).optString("why").let { if (it.isBlank()) "" else " ($it)" }, android.widget.Toast.LENGTH_LONG).show() }
             "chats" -> {
                 val a = JSONArray(json)
                 val now = System.currentTimeMillis()
@@ -607,7 +609,7 @@ object Engine {
                             val x = med.getJSONObject(j); Media(x.optString("type", "image"), x.optString("src"), null, x.optInt("w"), x.optInt("h"), x.optString("dur"))
                         }, m.optString("react"), m.optString("quote"), m.optString("date"), m.optLong("ts"), replyId = m.optString("qid"))
                 }
-                Store.setMessages(key, list)
+                main.post { Store.setMessages(key, Outbox.merged(key, list)) }
             }
             "media" -> {
                 val o = JSONObject(json)

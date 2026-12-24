@@ -1001,7 +1001,7 @@ fun FeedScreen() {
         val ctx = androidx.compose.ui.platform.LocalContext.current
         LaunchedEffect(state) {
             snapshotFlow { (state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) to ahead.size }.collect { (at, _) ->
-                ahead.drop((at - 2).coerceAtLeast(0)).take(6).flatMap { it.media }.map { it.url.substringBefore("#v=") }.filter { it.startsWith("http") }
+                ahead.drop((at - 2).coerceAtLeast(0)).take(10).flatMap { it.media }.map { it.url.substringBefore("#v=") }.filter { it.startsWith("http") }
                     .forEach { coil.Coil.imageLoader(ctx).enqueue(coil.request.ImageRequest.Builder(ctx).data(it).build()) }
             }
         }
@@ -1013,8 +1013,8 @@ fun FeedScreen() {
             itemsIndexed(shown, key = { _, p -> p.id }) { _, p ->
                 PostCard(p, covered(p), { revealed.add(p.id) }, { sub -> goTo(sub) }, hide = { SeenPosts.done(p.id); cache.hiddenSeen.value += p.id },
                     onFlair = if (inR) { x: String -> seek = ""; find = "flair:$x" } else null) { url ->
-                    // swiping in the viewer goes on through every photo and video of the posts below
-                    val all = shown.filterNot { covered(it) }.flatMap { x -> x.media.map { GalleryItem(it.url, it.video, link = x.link) } }
+                    // the viewer holds this post's own photos and videos
+                    val all = p.media.map { GalleryItem(it.url, it.video, link = p.link) }
                     Nav.push(Screen.Gallery(all, all.indexOfFirst { it.src == url }.coerceAtLeast(0)))
                 }
             }

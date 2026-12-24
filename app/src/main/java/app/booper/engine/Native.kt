@@ -537,9 +537,16 @@ object Native : Listener {
         }
         return true
     }
-    fun send(key: String, text: String, replyTo: String = "") = io.launch {
+    fun send(key: String, text: String, replyTo: String = "") {
         AutoArchive.onOutgoing(key)
-        sendParts(key, text, replyTo)
+        Outbox.add(key, parts(key, text), replyTo)
+    }
+    /** One message of the outbox; false: not taken, it will be tried again. */
+    fun sendOne(key: String, text: String, replyTo: String): Boolean {
+        if ('@' in text && !peopleAt.containsKey(key)) loadPeople(key)
+        val acc = key.substringBefore('|')
+        return runCatching { Mobile.sendText(acc, net(key), chatId(key), text, replyTo) }
+            .onFailure { Store.setStatus(acc, sendErr(key, it)); connect(acc) }.isSuccess
     }
     /** Sends right away; when the connection is still coming up it reconnects and tries again for a few seconds. */
     fun sendNow(key: String, text: String, done: (Boolean) -> Unit) = io.launch {
@@ -553,13 +560,16 @@ object Native : Listener {
             if (runCatching { Mobile.sendText(acc, net(key), chatId(key), left.first(), "") }.isSuccess) left.removeFirst()
             else { tries++; connect(acc); kotlinx.coroutines.delay(1200) }
         }
-        done(left.isEmpty())
+        // still not gone: it waits in the outbox, visible in the chat, until it can leave
+        if (left.isNotEmpty()) Outbox.add(key, left.toList())
+        done(true)
     }
     private val cancelled = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     /** The ✕ on an uploading photo/video/file/voice message: aborts the upload and drops the bubble. */
     fun cancelUpload(key: String, pid: String) {
         cancelled.add(pid)
         runCatching { Mobile.cancelUpload(pid) }
+        Outbox.cancel(pid)
         Store.removeMessage(key, pid)
     }
     fun sendMedia(key: String, mime0: String, name0: String, raw0: ByteArray, caption0: String, wave: String = "", once: Boolean = false) = io.launch {

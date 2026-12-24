@@ -53,7 +53,7 @@ internal fun SavedPane(src: String, openSub: (String) -> Unit, modifier: Modifie
         item { Text(L("Bookmarks"), Modifier.padding(16.dp), style = MaterialTheme.typography.titleMedium) }
         items(posts, key = { it.id }) { p ->
             PostCard(p, false, {}, openSub) { url ->
-                val all = posts.flatMap { x -> x.media.map { GalleryItem(it.url, it.video, link = x.link) } }
+                val all = p.media.map { GalleryItem(it.url, it.video, link = p.link) }
                 Nav.push(Screen.Gallery(all, all.indexOfFirst { it.src == url }.coerceAtLeast(0)))
             }
         }

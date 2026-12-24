@@ -236,7 +236,7 @@ private fun fetchedVideo(url: String): File? = if (url.startsWith("http")) File(
 private suspend fun preload(ctx: Context, items: List<GalleryItem>, from: Int) {
     val metered = ctx.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered == true
     if (app.booper.data.Prefs.v.wifiOnly && metered) return
-    for (i in listOf(from + 1, from + 2, from + 3)) {
+    for (i in (from + 1..from + 6) + (from - 1)) {
         val item = items.getOrNull(i) ?: continue
         val tt = tiktokId.find(item.src)?.groupValues?.get(1)
         if (tt != null) {
