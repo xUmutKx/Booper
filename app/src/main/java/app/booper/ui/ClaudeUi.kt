@@ -720,7 +720,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                 UsageRing(used, if (to.room > 0 && to.used * 10 > to.room * 6) (to.used.toFloat() / to.room).coerceAtMost(1f) else 0f) { sheet = "usage" }
             }
             // only a chat that has not begun can be made one that leaves no trace
-            if (kind == "chat" && fresh && t.items.isEmpty()) Round(Icons.Outlined.VisibilityOff, L("Incognito chat"), temp) { Nav.replace(Screen.ClaudeTalk(accId, kind, "", "", temp = !temp)) }
+            if (kind == "chat" && fresh && t.items.isEmpty()) Round(Icons.Outlined.VisibilityOff, L("Incognito chat"), temp) { Nav.push(Screen.PrivateAsk) }
             if (!fresh) Box {
                 var menu by remember { mutableStateOf(false) }
                 Round(Icons.Outlined.MoreVert, L("Info")) { if (kind != "duet") menu = true else sheet = "info" }

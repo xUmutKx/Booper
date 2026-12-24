@@ -1,5 +1,6 @@
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.Forum
@@ -461,8 +462,8 @@ private suspend fun redditSubs(): Map<String, Boolean> {
     }
     try {
         try { read("on") } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { if (subs.isEmpty()) read("off") }
-    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { if (subs.isEmpty()) error(L("Your Reddit subreddits could not be read. Sign in to Reddit again.")) }
-    if (subs.isNotEmpty()) mySubs = acc to subs
+    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { if (subs.isEmpty()) keptSubs().ifEmpty { error(L("Your Reddit subreddits could not be read. Sign in to Reddit again.")) }.let { return it } }
+    if (subs.isNotEmpty()) { mySubs = acc to subs; keepSubs(subs) }
     return subs
 }
 
@@ -486,7 +487,7 @@ private suspend fun redditPage(after: String, sort: String, query: String, nsfwO
 
 /** A page of the Atom feed Reddit offers to anyone: titles, text and pictures, without votes. */
 private suspend fun redditRss(name: String, sort: String, after: String): Pair<List<FeedPost>, String> = withContext(Dispatchers.IO) {
-    val mine = mySubs?.second?.filterValues { !it }?.keys?.take(40).orEmpty()
+    val mine = (mySubs?.second ?: keptSubs()).filterValues { !it }.keys.take(40)
     val where = name.ifEmpty { mine.joinToString("+").ifEmpty { "popular" } }
     val order = if (sort in setOf("new", "top", "hot", "rising")) "$sort/" else ""
     val cn = java.net.URL("https://www.reddit.com/r/$where/$order.rss?limit=25" + if (after.isEmpty()) "" else "&after=$after").openConnection() as java.net.HttpURLConnection
@@ -1128,6 +1129,7 @@ fun FeedScreen() {
             if (src == "rd") {
             MenuRow(androidx.compose.ui.graphics.vector.ImageVector.vectorResource(app.booper.R.drawable.ic_net_lemmy), "Lemmy", sub = Lemmy.user.ifBlank { L("Sign in; its posts appear together with Reddit") }) { settings = false; lemmyDlg = true }
             MenuRow(Icons.Outlined.Key, "Reddit API") { settings = false; redditDlg = true }
+            MenuRow(Icons.Outlined.Public, L("My subreddits and other viewers")) { settings = false; Nav.push(Screen.Look()) }
             }
         }
         if (pages.isEmpty()) Text(L("Add an Instagram or Reddit account to see posts here."), Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)

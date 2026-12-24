@@ -496,6 +496,7 @@ internal fun ScreenOf(s: Screen) {
         is Screen.Person -> PersonScreen(s)
         is Screen.Web -> WebScreen(s.accId, s.title)
         is Screen.Look -> LookScreen(s.path)
+        is Screen.PrivateAsk -> PrivateAskScreen()
         is Screen.Login -> LoginScreen(s.accId, s.fresh)
         Screen.Customize -> CustomizeScreen()
         Screen.NewChat -> NewChatScreen()

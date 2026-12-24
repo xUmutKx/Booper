@@ -417,7 +417,7 @@ fun AiTalkScreen(accId: String, id: String, title: String, path: String = "", te
                 Text(if (temp) L("Not kept, gone when you leave") else app.name, color = Dim, fontSize = 12.sp, maxLines = 1)
             }
             // only a chat that has not begun can be made a temporary one
-            if (t.fresh && id.isEmpty() && path.isEmpty()) Round(Icons.Outlined.VisibilityOff, L("Temporary chat"), temp) { Nav.replace(Screen.AiTalk(accId, "", "", temp = !temp)) }
+            if (t.fresh && id.isEmpty() && path.isEmpty()) Round(Icons.Outlined.VisibilityOff, L("Temporary chat"), temp) { Nav.push(Screen.PrivateAsk) }
             if (!t.fresh) Round(Icons.Outlined.Edit, L("New chat")) { Nav.replace(Screen.AiTalk(accId, "", "", temp = false)) }
             if (t.id.isNotEmpty() && !temp) Round(Icons.Outlined.MoreVert, L("Info")) { sheet = "row" }
         }

@@ -1,5 +1,16 @@
 package app.booper.ui
 
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.clickable
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
@@ -38,6 +49,7 @@ private val looks = listOf("old.reddit.com" to "https://old.reddit.com", "reddit
 fun LookScreen(path: String) {
     val ctx = LocalContext.current
     val at = Extra.text("redditLook", looks[0].second)
+    var subs by remember { mutableStateOf(false) }
     val web = remember {
         WebView(ctx).apply {
             settings.javaScriptEnabled = true; settings.domStorageEnabled = true
@@ -51,8 +63,44 @@ fun LookScreen(path: String) {
     Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, L("Back"), tint = Color.White) }
+            FilterChip(false, { subs = true }, { Text(L("My subreddits")) })
             looks.forEach { (name, url) -> FilterChip(at == url, { Extra.put("redditLook", url) }, { Text(name) }) }
+            // any other viewer, by its address
+            val own = Extra.text("redditOwn")
+            if (own.isNotBlank()) FilterChip(at == own, { Extra.put("redditLook", own) }, { Text(own.substringAfter("//")) })
         }
         AndroidView({ web }, Modifier.weight(1f).fillMaxWidth())
+        if (subs) SubList({ subs = false }) { n -> subs = false; web.loadUrl("$at/r/$n") }
     }
+}
+
+/** The subreddits kept on this phone, name to "is mature": the joined ones as last read, and those added by hand. */
+internal fun keptSubs(): Map<String, Boolean> = (Extra.text("redditMine") + "," + Extra.text("redditAdded")).split(',').filter { it.isNotBlank() }.associate { it.removeSuffix("!") to it.endsWith("!") }
+internal fun keepSubs(l: Map<String, Boolean>) = Extra.put("redditMine", l.entries.joinToString(",") { it.key + if (it.value) "!" else "" })
+
+@Composable
+private fun SubList(done: () -> Unit, open: (String) -> Unit) {
+    val ctx = LocalContext.current
+    var typed by remember { mutableStateOf("") }
+    var viewer by remember { mutableStateOf(Extra.text("redditOwn")) }
+    var turn by remember { mutableStateOf(0) }
+    val all = remember(turn) { keptSubs().keys.sorted() }
+    AlertDialog(done, containerColor = Color.Black, title = { Text(L("My subreddits")) },
+        confirmButton = { TextButton(done) { Text(L("Close")) } },
+        dismissButton = { TextButton({
+            ctx.startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, all.joinToString("\n") { "r/$it" }), null))
+        }) { Text(L("Share the list")) } },
+        text = {
+            Column {
+                OutlinedTextField(typed, { typed = it }, singleLine = true, placeholder = { Text(L("Add a subreddit")) }, trailingIcon = { TextButton({
+                    val n = typed.trim().removePrefix("/").removePrefix("r/")
+                    if (Regex("[A-Za-z0-9_]{2,30}").matches(n)) { Extra.put("redditAdded", (Extra.text("redditAdded").split(',') + n.lowercase()).filter { it.isNotBlank() }.distinct().joinToString(",")); typed = ""; turn++ }
+                }) { Text("+") } })
+                OutlinedTextField(viewer, { viewer = it; val v = it.trim().trimEnd('/'); Extra.put("redditOwn", if (v.startsWith("https://")) v else "") }, singleLine = true, placeholder = { Text(L("Another viewer (https://…)")) })
+                LazyColumn(Modifier.heightIn(max = 320.dp)) {
+                    items(all) { n -> Row(Modifier.fillMaxWidth().clickable { open(n) }.padding(vertical = 12.dp)) { Text("r/$n", color = Color.White) } }
+                }
+                if (all.isEmpty()) Text(L("They are saved here once Reddit has been read while signed in, or add them by hand."), color = Color.Gray)
+            }
+        })
 }
