@@ -317,9 +317,21 @@ object Store {
     class Star(val key: String, val msg: Message, val at: Long)
     val stars = MutableStateFlow<List<Star>>(emptyList())
     fun star(key: String, m: Message) {
-        val on = stars.value.none { it.key == key && it.msg.id == m.id }
-        stars.update { l -> if (on) l + Star(key, m, System.currentTimeMillis()) else l.filterNot { it.key == key && it.msg.id == m.id } }
-        editMeta(key) { it.copy(bookmarks = if (on) it.bookmarks + m.id else it.bookmarks - m.id) }
+        val on = stars.value.none { it.msg.id == m.id }
+        val at = holder(key, m.id) ?: key
+        keepStar(at, m, on)
+        app.booper.engine.Native.star(at, m.id, m.out, on)
+    }
+    /** A star that was set or taken away on the phone or another device. */
+    fun starred(key: String, id: String, on: Boolean) {
+        val at = holder(key, id) ?: return
+        val m = messages.value[at]?.firstOrNull { it.id == id } ?: return
+        if (on != stars.value.any { it.msg.id == id }) keepStar(at, m, on)
+    }
+    private fun keepStar(key: String, m: Message, on: Boolean) {
+        val where = stars.value.filter { it.msg.id == m.id }.map { it.key } + key
+        stars.update { l -> if (on) l + Star(key, m, System.currentTimeMillis()) else l.filterNot { it.msg.id == m.id } }
+        where.distinct().forEach { k -> editMeta(k) { it.copy(bookmarks = if (on) it.bookmarks + m.id else it.bookmarks - m.id) } }
     }
     private fun loadStars() {
         runCatching {

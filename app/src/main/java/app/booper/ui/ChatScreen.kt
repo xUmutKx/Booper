@@ -4,6 +4,8 @@ package app.booper.ui
 
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.material.icons.outlined.Star
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Casino
 import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.AutoAwesome
@@ -1097,6 +1099,13 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                     }
                     Spacer(Modifier.height(8.dp))
                     Column(Modifier.width(218.dp).clip(RoundedCornerShape(20.dp)).background(Color.Black).padding(vertical = 6.dp)) {
+                        // a long press on a row opens all of them, each with an eye
+                        var choosing by remember { mutableStateOf(false) }
+                        @Composable fun row(id: String, icon: androidx.compose.ui.graphics.vector.ImageVector, text: String, onClick: () -> Unit) {
+                            val off = id in MessageMenu.hidden()
+                            if (choosing) PopRow(if (off) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, text, faint = off) { MessageMenu.show(id, off) }
+                            else if (!off) PopRow(icon, text, onLong = { choosing = true }, onClick = onClick)
+                        }
                         val native = acc?.network?.kind == Kind.NATIVE
                         val canDelAll = native && msg.out && acc?.network != Network.INSTAGRAM
                         if (delMenu) {
@@ -1106,37 +1115,39 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                         } else {
                             // replying is a swipe; the row is only there for those who turned the swipe off
                             if (!s.swipeReply) PopRow(Icons.AutoMirrored.Outlined.Reply, L("Reply")) { reply = msg; close() }
-                            if (msg.out && native && acc?.network != Network.INSTAGRAM && msg.text.isNotBlank() && pollOf(msg.text) == null && placeOf(msg.text) == null) PopRow(Icons.Outlined.Edit, L("Edit")) { editing = msg; text = msg.text; close() }
-                            if (msg.media.isNotEmpty()) PopRow(Icons.Outlined.Download, L("Download")) { val k = sk(msg); close(); scope.launch { saveMessageMedia(ctx, k, msg) } }
-                            if (msg.text.isNotBlank()) PopRow(Icons.Outlined.ContentCopy, L("Copy")) {
+                            if (msg.out && native && acc?.network != Network.INSTAGRAM && msg.text.isNotBlank() && pollOf(msg.text) == null && placeOf(msg.text) == null) row("edit", Icons.Outlined.Edit, L("Edit")) { editing = msg; text = msg.text; close() }
+                            if (msg.media.isNotEmpty()) row("download", Icons.Outlined.Download, L("Download")) { val k = sk(msg); close(); scope.launch { saveMessageMedia(ctx, k, msg) } }
+                            if (msg.text.isNotBlank()) row("copy", Icons.Outlined.ContentCopy, L("Copy")) {
                                 val plain = app.booper.engine.Clean.text(msg.text)
                                 val by = if (msg.out) L("You") else msg.sender.ifBlank { Store.chat(key)?.name().orEmpty() }
                                 clip.setText(AnnotatedString(if (app.booper.data.Extra.flag("copySign")) "$plain\n($by, ${if (msg.ts > 0) stamp(msg.ts) else msg.time})" else plain)); close()
                             }
                             val pinned = msg.id in app.booper.data.Extra.pins(sk(msg))
-                            PopRow(Icons.Outlined.PushPin, if (pinned) L("Unpin message") else L("Pin message")) { app.booper.engine.Pins.set(sk(msg), msg.id, msg.out, !pinned); close() }
-                            if (msg.text.isNotBlank()) PopRow(Icons.Outlined.FormatQuote, L("Add to reply")) { quotes = quotes + msg; close() }
-                            if (msg.text.isNotBlank() && !msg.viewOnce) PopRow(Icons.Outlined.AutoAwesome, L("Ask AI")) { ask = msg.text to false; close() }
-                            if (msg.text.isNotBlank() && !msg.viewOnce) PopRow(Icons.Outlined.Description, L("Save to my notes")) { Notes.add(msg.text); Toast.makeText(ctx, L("Saved"), Toast.LENGTH_SHORT).show(); close() }
-                            if (msg.text.isNotBlank() && !msg.viewOnce && app.booper.engine.GitHub.me != null) PopRow(Icons.Outlined.BugReport, L("Open a GitHub issue")) { issueFrom = msg.text; close() }
-                            if (app.booper.data.Extra.flag("replyLater") && !msg.out) PopRow(Icons.Outlined.AccessTime, L("Reply later")) { app.booper.data.Extra.toggle("later_$key", msg.id); close() }
+                            row("pin", Icons.Outlined.PushPin, if (pinned) L("Unpin message") else L("Pin message")) { app.booper.engine.Pins.set(sk(msg), msg.id, msg.out, !pinned); close() }
+                            if (msg.text.isNotBlank()) row("quote", Icons.Outlined.FormatQuote, L("Add to reply")) { quotes = quotes + msg; close() }
+                            if (msg.text.isNotBlank() && !msg.viewOnce) row("ai", Icons.Outlined.AutoAwesome, L("Ask AI")) { ask = msg.text to false; close() }
+                            if (msg.text.isNotBlank() && !msg.viewOnce) row("notes", Icons.Outlined.Description, L("Save to my notes")) { Notes.add(msg.text); Toast.makeText(ctx, L("Saved"), Toast.LENGTH_SHORT).show(); close() }
+                            if (msg.text.isNotBlank() && !msg.viewOnce && app.booper.engine.GitHub.me != null) row("issue", Icons.Outlined.BugReport, L("Open a GitHub issue")) { issueFrom = msg.text; close() }
+                            if (app.booper.data.Extra.flag("replyLater") && !msg.out) row("later", Icons.Outlined.AccessTime, L("Reply later")) { app.booper.data.Extra.toggle("later_$key", msg.id); close() }
                             if (MsgTranslate.enabled && msg.text.isNotBlank() && !msg.viewOnce && placeOf(msg.text) == null) {
-                                if (msg.id in MsgTranslate.shown) PopRow(Icons.Outlined.Translate, L("Hide translation")) { MsgTranslate.shown.remove(msg.id); close() }
-                                else PopRow(Icons.Outlined.Translate, L("Translate")) { MsgTranslate.run(msg.id, msg.text); close() }
+                                if (msg.id in MsgTranslate.shown) row("translate", Icons.Outlined.Translate, L("Hide translation")) { MsgTranslate.shown.remove(msg.id); close() }
+                                else row("translate", Icons.Outlined.Translate, L("Translate")) { MsgTranslate.run(msg.id, msg.text); close() }
                             }
-                            if (!msg.viewOnce && !msg.deleted) PopRow(Icons.AutoMirrored.Outlined.Forward, L("Forward")) { forward = msg; close() }
-                            PopRow(Icons.Outlined.Delete, L("Delete"), danger = true) { delMenu = true }
-                            PopRow(Icons.Outlined.MarkChatUnread, L("Mark as Unread")) { Store.editMeta(key) { it.copy(markedUnread = true) }; close(); onClose() }
-                            msg.media.firstOrNull { it.type == "sticker" }?.let { st -> PopRow(Icons.Outlined.StarBorder, L("Save sticker")) {
+                            if (!msg.viewOnce && !msg.deleted) row("forward", Icons.AutoMirrored.Outlined.Forward, L("Forward")) { forward = msg; close() }
+                            if (choosing) PopRow(Icons.Outlined.Check, L("Done")) { choosing = false }
+                            else PopRow(Icons.Outlined.Delete, L("Delete"), danger = true, onLong = { choosing = true }) { delMenu = true }
+                            row("unread", Icons.Outlined.MarkChatUnread, L("Mark as Unread")) { Store.editMeta(key) { it.copy(markedUnread = true) }; close(); onClose() }
+                            msg.media.firstOrNull { it.type == "sticker" }?.let { st -> row("sticker", Icons.Outlined.Download, L("Save sticker")) {
                                 val f = Engine.mediaFile(st.src)
                                 if (f != null) { runCatching { f.copyTo(java.io.File(Engine.stickerDir(), "sv_" + f.name.substringAfterLast('/').let { n -> if (n.endsWith(".webp")) n else "$n.webp" }), overwrite = true) }; Toast.makeText(ctx, L("Sticker saved"), Toast.LENGTH_SHORT).show() }
                                 else Toast.makeText(ctx, L("Download the sticker first"), Toast.LENGTH_SHORT).show()
                                 close()
                             } }
-                            PopRow(if (msg.id in m.bookmarks) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder, if (msg.id in m.bookmarks) L("Remove bookmark") else L("Bookmark")) {
+                            val starred = Store.stars.value.any { it.msg.id == msg.id }
+                            row("star", if (starred) Icons.Outlined.Star else Icons.Outlined.StarBorder, if (starred) L("Unstar") else L("Star")) {
                                 Store.star(key, msg); close()
                             }
-                            if (msg.media.isNotEmpty() && !msg.viewOnce) PopRow(Icons.Outlined.Share, L("Share")) { val k = sk(msg); close(); scope.launch { shareMessageMedia(ctx, k, msg) } }
+                            if (msg.media.isNotEmpty() && !msg.viewOnce) row("share", Icons.Outlined.Share, L("Share")) { val k = sk(msg); close(); scope.launch { shareMessageMedia(ctx, k, msg) } }
                         }
                     }
                 }
@@ -2490,9 +2501,10 @@ internal fun displayName(ctx: android.content.Context, uri: Uri): String {
 /** Ask how to call: normal phone call or WhatsApp (opens the official app; the protocol library cannot place calls). */
 /** Compact Beeper-style popup menu row: label left, icon right. */
 @Composable
-private fun PopRow(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String, danger: Boolean = false, onClick: () -> Unit) {
-    val c = if (danger) Color(0xFFF2A7A7) else Color.White
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+@OptIn(ExperimentalFoundationApi::class)
+private fun PopRow(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String, danger: Boolean = false, faint: Boolean = false, onLong: (() -> Unit)? = null, onClick: () -> Unit) {
+    val c = if (danger) Color(0xFFF2A7A7) else if (faint) Color(0xFF7A7A7E) else Color.White
+    Row(Modifier.fillMaxWidth().combinedClickable(onLongClick = onLong, onClick = onClick).padding(horizontal = 20.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(text, Modifier.weight(1f), fontSize = 16.sp, color = c, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Icon(icon, null, Modifier.size(21.dp), tint = c)
     }

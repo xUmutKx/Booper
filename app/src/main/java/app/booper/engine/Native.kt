@@ -541,6 +541,10 @@ object Native : Listener {
         AutoArchive.onOutgoing(key)
         Outbox.add(key, parts(key, text), replyTo)
     }
+    fun star(key: String, id: String, out: Boolean, on: Boolean) = io.launch {
+        if (net(key) == "whatsapp") runCatching { Mobile.starMessage(key.substringBefore('|'), net(key), chatId(key), id, out, on) }
+            .onFailure { android.util.Log.w("booper", "star", it) }
+    }
     /** One message of the outbox; false: not taken, it will be tried again. */
     fun sendOne(key: String, text: String, replyTo: String): Boolean {
         if ('@' in text && !peopleAt.containsKey(key)) loadPeople(key)
@@ -845,6 +849,7 @@ object Native : Listener {
             "senderAvatar" -> { val n = o.optString("name"); val u = o.optString("url"); if (n.isNotBlank() && u.isNotBlank()) { senderAvatars[Contacts.name(n)] = u; senderAvatars[n] = u } }
             "avatar" -> Store.setChatField("$acc|${o.getString("chat")}") { it.copy(avatar = o.getString("url").ifBlank { null }) }
             "title" -> o.optString("title").takeIf { it.isNotBlank() }?.let { t -> Store.setChatField("$acc|${o.getString("chat")}") { it.copy(title = t) } }
+            "star" -> Store.starred("$acc|${o.getString("chat")}", o.getString("id"), o.optBoolean("on"))
             "pin" -> app.booper.data.Extra.setPin("$acc|${o.getString("chat")}", o.getString("id"), o.optBoolean("on"))
             "alias" -> Store.addAlias("$acc|${o.getString("lid")}", "$acc|${o.getString("pn")}")
             "names" -> {

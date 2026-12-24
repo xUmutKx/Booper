@@ -378,6 +378,8 @@ func (a *waAccount) handle(evt any) {
 		a.avatarLater(e.Info.Chat)
 	case *events.ChatPresence:
 		emit("typing", a.id, map[string]any{"chat": a.canon(e.Chat, types.EmptyJID).String(), "on": e.State == types.ChatPresenceComposing})
+	case *events.Star:
+		emit("star", a.id, map[string]any{"chat": a.canon(e.ChatJID, types.EmptyJID).String(), "id": e.MessageID, "on": e.Action.GetStarred()})
 	case *events.MarkChatAsRead:
 		// marked on the phone; the full list that comes after linking tells about the past
 		if !e.FromFullSync && e.Action.GetRead() {

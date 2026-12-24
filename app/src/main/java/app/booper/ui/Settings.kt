@@ -849,6 +849,15 @@ fun CustomizeScreen() {
         item { Header(L("Chat")) }
         item { SwitchRow(Icons.Outlined.CameraAlt, L("Camera button in composer"), null, s.cameraButton) { v -> set { it.copy(cameraButton = v) } } }
         item { SwitchRow(Icons.Outlined.Link, L("Link previews"), null, s.linkPreviews) { v -> set { it.copy(linkPreviews = v) } } }
+        item { Header(L("Message menu")) }
+        item { androidx.compose.material3.TextButton({ MessageMenu.showAll() }, Modifier.padding(horizontal = 12.dp)) { Text(L("Show all")) } }
+        items(MessageMenu.rows.size) { i ->
+            val (id, name) = MessageMenu.rows[i]
+            Row(Modifier.fillMaxWidth().clickable { MessageMenu.show(id, id in MessageMenu.hidden()) }.padding(horizontal = 24.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(L(name), Modifier.weight(1f), fontSize = 16.sp)
+                androidx.compose.material3.Switch(id !in MessageMenu.hidden(), { MessageMenu.show(id, it) })
+            }
+        }
         item {
             Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp)) {
                 Text(L("People without a photo"), fontSize = 16.sp)
