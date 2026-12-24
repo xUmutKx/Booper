@@ -1,5 +1,6 @@
 package app.booper.ui
 
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -189,12 +190,23 @@ internal fun Modifier.blackHole(speed: Float = 1f, light: Float = 1f, tint: Long
             shown = b.asImageBitmap(); sec.floatValue = t.toFloat()
         }
     }
-    return drawBehind {
+    // where it stands: it glides there when the keyboard comes or goes, never jumps
+    var room by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+    val drop = app.booper.data.Extra.number("hole_drop", 0.1f)
+    val aim = room.width.toFloat().let { w -> (room.height * 0.5f - w * 1.02f).coerceIn(-w * 0.6f, 0f) + if (typing) 0f else room.height * drop }
+    val high0 = remember { androidx.compose.animation.core.Animatable(0f) }
+    var placed by remember { mutableStateOf(false) }
+    LaunchedEffect(aim, room) {
+        if (room.height == 0) return@LaunchedEffect
+        if (!placed) { high0.snapTo(aim); placed = true }
+        else high0.animateTo(aim, androidx.compose.animation.core.tween(1600, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+    }
+    return onSizeChanged { room = it }.drawBehind {
         val t = sec.floatValue
         stars(t / 14f % 1f)
         val w = size.width; val high = w * TALL / WIDE
         // on a low screen, as in a preview, the middle of it is what is seen
-        val top = (size.height * 0.5f - w * 1.02f).coerceIn(-w * 0.6f, 0f) + (if (typing) 0f else size.height * app.booper.data.Extra.number("hole_drop", 0.1f))
+        val top = high0.value
         shown?.let { drawImage(it, dstOffset = IntOffset(0, top.toInt()), dstSize = IntSize(w.toInt(), high.toInt()), filterQuality = FilterQuality.Medium, alpha = light, colorFilter = paint) } ?: return@drawBehind
         // a small world far off, lit from the side of the disk
         val p = Offset(w * 0.16f, top + w * 0.6f); val pr = w * 0.014f
