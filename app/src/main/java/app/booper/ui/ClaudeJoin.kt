@@ -104,7 +104,7 @@ internal fun AccountFace(accId: String, size: Int) {
     if (photo != null) Avatar(photo, "", size.dp, badge = false)
     else Box(Modifier.size(size.dp).clip(CircleShape).background(Color(0xFF2A2A2A)), contentAlignment = Alignment.Center) {
         val no = Store.accounts.value.filter { it.network == Store.account(accId)?.network }.indexOfFirst { it.id == accId } + 1
-        Text("$no", color = Color.White, fontSize = (size * 0.48f).sp, fontWeight = FontWeight.SemiBold)
+        Text("$no", color = Color.White, fontSize = (size * 0.48f).sp, lineHeight = (size * 0.48f).sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
