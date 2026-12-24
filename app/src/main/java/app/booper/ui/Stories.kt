@@ -558,8 +558,13 @@ internal fun RingsKeeper() {
         readNotes(ids.first())
     }
     LaunchedEffect(ids, chats.size, msgs.size) {
-        handles.value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            ids.flatMap { a -> val o = org.json.JSONObject(app.booper.engine.Native.igHandles(a)); o.keys().asSequence().map { "$a|$it" to o.getString(it).lowercase() }.toList() }.toMap()
+        // right after the start no thread has been read yet: asked again a few times until there is something
+        for (wait in listOf(5_000L, 15_000L, 40_000L, 0L)) {
+            val now = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                ids.flatMap { a -> runCatching { val o = org.json.JSONObject(app.booper.engine.Native.igHandles(a)); o.keys().asSequence().map { "$a|$it" to o.optString(it).lowercase() }.toList() }.getOrDefault(emptyList()) }.toMap()
+            }
+            if (now.isNotEmpty() || ids.isEmpty()) { handles.value = now; break }
+            kotlinx.coroutines.delay(wait)
         }
     }
     val hidden = hiddenStories().map { it.lowercase() }.toSet()

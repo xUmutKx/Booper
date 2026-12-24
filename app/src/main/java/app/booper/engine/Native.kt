@@ -456,7 +456,7 @@ object Native : Listener {
         val r = runCatching { Mobile.createGroup(acc, a.network.id, name, members) }
         kotlinx.coroutines.withContext(Dispatchers.Main) { done(r.exceptionOrNull()?.let { it.message ?: "Failed" }, r.getOrNull().orEmpty()) }
     }
-    fun igHandles(acc: String): String = runCatching { Mobile.igHandles(acc) }.getOrDefault("{}")
+    fun igHandles(acc: String): String = runCatching { Mobile.igHandles(acc) }.getOrNull()?.takeIf { it.startsWith("{") } ?: "{}"
     fun igFeed(acc: String, maxId: String): String = Mobile.igFeed(acc, maxId)
     fun igStories(acc: String): String = runCatching { Mobile.igStories(acc) }.getOrDefault("[]")
     fun igMedia(acc: String, id: String): String = Mobile.igMedia(acc, id)
