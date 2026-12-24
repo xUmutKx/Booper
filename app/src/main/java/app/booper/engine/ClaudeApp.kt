@@ -122,6 +122,15 @@ class ClaudeApp private constructor(val accId: String) {
         if (ok != true) throw Failed(0, L("Claude's page did not answer"))
     }
 
+    /** One step on claude.ai's own screen (claudebridge.js); what it answered, empty when it could not be asked. */
+    suspend fun page(code: String): String {
+        ready()
+        val acc = Store.account(accId) ?: return ""
+        val d = CompletableDeferred<String?>()
+        Engine.eval(acc, "window.__booperPage?String(__booperPage.$code):''") { d.complete(it) }
+        return withTimeoutOrNull(8000) { d.await() }?.trim('"').orEmpty()
+    }
+
     private suspend fun raw(method: String, path: String, body: JSONObject?, org: String, caps: String, file: JSONObject?, data: ((String) -> Unit)?): Pair<Int, String> {
         ready()
         val acc = Store.account(accId) ?: throw Failed(0, L("Account not connected"))

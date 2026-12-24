@@ -14,6 +14,8 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
+import kotlinx.coroutines.withTimeoutOrNull
+import android.util.Base64
 
 data class ClaudeStep(val id: String, val tool: String, val title: String, val input: String = "", val output: String = "", val done: Boolean = false, val failed: Boolean = false,
                       val file: String = "", val plus: Int = 0, val minus: Int = 0, val diff: List<String> = emptyList())
@@ -191,7 +193,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         flush(); return out
     }
 
-    private suspend fun loadChat() {
+    private suspend fun loadChat(mine: Boolean = false) {
         var c: JSONObject? = null; var err: Throwable? = null
         for (o in app.orgsFor(org)) try { c = app.ask("GET", "/api/organizations/$o/chat_conversations/$id?tree=True&rendering_mode=messages&render_all_tools=true", org = o); org = o; break } catch (e: ClaudeApp.Failed) { err = e; if (e.code != 404 && e.code != 403) throw e }
         val o = c ?: throw (err ?: ClaudeApp.Failed(0, L("No answer")))
@@ -200,7 +202,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         val line = ArrayList<JSONObject>(); var m = by[o.str("current_leaf_message_uuid")]
         while (m != null && m !in line) { line.add(0, m); m = by[m.str("parent_message_uuid")] }
         val list = line.ifEmpty { all }
-        if (answer?.isActive == true) return
+        if (!mine && answer?.isActive == true) return
         leaf = list.lastOrNull().str("uuid")
         spoken = list.flatMap { x ->
             val at = isoTime(x.str("created_at")); val cont = x.optJSONArray("content").objects()
@@ -267,13 +269,52 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
                 if (!temp) runCatching { app.loadChats() }
                 good = true
             } catch (e: CancellationException) { throw e } catch (e: Throwable) {
-                fail(e); if (!begun) items = items.map { if (it.id == mine.id) mine.copy(waiting = false, failed = true) else it }
+                // refused from outside: the same message is written into claude.ai's own box
+                val refused = e is ClaudeApp.Failed && (e.code in 400..499 && e.code != 401 && e.code != 429 || "new Claude experience" in e.message.orEmpty())
+                if (!begun && refused && id.isNotEmpty() && !temp && onPage(text, files)) { good = true; begun = true; problem = ""; moved = false }
+                else { fail(e); if (!begun) items = items.map { if (it.id == mine.id) mine.copy(waiting = false, failed = true) else it } }
             } finally { working = false; doing = "" }
             answer = null
             if (begun) runCatching { loadChat() }
             if (good) ended()
             if (follow?.isActive != true) return@launch
         }
+    }
+    /** Sends through claude.ai's own screen and follows the answer by reading the chat. False when it did not go. */
+    private suspend fun onPage(text: String, files: List<ClaudeFile>): Boolean {
+        try {
+            working = true; doing = L("Sending through Claude's page…")
+            val path = "/chat/$id"
+            fun q(s: String) = JSONObject.quote(s)
+            Engine.openPage(app.accId, path)
+            delay(2000)
+            if (withTimeoutOrNull(30_000) { while (app.page("at(${q(path)})") != "y") delay(500); true } != true) return false
+            delay(1200)
+            val f = JSONArray(); files.forEach { f.put(JSONObject().put("name", it.name).put("mime", it.mime).put("data", Base64.encodeToString(it.bytes, Base64.NO_WRAP))) }
+            if (app.page("write(${q(text)},$f)") != "y") return false
+            // files go up first: the button waits for them
+            var gone = false
+            for (i in 0 until if (files.isEmpty()) 12 else 60) {
+                delay(1000)
+                val pressed = app.page("press()") == "y"
+                delay(700)
+                if (if (text.isBlank()) pressed else app.page("left()") == "y") { gone = true; break }
+            }
+            if (!gone) return false
+            doing = L("Thinking…")
+            var last = ""; var same = 0
+            for (i in 0 until 100) {
+                delay(3000)
+                runCatching { loadChat(true) }.onFailure { if (it is CancellationException) throw it }
+                working = true
+                // an answer that stayed as it is through two looks is finished
+                val ours = items.indexOfLast { it is ClaudeItem.Said && !it.failed && (text.isBlank() || it.text == text.trim()) }
+                val now = items.lastOrNull()?.takeIf { ours >= 0 && it !is ClaudeItem.Said }?.toString().orEmpty()
+                same = if (now.isNotEmpty() && now == last) same + 1 else 0; last = now
+                if (same >= 2) break
+            }
+            return true
+        } catch (e: CancellationException) { throw e } catch (e: Throwable) { return false }
     }
     @Volatile private var throwLater: String? = null
     private fun isText(f: ClaudeFile) = f.mime.startsWith("text/") || f.mime in setOf("application/json", "application/xml", "application/javascript") || f.name.substringAfterLast('.').lowercase() in setOf("kt", "java", "go", "py", "js", "ts", "md", "csv", "yml", "yaml", "toml", "sh", "c", "cpp", "h", "rs", "gradle")

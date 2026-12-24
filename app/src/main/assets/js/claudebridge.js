@@ -32,5 +32,35 @@
       say({ id, end: 1, status: 200, body: '' });
     } catch (e) { say({ id, end: 1, status: 0, body: String(e) }); } finally { delete running[id]; }
   };
+  // When claude.ai refuses a message sent from outside its own screen, it is written into the page's box, as by hand.
+  const box = () => document.querySelector('div[contenteditable="true"].ProseMirror, [data-testid="chat-input"], div[contenteditable="true"], textarea');
+  const words = (c) => String((c.tagName === 'TEXTAREA' ? c.value : c.innerText) || '').replace(/\s+/g, ' ').trim();
+  window.__booperPage = {
+    at: (path) => location.pathname === path && box() ? 'y' : '',
+    write: (text, files) => {
+      const c = box(); if (!c) return '';
+      c.focus();
+      if (files.length) {
+        const i = document.querySelector('input[type="file"]'); if (!i) return 'nofile';
+        const dt = new DataTransfer();
+        files.forEach(f => { const raw = atob(f.data), u = new Uint8Array(raw.length); for (let k = 0; k < raw.length; k++) u[k] = raw.charCodeAt(k); dt.items.add(new File([u], f.name, { type: f.mime })); });
+        i.files = dt.files; i.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      if (!text) return 'y';
+      if (c.tagName === 'TEXTAREA') { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(c, text); c.dispatchEvent(new Event('input', { bubbles: true })); }
+      else {
+        document.execCommand('selectAll', false, null); document.execCommand('insertText', false, text);
+        if (!words(c)) { const d = new DataTransfer(); d.setData('text/plain', text); c.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); }
+      }
+      return words(c) ? 'y' : '';
+    },
+    press: () => {
+      const b = Array.from(document.querySelectorAll('button[aria-label]')).find(x => /^(send|gönder)/i.test(x.getAttribute('aria-label')) && !x.disabled);
+      if (b) { b.click(); return 'y'; }
+      const c = box(); if (c) c.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+      return '';
+    },
+    left: () => { const c = box(); return c && !words(c) ? 'y' : ''; }
+  };
   window.__booperAsk = { ver: 1, ask: (...a) => { ask(...a); }, stop: (id) => { if (running[id]) running[id].abort(); } };
 })();

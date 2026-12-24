@@ -697,6 +697,7 @@ private val TR: Map<String, String> = hashMapOf(
     "ChatGPT names no limits for this account at the moment" to "ChatGPT şu an bu hesap için bir sınır bildirmiyor",
     "%d left" to "%d hak kaldı",
     "Codex usage" to "Codex kullanımı",
+    "Sending through Claude's page…" to "Claude'un sayfasından gönderiliyor…",
     "Votes" to "Oylar",
     "Votes are anonymous" to "Oylar gizli",
     "Color by sender" to "Gönderene göre renk",
