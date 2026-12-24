@@ -763,33 +763,9 @@ private object SeenPosts {
         LinkedHashSet(sp().getString("ids", "").orEmpty().split('\n').filter { it.isNotEmpty() })
             .also { it.addAll(rsp().getStringSet("feedSeen", emptySet()).orEmpty()) }
     }
-    // posts of people you follow on Instagram stay a while longer: id to the time it was first on the screen
-    private const val KEPT = 3 * 3600_000L
-    private val young: HashMap<String, Long> by lazy {
-        HashMap(sp().getString("young", "").orEmpty().split('\n').mapNotNull { l -> l.substringAfterLast(' ').toLongOrNull()?.let { l.substringBeforeLast(' ') to it } }.toMap())
-    }
-    private fun keepYoung() {
-        val limit = System.currentTimeMillis() - KEPT
-        young.values.removeAll { it < limit }
-        sp().edit().putString("young", young.entries.joinToString("\n") { it.key + " " + it.value }).apply()
-    }
-    fun all(): Set<String> {
-        val limit = System.currentTimeMillis() - KEPT
-        return HashSet(ids).apply { young.forEach { (id, at) -> if (at > limit) remove(id) } }
-    }
-    /** Seen on the screen; from now on it counts in three hours. */
-    fun later(new: List<String>) {
-        val fresh = new.filter { it !in ids }
-        if (fresh.isEmpty()) return
-        fresh.forEach { young[it] = System.currentTimeMillis() }
-        keepYoung()
-        add(fresh)
-    }
-    /** Liked or hidden by hand: gone with the next reload, however new it is. */
-    fun done(id: String) {
-        if (young.remove(id) != null) keepYoung()
-        add(listOf(id))
-    }
+    fun all(): Set<String> = HashSet(ids)
+    /** Liked or hidden by hand. */
+    fun done(id: String) = add(listOf(id))
     private var saving: kotlinx.coroutines.Job? = null
     /** Thousands of numbers: written once the hand rests, never while the list moves. */
     private fun keep() {
@@ -946,9 +922,7 @@ fun FeedScreen() {
         snapshotFlow {
             if (dragging) emptyList() else state.layoutInfo.let { info -> info.visibleItemsInfo.filter { it.offset < info.viewportEndOffset - 200 }.mapNotNull { (it.key as? String)?.takeIf { k -> k != "stories" } } }
         }.collect { on ->
-            // followed people's Instagram posts count after three hours, everything else at once
-            val kept = posts.filter { it.id in on && it.net == Network.INSTAGRAM && !it.suggested && igLiked[it.id] != true }.map { it.id }.toSet()
-            SeenPosts.later(on.filter { it in kept }); SeenPosts.add(on.filterNot { it in kept })
+            SeenPosts.add(on)
         }
     }
     LaunchedEffect(rd?.id) { if (rd != null) RedditFilter.flush() }
@@ -1264,7 +1238,9 @@ internal fun PostCard(p: FeedPost, covered: Boolean, reveal: () -> Unit, openSub
         var ratio by remember(p.id) { mutableStateOf(mediaRatios[p.id] ?: 1f) }
         // the pictures turn only on a clearly sideways swipe, so scrolling down the list does not move them
         val base = androidx.compose.ui.platform.LocalViewConfiguration.current
-        val firm = remember(base) { object : androidx.compose.ui.platform.ViewConfiguration by base { override val touchSlop: Float get() = base.touchSlop * 4f } }
+        val firm = remember(base) { object : androidx.compose.ui.platform.ViewConfiguration by base { override val touchSlop: Float get() = base.touchSlop * 6f } }
+        // the first stretch of a touch decides: anything but a flat, sideways swipe belongs to the list
+        var held by remember(p.id) { mutableStateOf(false) }
         if (p.media.isNotEmpty()) Box {
         val shot = @Composable { i: Int ->
             val m = p.media[i]
@@ -1282,7 +1258,19 @@ internal fun PostCard(p: FeedPost, covered: Boolean, reveal: () -> Unit, openSub
         }
         // one picture needs nothing to turn: a lighter card, a smoother list
         if (p.media.size == 1) Box(Modifier.fillMaxWidth().aspectRatio(ratio).background(Color.Black)) { shot(0) }
-        else androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalViewConfiguration provides firm) { HorizontalPager(pager, Modifier.fillMaxWidth().aspectRatio(ratio).background(Color.Black)) { i -> shot(i) } }
+        else androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalViewConfiguration provides firm) { HorizontalPager(pager, Modifier.fillMaxWidth().aspectRatio(ratio).background(Color.Black).pointerInput(p.id) {
+            awaitPointerEventScope { while (true) {
+                val down = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial).changes.firstOrNull { it.pressed && !it.previousPressed } ?: continue
+                held = false
+                while (true) {
+                    val c = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+                    if (!c.pressed) break
+                    val d = c.position - down.position; val x = kotlin.math.abs(d.x); val y = kotlin.math.abs(d.y)
+                    // the list moves under the finger, so what went down once stays down
+                    if (y > base.touchSlop && x < y * 3f && !pager.isScrollInProgress) held = true
+                }
+            } }
+        }, userScrollEnabled = !held) { i -> shot(i) } }
         if (p.media.size > 1) Text("${pager.currentPage + 1}/${p.media.size}", Modifier.align(Alignment.TopEnd).padding(10.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 10.dp, vertical = 3.dp), color = Color.White, fontSize = 12.sp)
         }
         Row(Modifier.padding(horizontal = 12.dp).height(40.dp), verticalAlignment = Alignment.CenterVertically) {

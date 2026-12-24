@@ -60,8 +60,8 @@ object GitHub {
         val more = o?.optJSONArray("errors")?.let { a -> (0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.optString("message")?.ifBlank { null } ?: a.optString(i).takeIf { !it.startsWith("{") && it.isNotBlank() } } }.orEmpty()
         return GitError(code, (listOf(o?.optString("message").orEmpty().ifBlank { "GitHub $code" }) + more).joinToString("\n"))
     }
-    /** An answered request. The token is only ever sent to GitHub's API: files lie elsewhere, and are asked for without it. */
-    private fun open(method: String, path: String, body: String?, token: String, etag: String = ""): HttpURLConnection {
+    /** An answered request. The token is only sent to GitHub's API here: files lie elsewhere, and are asked for without it. */
+    private fun open(method: String, path: String, body: String?, token: String, etag: String = "", form: String = "application/vnd.github+json"): HttpURLConnection {
         var url = URL(API + path)
         for (hop in 0..4) {
             val cn = url.openConnection() as HttpURLConnection
@@ -70,7 +70,7 @@ object GitHub {
             cn.setRequestProperty("User-Agent", "BooperAndroid")
             if (url.protocol == "https" && url.host == "api.github.com") {
                 cn.setRequestProperty("Authorization", "Bearer $token")
-                cn.setRequestProperty("Accept", "application/vnd.github+json"); cn.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+                cn.setRequestProperty("Accept", form); cn.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
                 if (etag.isNotBlank()) cn.setRequestProperty("If-None-Match", etag)
             }
             if (body != null) { cn.doOutput = true; cn.setRequestProperty("Content-Type", "application/json"); cn.outputStream.use { it.write(body.toByteArray()) } }
@@ -83,13 +83,16 @@ object GitHub {
     }
     private fun token() = me?.token ?: throw GitError(401, "GitHub")
 
-    suspend fun get(path: String): String = withContext(Dispatchers.IO) {
-        val t = token(); val old = synchronized(kept) { kept[path] }
-        open("GET", path, null, t, old?.etag.orEmpty()).use { cn ->
+    suspend fun get(path: String): String = fetch(path, path, "application/vnd.github+json")
+    /** A text file such as a readme the way GitHub itself draws it. */
+    suspend fun html(path: String): String = fetch(path, "html $path", "application/vnd.github.html")
+    private suspend fun fetch(path: String, key: String, form: String): String = withContext(Dispatchers.IO) {
+        val t = token(); val old = synchronized(kept) { kept[key] }
+        open("GET", path, null, t, old?.etag.orEmpty(), form).use { cn ->
             if (cn.responseCode == 304 && old != null) return@use old.text
             val s = String(cn.inputStream.readBytes())
             // the account may have changed meanwhile: its answers do not belong to the other one
-            if (s.length < 2_000_000 && me?.token == t) synchronized(kept) { kept[path] = Kept(cn.getHeaderField("ETag").orEmpty(), s) }
+            if (s.length < 2_000_000 && me?.token == t) synchronized(kept) { kept[key] = Kept(cn.getHeaderField("ETag").orEmpty(), s) }
             s
         }
     }
@@ -153,6 +156,35 @@ object GitHub {
         val b = withContext(Dispatchers.Default) { Base64.encodeToString(bytes, Base64.NO_WRAP) }
         send("PUT", "repos/$repo/contents/" + enc(path), JSONObject().put("message", message).put("content", b).put("branch", branch).apply { if (sha.isNotBlank()) put("sha", sha) })
     }
+
+    /** Many files as one commit. */
+    suspend fun commitAll(repo: String, files: List<Pair<String, ByteArray>>, message: String, branch: String, progress: (Int) -> Unit = {}) {
+        val from = try { JSONObject(get("repos/$repo/git/ref/heads/" + enc(branch))).getJSONObject("object").getString("sha") }
+        catch (e: GitError) {
+            if (e.code != 404 && e.code != 409) throw e
+            // an empty repository has no branch yet: its files come one by one
+            files.forEachIndexed { i, (p, b) -> commit(repo, p, b, message, branch, ""); progress(i + 1) }; return
+        }
+        val base = JSONObject(get("repos/$repo/git/commits/$from")).getJSONObject("tree").getString("sha")
+        val tree = org.json.JSONArray()
+        files.forEachIndexed { i, (p, b) ->
+            val text = withContext(Dispatchers.Default) { Base64.encodeToString(b, Base64.NO_WRAP) }
+            val sha = JSONObject(send("POST", "repos/$repo/git/blobs", JSONObject().put("content", text).put("encoding", "base64"))).getString("sha")
+            tree.put(JSONObject().put("path", p).put("mode", "100644").put("type", "blob").put("sha", sha)); progress(i + 1)
+        }
+        val made = JSONObject(send("POST", "repos/$repo/git/trees", JSONObject().put("base_tree", base).put("tree", tree))).getString("sha")
+        val c = JSONObject(send("POST", "repos/$repo/git/commits", JSONObject().put("message", message).put("tree", made).put("parents", org.json.JSONArray().put(from)))).getString("sha")
+        send("PATCH", "repos/$repo/git/refs/heads/" + enc(branch), JSONObject().put("sha", c))
+    }
+    /** A picture of a repository, private or not, for a page that shows its readme. */
+    fun picture(repo: String, tail: String): Pair<String, java.io.InputStream>? = runCatching {
+        val cn = URL("https://raw.githubusercontent.com/$repo/$tail").openConnection() as HttpURLConnection
+        cn.connectTimeout = 15_000; cn.readTimeout = 40_000; cn.instanceFollowRedirects = false; cn.setRequestProperty("User-Agent", "BooperAndroid")
+        me?.let { cn.setRequestProperty("Authorization", "token " + it.token) }
+        if (cn.responseCode !in 200..299) { cn.disconnect(); return null }
+        val kind = when (tail.substringBefore('?').substringAfterLast('.').lowercase()) { "svg" -> "image/svg+xml"; "png" -> "image/png"; "jpg", "jpeg" -> "image/jpeg"; "gif" -> "image/gif"; "webp" -> "image/webp"; else -> cn.contentType?.substringBefore(';') ?: "image/png" }
+        kind to cn.inputStream
+    }.getOrNull()
 
     class Input(val name: String, val about: String, val start: String, val options: List<String>, val must: Boolean)
     /** The questions a workflow asks before it is started by hand; null when it can not be started by hand. */

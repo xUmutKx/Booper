@@ -483,6 +483,8 @@ object Engine {
 
     /** Runs code in an account's own page, starting it when needed. Null: the page is not there yet. */
     fun eval(acc: Account, code: String, done: (String?) -> Unit) = main.post { runCatching { val w = ensure(acc).web; wakeWeb(90_000); w.evaluateJavascript(code) { done(it) } }.onFailure { done(null) } }
+    /** The hidden page of [acc] from the beginning. */
+    fun home(acc: Account) = main.post { runCatching { val s = ensure(acc); wakeWeb(90_000); s.web.stopLoading(); s.web.loadUrl(acc.network.url) } }
     fun asset(name: String) = runCatching { app.assets.open(name).bufferedReader().readText() }.getOrDefault("")
 
     fun openChat(key: String) {

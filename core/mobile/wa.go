@@ -410,9 +410,9 @@ func (a *waAccount) handle(evt any) {
 				fail(a.id, "unavailable", err)
 			}(e.Info)
 		}
-		if e.IsUnavailable && e.UnavailableType == events.UnavailableTypeViewOnce && !e.Info.IsFromMe {
+		if e.IsUnavailable && e.UnavailableType == events.UnavailableTypeViewOnce {
 			chat := a.canon(e.Info.Chat, e.Info.SenderAlt).String()
-			m := jMsg{ID: e.Info.ID, Text: "vo:pending", VO: true, Time: hm(e.Info.Timestamp), Date: dmy(e.Info.Timestamp), TS: e.Info.Timestamp.UnixMilli()}
+			m := jMsg{ID: e.Info.ID, Out: e.Info.IsFromMe, Text: "vo:pending", VO: true, Time: hm(e.Info.Timestamp), Date: dmy(e.Info.Timestamp), TS: e.Info.Timestamp.UnixMilli()}
 			emit("message", a.id, map[string]any{"chat": chat, "msg": m})
 		}
 	case *events.CallOffer:

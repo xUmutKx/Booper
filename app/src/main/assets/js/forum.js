@@ -140,6 +140,33 @@
   const head = one('h1');
   if (head) { const h = head.cloneNode(true), l = all('.label, .prefix', h); if (l.length) { out.label = l.map(clean).filter(Boolean).join(' \u00b7 '); l.forEach(e => e.remove()); out.title = clean(h) || out.title; } }
   const host = location.hostname;
+  // results of a web search over one forum: only the links that lead into it
+  const over = /[?&]q=site(?::|%3A)([\w.-]+)/i.exec(location.search);
+  if (over && /(^|\.)(google|duckduckgo|bing)\./.test(host)) {
+    out.kind = 'web'; out.title = document.title;
+    const far = a => { const h = a.getAttribute('href') || '', m = /[?&](?:uddg|q|url)=(https?[^&]+)/.exec(h); let u = m ? decodeURIComponent(m[1]) : a.href;
+      const b = /bing\.com\/ck\/.*[?&]u=a1([\w-]+)/.exec(a.href); if (b) try { u = atob(b[1].replace(/-/g, '+').replace(/_/g, '/')); } catch (e) {} return u; };
+    all('a[href]').forEach(a => {
+      const u = far(a).split('#')[0]; let at; try { at = new URL(u); } catch (e) { return; }
+      const t = clean(one('h3, [role=heading]', a)) || clean(a);
+      if (at.hostname.replace(/^www\./, '') !== over[1].replace(/^www\./, '') || at.pathname.length < 2 || t.length < 6 || /^(https?:|www\.)|\u203a/.test(t) || seen.has(u)) return;
+      const r = a.closest('.result, .b_algo, .g, [data-hveid]');
+      seen.add(u); out.threads.push({ t: t, u: u, d: clean(r && one('.result__snippet, .b_caption p, .VwiC3b', r)).slice(0, 160) });
+    });
+    return JSON.stringify(out);
+  }
+  // a tab of the page that is filled when it is pressed
+  const tab = /^#tab-\w+$/.test(location.hash) ? one(location.hash) : null;
+  if (tab) {
+    const press = one('a[href="' + location.hash + '"]');
+    if (press && !tab.dataset.booper) { tab.dataset.booper = '1'; press.click(); }
+    out.kind = 'vb'; out.title = clean(press) || out.title; out.next = out.prev = out.at = '';
+    all('li.thread', tab).forEach(r => {
+      const a = one('.title a', r), c = all('ol > li', r), n = c[1] ? all('[data-original-title], [title]', c[1]).map(clean).filter(Boolean) : [];
+      const x = link(a, { n: n[0] || '', v: n[1] || '', s: clean(c[2]), g: clean(c[3]) }); if (x) out.threads.push(x);
+    });
+    return JSON.stringify(out);
+  }
   const go = s => { const a = one(s); return a && a.href ? a.href : ''; };
   const now = one('.pageNav-page--current, .pagination li.active, .pagination .active, .pagination strong');
   const beside = d => { const s = now && now.closest('li') && now.closest('li')[d]; const a = s && one('a[href]', s); return a && /\d/.test(clean(a)) ? a.href : ''; };
@@ -158,9 +185,38 @@
     const sheet = one('article[data-next]');
     if (sheet) { out.next = out.next || whole(sheet.getAttribute('data-next')); out.prev = out.prev || whole(sheet.getAttribute('data-prev')); }
     if (!out.posts.length) {
-      out.threads = list('ul.konular a').filter(x => /--\d{6,}/.test(x.u));
-      if (!out.threads.length) out.threads = list('a[href]').filter(x => /--\d{6,}(-\d+)?$/.test(x.u));
-      out.cats = list('a[href*="--f"]').filter(x => /--f\d+$/.test(x.u));
+      // a board says nothing of its next page, but takes its number
+      if (/--f\d+$/.test(location.pathname)) {
+        const n = +(new URLSearchParams(location.search).get('sayfa')) || 1, to = k => location.origin + location.pathname + (k > 1 ? '?sayfa=' + k : '');
+        out.next = to(n + 1); if (n > 1) out.prev = to(n - 1); out.at = String(n);
+      }
+      const board = /--f\d+(\?|$)/, topic = /--\d{6,}(-\d+)?$/;
+      const last = r => clean(one('.son-mesaj', r));
+      if (/search\./.test(host)) {
+        // what the forum's own search found, the newest first
+        out.title = (one('input[name=q]') || {}).value || out.title;
+        all('.results .snippet').forEach(r => { const w = one('.time .tooltip', r); const x = link(one('.title a', r), { s: tidy((w && w.firstChild && w.firstChild.nodeValue) || '').replace(/^\d{3,} y\u0131l \u00f6nce$/, ''), g: clean(one('.path a', r)), d: clean(one('.text', r)).slice(0, 180), n: '' }); if (x) out.threads.push(x); });
+      } else {
+        // the tree of boards as the front page has it
+        all('.forum').forEach(f => {
+          const g = clean(one('.baslik-tut', f)); if (!g) return;
+          let l = all('ul.konular > li', f); if (!l.length && f.nextElementSibling) l = all('li', f.nextElementSibling);
+          l.forEach(r => { const a = one('h3 a', r); if (a && board.test(a.href)) { const x = link(a, { g: g, s: last(r), c: kids(all(':scope > ul a[href*="--f"]', r)) }); if (x) out.cats.push(x); } });
+        });
+        all('.ust-konular a').forEach(a => { const x = link(a, { pin: true }); if (x && topic.test(x.u)) { x.t = x.t.replace(/^Sponsorlu: /, ''); out.threads.push(x); } });
+        // the most talked about: the number of answers stands behind the name
+        all('.forum dl dt').forEach(r => {
+          const a = one('a[href]', r); if (!a || !topic.test(a.href)) return;
+          const m = /^(.*?)\s*\((\d+) cevap\)$/.exec(clean(a)), by = all(':scope > div a', r).map(clean).filter(Boolean);
+          const x = link(a, { s: by.join(', '), g: clean(one('span', r)).replace(/^Forum:\s*/, '') }); if (x) { if (m) { x.t = m[1]; x.n = m[2]; } out.threads.push(x); }
+        });
+        // on the front page only the boards are taken: its lists of topics have pages of their own
+        if (!out.cats.length || location.pathname.length > 1) all('ul.konular li h3 a, a.konu-adi').forEach(a => {
+          if (!topic.test(a.href) && !board.test(a.href)) return; const r = a.closest('li') || a.parentNode;
+          const x = link(a, { s: last(r), d: clean(one('.comment span', r)).slice(0, 180), n: (/(\d[\d.]*)\s*cevap/i.exec(clean(r)) || [])[1] || '' }); if (!x) return;
+          if (board.test(x.u)) { if (location.pathname.length > 1) { x.g = ''; out.cats.push(x); } } else out.threads.push(x);
+        });
+      }
     }
   } else if (one('html#XF, html[data-template], .p-pageWrapper')) {
     out.kind = 'xf';
@@ -202,8 +258,8 @@
         });
       });
       out.threads = list('.structItem-title a:not(.labelLink)', a => {
-        const r = a.closest('.structItem');
-        return { s: [clean(one('.structItem-minor .username', r)), clean(one('.structItem-latestDate', r)) || clean(one('.structItem-startDate', r))].filter(Boolean).join(' \u00b7 '),
+        const r = a.closest('.structItem'), w = one('.structItem-latestDate', r) || one('.structItem-startDate time', r);
+        return { w: w ? +(w.getAttribute('data-time') || w.getAttribute('data-timestamp')) || Math.round((Date.parse(w.getAttribute('datetime') || '') || 0) / 1000) : 0, g: clean(one('.structItem-parts li:last-child a[href*="forum"], .structItem-parts li:last-child a[href*="bolum"]', r)), s: [clean(one('.structItem-minor .username', r)), clean(one('.structItem-latestDate', r)) || clean(one('.structItem-startDate', r))].filter(Boolean).join(' \u00b7 '),
           d: clean(one('.structItem-resourceTagLine', r)), n: clean(one('.structItem-cell--meta dd', r)), p: picture(one('.structItem-cell--icon .avatar img', r)),
           l: clean(one('.structItem-title .label', r)), pin: !!one('.structItem-status--sticky', r) };
       });
@@ -222,7 +278,9 @@
       .map(m => { const r = m.closest('table, [id^=p]') || m.parentNode; return post({ by: clean(one('.username-coloured, .username, .postauthor, b.postauthor', r)), at: clean(one('.author time, .author, .postdate', r)), pic: face(r) }, one('.content', m) || m); }).filter(Boolean);
     if (!out.posts.length && !topic) {
       out.cats = list('a.forumtitle', a => { const r = a.closest('li,tr'); return r ? { s: clean(one('.forum-description, .forumdesc', r)).slice(0, 160), c: kids(all('a.subforum', r)) } : {}; });
-      out.threads = list('a.topictitle', a => { const r = a.closest('li,tr'); return { s: r ? clean(one('.topic-poster, .responsive-hide, .author', r)).slice(0, 120) : '', n: r ? (/\d[\d.,]*/.exec(clean(one('.posts', r))) || [''])[0] : '', pin: !!(r && r.matches('.sticky, .announce')) }; });
+      out.threads = list('a.topictitle', a => { const r = a.closest('li,tr'); if (!r) return {};
+        const who = one('.username, .username-coloured', r), w = clean(one('.last-color small, .lastpost time', r)) || clean(one('small, time', r));
+        return { s: who ? [clean(who), w].filter(Boolean).join(' \u00b7 ') : clean(one('.topic-poster, .responsive-hide, .author', r)).slice(0, 120), n: (/\d[\d.,]*/.exec(clean(one('.posts, .sub-stats', r))) || [''])[0], pin: r.matches('.sticky, .announce, .global-announce, [class*=announce]') || !!one('.row-icon[style*=sticky], .row-icon[style*=announce]', r) }; });
     }
   } else if (one('meta[name=generator][content^=Discourse]')) {
     out.kind = 'discourse';
@@ -239,7 +297,7 @@
     if (!out.posts.length) out.posts = all('[id^=post_message_]').map(b => { const p = b.closest('li[id^=post_], table[id^=post], .postcontainer') || b.parentNode;
       return post({ by: clean(one('a.bigusername, .username strong, .username', p)), at: clean(one('.date, .postdate', p)), pic: picture(one('.postuseravatar img, img[src*=avatar]', p)) }, b); }).filter(Boolean);
     if (!out.posts.length) {
-      out.cats = list('li.forum .title a', a => { const r = a.closest('li.forum'); return { s: clean(one('.desc', r)).slice(0, 160), c: kids(all('.childs a', r)) }; })
+      out.cats = list('li.forum .title a', a => { const r = a.closest('li.forum'), h = r.closest('ul[data-parentid]'); return { g: h ? clean(one('h2', h.previousElementSibling)) : '', s: clean(one('.desc', r)).slice(0, 160), c: kids(all('.childs a', r)) }; })
         .concat(list('.forumtitle a, a[href*="forumdisplay.php"], td[id^=f] a[href]'));
       out.threads = list('a[id^=thread_title], a.title[href*=thread], h3.threadtitle a.title', a => {
         const r = a.closest('li.thread, li.threadbit, tr'); if (!r) return {};
@@ -247,6 +305,7 @@
       });
     }
   }
+  if (out.kind === 'xf' && out.threads.length && out.threads.every(x => x.pin || x.w)) out.threads = out.threads.filter(x => x.pin).concat(out.threads.filter(x => !x.pin).sort((a, b) => b.w - a.w));
   const none = () => !out.posts.length && !out.threads.length && !out.cats.length;
   const single = /\/(threads|topic|konu)\/|viewtopic|showthread/.test(location.href);
   // any other forum: the links that look like boards and topics

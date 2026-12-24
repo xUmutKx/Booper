@@ -579,7 +579,7 @@ func (a *tgAccount) toMsg(m *tg.Message, download bool) jMsg {
 		if md.TTLSeconds > 0 {
 			jm.VO = true
 			if _, ok := md.Photo.(*tg.Photo); !ok {
-				jm.Text = "vo:opened"
+				jm.Text, jm.Media = keptOnce(key)
 			}
 		}
 		if p, ok := md.Photo.(*tg.Photo); ok {
@@ -592,7 +592,7 @@ func (a *tgAccount) toMsg(m *tg.Message, download bool) jMsg {
 		if md.TTLSeconds > 0 {
 			jm.VO = true
 			if _, ok := md.Document.(*tg.Document); !ok {
-				jm.Text = "vo:opened"
+				jm.Text, jm.Media = keptOnce(key)
 			}
 		}
 		if doc, ok := md.Document.(*tg.Document); ok {
@@ -921,6 +921,16 @@ func sentID(upd tg.UpdatesClass, rnd int64) (id, date int) {
 
 func (a *tgAccount) sendMedia(chat, mime, name string, data []byte, caption string) (string, error) {
 	return a.sendMediaVO(chat, mime, name, data, caption, false)
+}
+
+// keptOnce is the file of a view-once message that Telegram no longer hands out but that was loaded here before.
+func keptOnce(key string) (string, []jMedia) {
+	for _, k := range [][2]string{{"image", ".jpg"}, {"video", ".mp4"}, {"audio", ".ogg"}} {
+		if st, err := os.Stat(mediaPath(key + k[1])); err == nil && st.Size() > 0 {
+			return "", []jMedia{{Type: k[0], Src: "bm:" + key + k[1]}}
+		}
+	}
+	return "vo:opened", nil
 }
 
 // sendMediaVO sends media; viewOnce uses Telegram's self-destruct TTL "view once" value (private chats).

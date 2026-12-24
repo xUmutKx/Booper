@@ -678,26 +678,17 @@ object Native : Listener {
             o.optString("react"), Contacts.tags(o.optString("quote")), o.optString("date"), o.optLong("ts"), viewOnce = o.optBoolean("vo"), replyId = o.optString("qid"), mention = o.optBoolean("me"), seen = o.optBoolean("seen"), delivered = o.optBoolean("dl"))
             .also { m -> if (o.optLong("dlAt") > 0) receipt(m.id, false, o.optLong("dlAt")); if (o.optLong("seenAt") > 0) receipt(m.id, true, o.optLong("seenAt")) }
             .also { m -> if (m.viewOnce) m.media.forEach { md -> voFiles.add(md.src.removePrefix("bm:").substringBefore('.')) } }
-            .let { m -> if (m.viewOnce && m.id in voOpened()) m.copy(media = emptyList(), text = "vo:opened") else m }
     }
     /** What Discord shows for things that are not messages; the core writes them in English. */
     private val dcNotes = setOf("Added someone to the group", "Left the group", "Call", "Pinned a message", "Joined the server")
-    private fun voOpened(): Set<String> = appCtx.getSharedPreferences("booper", 0).getStringSet("vo_opened", emptySet()) ?: emptySet()
     /** View-once files never go to the gallery. */
     val voFiles: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
-    /** Opens a view-once photo/video one time; the file is deleted shortly after (an open video keeps playing). */
+    /** Opens a view-once photo, video or voice message. It stays here and can be opened again; the service hears of the first time only. */
     fun openViewOnce(key: String, m: Message, open: () -> Unit) {
         open()
-        io.launch { runCatching { Mobile.viewOnceOpened(key.substringBefore('|'), net(key), chatId(key), m.id) } }
-        Store.editMessage(key, m.id) { it.copy(media = emptyList(), text = "vo:opened") }
-        runCatching { val p = appCtx.getSharedPreferences("booper", 0); p.edit().putStringSet("vo_opened", (voOpened() + m.id).toList().takeLast(500).toSet()).apply() }
-        io.launch {
-            kotlinx.coroutines.delay(20_000)
-            m.media.forEach { md -> val n = md.src.removePrefix("bm:").substringBefore('.')
-                Engine.mediaDir().listFiles()?.filter { it.name.startsWith(n) }?.forEach { it.delete() } }
-            Engine.mediaVersion.value++
-        }
+        if (!m.out && voTold.add(key + m.id)) io.launch { runCatching { Mobile.viewOnceOpened(key.substringBefore('|'), net(key), chatId(key), m.id) } }
     }
+    private val voTold: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
     /** WhatsApp only sends "typing…" while this device is online in the chat. */
     fun close(key: String) = io.launch {
         if (Prefs.v.incognito) return@launch

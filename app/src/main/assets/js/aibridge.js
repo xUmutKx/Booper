@@ -244,9 +244,9 @@ window.__bai = (function () {
   /** Shows conversation [id], a [path], or a new one, on the page. */
   X.go = (id, path, temp, model, hard) => {
     if (X.gem) {
-      if (id) { if (convId() === id) return 'here'; const r = side().find(s => s.id === id); if (r) { click(r.el.closest('a') || $('a', r.el) || r.el); return 'moved'; } location.href = '/app/' + id; return 'loads'; }
+      if (id) { if (convId() === id && !hard) return composer() ? 'here' : 'waits'; const r = hard ? null : side().find(s => s.id === id); if (r) { click(r.el.closest('a') || $('a', r.el) || r.el); return 'moved'; } location.href = '/app/' + id; return 'loads'; }
       if (path) { location.href = path; return 'loads'; }
-      if (!convId() && !turns().length && !temp && !X.wasTemp && location.pathname.replace(/\/$/, '').endsWith('/app')) return 'here';
+      if (!hard && !convId() && !turns().length && !temp && !X.wasTemp && location.pathname.replace(/\/$/, '').endsWith('/app')) return composer() ? 'here' : 'waits';
       X.wasTemp = false; location.href = '/app?hl=en'; return 'loads';
     }
     if (id && convId() === id && !model && !hard) return 'here';
@@ -308,7 +308,9 @@ window.__bai = (function () {
   }
   F.fill = async a => { await fill(composer(), a.text); await sleep(200); return composer().innerText; };
   F.send = async a => {
-    const c = composer(); if (!c) throw new Error(wall() ? 'human' : 'no box');
+    // the box is drawn a while after the page itself, and a menu that was left open keeps what is typed
+    if (X.gem) $$('.cdk-overlay-backdrop').forEach(d => d.click());
+    const c = composer() || (X.gem ? await until(composer, 12000) : null); if (!c) throw new Error(wall() ? 'human' : 'no box');
     const files = X.files || []; X.files = [];
     if (files.length) {
       const dt = new DataTransfer(); files.forEach(f => dt.items.add(f));
@@ -335,6 +337,32 @@ window.__bai = (function () {
     if (await until(gone, 4000)) return true;
     const form = n.closest('form'); if (form && form.requestSubmit) { form.requestSubmit(); if (await until(gone, 5000)) return true; }
     throw new Error(note() || 'not sent');
+  };
+  // Gemini's second way: what the page itself sends when its button is pressed. The answer comes when it is complete.
+  F.direct = async a => {
+    const w = window.WIZ_global_data || {}; if (!X.gem) throw new Error('not sent'); if (!w.SNlM0e) throw new Error('signed out');
+    const prefix = (/^\/u\/\d+/.exec(location.pathname) || [''])[0];
+    const ask = async (path, more, req) => {
+      const q = new URLSearchParams(Object.assign({ hl: 'en', _reqid: String(100000 + Math.floor(Math.random() * 800000)), rt: 'c' }, more)); if (w.cfb2h) q.set('bl', w.cfb2h); if (w.FdrFJe) q.set('f.sid', w.FdrFJe);
+      const r = await fetch(prefix + '/_/BardChatUi/data/' + path + '?' + q, { method: 'POST', credentials: 'include', headers: { 'X-Same-Domain': '1' }, body: new URLSearchParams({ 'f.req': JSON.stringify(req), at: w.SNlM0e }) });
+      if (!r.ok) throw new Error('HTTP ' + r.status); return r.text();
+    };
+    let at = null;
+    if (a.id) {
+      // an answer belongs to a conversation by the ids of the one before it
+      const s = await ask('batchexecute', { rpcids: 'hNvQHb', 'source-path': prefix + '/app/' + a.id }, [[['hNvQHb', JSON.stringify(['c_' + a.id, 1, null, 1, [1], [4], null, 1]), null, 'generic']]]);
+      const r = /[^\w]r_[0-9a-f]{10,}/.exec(s), rc = /rc_[0-9a-f]{10,}/.exec(s); if (!r || !rc) throw new Error('not sent');
+      at = ['c_' + a.id, r[0].slice(1), rc[0]];
+    }
+    const s = await ask('assistant.lamda.BardFrontendService/StreamGenerate', {}, [null, JSON.stringify([[a.text], null, at])]);
+    let id = '', text = '';
+    for (const l of s.split('\n')) {
+      if (l[0] !== '[') continue; let parts; try { parts = JSON.parse(l); } catch (e) { continue; }
+      for (const p of parts) { if (!p || p[0] !== 'wrb.fr' || !p[2]) continue; let j; try { j = JSON.parse(p[2]); } catch (e) { continue; }
+        if (j[1] && j[1][0]) id = String(j[1][0]).replace(/^c_/, ''); const t = j[4] && j[4][0] && j[4][0][1] && j[4][0][1][0]; if (t) text = t; }
+    }
+    if (!id) throw new Error('not sent');
+    return { id, text };
   };
   X.stop = () => { const b = stopBtn(); if (b) click(b.closest('button') || b); return !!b; };
   X.older = () => { const t = turns()[0]; if (!t) return false; t.scrollIntoView(); let n = t; while ((n = n.parentElement)) if (n.scrollHeight > n.clientHeight + 40 && /auto|scroll/.test(getComputedStyle(n).overflowY)) { n.scrollTop = 0; break; } return true; };

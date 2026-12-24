@@ -35,6 +35,9 @@ data class AiPlace(val kind: String, val title: String, val path: String, val id
 data class AiTurn(val id: String, val me: Boolean, val text: String, val images: List<String> = emptyList(), val files: List<String> = emptyList(), val waiting: Boolean = false, val failed: Boolean = false, val live: Boolean = false)
 data class AiChoice(val id: String, val name: String, val about: String, val on: Boolean)
 
+/** What the page itself reported; [code] tells whether another try makes sense. */
+class AiError(val code: String, text: String) : IOException(text)
+
 /** ChatGPT or Gemini with the account that is signed in on its hidden page. The page does the asking, Booper only shows it. */
 class PageAi private constructor(val accId: String) {
     companion object {
@@ -80,10 +83,10 @@ class PageAi private constructor(val accId: String) {
     }
     internal suspend fun ready() {
         val ok = withTimeoutOrNull(40_000) {
-            while (js("(function(){if(!/^(chatgpt\\.com|gemini\\.google\\.com)$/.test(location.hostname)||!document.body||document.readyState==='loading'||!window.BooperNative)return '';if(!window.__bai){\n$bridge\n}return 'y'})()") != "y") delay(400)
+            while (js("(function(){if(window.__booperOld||!/^(chatgpt\\.com|gemini\\.google\\.com)$/.test(location.hostname)||!document.body||document.readyState==='loading'||!window.BooperNative)return '';if(!window.__bai){\n$bridge\n}return 'y'})()") != "y") delay(400)
             true
         }
-        if (ok != true) throw IOException(if (account?.loggedIn == true) L("The page did not answer") else L("Login required"))
+        if (ok != true) throw if (account?.loggedIn == true) AiError("away", L("The page did not answer")) else AiError("signed out", L("Login required"))
     }
     /** Right away; empty when the page is just being loaded. */
     internal suspend fun now(code: String): String = js("window.__bai?String(__bai.$code):''").orEmpty()
@@ -91,13 +94,20 @@ class PageAi private constructor(val accId: String) {
         ready()
         val no = count.incrementAndGet(); val d = CompletableDeferred<JSONObject>(); waits[no] = d
         try {
-            if (now("run($no,${JSONObject.quote(name)},$args)") != "true") throw IOException(L("The page did not answer"))
-            val o = withTimeoutOrNull(ms) { d.await() } ?: throw IOException(L("The page did not answer"))
-            if (o.has("err")) throw IOException(words(o.optString("err")))
+            if (now("run($no,${JSONObject.quote(name)},$args)") != "true") throw AiError("away", L("The page did not answer"))
+            val o = withTimeoutOrNull(ms) { d.await() } ?: throw AiError("late", L("The page did not answer"))
+            if (o.has("err")) throw o.optString("err").let { AiError(it, words(it)) }
             return o.opt("v")?.takeIf { it != JSONObject.NULL }
         } finally { waits.remove(no) }
     }
     internal suspend fun snap(n: Int): JSONObject? = now("snap($n)").takeIf { it.startsWith("{") }?.let { JSONObject(it) }
+
+    /** Loads the page from scratch; what was on it is not asked any more. */
+    internal suspend fun renew() {
+        val acc = account ?: return
+        holder = null
+        js("window.__booperOld=1;''"); Engine.home(acc); delay(600)
+    }
 
     /** What is said when the site wants to see a person first. */
     val human get() = L("%s wants to check that you are a person. Open its page, tick the box, then come back.").format(name)
@@ -209,18 +219,20 @@ class AiTalk(val app: PageAi, id0: String, title0: String, private val path: Str
             if (r != "here") {
                 delay(500)
                 val ok = withTimeoutOrNull(35_000) {
-                    val from = System.currentTimeMillis(); var again = app.gem || id.isEmpty()
+                    val from = System.currentTimeMillis(); var again = app.gem || id.isEmpty(); var afresh = false
                     while (true) {
                         app.ready(); val s = app.snap(0); if (s?.optBoolean("wall") == true) throw IOException(app.human); val waited = System.currentTimeMillis() - from
                         // an empty conversation, or a page drawn in a way the messages are not found in, is taken after a while
                         if (s != null && s.optBoolean("box") && (if (id.isNotEmpty()) s.optString("id") == id && (s.optInt("count") > 0 || waited > 12_000) else path.isNotEmpty() || s.optInt("count") == 0)) break
                         // a press on the side bar does not always move a page that is not on screen: it is loaded instead
                         if (!again && waited > 8_000) { again = true; app.now("go(${q(id)},${q(path)},$temp,${q(m)},true)") }
+                        // the page itself can hang while it loads
+                        if (app.gem && !afresh && waited > 14_000 && s?.optBoolean("box") != true) { afresh = true; app.now("go(${q(id)},${q(path)},$temp,${q(m)},true)") }
                         delay(350)
                     }
                     true
                 }
-                if (ok != true) throw IOException(app.snap(0)?.optString("note")?.ifBlank { null } ?: L("The conversation did not open"))
+                if (ok != true) throw IOException(app.snap(0)?.optString("note")?.ifBlank { null } ?: L("The conversation did not open")).let { AiError("unopened", it.message.orEmpty()) }
             }
             if (temp && app.gem) app.call("temp")
             modelSet = model
@@ -285,23 +297,42 @@ class AiTalk(val app: PageAi, id0: String, title0: String, private val path: Str
         working = true; problem = ""; halted = false
         app.scope.launch {
             var sent = false; var done = false
-            try {
-                own {
-                    val old = app.snap(1); val had = old?.optInt("mine") ?: 0; val last = turns(old).lastOrNull()?.id
-                    if (tool.isNotEmpty()) { app.call("tool", JSONObject().put("name", tool)); tool = "" }
-                    if (files.isNotEmpty()) {
-                        app.now("clear()")
-                        files.forEach { f ->
-                            // in pieces: one long line of code would be too much for the page
-                            Base64.encodeToString(f.bytes, Base64.NO_WRAP).chunked(600_000).forEachIndexed { i, s -> app.now("part($i,\"$s\")") }
-                            app.now("file(${JSONObject.quote(f.name)},${JSONObject.quote(f.mime)})")
-                        }
+            val want = tool; tool = ""
+            // Gemini: once as usual, then on a page loaded afresh, then past the page's message box
+            suspend fun usual(second: Boolean) = own {
+                val old = app.snap(1); val had = old?.optInt("mine") ?: 0; val last = turns(old).lastOrNull()?.id
+                if (want.isNotEmpty()) app.call("tool", JSONObject().put("name", want))
+                if (files.isNotEmpty()) {
+                    app.now("clear()")
+                    files.forEach { f ->
+                        // in pieces: one long line of code would be too much for the page
+                        Base64.encodeToString(f.bytes, Base64.NO_WRAP).chunked(600_000).forEachIndexed { i, s -> app.now("part($i,\"$s\")") }
+                        app.now("file(${JSONObject.quote(f.name)},${JSONObject.quote(f.mime)})")
                     }
-                    app.call("send", JSONObject().put("text", text), if (files.isEmpty()) 40_000 else 130_000)
-                    sent = true
-                    val said = before + mine.copy(waiting = false); items = said
-                    val job = app.scope.launch { follow(said, had, last) }
-                    app.following = job; job.join()
+                }
+                try { app.call("send", JSONObject().put("text", text), if (files.isEmpty()) 40_000 else 130_000) }
+                // no word from the page, yet the message stands there: it went out
+                catch (e: AiError) { if (second || e.code != "late" || (app.snap(0)?.optInt("mine") ?: 0) <= had) throw e }
+                sent = true
+                val said = before + mine.copy(waiting = false); items = said
+                val job = app.scope.launch { follow(said, had, last) }
+                app.following = job; job.join()
+            }
+            suspend fun past() = app.page.withLock {
+                app.holder = null
+                val o = app.call("direct", JSONObject().put("text", text).put("id", id), 150_000) as? JSONObject ?: throw IOException(L("Not sent"))
+                sent = true; id = o.optString("id")
+                items = before + mine.copy(waiting = false) + AiTurn("a" + System.nanoTime(), false, o.optString("text"))
+            }
+            try {
+                try { usual(false) } catch (e: AiError) {
+                    // only what certainly did not leave is sent again
+                    if (sent || halted || !app.gem || temp || e.code in setOf("signed out", "human", "late") || e.code.startsWith("HTTP")) throw e
+                    app.renew()
+                    try { usual(true) } catch (e2: AiError) {
+                        if (sent || halted || e2.code == "late" || temp || path.isNotEmpty() || want.isNotEmpty() || files.isNotEmpty()) throw e
+                        try { past() } catch (e3: AiError) { throw if (e3.code == "signed out") e3 else e }
+                    }
                 }
                 if (id.isNotEmpty() && !temp && problem.isEmpty()) { app.keep(this@AiTalk); if (!app.gem) runCatching { read(false) }; runCatching { app.load() }; app.rows.firstOrNull { it.id == id }?.let { title = it.title } }
                 done = sent && problem.isEmpty() && !halted

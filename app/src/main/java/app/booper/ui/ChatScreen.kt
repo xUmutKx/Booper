@@ -2321,7 +2321,7 @@ private fun OnceButton(size: androidx.compose.ui.unit.Dp) {
     }, contentAlignment = Alignment.Center) { Text("1", color = if (Ui.viewOnce) Color.Black else Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold) }
 }
 
-/** View-once photo, video or voice message: one tap opens it, then it's gone. */
+/** View-once photo, video or voice message, sent or received: a tap opens it, as often as wanted. */
 @Composable
 private fun ViewOnceCard(chatKey: String, msg: Message, bg: Color, fg: Color, shape: Shape, onLong: () -> Unit) {
     val ctx = LocalContext.current
@@ -2338,10 +2338,9 @@ private fun ViewOnceCard(chatKey: String, msg: Message, bg: Color, fg: Color, sh
     var reading by remember(msg.id) { mutableStateOf<String?>(null) }
     val (label, sub) = when {
         opened -> L("Opened") to null
-        words != null -> L("Message") to if (msg.out) L("View once") else L("View once · tap to open")
+        words != null -> L("Message") to L("View once · tap to open")
         md == null -> L("View-once message") to L("Open it on your phone")
-        msg.out -> kind to L("View once")
-        !ready -> kind to L("Downloading…")
+        !ready && !msg.out -> kind to L("Downloading…")
         else -> kind to L("View once · tap to open")
     }
     LaunchedEffect(md?.src) { if (md != null && !msg.out && !ready) Native.downloadMedia(chatKey, md.src) }
@@ -2349,14 +2348,17 @@ private fun ViewOnceCard(chatKey: String, msg: Message, bg: Color, fg: Color, sh
         title = { Text(L("View-once message")) }, text = { Text(t, Modifier.verticalScroll(rememberScrollState()), fontSize = 17.sp) }, properties = androidx.compose.ui.window.DialogProperties(securePolicy = androidx.compose.ui.window.SecureFlagPolicy.SecureOn)) }
     Row(Modifier.padding(vertical = 2.dp).clip(shape).background(bg)
         .combinedClickable(onClick = {
-            if (words != null) { if (!msg.out) Native.openViewOnce(chatKey, msg) { reading = words } }
-            else if (md == null && !msg.out && !opened) Toast.makeText(ctx, if (Native.linkedAsPhone(chatKey.substringBefore('|'))) L("WhatsApp did not send this one here. Open it on your phone.")
+            if (words != null) Native.openViewOnce(chatKey, msg) { reading = words }
+            else if (opened) Toast.makeText(ctx, L("This one is no longer on the phone"), Toast.LENGTH_SHORT).show()
+            else if (md == null) Toast.makeText(ctx, if (Native.linkedAsPhone(chatKey.substringBefore('|'))) L("WhatsApp did not send this one here. Open it on your phone.")
                 else L("WhatsApp only sends these to phones. Log out of this account, then link it again with \"Receive view-once messages\" on."), Toast.LENGTH_LONG).show()
-            if (md != null && !msg.out && !opened) {
+            if (md != null && !opened) {
                 if (!ready) { Native.downloadMedia(chatKey, md.src); Toast.makeText(ctx, L("Downloading…"), Toast.LENGTH_SHORT).show() }
                 else Native.openViewOnce(chatKey, msg) { if (sound) Engine.fullFile(full!!)?.let { Voice.start(msg.id, it) } else if (video) openVideo(ctx, full!!) else Nav.push(Screen.MediaView(full!!)) }
             }
         }, onLongClick = onLong).padding(horizontal = 14.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+        // what I sent myself is no secret to me
+        if (msg.out && ready && !sound && md != null) { AsyncImage(remember(md.src, mv) { Engine.fullFile(md.src) }, null, Modifier.size(46.dp).clip(RoundedCornerShape(10.dp)), contentScale = ContentScale.Crop); Spacer(Modifier.width(10.dp)) }
         Box(Modifier.size(30.dp).clip(CircleShape).border(1.6.dp, fg.copy(alpha = if (opened) 0.4f else 1f), CircleShape), contentAlignment = Alignment.Center) {
             if (md != null && !msg.out && !ready && !opened) androidx.compose.material3.CircularProgressIndicator(Modifier.size(18.dp), color = fg, strokeWidth = 2.dp)
             else Text("1", color = fg.copy(alpha = if (opened) 0.4f else 1f), fontSize = 13.sp, fontWeight = FontWeight.Bold)
