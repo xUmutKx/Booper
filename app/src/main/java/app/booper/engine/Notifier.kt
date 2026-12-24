@@ -26,6 +26,8 @@ import app.booper.data.Chat
 import app.booper.data.Message
 import app.booper.data.Prefs
 import app.booper.data.Store
+import app.booper.ui.aiSites
+import app.booper.data.Kind
 import app.booper.service.ActionReceiver
 import app.booper.ui.MainActivity
 import app.booper.ui.QuickReplyActivity
@@ -689,7 +691,7 @@ object Notifier {
         androidx.core.content.pm.ShortcutManagerCompat.pushDynamicShortcut(app, sc)
     }
 
-    private fun assistant(key: String) = Store.account(key.substringBefore('|'))?.network?.let { it.kind == app.booper.data.Kind.AI || it in app.booper.ui.aiSites } == true
+    private fun assistant(key: String) = Store.account(key.substringBefore('|'))?.network?.let { it.kind == Kind.AI || it in aiSites } == true
     /** Puts the latest chats (inbox and archive) into Android's share menu; locked and hidden ones stay out. */
     fun publishShare() = worker.execute {
         runCatching {
