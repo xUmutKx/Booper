@@ -490,9 +490,13 @@ internal fun readFiles(ctx: Context, u: Uri): List<ClaudeFile> {
 internal fun FileThumb(f: ClaudeFile, size: Int, remove: (() -> Unit)? = null, all: List<ClaudeFile> = emptyList()) {
     val ctx = LocalContext.current
     var big by remember { mutableStateOf(false) }
+    var called by remember { mutableStateOf(false) }
     val picture = f.mime.startsWith("image/")
+    val weight = if (f.bytes.size >= 1_000_000) "%.1f MB".format(f.bytes.size / 1_000_000f) else "${f.bytes.size / 1000} KB"
+    if (called) AlertDialog({ called = false }, containerColor = Color.Black, title = { Text(weight) }, text = { androidx.compose.foundation.text.selection.SelectionContainer { Text(f.name, color = Color.White) } },
+        confirmButton = { TextButton({ called = false }) { Text(L("Close")) } })
     Box {
-        Box(Modifier.size(size.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFF161616)).clickable {
+        Box(Modifier.size(size.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFF161616)).combinedClickable(onLongClick = { called = true }) {
             if (picture) big = true else runCatching {
                 val out = java.io.File(java.io.File(ctx.cacheDir, "media/claude").apply { mkdirs() }, f.name.substringAfterLast('/')); out.writeBytes(f.bytes); openFile(ctx, out, out.name)
             }.onFailure { Toast.makeText(ctx, L("Did not work"), Toast.LENGTH_SHORT).show() }
@@ -500,7 +504,9 @@ internal fun FileThumb(f: ClaudeFile, size: Int, remove: (() -> Unit)? = null, a
             if (picture) coil.compose.AsyncImage(f.bytes, f.name, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
             else Column(Modifier.padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Icon(Icons.Outlined.Description, null, Modifier.size(22.dp), tint = Dim)
-                Text(f.name, color = Color.White, fontSize = 10.sp, lineHeight = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                // the end of a long name tells two files apart better than its beginning
+                Text(if (f.name.length > 24) f.name.take(10) + "…" + f.name.takeLast(13) else f.name, color = Color.White, fontSize = 10.sp, lineHeight = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(weight, color = Dim, fontSize = 9.sp, maxLines = 1)
             }
         }
         if (remove != null && picture) Text(f.name, Modifier.align(Alignment.BottomCenter).width(size.dp).background(Color(0xB3000000)).padding(horizontal = 6.dp, vertical = 1.dp), color = Color.White, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)

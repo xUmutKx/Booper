@@ -539,7 +539,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     large?.let { (uri, mime, size) ->
         val video = mime.removePrefix("doc:").startsWith("video/")
         AlertDialog(onDismissRequest = { large = null }, title = { Text(L("Large file")) },
-            text = { Text(L("It is too big for one message and can go in %d parts.").format(Split.parts(size)) + if (video) "\n" + L("A video is cut into parts that each play by themselves.") else "") },
+            text = { Text(L("It is too big for one message and can go in %d parts.").format(Split.parts(key, size)) + if (video) "\n" + L("A video is cut into parts that each play by themselves.") else "") },
             confirmButton = { TextButton({
                 large = null; replied = true
                 val name = displayName(ctx, uri)
@@ -549,10 +549,10 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                     val clip = withContext(Dispatchers.IO) { VideoCut.info(ctx, uri) }
                     if (clip == null) { Split.send(ctx, key, uri, name, size); return@launch }
                     // cuts fall on whole frames, so one spare part leaves room
-                    val n = Split.parts(size) + 1
+                    val n = Split.parts(key, size) + 1
                     for (i in 0 until n) {
                         val f = VideoCut.run(ctx, uri, clip, clip.ms * i / n, clip.ms * (i + 1) / n, 0, 0) {}
-                        if (f == null || f.length() > 90L * 1024 * 1024) { Split.send(ctx, key, uri, name, size); break }
+                        if (f == null || f.length() > Split.limit(key)) { Split.send(ctx, key, uri, name, size); break }
                         val data = withContext(Dispatchers.IO) { f.readBytes().also { f.delete() } }
                         Native.sendMedia(key, "video/mp4", "video_${i + 1}.mp4", data, "${i + 1}/$n").join()
                     }
@@ -565,7 +565,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
         val mime = forcedMime ?: cr.getType(uri) ?: "application/octet-stream"
         // too large for one message: offered in parts, before it is read into memory
         val whole = withContext(Dispatchers.IO) { Split.size(ctx, uri) }
-        if (whole > 90L * 1024 * 1024) {
+        if (whole > Split.limit(key)) {
             if (acc?.network?.kind == app.booper.data.Kind.NATIVE) large = Triple(uri, mime, whole)
             else Toast.makeText(ctx, L("File too large"), Toast.LENGTH_SHORT).show()
             return@launch
