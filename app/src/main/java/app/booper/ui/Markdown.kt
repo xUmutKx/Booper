@@ -55,7 +55,8 @@ private val picture = Regex("^!\\[([^\\]]*)]\\((https?://[^)\\s]+)[^)]*\\)$")
 /** A piece of an answer: [kind] is p, h1..h6, li, q, code, table, hr or img. */
 internal data class MdPart(val kind: String, val text: String, val mark: String = "", val deep: Int = 0, val rows: List<List<String>> = emptyList())
 
-internal fun markdownParts(src: String): List<MdPart> {
+internal fun markdownParts(raw: String): List<MdPart> {
+    val src = plainTags(raw)
     val out = ArrayList<MdPart>(); val para = ArrayList<String>()
     fun flush() { if (para.isNotEmpty()) { out += MdPart("p", para.joinToString("\n")); para.clear() } }
     val lines = src.replace("\r", "").split('\n'); var i = 0
@@ -241,3 +242,29 @@ private fun MdCell(src: String, modifier: Modifier, link: Color, open: ((String)
 
 @Composable
 private fun Pickable(content: @Composable () -> Unit) { if (LocalHold.current || LocalWhole.current) content() else SelectionContainer { content() } }
+
+private val tagged = Regex("<(badge|Cite|row|box|AsyncImage|Link|divider)\\b")
+/** ChatGPT writes its own layout tags into some answers; here they are put into plain Markdown. Code stays as it is. */
+internal fun plainTags(src: String): String {
+    if (!tagged.containsMatchIn(src)) return src
+    var fence = false
+    return src.replace("\r", "").split('\n').mapNotNull { line ->
+        val t = line.trimStart()
+        if (t.startsWith("```") || t.startsWith("~~~")) { fence = !fence; return@mapNotNull line }
+        if (fence) return@mapNotNull line
+        var l = line
+        l = l.replace(Regex("<badge\\b[^>]*>(.*?)</badge>")) { "**" + it.groupValues[1].trim() + "**" }
+        l = l.replace(Regex("<Cite\\b[^>]*?/>"), "")
+        l = l.replace(Regex("<Link\\b[^>]*?title=\"([^\"]*)\"[^>]*?/>")) { it.groupValues[1] }
+        l = l.replace(Regex("<(Link|AsyncImage)\\b[^>]*?/>"), "")
+        l = l.replace(Regex("<divider\\b[^>]*?/>"), "---")
+        l = l.replace(Regex("</?(row|box|badge)\\b[^>]*>"), "")
+        if (!l.trimStart().startsWith("|")) l = l.replace(Regex("<br\\s*/?>"), "\n")
+        when {
+            l.isBlank() && line.isNotBlank() -> null
+            l.trim() == "Sources:" -> null
+            l != line || line.startsWith("  ") -> l.trimStart()
+            else -> l
+        }
+    }.joinToString("\n")
+}

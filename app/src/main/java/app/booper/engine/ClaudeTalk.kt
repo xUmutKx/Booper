@@ -398,6 +398,13 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         e.putString(bare(), Safe.lock(JSONArray(l.map { JSONObject().put("id", it.id).put("text", it.text.take(20_000)).put("files", JSONArray(it.files)).put("at", it.at) }).toString())).apply()
     }
     private val worded = HashMap<String, String>()
+    /** A slash command is kept as marked-up text: shown as it was typed, and not at all when it only set the model or the effort. */
+    private fun commands(t: String): String {
+        val name = COMMAND.find(t)?.groupValues?.get(1)?.trim() ?: return t
+        if (name.trimStart('/') in setOf("model", "effort", "config", "permissions")) return ""
+        val more = ARGS.find(t)?.groupValues?.get(1)?.trim().orEmpty()
+        return "/" + name.trimStart('/') + if (more.isEmpty()) "" else " $more"
+    }
     /** The words of an event that is a message of the user, null for one that is not to be seen. */
     private fun words(p: JSONObject): String? {
         val c = p.optJSONObject("message")?.opt("content"); val b = (c as? JSONArray).objects()
@@ -405,7 +412,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         val raw = worded.getOrPut(p.str("uuid")) {
             val t = if (c is String) c else b.filter { it.str("type") == "text" && !FILE.containsMatchIn(it.str("text")) }.joinToString("\n") { it.str("text") }
             // written while Claude was at work: the harness wraps it up as a notice
-            (BETWEEN.find(t)?.groupValues?.get(1) ?: t).replace(HIDDEN, "").trim()
+            commands((BETWEEN.find(t)?.groupValues?.get(1) ?: t).replace(HIDDEN, "")).trim()
         }
         if ((p.optBoolean("isMeta") || p.optBoolean("isSynthetic") || p.optBoolean("isVisibleInTranscriptOnly"))) return null
         return if (raw.isEmpty() && b.none { it.str("type") == "image" } && p.optJSONArray("file_attachments").objects().isEmpty() && b.none { FILE.containsMatchIn(it.str("text")) }) null else raw
@@ -557,7 +564,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
                     val t = words(p) ?: return@forEach
                     val b = (p.optJSONObject("message")?.opt("content") as? JSONArray).objects()
                     val here = synchronized(attached) { attached.getOrPut(uuid) { attachments(b) } }
-                    val files = (p.optJSONArray("file_attachments").objects().map { it.str("file_name").ifBlank { it.str("filename") } }.filter { it.isNotEmpty() } + here.map { it.name }).distinct()
+                    val files = ((p.optJSONArray("file_attachments").objects() + p.optJSONArray("staged_files").objects()).map { it.str("file_name").ifBlank { it.str("filename") } }.filter { it.isNotEmpty() } + here.map { it.name }).distinct()
                     if (t.isEmpty() && files.isEmpty()) return@forEach
                     flush(); if (!on) from = at; on = true
                     out += if (t.startsWith("[Request interrupted")) ClaudeItem.Note(uuid, L("Stopped")).also { on = false } else ClaudeItem.Said(uuid, t, files, at, data = here)
@@ -705,31 +712,21 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         when (kind) {
             "chat" -> { if (answer?.isActive == true) return false; sendChat(text, files) }
             "duet" -> sendDuet(text)
-            else -> if (id.isNotEmpty() && !files.all { carried(it) }) {
-                if (answer?.isActive == true) return false
-                val mine = ClaudeItem.Said("me" + System.nanoTime(), text, files.map { it.name }, System.currentTimeMillis(), true, data = files)
-                synchronized(waiting) { waiting[mine.id] = mine }; items = items + mine; uploading = mine.id
-                answer = scope.launch {
-                    val gone = try { typeOnPage("/code/session_" + id.removePrefix("cse_").removePrefix("session_"), text, files) } catch (e: CancellationException) { synchronized(waiting) { waiting.remove(mine.id) }; throw e } catch (e: Throwable) { false }
-                    uploading = ""; answer = null
-                    synchronized(waiting) { if (gone) waiting.remove(mine.id) else waiting[mine.id] = mine.copy(waiting = false, failed = true) }
-                    if (!gone) problem = L("The files did not go to Claude")
-                    ClaudeWatch.poke(); draw()
-                }
-            } else if (id.isEmpty()) {
-                if (files.any { !carried(it) }) { problem = L("Send a first message to start the session, then attach these files"); return false }
+            else -> if (id.isEmpty()) {
                 if (loading) return false
                 loading = true
                 items = listOf(ClaudeItem.Said("me", text, files.map { it.name }, System.currentTimeMillis(), true, data = files))
                 val first = ClaudeItem.Said("me-" + UUID.randomUUID(), text, files.map { it.name }, System.currentTimeMillis(), data = files)
-                act { try { id = app.newSession(text, files, env, at, onBranch); org = app.org; keepMine(first); ClaudeWatch.poke(); open(); runCatching { app.loadSessions() } } catch (e: Throwable) { items = items.map { if (it is ClaudeItem.Said) it.copy(waiting = false, failed = true) else it }; throw e } finally { loading = false } }
+                act { try { id = app.newSession(text.ifBlank { files.joinToString(", ") { it.name } }, files.filter { carried(it) }, env, at, onBranch); org = app.org; if (!files.all { carried(it) }) post(withFiles("", files.filter { !carried(it) })); keepMine(first); ClaudeWatch.poke(); open(); runCatching { app.loadSessions() } } catch (e: Throwable) { items = items.map { if (it is ClaudeItem.Said) it.copy(waiting = false, failed = true) else it }; throw e } finally { loading = false } }
             } else {
-                val e = app.userEvent(text, files, cse()); val u = e.str("uuid")
+                val big = files.filter { !carried(it) }
+                val e = app.userEvent(text.ifBlank { big.joinToString(", ") { it.name } }, files - big.toSet(), cse()); val u = e.str("uuid")
                 val said = ClaudeItem.Said(u, text, files.map { it.name }, System.currentTimeMillis(), true, data = files)
                 synchronized(waiting) { waiting[u] = said }
                 // on the screen with the tap, whatever the conversation is busy with
                 items = items + said
                 act { try {
+                    if (big.isNotEmpty()) { uploading = u; try { attach(e, big) } finally { uploading = "" } }
                     post(e); keepMine(said); ClaudeWatch.poke()
                     synchronized(waiting) { waiting[u]?.let { waiting[u] = it.copy(sent = true) } }; draw()
                     delay(2000); runCatching { about() }; draw()
@@ -738,6 +735,12 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         }
         return true
     }
+    /** Uploads what a message cannot hold itself and names it in the message [e]. */
+    private suspend fun attach(e: JSONObject, big: List<ClaudeFile>) = big.forEach { f ->
+        val (kind, what) = app.sessionFile(cse(), org, f)
+        e.put(kind, (e.optJSONArray(kind) ?: JSONArray()).put(what))
+    }
+    private suspend fun withFiles(text: String, big: List<ClaudeFile>) = app.userEvent(text.ifBlank { big.joinToString(", ") { it.name } }, emptyList(), cse()).also { attach(it, big) }
     /** A reply from outside the screen (the notification): the conversation is read first, true when Claude's server took it. */
     suspend fun reply(text: String): Boolean = runCatching {
         app.start(); if (org.isEmpty()) org = app.org
@@ -803,5 +806,5 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(c.time)
     }
 
-    companion object { private val BETWEEN = Regex("^<system-reminder>\\s*The user sent (?:a new|the following) message[^\\n]*\\n([\\s\\S]*?)(?:\\n\\s*\\nIMPORTANT:[\\s\\S]*)?</system-reminder>\\s*$"); private val UTC = Regex("(\\d{1,2})(?::(\\d\\d))?(am|pm) \\(UTC\\)"); private val FILE = Regex("^File ([^\n]{1,200}):\n\n"); private val HIDDEN = Regex("<(system-reminder|task-notification|local-command-caveat)[\\s\\S]*?</\\1>") }
+    companion object { private val BETWEEN = Regex("^<system-reminder>\\s*The user sent (?:a new|the following) message[^\\n]*\\n([\\s\\S]*?)(?:\\n\\s*\\nIMPORTANT:[\\s\\S]*)?</system-reminder>\\s*$"); private val UTC = Regex("(\\d{1,2})(?::(\\d\\d))?(am|pm) \\(UTC\\)"); private val FILE = Regex("^File ([^\n]{1,200}):\n\n"); private val HIDDEN = Regex("<(system-reminder|task-notification|local-command-caveat|local-command-stdout|local-command-stderr)[\\s\\S]*?</\\1>"); private val COMMAND = Regex("<command-name>([\\s\\S]*?)</command-name>"); private val ARGS = Regex("<command-args>([\\s\\S]*?)</command-args>") }
 }

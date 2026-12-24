@@ -1,5 +1,13 @@
 package app.booper.ui
 
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -41,6 +49,7 @@ import app.booper.engine.ClaudeFile
 internal class AiTarget(val acc: String, val claude: Boolean, val kind: String, val talk: String, val org: String, val title: String)
 
 /** Holding the send button: send this later, or see and take back what already waits for this conversation. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 internal fun AiScheduleSheet(to: AiTarget, text: String, files: List<ClaudeFile>, queued: () -> Unit, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
@@ -60,32 +69,36 @@ internal fun AiScheduleSheet(to: AiTarget, text: String, files: List<ClaudeFile>
         queued(); onDismiss()
     }
     if (picking) { TimePickDialog(L("Send later"), { picking = false }) { t -> picking = false; add(t, false) }; return }
-    AlertDialog(onDismissRequest = onDismiss, containerColor = Color.Black, title = { Text(L("Send later")) },
-        confirmButton = { TextButton(onDismiss) { Text(L("Close")) } },
-        text = {
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (there) {
-                    if (to.claude) {
-                        if (reset != null) Pill(L("When the limit resets") + " · " + stamp(reset), false) { add(reset + (after.toLongOrNull() ?: 0L) * 1000, true) }
-                        else Text(L("The time of the next reset is not known yet"), fontSize = 13.sp)
-                        OutlinedTextField(after, { after = it.filter(Char::isDigit).take(5) }, Modifier.fillMaxWidth(), label = { Text(L("Seconds after the reset")) }, singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Pill(L("30 min"), false) { add(System.currentTimeMillis() + 30 * 60_000L, false) }
-                        Pill(L("1 hour"), false) { add(System.currentTimeMillis() + 3600_000L, false) }
-                        Pill(L("5 hours"), false) { add(System.currentTimeMillis() + 5 * 3600_000L, false) }
-                    }
-                    Pill(L("Pick a time"), false) { picking = true }
-                } else Text(L("Write the message first, then hold the send button"), fontSize = 13.sp)
-                AiQueue.items.filter { it.acc == to.acc && it.talk == to.talk }.forEach { q ->
-                    Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) { Text(q.text.ifBlank { L("File") }, maxLines = 2, fontSize = 14.sp); Text((if (q.reset) L("When the limit resets") + " · " else "") + stamp(q.at), fontSize = 12.sp, color = Color.Gray) }
-                        IconButton({ AiQueue.remove(q.id) }) { Icon(Icons.Outlined.Delete, L("Delete")) }
-                    }
+    androidx.compose.material3.ModalBottomSheet(onDismiss, containerColor = Color.Black, contentColor = Color.White, sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().imePadding().padding(start = 16.dp, end = 16.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(L("Send later"), fontSize = 20.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+            @Composable fun key(t: String, main: Boolean, modifier: Modifier, click: () -> Unit) = Box(modifier.clip(CircleShape).background(if (main) Color.White else Color(0xFF161616)).clickable(onClick = click).padding(horizontal = 8.dp, vertical = 13.dp), contentAlignment = androidx.compose.ui.Alignment.Center) {
+                Text(t, color = if (main) Color.Black else Color.White, fontSize = 14.5.sp, maxLines = 1, softWrap = false)
+            }
+            if (there) {
+                if (to.claude) {
+                    if (reset != null) key(L("When the limit resets") + " · " + stamp(reset), true, Modifier.fillMaxWidth()) { add(reset + (after.toLongOrNull() ?: 0L) * 1000, true) }
+                    else Text(L("The time of the next reset is not known yet"), fontSize = 13.sp, color = Color.Gray)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    key(L("30 min"), false, Modifier.weight(1f)) { add(System.currentTimeMillis() + 30 * 60_000L, false) }
+                    key(L("1 hour"), false, Modifier.weight(1f)) { add(System.currentTimeMillis() + 3600_000L, false) }
+                    key(L("5 hours"), false, Modifier.weight(1f)) { add(System.currentTimeMillis() + 5 * 3600_000L, false) }
+                }
+                key(L("Pick date and time"), false, Modifier.fillMaxWidth()) { picking = true }
+            } else Text(L("Write the message first, then hold the send button"), fontSize = 13.sp)
+            AiQueue.items.filter { it.acc == to.acc && it.talk == to.talk }.forEach { q ->
+                Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) { Text(q.text.ifBlank { L("File") }, maxLines = 2, fontSize = 14.sp); Text((if (q.reset) L("When the limit resets") + " · " else "") + stamp(q.at), fontSize = 12.sp, color = Color.Gray) }
+                    IconButton({ AiQueue.remove(q.id) }) { Icon(Icons.Outlined.Delete, L("Delete")) }
                 }
             }
-        })
+            if (there && to.claude) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(L("Seconds after the reset"), Modifier.weight(1f), fontSize = 14.sp, color = Color.Gray)
+                listOf("0", "30", "60", "120").forEach { v -> key(v, after == v, Modifier.width(52.dp)) { after = v } }
+            }
+        }
+    }
 }
 
 /** Writes down what waits in an assistant's message box; an empty [key] is a chat that leaves no trace. */

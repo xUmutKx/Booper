@@ -2,6 +2,9 @@
 
 package app.booper.ui
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.BarChart
@@ -895,17 +898,67 @@ fun snoozeOptions(): List<Pair<String, Long>> {
     return listOf(L("In 1 hour") to now + 3_600_000, L("In 3 hours") to now + 10_800_000, L("Tonight 20:00") to tonight, L("Tomorrow 09:00") to at(1, 9), L("Next week") to at(7, 9))
 }
 
+/** When: the day and the time on one sheet, ready times in one line. A tap outside closes it. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun TimePickDialog(title: String, onDismiss: () -> Unit, extra: @Composable () -> Unit = {}, onPick: (Long) -> Unit) {
     var own by remember { mutableStateOf(false) }
     if (own) { DateTimeDialog(onDismiss) { t -> onPick(t); onDismiss() }; return }
-    AlertDialog(onDismissRequest = onDismiss, containerColor = Color.Black, titleContentColor = Color.White, textContentColor = Color.White, modifier = Modifier.border(1.dp, Color(0xFF242424), RoundedCornerShape(28.dp)), confirmButton = { TextButton(onDismiss) { Text(L("Cancel")) } }, title = { Text(title) }, text = {
-        Column {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val soon = remember { Calendar.getInstance().apply { add(Calendar.MINUTE, 65); set(Calendar.MINUTE, get(Calendar.MINUTE) / 5 * 5) } }
+    val days = remember { (0..13).map { d -> Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, d) } } }
+    var day by remember { mutableIntStateOf(if (soon.get(Calendar.DAY_OF_YEAR) == days[0].get(Calendar.DAY_OF_YEAR)) 0 else 1) }
+    var hour by remember { mutableIntStateOf(soon.get(Calendar.HOUR_OF_DAY)) }
+    var minute by remember { mutableIntStateOf(soon.get(Calendar.MINUTE)) }
+    val at = (days[day].clone() as Calendar).apply { set(Calendar.HOUR_OF_DAY, hour); set(Calendar.MINUTE, minute); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
+    val name = java.text.SimpleDateFormat("EEE d MMM", java.util.Locale.getDefault())
+    fun dayName(i: Int) = if (i == 0) L("Today") else if (i == 1) L("Tomorrow") else name.format(days[i].time)
+    fun pick(t: Long) { onPick(t); onDismiss() }
+    androidx.compose.material3.ModalBottomSheet(onDismiss, containerColor = Color.Black, contentColor = Color.White, sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(title, fontSize = 14.sp, color = Color(0xFF9A9A9E))
+            Text(dayName(day) + " · " + "%02d:%02d".format(hour, minute), fontSize = 28.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, modifier = Modifier.padding(top = 2.dp, bottom = 10.dp))
+            @Composable fun chip(t: String, on: Boolean, click: () -> Unit) = Text(t, Modifier.clip(CircleShape).background(if (on) Color.White else Color(0xFF161616)).clickable(onClick = click).padding(horizontal = 14.dp, vertical = 9.dp),
+                color = if (on) Color.Black else Color.White, fontSize = 14.sp, maxLines = 1, softWrap = false)
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                days.indices.forEach { i -> chip(dayName(i), day == i) { day = i } }
+                chip(L("Other day…"), false) { own = true }
+            }
+            Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                TimeWheel(24, hour) { hour = it }
+                Text(":", fontSize = 26.sp, modifier = Modifier.padding(horizontal = 14.dp))
+                TimeWheel(60, minute) { minute = it }
+            }
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val now = System.currentTimeMillis()
+                chip(L("30 min"), false) { pick(System.currentTimeMillis() + 30 * 60_000L) }
+                snoozeOptions().forEach { (n, t) -> chip(n, false) { pick(if (t - now < 4 * 3600_000L) System.currentTimeMillis() + (t - now) else t) } }
+            }
             extra()
-            snoozeOptions().forEach { (n, t) -> Text(n, Modifier.fillMaxWidth().clickable { onPick(t); onDismiss() }.padding(vertical = 14.dp), fontSize = 18.sp) }
-            Text(L("Pick date and time"), Modifier.fillMaxWidth().clickable { own = true }.padding(vertical = 14.dp), fontSize = 18.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+            Box(Modifier.fillMaxWidth().padding(top = 10.dp).clip(CircleShape).background(Color.White).clickable {
+                if (at > System.currentTimeMillis()) pick(at) else android.widget.Toast.makeText(ctx, L("Pick a time in the future"), android.widget.Toast.LENGTH_SHORT).show()
+            }.padding(vertical = 14.dp), contentAlignment = Alignment.Center) { Text(L("OK"), color = Color.Black, fontSize = 16.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold) }
         }
-    })
+    }
+}
+
+/** A column of numbers that turns: the one in the middle is taken. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun TimeWheel(count: Int, value: Int, onValue: (Int) -> Unit) {
+    val state = androidx.compose.foundation.lazy.rememberLazyListState(value)
+    val cell = with(androidx.compose.ui.platform.LocalDensity.current) { 44.dp.roundToPx() }
+    val middle by remember { androidx.compose.runtime.derivedStateOf { (state.firstVisibleItemIndex + if (state.firstVisibleItemScrollOffset > cell / 2) 1 else 0).coerceIn(0, count - 1) } }
+    LaunchedEffect(middle) { onValue(middle) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    androidx.compose.foundation.lazy.LazyColumn(Modifier.height(132.dp).width(72.dp), state = state, contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 44.dp),
+        flingBehavior = androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior(state)) {
+        items(count) { i ->
+            Box(Modifier.fillMaxWidth().height(44.dp).clickable { scope.launch { state.animateScrollToItem(i) } }, contentAlignment = Alignment.Center) {
+                Text("%02d".format(i), fontSize = if (i == middle) 30.sp else 20.sp, color = if (i == middle) Color.White else Color(0xFF66666A))
+            }
+        }
+    }
 }
 
 /** A day and then a time, both ahead of now. */

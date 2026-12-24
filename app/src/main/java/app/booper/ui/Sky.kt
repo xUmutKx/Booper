@@ -1,5 +1,6 @@
 package app.booper.ui
 
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -176,9 +177,9 @@ internal fun Modifier.blackHole(speed: Float = 1f, light: Float = 1f, tint: Long
         // it goes on from where it was when the speed is changed
         val from = sec.floatValue; val start = withFrameNanos { it }; var last = 0L; var n = 0
         while (true) {
-            // about twenty a second is enough for something this slow
+            // ten a second is enough for something this slow, and each one is worked out on the processor
             val now = withFrameNanos { it }
-            if (now - last < 45_000_000) continue
+            if (now - last < 100_000_000 || shown != null && tooWarm(ctx)) continue
             last = now; val t = from + (now - start) / 1e9 * (0.625 * speed)
             val b = two[n++ % 2]
             withContext(Dispatchers.Default) { Hole.draw(t, grown, b) }
@@ -199,7 +200,7 @@ internal fun Modifier.blackHole(speed: Float = 1f, light: Float = 1f, tint: Long
         drawArc(ink(0xFFD6AA, 0.75f), -35f, 130f, false, Offset(p.x - pr, p.y - pr), Size(pr * 2, pr * 2), style = Stroke(density, cap = StrokeCap.Round))
         val s = (t - shipAt) / 15f
         if (s >= 0f && s < 1f) ship(s, w, top)
-    }
+    }.graphicsLayer {}
 }
 
 /** A ship on its way past the hole: near and large at first, small when it leaves. */

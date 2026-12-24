@@ -80,9 +80,13 @@ object Nav {
     var wide = false
     /** The last touch was on the list: what it opens takes the place of what was on the right. */
     var fromList = false
-    fun push(s: Screen) { if (wide && fromList && !inBubble) home(); stack.add(s) }
-    fun pop() { if (stack.size > 1) stack.removeAt(stack.lastIndex) }
+    fun push(s: Screen) { if (wide && fromList && !inBubble) home(); turn = 0; stack.add(s) }
+    fun pop() { turn = 0; if (stack.size > 1) stack.removeAt(stack.lastIndex) }
     fun replace(s: Screen) { pop(); push(s) }
+    /** How the last screen came: 0 as always, 1 / -1 the next or the one before from the side, 2 / -2 from below or above. */
+    var turn = 0
+        private set
+    fun turnTo(s: Screen, way: Int) { replace(s); turn = way }
     fun home() { while (stack.size > 1) stack.removeAt(stack.lastIndex) }
     var activity: MainActivity? = null
 
@@ -454,6 +458,14 @@ private fun OnePane(stack: androidx.compose.runtime.snapshots.SnapshotStateList<
     AnimatedContent(stack.last(), transitionSpec = {
         // Inbox, Mail and Social change in place: the bar below them stands still
         if (initialState in tabs && targetState in tabs) return@AnimatedContent androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
+        val way = Nav.turn
+        if (way != 0) {
+            // the next conversation pushes this one out, the way the finger went
+            val quick = androidx.compose.animation.core.tween<androidx.compose.ui.unit.IntOffset>(200, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+            val to = if (way > 0) 1 else -1
+            return@AnimatedContent if (kotlin.math.abs(way) == 1) androidx.compose.animation.slideInHorizontally(quick) { it * to } togetherWith androidx.compose.animation.slideOutHorizontally(quick) { -it * to }
+            else androidx.compose.animation.slideInVertically(quick) { it * to } togetherWith androidx.compose.animation.slideOutVertically(quick) { -it * to }
+        }
         val spec = androidx.compose.animation.core.tween<androidx.compose.ui.unit.IntOffset>(260, easing = androidx.compose.animation.core.FastOutSlowInEasing)
         if (forward) (androidx.compose.animation.slideInHorizontally(spec) { it / 3 } + fadeIn()) togetherWith (androidx.compose.animation.slideOutHorizontally(spec) { -it / 6 } + fadeOut())
         else (androidx.compose.animation.slideInHorizontally(spec) { -it / 6 } + fadeIn()) togetherWith (androidx.compose.animation.slideOutHorizontally(spec) { it / 3 } + fadeOut())

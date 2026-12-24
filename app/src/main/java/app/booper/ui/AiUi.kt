@@ -1,5 +1,6 @@
 package app.booper.ui
 
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.outlined.TravelExplore
@@ -391,6 +392,8 @@ fun AiTalkScreen(accId: String, id: String, title: String, path: String = "", te
     val app = remember(accId) { PageAi.of(accId) }
     val t = remember(accId, id, path, temp, no) { app.talk(id, title, path, temp, no) }
     val ctx = LocalContext.current; val scope = rememberCoroutineScope()
+    val keys = remember { androidx.compose.ui.focus.FocusRequester() }
+    androidx.compose.runtime.LaunchedEffect(Unit) { if (id.isEmpty()) { kotlinx.coroutines.delay(350); runCatching { keys.requestFocus() } } }
     DisposableEffect(t) { t.open(); if (chatKey.isNotEmpty()) Engine.seen(chatKey); onDispose { t.close() } }
     val draft = if (temp) "" else "ai|$accId|" + id.ifEmpty { "new$path" }
     var text by rememberSaveable(id, path, no) { mutableStateOf(if (draft.isEmpty()) "" else AiDrafts.text(draft)) }
@@ -445,7 +448,7 @@ fun AiTalkScreen(accId: String, id: String, title: String, path: String = "", te
                 files.toList().forEach { f -> FileThumb(f, 72, remove = { files.remove(f) }) }
             }
             PasteTarget({ u, _ -> attach(listOf(u)) }, Modifier.fillMaxWidth()) {
-                BasicTextField(text, { text = it }, Modifier.fillMaxWidth().heightIn(min = 26.dp, max = 190.dp).padding(horizontal = 12.dp, vertical = 8.dp), textStyle = TextStyle(color = Color.White, fontSize = 16.5.sp, lineHeight = 22.sp), cursorBrush = SolidColor(Color.White),
+                BasicTextField(text, { text = it }, Modifier.focusRequester(keys).fillMaxWidth().heightIn(min = 26.dp, max = 190.dp).padding(horizontal = 12.dp, vertical = 8.dp), textStyle = TextStyle(color = Color.White, fontSize = 16.5.sp, lineHeight = 22.sp), cursorBrush = SolidColor(Color.White),
                     decorationBox = { inner -> Box { if (text.isEmpty()) Text(L("Ask %s").format(app.name), color = Dim, fontSize = 16.5.sp); inner() } })
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -455,7 +458,7 @@ fun AiTalkScreen(accId: String, id: String, title: String, path: String = "", te
                     Icon(Icons.Outlined.Tune, null, Modifier.size(17.dp), tint = Dim); Spacer(Modifier.width(8.dp)); Text(on?.name ?: L("Model"), color = Color.White, fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 } }
                 val can = (text.isNotBlank() || files.isNotEmpty()) && !t.working && !t.loading
-                if (t.working) Round(Icons.Outlined.Stop, L("Stop"), true) { t.stop() }
+                if (t.working) StopTwice { t.stop() }
                 if (!t.working || text.isNotBlank()) Box(Modifier.size(44.dp).clip(CircleShape).background(if (can) Color.White else Color(0xFF1E1E1E)).combinedClickable(onLongClick = { later = true }) {
                     if (can && t.send(text.trim(), files.toList())) { text = ""; files.clear(); sent(); scope.launch { list.scrollToItem(0) } }
                 }, contentAlignment = Alignment.Center) { Icon(Icons.Outlined.ArrowUpward, L("Send"), tint = if (can) Color.Black else Dim) }
@@ -534,4 +537,15 @@ private fun toolIcon(n: String): ImageVector = n.lowercase().let { s ->
         "learn" in s || "öğren" in s -> Icons.Outlined.School
         else -> Icons.Outlined.AutoAwesome
     }
+}
+
+/** Stops only on a second tap soon after the first: one that slipped would throw away the answer. */
+@Composable
+internal fun StopTwice(stop: () -> Unit) {
+    var armed by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(armed) { if (armed) { kotlinx.coroutines.delay(2500); armed = false } }
+    val ctx = LocalContext.current
+    Box(Modifier.size(44.dp).clip(CircleShape).background(if (armed) Color(0xFFE5484D) else Card).border(1.dp, Line, CircleShape).clickable {
+        if (armed) { armed = false; stop() } else { armed = true; android.widget.Toast.makeText(ctx, L("Tap again to stop"), android.widget.Toast.LENGTH_SHORT).show() }
+    }, contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Stop, L("Stop"), tint = Color.White) }
 }

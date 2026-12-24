@@ -184,6 +184,8 @@ object Engine {
     }
 
     class Session(val account: Account, val web: WebView, val ctx: MutableContextWrapper) {
+        /** The empty page of its site is open, see [bare]. */
+        var bare = false
         var activeChat: String? = null
         var visible = false
         var lastChats: Map<String, Chat> = emptyMap()
@@ -332,7 +334,7 @@ object Engine {
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                 if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) view.evaluateJavascript(boot, null)
             }
-            override fun onPageFinished(view: WebView, url: String?) { inject(s) }
+            override fun onPageFinished(view: WebView, url: String?) { inject(s); if (!s.visible) still(s, true) }
             // the system may end a hidden page to free memory: a new one is made, instead of the app closing
             override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
                 if (sessions[a.id] === s) sessions.remove(a.id)
@@ -356,7 +358,7 @@ object Engine {
         // the page of a natively connected network is only opened for a moment, for what the core cannot do
         if (a.network.native) return s
         if (!own && Store.accounts.value.any { it.id != a.id && it.network == a.network }) { Store.setStatus(a.id, L("This phone's WebView can not keep two accounts of one network apart. Update Android System WebView.")); return s }
-        wv.loadUrl(a.network.url)
+        if (!bare(s)) wv.loadUrl(a.network.url)
         Store.setStatus(a.id, L("Connecting…"))
         // watchdog: re-inject adapter if page replaced it (SPA reloads)
         main.postDelayed(object : Runnable {
@@ -450,6 +452,8 @@ object Engine {
         (s.web.parent as? ViewGroup)?.removeView(s.web)
         s.ctx.baseContext = activity
         s.visible = true; s.web.settings.blockNetworkImage = false
+        still(s, false)
+        if (s.bare) { s.bare = false; s.web.loadUrl(s.account.network.url) }
         parent.addView(s.web, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         // Login on the touch-friendly mobile site when the network allows it; background sync always runs the desktop client.
         // a page already on its sign-in is left as it is: a code may be half typed there
@@ -487,8 +491,25 @@ object Engine {
         runCatching { cookies(s).flush() }
         if (s.account.network == Network.CHATGPT_WEB) { if (Store.account(accId)?.loggedIn == true) s.mobile = false }
         else if (s.mobile && Store.account(accId)?.loggedIn == true) setMobile(s, false, s.account.network.url)
+        still(s, true); bare(s)
         offscreen(s)
     }
+
+    /**
+     * Claude's screens here are Booper's own and only need the sign-in: out of sight its page is an empty one of the same
+     * site, so that nothing is drawn and none of the site's own code runs. When it does not answer, [reload] opens the real one.
+     */
+    private fun bare(s: Session): Boolean {
+        if (s.account.network != Network.CLAUDE_WEB || Store.account(s.account.id)?.loggedIn != true || s.activeChat != null || android.os.SystemClock.uptimeMillis() < wholeUntil) return false
+        s.bare = true; s.web.loadUrl(BARE); return true
+    }
+    private const val BARE = "https://claude.ai/robots.txt"
+    @Volatile private var wholeUntil = 0L
+    /** The site did not answer the empty page: its real one is opened, and used for a while. */
+    fun wholePage(accId: String) = main.post { sessions[accId]?.takeIf { it.bare }?.let { wholeUntil = android.os.SystemClock.uptimeMillis() + 30 * 60_000L; it.bare = false; it.web.loadUrl(it.account.network.url) } }
+
+    /** Nobody sees a hidden page: its animations only warm the phone. */
+    private fun still(s: Session, on: Boolean) = s.web.evaluateJavascript(if (on) "(function(){if(document.getElementById('__still'))return;var e=document.createElement('style');e.id='__still';e.textContent='*,*::before,*::after{animation-duration:.01s!important;animation-iteration-count:1!important;transition-duration:.01s!important;scroll-behavior:auto!important}video{display:none!important}';document.documentElement.appendChild(e);document.querySelectorAll('video').forEach(function(v){v.pause()})})()" else "(function(){var e=document.getElementById('__still');if(e)e.remove()})()", null)
 
     /** Opens a URL (e.g. a Discord invite) inside the account's own web client. */
     fun openUrl(accId: String, url: String) = main.post { Store.account(accId)?.let { a ->
@@ -498,9 +519,9 @@ object Engine {
     /** Opens a path of the network's site in the account's own page. */
     fun openPage(accId: String, path: String) {
         val a = Store.account(accId) ?: return
-        main.post { runCatching { ensure(a).web.loadUrl(a.network.url.toUri().let { it.scheme + "://" + it.host } + path) } }
+        main.post { runCatching { ensure(a).also { it.bare = false }.web.loadUrl(a.network.url.toUri().let { it.scheme + "://" + it.host } + path) } }
     }
-    fun reload(accId: String) = main.post { wakeWeb(45_000); sessions[accId]?.web?.loadUrl(sessions[accId]!!.account.network.url) }
+    fun reload(accId: String) = main.post { wakeWeb(45_000); sessions[accId]?.bare = false; sessions[accId]?.web?.loadUrl(sessions[accId]!!.account.network.url) }
 
     fun stop(accId: String) = main.post {
         sessions.remove(accId)?.web?.apply { (parent as? ViewGroup)?.removeView(this); destroy() }

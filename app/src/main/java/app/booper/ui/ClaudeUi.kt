@@ -1,8 +1,10 @@
 package app.booper.ui
 
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Palette
@@ -443,7 +445,7 @@ private fun ModelBody(app: ClaudeApp, t: ClaudeTalk, picked: () -> Unit = {}) {
     var more by remember { mutableStateOf(false) }
     Small("   " + L("Model"))
     if (all.isEmpty()) Text(if (app.busy) L("Loading…") else app.problem.ifBlank { L("Nothing here yet") }, Modifier.padding(horizontal = 24.dp, vertical = 10.dp), color = Dim)
-    all.filter { !it.more || more || it.id == now }.forEach { m: ClaudeModel -> Choice(m.name, m.about, m.id == now, !m.off) { t.useModel(m.id) } }
+    all.filter { !it.more || more || it.id == now }.forEach { m: ClaudeModel -> Choice(m.name, m.about, m.id == now, !m.off) { t.useModel(m.id); picked() } }
     if (!more && all.any { it.more && it.id != now }) Choice(L("More models"), "", false) { more = true }
     val m = all.firstOrNull { it.id == now }
     if (m != null && m.efforts.isNotEmpty()) { Small("   " + L("Thinking effort")); val e = (if (t.kind == "chat") app.effort["chat"] else t.effort.ifEmpty { app.effort["code"] }).orEmpty().ifEmpty { m.efforts.firstOrNull { it.best }?.id.orEmpty() }; Chips(m.efforts, e) { t.useEffort(it); picked() }
@@ -604,6 +606,8 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
     val app = remember(accId) { ClaudeApp.of(accId) }
     val t = remember(accId, kind, id, temp, no) { app.talk(id, kind, org, temp, no) }
     val ctx = LocalContext.current; val scope = rememberCoroutineScope()
+    val keys = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(Unit) { if (id.isEmpty() && kind != "duet") { delay(350); runCatching { keys.requestFocus() } } }
     DisposableEffect(t) { t.open(); if (chatKey.isNotEmpty()) Engine.seen(chatKey); onDispose { t.close(); app.keep(t) } }
     // what is not sent yet stays: also after leaving the chat or closing the app
     val draft = if (temp) "" else "cl|$accId|$kind|" + id.removePrefix("cse_").removePrefix("session_").ifEmpty { "new" }
@@ -695,22 +699,24 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
         Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Round(Icons.AutoMirrored.Outlined.ArrowBack, L("Back")) { Nav.pop() }
             val others = (if (kind == "code") app.sessions else app.chats).let { if (kind == "duet") emptyList() else it }
-            var wheel by remember { mutableStateOf(-1) }
-            val wheelStep = with(androidx.compose.ui.platform.LocalDensity.current) { 40.dp.toPx() }
+            val step = with(androidx.compose.ui.platform.LocalDensity.current) { 22.dp.toPx() }
             val buzz = androidx.compose.ui.platform.LocalHapticFeedback.current
-            val list2 by rememberUpdatedState(others)
-            if (wheel >= 0) SwitchWheel(others.map { it.title }, wheel)
+            val near by rememberUpdatedState(others)
+            // the list is there before the first swipe asks for it
+            LaunchedEffect(app, kind) { if (!fresh && kind != "duet" && near.size < 2) app.run { if (kind == "code") app.loadSessions() else app.loadChats() } }
+            // one swipe over the name is one conversation further, at once: up or left the next, down or right the one before
             Column(Modifier.weight(1f).clickable(enabled = !fresh) { sheet = "info" }.pointerInput(t.id) {
-                var from = 0; var pulled = 0f
-                detectVerticalDragGestures(
-                    onDragStart = {
-                        pulled = 0f; from = list2.indexOfFirst { bare(it.id) == bare(t.id) }.coerceAtLeast(0)
-                        if (list2.size > 1) wheel = from else app.run { if (kind == "code") app.loadSessions() }
-                    },
-                    onDragEnd = { val r = list2.getOrNull(wheel); wheel = -1; if (r != null && bare(r.id) != bare(t.id)) Nav.replace(Screen.ClaudeTalk(accId, kind, r.id, r.org)) },
-                    onDragCancel = { wheel = -1 }) { c, d ->
-                    c.consume(); pulled += d
-                    if (wheel >= 0) { val now = (from - (pulled / wheelStep).toInt()).coerceIn(0, list2.lastIndex); if (now != wheel) { wheel = now; buzz.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove) } }
+                var x = 0f; var y = 0f; var gone = false
+                detectDragGestures(onDragStart = { x = 0f; y = 0f; gone = false }) { c, d ->
+                    c.consume(); x += d.x; y += d.y
+                    val side = kotlin.math.abs(x) > kotlin.math.abs(y); val far = if (side) x else y
+                    if (gone || kotlin.math.abs(far) < step) return@detectDragGestures
+                    gone = true
+                    val on = if (far < 0) 1 else -1
+                    val at = near.indexOfFirst { bare(it.id) == bare(t.id) }
+                    val r = (if (at < 0) near.firstOrNull() else near.getOrNull(at + on)) ?: return@detectDragGestures
+                    buzz.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                    Nav.turnTo(Screen.ClaudeTalk(accId, kind, r.id, r.org), if (side) on else on * 2)
                 }
             }.padding(start = 4.dp)) {
                 Text(if (temp) L("Incognito chat") else t.title.ifBlank { named }.ifBlank { if (fresh) (if (kind == "code") L("New session") else L("New chat")) else if (kind == "duet") "Claude Duet" else if (kind == "code") "Claude Code" else "Claude" }, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -734,6 +740,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                     if (kind == "code") androidx.compose.material3.DropdownMenuItem({ Text(L("Changes"), color = Color.White) }, { menu = false; sheet = "changes" })
                     if (t.id.isNotEmpty()) androidx.compose.material3.DropdownMenuItem({ Text(L(if (AiInbox.inInbox(accId, kind, t.id)) "Remove from inbox" else "Show in inbox"), color = Color.White) }, { menu = false; AiInbox.flip(accId, kind, t.id, t.title.ifBlank { row.title }) })
                     androidx.compose.material3.DropdownMenuItem({ Text(L("Info"), color = Color.White) }, { menu = false; sheet = "info" })
+                    androidx.compose.material3.DropdownMenuItem({ Text(L("Moving background") + if (Extra.flag("ai_bg")) " ✓" else "", color = Color.White) }, { menu = false; Extra.set("ai_bg", !Extra.flag("ai_bg")) })
                     if (kind == "code") androidx.compose.material3.DropdownMenuItem({ Text(L("Archive"), color = Color.White) }, { menu = false; app.run { app.archive(row); withContext(Dispatchers.Main) { Nav.pop() } } })
                 }
             }
@@ -843,7 +850,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                     var end = 0
                     androidx.compose.runtime.snapshotFlow { box.maxValue }.collect { m -> if (m != Int.MAX_VALUE) { if (app.hearing || box.value >= end - 60) box.scrollTo(m); end = m } }
                 }
-                Box(Modifier.fillMaxWidth().heightIn(max = 190.dp).verticalScroll(box)) { BasicTextField(text, { text = it }, visualTransformation = coming, modifier = Modifier.fillMaxWidth().heightIn(min = 26.dp).padding(horizontal = 12.dp, vertical = 8.dp), textStyle = TextStyle(color = Color.White, fontSize = 16.5.sp, lineHeight = 22.sp), cursorBrush = SolidColor(Clay),
+                Box(Modifier.fillMaxWidth().heightIn(max = 190.dp).verticalScroll(box)) { BasicTextField(text, { text = it }, visualTransformation = coming, modifier = Modifier.focusRequester(keys).fillMaxWidth().heightIn(min = 26.dp).padding(horizontal = 12.dp, vertical = 8.dp), textStyle = TextStyle(color = Color.White, fontSize = 16.5.sp, lineHeight = 22.sp), cursorBrush = SolidColor(Clay),
                     decorationBox = { inner -> Box { if (text.isEmpty()) Text((if (kind == "code") (if (t.working) L("Add something while it works") else L("Tell Claude what to do")) else if (kind == "duet") L("Write to Duet") else L("Ask Claude")) + (if (mate != null) " · " + ClaudeJoin.name(to.app.accId) else ""), color = Dim, fontSize = 16.5.sp); inner() } }) }
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -853,9 +860,10 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                     val m = to.model.ifEmpty { to.app.model[s].orEmpty() }; val e = (if (kind == "chat") to.app.effort["chat"] else to.effort.ifEmpty { to.app.effort["code"] }).orEmpty()
                         .ifEmpty { to.app.find(s, m)?.efforts?.firstOrNull { it.best }?.id.orEmpty() }
                     // the box takes all that is left, so that sending stands at the right edge
-                    Box(Modifier.weight(1f)) { Row(Modifier.height(44.dp).clip(CircleShape).background(Color(0xFF161616)).clickable { sheet = "model" }.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (m.isEmpty()) L("Model") else to.app.modelName(s, m), color = Color.White, fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        to.app.find(s, m)?.efforts?.firstOrNull { it.id == e }?.let { Text("  " + it.name, color = Dim, fontSize = 14.5.sp, maxLines = 1) }
+                    // the effort stands below the name, so that both fit however many buttons there are
+                    Box(Modifier.weight(1f)) { Column(Modifier.height(44.dp).clip(CircleShape).background(Color(0xFF161616)).clickable { sheet = "model" }.padding(horizontal = 14.dp), verticalArrangement = Arrangement.Center) {
+                        Text(if (m.isEmpty()) L("Model") else to.app.modelName(s, m).removePrefix("Claude "), color = Color.White, fontSize = 13.sp, lineHeight = 15.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        to.app.find(s, m)?.efforts?.firstOrNull { it.id == e }?.let { Text(it.name, color = Dim, fontSize = 11.sp, lineHeight = 13.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
                     } }
                 } else Spacer(Modifier.weight(1f))
                 // tap to speak and tap again to end; a long press chooses the language
@@ -864,7 +872,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                     else if (ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) listen()
                     else allow.launch(android.Manifest.permission.RECORD_AUDIO)
                 }, contentAlignment = Alignment.Center) { Icon(if (app.hearing) Icons.Outlined.Stop else Icons.Outlined.Mic, L("Speak"), tint = Color.White) }
-                if (to.working && kind != "duet") Round(Icons.Outlined.Stop, L("Stop")) { to.stop() }
+                if (to.working && kind != "duet") StopTwice { to.stop() }
                 val can = (text.isNotBlank() || files.isNotEmpty()) && !(kind == "chat" && to.working) && !(kind == "code" && fresh && (env.isEmpty() || t.loading))
                 if (can || !to.working) Box(Modifier.size(44.dp).clip(CircleShape).background(if (can) Color.White else Color(0xFF1E1E1E)).combinedClickable(onLongClick = { if (kind != "duet") later = true }) {
                     app.stopHearing(true)

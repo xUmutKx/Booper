@@ -146,7 +146,7 @@ class ClaudeApp private constructor(val accId: String) {
         fun q(s: String) = JSONObject.quote(s)
         Engine.eval(acc, "window.__booperAsk?(__booperAsk.ask(${q(id)},${q(method)},${q(path)},$h,${if (body == null) "null" else q(body.toString())},${data != null},${file ?: "null"}),'y'):''") { r -> if (r != "\"y\"") { waits.remove(id); w.done.complete(0 to "") } }
         try {
-            return if (data != null) w.done.await() else withTimeoutOrNull(60_000) { w.done.await() } ?: (0 to L("No answer"))
+            return if (data != null) w.done.await() else withTimeoutOrNull(if (file != null) 15 * 60_000L else 60_000L) { w.done.await() }?.also { if (it.first in setOf(403, 503) && it.second.trimStart().startsWith("<")) Engine.wholePage(accId) } ?: (0 to L("No answer"))
         } finally {
             if (waits.remove(id) != null) Engine.eval(acc, "window.__booperAsk&&__booperAsk.stop(${q(id)})") {}
         }
@@ -275,8 +275,46 @@ class ClaudeApp private constructor(val accId: String) {
     }
     /** Returns when the stream has ended; cancelling the caller ends it. */
     suspend fun stream(method: String, path: String, body: JSONObject? = null, org: String = this.org, caps: String = "", data: (String) -> Unit) { check(raw(method, path, body, org, caps, null, data)) }
-    private suspend fun send(path: String, name: String, mime: String, bytes: ByteArray, org: String): JSONObject =
-        JSONObject(check(raw("POST", path, null, org, "", JSONObject().put("name", name).put("mime", mime).put("data", Base64.encodeToString(bytes, Base64.NO_WRAP)), null)))
+    private suspend fun send(path: String, name: String, mime: String, bytes: ByteArray, org: String, params: String = "", auth: String = ""): JSONObject {
+        ready()
+        val acc = Store.account(accId) ?: throw Failed(0, L("Account not connected"))
+        val key = UUID.randomUUID().toString(); var at = 0
+        while (at < bytes.size) {
+            val n = minOf(786_432, bytes.size - at); val d = CompletableDeferred<String?>()
+            Engine.eval(acc, "window.__booperAsk?(__booperAsk.put('$key','${Base64.encodeToString(bytes, at, n, Base64.NO_WRAP)}'),'y'):''") { d.complete(it) }
+            if (withTimeoutOrNull(20_000) { d.await() } != "\"y\"") throw Failed(0, L("Claude's page did not answer"))
+            at += n
+        }
+        val f = JSONObject().put("key", key).put("name", name).put("mime", mime.ifBlank { "application/octet-stream" })
+        if (params.isNotEmpty()) f.put("params", params); if (auth.isNotEmpty()) f.put("auth", auth)
+        val t = check(raw("POST", path, null, org, "", f, null)).trim()
+        return if (t.startsWith("{")) JSONObject(t) else JSONObject()
+    }
+
+    /**
+     * Gives a file to a coding session and says how its message names it: straight into the session's own storage, as Claude's
+     * app does it, or, where that is not offered to this account, as an ordinary attachment.
+     */
+    suspend fun sessionFile(session: String, org: String, f: ClaudeFile): Pair<String, JSONObject> {
+        val name = f.name.replace(Regex("[^\\p{L}\\p{N}._ ()-]"), "_").takeLast(120).ifBlank { "file" }
+        var why: Throwable? = null
+        try {
+            val g = ask("POST", "/v1/code/sessions/$session/files/uploads", JSONObject(), org)
+            val fs = g.str("filesystem_id"); val jwt = g.str("filestore_jwt"); val dir = g.str("upload_dir").trimEnd('/'); val mount = g.str("mount_dir").trimEnd('/')
+            if (fs.isNotEmpty() && jwt.isNotEmpty() && dir.startsWith("/") && (mount == "/uploads" || mount.startsWith("/uploads/"))) {
+                val mime = f.mime.substringBefore(';').ifBlank { "application/octet-stream" }
+                send("/v1/filestore/fs/createFile", name, mime, f.bytes, org, JSONObject().put("filesystem_id", fs).put("path", "$dir/$name").put("media_type", mime).toString(), jwt)
+                return "staged_files" to JSONObject().put("file_name", name).put("mount_path", "$mount/$name").put("size_bytes", f.bytes.size)
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { why = e }
+        try {
+            val id = send("/api/$org/upload", name, f.mime, f.bytes, org).let { it.str("file_uuid").ifBlank { it.str("uuid") } }
+            if (id.isNotEmpty()) return "file_attachments" to JSONObject().put("file_uuid", id).put("file_name", name)
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) {
+            throw Failed((e as? Failed)?.code ?: 0, listOfNotNull(why?.message, e.message).distinct().joinToString(" · "))
+        }
+        throw why ?: Failed(0, L("Not sent"))
+    }
 
     // ---------- the account
     suspend fun start() {

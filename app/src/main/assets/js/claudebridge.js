@@ -1,15 +1,20 @@
 // Lets the app's own Claude screens ask claude.ai with the sign-in of this page. Answers go back as they are.
 (function () {
-  if (window.__booperAsk && window.__booperAsk.ver === 1) return;
+  if (window.__booperAsk && window.__booperAsk.ver === 2) return;
   const running = {};
   const say = (o) => { try { BooperNative.post('claude', JSON.stringify(o)); } catch (e) {} };
+  // a large file comes over in pieces: one string with all of it would not get through
+  const pieces = {};
+  const put = (key, b64) => { const raw = atob(b64), u = new Uint8Array(raw.length); for (let k = 0; k < raw.length; k++) u[k] = raw.charCodeAt(k); (pieces[key] = pieces[key] || []).push(u); };
   const ask = async (id, method, path, headers, body, stream, file) => {
     const stop = running[id] = new AbortController();
     const o = { method, credentials: 'include', headers: Object.assign({ accept: stream ? 'text/event-stream' : 'application/json' }, headers), signal: stop.signal };
     if (file) {
-      const raw = atob(file.data), u8 = new Uint8Array(raw.length);
-      for (let i = 0; i < raw.length; i++) u8[i] = raw.charCodeAt(i);
-      o.body = new FormData(); o.body.append('file', new Blob([u8], { type: file.mime }), file.name);
+      o.body = new FormData();
+      if (file.params) o.body.append('params', new Blob([file.params], { type: 'application/json' }));
+      o.body.append('file', new Blob(pieces[file.key] || [], { type: file.mime }), file.name);
+      delete pieces[file.key];
+      if (file.auth) o.headers.Authorization = 'Bearer ' + file.auth;
     } else if (body) { o.body = body; o.headers['content-type'] = 'application/json'; }
     try {
       // the page's own fetch, before the adapter began to listen to it
@@ -106,5 +111,5 @@
       say({ id, end: 1, status: r.status, body: '' });
     } catch (e) { say({ id, end: 1, status: 0, body: String(e) }); }
   };
-  window.__booperAsk = { ver: 1, file: (id, path) => { file(id, path); }, ask: (...a) => { ask(...a); }, stop: (id) => { if (running[id]) running[id].abort(); } };
+  window.__booperAsk = { ver: 2, put, file: (id, path) => { file(id, path); }, ask: (...a) => { ask(...a); }, stop: (id) => { if (running[id]) running[id].abort(); } };
 })();
