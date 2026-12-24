@@ -481,7 +481,7 @@ internal fun ScreenOf(s: Screen) {
             val acc = s.key.substringBefore('|')
             val claude = if (Store.account(acc)?.network == app.booper.data.Network.CLAUDE_WEB) claudePath(s.key.substringAfter('|')) else null
             val ai = if (app.booper.engine.PageAi.has(Store.account(acc)?.network)) app.booper.engine.PageAi.path(s.key.substringAfter('|')) else null
-            if (claude != null) ClaudeTalkScreen(acc, claude.first, claude.second, "", s.key)
+            if (claude != null) ClaudeTalkScreen(acc, claude.first, if (claude.first == "code") "cse_" + claude.second.removePrefix("cse_").removePrefix("session_") else claude.second, "", s.key)
             else if (ai != null) AiTalkScreen(acc, ai, Store.chat(s.key)?.title.orEmpty(), chatKey = s.key) else ChatScreen(s.key)
         }
         is Screen.Split -> SplitScreen(s.a, s.b)

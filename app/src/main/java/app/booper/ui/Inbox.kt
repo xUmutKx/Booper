@@ -241,7 +241,7 @@ fun filterChats(space: String, all: List<Chat>, meta: Map<String, ChatMeta>, now
         // what is in the vault is seen in the vault only
         if (x.hidden != (space == HiddenVault.SPACE) || (space == HiddenVault.SPACE && HiddenVault.decoy)) return@filter false
         val base = searching || when {
-            space == "inbox" -> !AiInbox.away(c.accountId) && !x.archived && !x.lowPriority && !snoozed && !x.hidden && (Store.account(c.accountId)?.network?.let { n -> app.booper.data.Prefs.v.netMode(n) } ?: 0).let { v -> v == 0 || (v == 1 && !c.group) }
+            space == "inbox" -> (c.key in AiInbox.kept || !AiInbox.away(c.accountId)) && !x.archived && !x.lowPriority && !snoozed && !x.hidden && (Store.account(c.accountId)?.network?.let { n -> app.booper.data.Prefs.v.netMode(n) } ?: 0).let { v -> v == 0 || (v == 1 && !c.group) }
             space == "archive" -> x.archived && !x.lowPriority
             space == "lowp" -> x.lowPriority
             space == "snoozed" -> snoozed && !x.lowPriority

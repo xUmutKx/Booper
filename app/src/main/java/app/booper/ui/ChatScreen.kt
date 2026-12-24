@@ -2,6 +2,8 @@
 
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.ui.zIndex
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.material.icons.outlined.Star
@@ -437,6 +439,8 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     var ask by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
     var issueFrom by remember { mutableStateOf<String?>(null) }
     var selected by remember { mutableStateOf<Message?>(null) }
+    val ticked = remember(key) { androidx.compose.runtime.mutableStateMapOf<String, Message>() }
+    androidx.activity.compose.BackHandler(ticked.isNotEmpty()) { ticked.clear() }
     var reply by remember { mutableStateOf<Message?>(null) }
     // "Reply" pressed in the photo/video viewer
     LaunchedEffect(Ui.replyTo) { Ui.replyTo?.let { reply = it; Ui.replyTo = null } }
@@ -842,6 +846,19 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                 Text(L("Done"), Modifier.clickable { app.booper.data.Extra.toggle("later_$key", later.first()) }.padding(4.dp), fontSize = 12.sp, color = Color.Gray)
             }
         }
+        if (ticked.isNotEmpty()) {
+            var sure by remember { mutableStateOf(false) }
+            val clip = androidx.compose.ui.platform.LocalClipboardManager.current
+            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton({ ticked.clear() }) { Icon(Icons.Outlined.Close, L("Cancel"), tint = Color.White) }
+                Text("${ticked.size}", Modifier.weight(1f), fontSize = 18.sp, color = Color.White)
+                IconButton({ clip.setText(androidx.compose.ui.text.AnnotatedString(ticked.values.sortedBy { it.ts }.map { it.text }.filter { it.isNotBlank() }.joinToString("\n\n"))); ticked.clear() }) { Icon(Icons.Outlined.ContentCopy, L("Copy"), tint = Color.White) }
+                IconButton({ sure = true }) { Icon(Icons.Outlined.Delete, L("Delete"), tint = Color.White) }
+            }
+            if (sure) androidx.compose.material3.AlertDialog({ sure = false }, containerColor = Color.Black, title = { Text(L("Delete for me") + " (${ticked.size})?") },
+                confirmButton = { androidx.compose.material3.TextButton({ ticked.values.toList().forEach { Native.deleteMsg(sk(it), it.id, false) }; ticked.clear(); sure = false }) { Text(L("Delete")) } },
+                dismissButton = { androidx.compose.material3.TextButton({ sure = false }) { Text(L("Cancel")) } })
+        }
         Box(Modifier.weight(1f).fillMaxWidth()) {
         LazyColumn(Modifier.fillMaxSize().vScrollbar(list).let { if (quick) it else it.bgAnimation(if (m.anim > 0) m.anim - 1 else s.bgAnim) }.shoulderFilter(), state = list, reverseLayout = true, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
             if (Native.typingNow.containsKey(key)) item(key = "typing") {
@@ -859,6 +876,9 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                 Box(Modifier.background(if (lit) Color.White.copy(alpha = 0.16f) else Color.Transparent, RoundedCornerShape(16.dp)).graphicsLayer { alpha = pop.value; translationY = (1f - pop.value) * 70.dp.toPx(); val sc = 0.88f + 0.12f * pop.value; scaleX = sc; scaleY = sc; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, 1f) }
                     .animateItem(fadeInSpec = tween(320), fadeOutSpec = tween(180), placementSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow))) {
                     val stack = stacks[msg.id]
+                    // while ticking, a tap anywhere on the message ticks it and does nothing else
+                    if (ticked.isNotEmpty()) Box(Modifier.matchParentSize().zIndex(1f).background(if (msg.id in ticked) Color.White.copy(alpha = 0.18f) else Color.Transparent, RoundedCornerShape(16.dp))
+                        .clickable { val all = stack ?: listOf(msg); if (msg.id in ticked) all.forEach { ticked.remove(it.id) } else all.forEach { ticked[it.id] = it } })
                     if (stack != null) PhotoStack(stack, msg.out, chat?.group == true && !msg.out, msg.sender.takeIf { chat?.group == true && !msg.out && !app.booper.engine.Contacts.isLid(it) }.orEmpty(), mv, s.obscureAll || m.obscure, key, msg.time, { selected = msg }) { reply = msg }
                     else Bubble(if (msg.quoted.isBlank() && msg.replyId.isNotEmpty()) msg.copy(quoted = byId[msg.replyId]?.let { o -> if (o.viewOnce) L("View-once message") else o.text.ifBlank { when (o.media.firstOrNull()?.type) { "image" -> L("Photo"); "video" -> L("Video"); "audio" -> L("Voice message"); "file" -> L("File"); "sticker" -> L("Sticker"); else -> "" } } }.orEmpty().ifBlank { L("Message") }) else msg, m, s, grouped, rows.getOrNull(i - 1).let { nw -> nw == null || nw.out != msg.out || nw.sender != msg.sender || (nw.ts - msg.ts) >= 5 * 60_000 }, chat?.group == true, msg.id in m.bookmarks, quick, mv, onLong = { selected = msg }, onReply = { reply = msg }, net = Store.account(sk(msg).substringBefore('|'))?.network, chatKey = sk(msg), onQuote = { seek = msg }) }
                 if (msg.id == newDividerAt || stacks[msg.id]?.any { it.id == newDividerAt } == true) NewDivider()
@@ -1137,6 +1157,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                             PopRow(Icons.Outlined.DeleteOutline, L("Delete for me"), danger = true) { Native.deleteMsg(sk(msg), msg.id, false); close() }
                             PopRow(Icons.Outlined.Close, L("Cancel")) { delMenu = false }
                         } else {
+                            row("select", Icons.Outlined.CheckCircle, L("Select")) { ticked[msg.id] = msg; close() }
                             // replying is a swipe; the row is only there for those who turned the swipe off
                             if (!s.swipeReply) PopRow(Icons.AutoMirrored.Outlined.Reply, L("Reply")) { reply = msg; close() }
                             if (msg.out && native && acc?.network != Network.INSTAGRAM && msg.text.isNotBlank() && pollOf(msg.text) == null && placeOf(msg.text) == null) row("edit", Icons.Outlined.Edit, L("Edit")) { editing = msg; text = msg.text; close() }

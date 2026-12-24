@@ -845,6 +845,8 @@ private val TR: Map<String, String> = hashMapOf(
     "Comments" to "Yorumlar",
     "Add another account" to "Başka hesap ekle",
     "Close mail" to "Postayı kapat",
+    "Show in inbox" to "Gelen kutusunda göster",
+    "Remove from inbox" to "Gelen kutusundan çıkar",
     "Send as a .txt file" to "Metni .txt dosyası yap",
     "Uploading files…" to "Dosyalar yükleniyor…",
     "Show whose message is whose" to "Mesajın kimin olduğunu göster",

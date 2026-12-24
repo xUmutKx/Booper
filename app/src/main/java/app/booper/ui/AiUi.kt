@@ -145,6 +145,19 @@ internal object AiInbox {
     var show: Boolean
         get() = held ?: aiPrefs().getBoolean("aiInbox", false)
         set(v) { held = v; aiPrefs().edit().putBoolean("aiInbox", v).apply() }
+    private var pinned by mutableStateOf<Set<String>?>(null)
+    /** Single conversations that stand in the inbox although the others stay on their own screens. */
+    var kept: Set<String>
+        get() = pinned ?: aiPrefs().getStringSet("kept", emptySet()).orEmpty().toSet()
+        set(v) { pinned = v; aiPrefs().edit().putStringSet("kept", v).apply() }
+    private fun path(kind: String, id: String) = if (kind == "code") "/code/session_" + id.removePrefix("cse_").removePrefix("session_") else "/chat/$id"
+    fun inInbox(acc: String, kind: String, id: String) = "$acc|${path(kind, id)}" in kept
+    fun flip(acc: String, kind: String, id: String, title: String) {
+        val key = "$acc|${path(kind, id)}"
+        if (key in kept) { kept = kept - key; return }
+        kept = kept + key
+        if (Store.chat(key) == null) Store.addChat(app.booper.data.Chat(acc, path(kind, id), title.ifBlank { "Claude" }, "", "", 0, null, false, false, System.currentTimeMillis()))
+    }
     fun away(accountId: String): Boolean = !show && Store.account(accountId)?.network?.let { it.kind == app.booper.data.Kind.AI || it in aiSites } == true
 }
 fun aiScreen(n: Network, accId: String): Screen = if (n == Network.CLAUDE_WEB) Screen.Claude(accId) else Screen.Ai(accId)
@@ -414,6 +427,7 @@ fun AiTalkScreen(accId: String, id: String, title: String, path: String = "", te
             val away by remember { derivedStateOf { list.firstVisibleItemIndex > 1 } }
             if (away) Box(Modifier.align(Alignment.BottomCenter).padding(8.dp)) { Round(Icons.Outlined.ArrowDownward, L("To the end")) { scope.launch { list.animateScrollToItem(0) } } }
         }
+        AiPickBar { l -> text = l.joinToString("") { quoted(it, "") } + text }
         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).clip(RoundedCornerShape(28.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(28.dp)).padding(8.dp)) {
             if (files.isNotEmpty() || t.tool.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (t.tool.isNotEmpty()) Chip(t.tool) { t.tool = "" }

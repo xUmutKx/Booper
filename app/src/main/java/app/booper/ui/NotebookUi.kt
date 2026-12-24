@@ -160,6 +160,7 @@ fun NotebookScreen(accId: String, id: String, name: String) {
                     }
                     if (n.working) item { Text(L("Thinking…"), color = Grey, fontSize = 14.sp) }
                 }
+                AiPickBar { l -> text = l.joinToString("") { quoted(it, "") } + text }
                 Row(Modifier.fillMaxWidth().padding(10.dp).clip(RoundedCornerShape(26.dp)).background(Box1).padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     BasicTextField(text, { text = it }, Modifier.weight(1f).heightIn(max = 160.dp), textStyle = TextStyle(color = Color.White, fontSize = 16.sp), cursorBrush = SolidColor(Color.White),
                         decorationBox = { inner -> Box { if (text.isEmpty()) Text(L("Ask a question"), color = Grey, fontSize = 16.sp); inner() } })

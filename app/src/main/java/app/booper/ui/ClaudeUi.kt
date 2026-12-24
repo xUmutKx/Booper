@@ -1,5 +1,6 @@
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Schedule
 import app.booper.data.Extra
@@ -257,6 +258,7 @@ fun ClaudeHome(accId: String) {
             @Composable fun Entry(r: ClaudeRow) = SwipeAway(r.id, if (shelf) Icons.Outlined.Unarchive else Icons.Outlined.Archive, menu == null, { shelve(r) }) { LiftRow(menu?.id == r.id, menu != null && menu?.id != r.id, { menu = null }, {
                 LiftAction(Icons.Outlined.Edit, L("Rename")) { acting = r to "rename"; menu = null }
                 LiftAction(if (shelf) Icons.Outlined.Unarchive else Icons.Outlined.Archive, L(if (shelf) "Unarchive" else "Archive")) { shelve(r); menu = null }
+                if (r.kind == "chat" || r.kind == "code") LiftAction(Icons.Outlined.Inbox, L(if (AiInbox.inInbox(accId, r.kind, r.id)) "Remove from inbox" else "Show in inbox")) { AiInbox.flip(accId, r.kind, r.id, r.title); menu = null }
                 LiftAction(Icons.Outlined.Delete, L("Delete"), Color(0xFFFF6B6B)) { acting = r to "delete"; menu = null }
             }) { Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).combinedClickable(onLongClick = { if (r.kind != "duet") menu = r }) { if (menu != null) menu = null else Nav.push(Screen.ClaudeTalk(accId, r.kind, r.id, r.org)) }.padding(horizontal = 12.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -671,11 +673,12 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
             if (kind == "chat" && fresh && t.items.isEmpty()) Round(Icons.Outlined.VisibilityOff, L("Incognito chat"), temp) { Nav.replace(Screen.ClaudeTalk(accId, kind, "", "", temp = !temp)) }
             if (!fresh) Box {
                 var menu by remember { mutableStateOf(false) }
-                Round(Icons.Outlined.MoreVert, L("Info")) { if (kind == "code") menu = true else sheet = "info" }
+                Round(Icons.Outlined.MoreVert, L("Info")) { if (kind != "duet") menu = true else sheet = "info" }
                 androidx.compose.material3.DropdownMenu(menu, { menu = false }, containerColor = Color.Black) {
-                    androidx.compose.material3.DropdownMenuItem({ Text(L("Changes"), color = Color.White) }, { menu = false; sheet = "changes" })
+                    if (kind == "code") androidx.compose.material3.DropdownMenuItem({ Text(L("Changes"), color = Color.White) }, { menu = false; sheet = "changes" })
+                    if (t.id.isNotEmpty()) androidx.compose.material3.DropdownMenuItem({ Text(L(if (AiInbox.inInbox(accId, kind, t.id)) "Remove from inbox" else "Show in inbox"), color = Color.White) }, { menu = false; AiInbox.flip(accId, kind, t.id, t.title.ifBlank { row.title }) })
                     androidx.compose.material3.DropdownMenuItem({ Text(L("Info"), color = Color.White) }, { menu = false; sheet = "info" })
-                    androidx.compose.material3.DropdownMenuItem({ Text(L("Archive"), color = Color.White) }, { menu = false; app.run { app.archive(row); withContext(Dispatchers.Main) { Nav.pop() } } })
+                    if (kind == "code") androidx.compose.material3.DropdownMenuItem({ Text(L("Archive"), color = Color.White) }, { menu = false; app.run { app.archive(row); withContext(Dispatchers.Main) { Nav.pop() } } })
                 }
             }
         }
@@ -741,6 +744,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                 Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Outlined.Checklist, null, Modifier.size(18.dp), tint = Dim); Spacer(Modifier.width(10.dp)); Text((t.todos.firstOrNull { it.state == "in_progress" } ?: t.todos.first { it.state != "completed" }).text, Modifier.weight(1f), color = Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis); Text("${t.todos.size - open}/${t.todos.size}", color = Dim, fontSize = 13.sp) }
                 if (all) t.todos.forEach { d -> Row(Modifier.padding(top = 7.dp)) { Icon(if (d.state == "completed") Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked, null, Modifier.size(17.dp), tint = if (d.state == "completed") Plus else if (d.state == "in_progress") Clay else Dim); Spacer(Modifier.width(10.dp)); Text(d.text, color = if (d.state == "completed") Dim else Color.White, fontSize = 14.sp) } }
             } }
+        AiPickBar { l -> text = l.joinToString("") { quoted(it, "") } + text }
         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).clip(RoundedCornerShape(28.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(28.dp)).padding(8.dp)) {
             if (kind == "code" && fresh) Row(Modifier.horizontalScroll(rememberScrollState()).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Tag(Icons.Outlined.Cloud, app.environments.firstOrNull { it.id == env }?.name ?: L("Environment")) { sheet = "env" }

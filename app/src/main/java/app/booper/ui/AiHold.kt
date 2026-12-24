@@ -1,5 +1,19 @@
 package app.booper.ui
 
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Row
 import androidx.compose.material.icons.outlined.Download
 import android.content.Intent
 import android.webkit.WebView
@@ -53,7 +67,15 @@ internal fun AiHold(text: String, from: String, quote: ((String) -> Unit)?, modi
     var passOn by remember { mutableStateOf(false) }
     var pick by remember { mutableStateOf(false) }
     val clip = LocalClipboardManager.current; val ctx = LocalContext.current
-    Column(modifier.combinedClickable(onLongClick = { if (text.isNotBlank()) menu = true }) { }) {
+    val selecting = AiPick.picked.isNotEmpty(); val on = text in AiPick.picked
+    // pushed to the right it goes into the box as what is answered
+    var dx by remember { mutableFloatStateOf(0f) }
+    val far = with(LocalDensity.current) { 64.dp.toPx() }
+    val answer by rememberUpdatedState(quote)
+    Column(Modifier.graphicsLayer { translationX = dx }.pointerInput(text) {
+        sideways(can = { it > 0 && answer != null && AiPick.picked.isEmpty() }, onEnd = { if (dx >= far) answer?.invoke(text); dx = 0f }, onCancel = { dx = 0f }) { _, d -> dx = (dx + d).coerceIn(0f, far * 1.4f) }
+    }.then(modifier).then(if (on) Modifier.border(2.dp, Color.White, RoundedCornerShape(18.dp)) else Modifier)
+        .combinedClickable(onLongClick = { if (text.isNotBlank() && !selecting) menu = true }) { if (selecting) AiPick.flip(text) }) {
         CompositionLocalProvider(LocalHold provides true) { content() }
     }
     // the menu of a chat message: the words float in the middle, the rows under them
@@ -62,11 +84,18 @@ internal fun AiHold(text: String, from: String, quote: ((String) -> Unit)?, modi
         Column(Modifier.widthIn(max = 330.dp).heightIn(max = 300.dp).clip(RoundedCornerShape(22.dp)).background(Color(0xFF151515)).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp)) {
             Text(text.take(1500), color = Color.White, fontSize = 15.sp, lineHeight = 21.sp)
         }
+        if (quote != null) {
+            Spacer(Modifier.height(8.dp))
+            // as in a chat: a tap puts the emoji into the box, under what it answers
+            Row(Modifier.widthIn(max = 330.dp).clip(RoundedCornerShape(24.dp)).background(Color.Black).border(1.dp, Color(0xFF222222), RoundedCornerShape(24.dp)).horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 3.dp)) {
+                app.booper.data.Prefs.v.emojis().forEach { e -> Text(e, Modifier.clip(CircleShape).clickable { AiPick.tail = e; quote(text); done() }.padding(horizontal = 6.dp, vertical = 4.dp), fontSize = 22.sp) }
+            }
+        }
         Spacer(Modifier.height(10.dp))
         Column(Modifier.width(230.dp).clip(RoundedCornerShape(20.dp)).background(Color.Black).border(1.dp, Color(0xFF222222), RoundedCornerShape(20.dp)).padding(vertical = 6.dp)) {
             PopRow(Icons.Outlined.ContentCopy, L("Copy")) { clip.setText(AnnotatedString(text)); Toast.makeText(ctx, L("Copied"), Toast.LENGTH_SHORT).show(); done() }
             PopRow(Icons.Outlined.TextFields, L("Select text")) { pick = true; done() }
-            if (quote != null) PopRow(Icons.Outlined.FormatQuote, L("Add to reply")) { quote(text); done() }
+            PopRow(Icons.Outlined.CheckCircle, L("Select")) { AiPick.flip(text); done() }
             PopRow(Icons.AutoMirrored.Outlined.Forward, L("Forward")) { passOn = true; done() }
             PopRow(Icons.Outlined.Share, L("Share")) { shareText(ctx, text); done() }
             PopRow(Icons.Outlined.Description, L("Save to my notes")) { Notes.add(text); Toast.makeText(ctx, L("Saved"), Toast.LENGTH_SHORT).show(); done() }
@@ -80,7 +109,31 @@ internal fun AiHold(text: String, from: String, quote: ((String) -> Unit)?, modi
 }
 
 /** The quoted words as they are put into the box. */
-internal fun quoted(what: String, typed: String) = what.trim().take(600).lines().joinToString("\n") { "> $it" } + "\n\n" + typed
+internal fun quoted(what: String, typed: String) = what.trim().take(600).lines().joinToString("\n") { "> $it" } + "\n\n" + typed + AiPick.tail.also { AiPick.tail = "" }
+
+/** Several messages of an AI conversation at once. */
+internal object AiPick {
+    val picked = mutableStateListOf<String>()
+    /** An emoji that was tapped: it goes into the box behind the quote. */
+    var tail = ""
+    fun flip(t: String) { if (!picked.remove(t) && t.isNotBlank()) picked.add(t) }
+}
+
+/** What can be done with the ticked messages; stands above the box. */
+@Composable
+internal fun AiPickBar(answer: (List<String>) -> Unit) {
+    DisposableEffect(Unit) { onDispose { AiPick.picked.clear() } }
+    if (AiPick.picked.isEmpty()) return
+    val clip = LocalClipboardManager.current; val ctx = LocalContext.current
+    androidx.activity.compose.BackHandler { AiPick.picked.clear() }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp).clip(RoundedCornerShape(24.dp)).background(Color.Black).border(1.dp, Color(0xFF3A3A3C), RoundedCornerShape(24.dp)).padding(horizontal = 6.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        IconButton({ AiPick.picked.clear() }) { Icon(Icons.Outlined.Close, L("Cancel"), tint = Color.White) }
+        Text("${AiPick.picked.size}", Modifier.weight(1f), color = Color.White, fontSize = 16.sp)
+        IconButton({ answer(AiPick.picked.toList()); AiPick.picked.clear() }) { Icon(Icons.Outlined.FormatQuote, L("Add to reply"), tint = Color.White) }
+        IconButton({ clip.setText(AnnotatedString(AiPick.picked.joinToString("\n\n"))); Toast.makeText(ctx, L("Copied"), Toast.LENGTH_SHORT).show(); AiPick.picked.clear() }) { Icon(Icons.Outlined.ContentCopy, L("Copy"), tint = Color.White) }
+        IconButton({ shareText(ctx, AiPick.picked.joinToString("\n\n")); AiPick.picked.clear() }) { Icon(Icons.Outlined.Share, L("Share"), tint = Color.White) }
+    }
+}
 
 private fun artifactName(title: String, kind: String): String {
     val name = title.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").trim().take(60).ifBlank { "artifact" }
