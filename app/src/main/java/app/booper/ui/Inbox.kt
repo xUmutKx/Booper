@@ -819,7 +819,13 @@ private fun BottomBar(unreadOnly: Boolean, here: String = "") {
     // from Mail or Social everything that belongs to the inbox goes there first
     fun inbox(f: () -> Unit) { if (here.isNotEmpty()) Nav.home(); f() }
     fun tab(name: String, s: Screen) { if (here == name) return; if (here.isEmpty()) Nav.push(s) else Nav.replace(s) }
-    Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 8.dp, vertical = 10.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+    var moved by remember { mutableFloatStateOf(0f) }
+    val swipeCtx = androidx.compose.ui.platform.LocalContext.current
+    Row(Modifier.fillMaxWidth().navigationBarsPadding().pointerInput(here) {
+        sideways(onStart = { moved = 0f }, onEnd = {
+            if (kotlin.math.abs(moved) > 48.dp.toPx()) goShortcut(barSwipe(if (moved < 0) "swipeL" else "swipeR"), swipeCtx) { Nav.push(it) }
+        }) { _, d -> moved += d }
+    }.padding(horizontal = 8.dp, vertical = 10.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         var fm by remember { mutableStateOf(false) }
         var social by remember { mutableStateOf(false) }
         var ais by remember { mutableStateOf(false) }
@@ -849,14 +855,7 @@ private fun BottomBar(unreadOnly: Boolean, here: String = "") {
                     aiSites.forEach { n -> DropdownMenuItem(leadingIcon = { NetBadge(n, size = 24.dp) }, text = { Text(aiName(n), fontSize = 17.sp) }, onClick = { ais = false; openAi(n, ctx) }) }
                 }
             }
-            "claude" -> {
-                var moved by remember { mutableFloatStateOf(0f) }
-                Box(Modifier.clip(RoundedCornerShape(26.dp)).pointerInput(Unit) {
-                    sideways(onStart = { moved = 0f }, onEnd = {
-                        if (kotlin.math.abs(moved) > 40.dp.toPx()) goShortcut(claudeSwipe(if (moved < 0) "swipeL" else "swipeR"), ctx) { Nav.push(it) }
-                    }) { _, d -> moved += d }
-                }.combinedClickable(onLongClick = { choose = true }) { goShortcut("claude", ctx) { Nav.push(it) } }.padding(horizontal = 13.dp, vertical = 12.dp)) { NetBadge(app.booper.data.Network.CLAUDE_WEB, size = 28.dp) }
-            }
+            "claude" -> Box(Modifier.clip(RoundedCornerShape(26.dp)).combinedClickable(onLongClick = { choose = true }) { goShortcut("claude", ctx) { Nav.push(it) } }.padding(horizontal = 13.dp, vertical = 12.dp)) { NetBadge(app.booper.data.Network.CLAUDE_WEB, size = 28.dp) }
             "settings" -> BarBtn(Icons.Outlined.Settings, false) { Nav.push(Screen.Settings) }
         } }
     }
