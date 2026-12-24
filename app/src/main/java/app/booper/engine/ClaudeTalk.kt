@@ -148,7 +148,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
     @Volatile private var halted = false
     private var told = ""
     /** The page is kept running while an answer is written, also with Booper out of sight. */
-    private fun awake() { if (watch?.isActive != true) watch = scope.launch { while (isActive && working) { if (Engine.front.value <= 0) Engine.wakeWeb(60_000); delay(20_000) } } }
+    private fun awake() { if (watch?.isActive != true) watch = scope.launch { while (isActive && working) { Rest.answering(); if (Engine.front.value <= 0) Engine.wakeWeb(60_000); delay(20_000) } } }
     /** It stopped working: whoever is not looking hears of it, also when it waits for a yes. */
     private fun ended() {
         val last = items.lastOrNull { it is ClaudeItem.Answer || it is ClaudeItem.Ask || it is ClaudeItem.Choose }

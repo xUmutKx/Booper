@@ -40,6 +40,7 @@ import (
 )
 
 type sgAccount struct {
+	turn    sync.Mutex // one of connect and pause at a time
 	id      string
 	mu      sync.Mutex
 	db      *sql.DB
@@ -143,7 +144,34 @@ func (a *sgAccount) client() (*signalmeow.Client, error) {
 	return a.cli, nil
 }
 
+// pause ends the connection and waits until it has ended, so that connect can begin anew.
+func (a *sgAccount) pause() {
+	a.turn.Lock()
+	defer a.turn.Unlock()
+	a.mu.Lock()
+	cli, stop, on := a.cli, a.stop, a.running
+	a.mu.Unlock()
+	if !on || stop == nil {
+		return
+	}
+	stop()
+	if cli != nil {
+		_ = cli.StopReceiveLoops()
+	}
+	for i := 0; i < 100; i++ {
+		a.mu.Lock()
+		on = a.running
+		a.mu.Unlock()
+		if !on {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
 func (a *sgAccount) connect() error {
+	a.turn.Lock()
+	defer a.turn.Unlock()
 	if err := a.open(); err != nil {
 		return err
 	}

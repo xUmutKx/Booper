@@ -210,6 +210,37 @@ func Connect(acc, network string) {
 	}
 }
 
+// Pause ends the connection of an account and keeps its login; Connect brings it back.
+func Pause(acc, network string) {
+	switch network {
+	case "whatsapp":
+		a := waEnsure(acc)
+		if a.client != nil {
+			a.client.Disconnect()
+		}
+	case "telegram":
+		tgEnsure(acc).pause()
+	case "instagram":
+		a := igEnsure(acc)
+		a.mu.Lock()
+		if a.stop != nil {
+			close(a.stop)
+			a.stop = nil
+		}
+		a.mu.Unlock()
+	case "discord":
+		a := dcEnsure(acc)
+		a.mu.Lock()
+		if a.stop != nil {
+			a.stop()
+			a.stop = nil
+		}
+		a.mu.Unlock()
+	case "signal":
+		sgEnsure(acc).pause()
+	}
+}
+
 // SendText sends a text message. Returns the new message id.
 func SendText(acc, network, chat, text, replyTo string) (string, error) {
 	switch network {

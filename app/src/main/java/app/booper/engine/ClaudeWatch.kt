@@ -40,6 +40,7 @@ object ClaudeWatch {
             while (isActive) {
                 if (withTimeoutOrNull(wait) { nudge.receive() } != null) { wait = 25_000L; continue }
                 wait = 15 * 60_000L
+                Rest.until(Rest.CLAUDE)
                 for (a in Store.accounts.value.filter { it.network == Network.CLAUDE_WEB && it.enabled && it.loggedIn }) try { wait = minOf(wait, look(a.id)) }
                     catch (e: CancellationException) { throw e } catch (e: Throwable) { wait = minOf(wait, 3 * 60_000L) }
             }

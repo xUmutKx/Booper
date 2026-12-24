@@ -200,7 +200,7 @@ object Engine {
         moveMedia()
         main.post { buryProfiles() }
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main).launch {
-            front.collect { n -> if (n > 0) { hiddenAt = 0L; if (begun) openChats(); wakeWeb() } else { hiddenAt = android.os.SystemClock.uptimeMillis(); main.removeCallbacks(rest); main.postDelayed(rest, 20_000); main.removeCallbacks(empty); main.postDelayed(empty, EMPTY_AFTER + 1_000) }; pace(n > 0) }
+            front.collect { n -> Rest.front(n > 0); if (n > 0) { hiddenAt = 0L; if (begun) openChats(); wakeWeb() } else { hiddenAt = android.os.SystemClock.uptimeMillis(); main.removeCallbacks(rest); main.postDelayed(rest, 20_000); main.removeCallbacks(empty); main.postDelayed(empty, EMPTY_AFTER + 1_000) }; pace(n > 0) }
         }
     }
 
@@ -216,7 +216,7 @@ object Engine {
         restWeb()
     }
     /** What a network that is a page does with Booper out of sight: "" looked at in turns, "open" nothing, "keep" runs on. */
-    fun inBack(n: Network) = Extra.text("bg_" + n.id).ifEmpty { Extra.text("bg_all") }.takeIf { it == "open" || it == "keep" }.orEmpty()
+    fun inBack(n: Network) = Extra.text("bg_" + n.id).ifEmpty { Extra.text("bg_all") }.let { if (Rest.all) "open" else it }.takeIf { it == "open" || it == "keep" }.orEmpty()
     private val round = Runnable { if (hiddenAt > 0 && android.os.SystemClock.uptimeMillis() - hiddenAt > EMPTY_AFTER) oneByOne() else renew(); wakeWeb(if (hiddenAt > 0) 30_000 else 25_000) }
 
     // ---------- memory: every page is a browser of its own with 100 to 300 MB
@@ -226,7 +226,14 @@ object Engine {
     private val helpers = setOf(Network.CLAUDE_WEB, Network.CHATGPT_WEB, Network.GEMINI_WEB)
     /** The chat networks that are pages; an assistant's page is opened when it is asked something. */
     private fun chatPages() = Store.accounts.value.filter { it.enabled && it.network.kind == Kind.WEB && it.network !in helpers }
-    private fun openChats() = chatPages().forEach { ensure(it) }
+    private fun openChats() = chatPages().filter { Rest.may(it.network.id) }.forEach { ensure(it) }
+    /** Closes the pages that are to run only while Booper is open, see [Rest]; main thread. */
+    fun closeResting() {
+        if (front.value > 0) return
+        sessions.values.filter { Rest.off(it.account.network.id) && !it.visible && it.web.parent == null }.forEach { close(it) }
+        if (sessions.values.none { it.account.network == Network.CLAUDE_WEB }) ClaudeApp.dropped()
+        if (Rest.all) { main.removeCallbacks(tidy); main.removeCallbacks(rest); main.removeCallbacks(round); main.removeCallbacks(empty) }
+    }
     private fun close(s: Session) { sessions.remove(s.account.id); runCatching { cookies(s).flush() }; runCatching { s.web.destroy() } }
     /** May go: nobody looks at it and nothing is under way in it. ChatGPT's would ask again whether a person is there. */
     private fun free(s: Session) = !s.visible && s.web.parent == null && s.activeChat == null && s.account.loggedIn && s.account.network != Network.CHATGPT_WEB && !(s.account.network == Network.CLAUDE_WEB && ClaudeApp.busy())
@@ -280,7 +287,7 @@ object Engine {
 
     fun startAll() {
         Outbox.start(); ClaudeWatch.start()
-        main.post { begun = true; openChats(); Store.accounts.value.filter { it.enabled && it.network in helpers && !it.loggedIn }.forEach { ensure(it) }; main.removeCallbacks(tidy); main.postDelayed(tidy, 60_000) }
+        main.post { begun = true; openChats(); Store.accounts.value.filter { it.enabled && it.network in helpers && !it.loggedIn && Rest.may(it.network.id) }.forEach { ensure(it) }; main.removeCallbacks(tidy); main.postDelayed(tidy, 60_000) }
         Native.connectAll()
     }
     /** Web pages that are not on screen are loaded again, e.g. after the connection came back. */

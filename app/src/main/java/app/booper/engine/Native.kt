@@ -107,8 +107,12 @@ object Native : Listener {
     fun version(): String = runCatching { Mobile.version() }.getOrDefault("core not loaded")
 
     fun connectAll() = io.launch {
-        Store.accounts.value.filter { it.enabled && it.network.native }.forEach { a -> runCatching { Mobile.connect(a.id, a.network.id) } }
+        Store.accounts.value.filter { it.enabled && it.network.native }.forEach { a -> if (Rest.may(a.network.id)) runCatching { Mobile.connect(a.id, a.network.id) } else Rest.held(a.id) }
     }
+    /** Ends the connection, the login stays; [connect] brings it back. */
+    fun pause(accId: String) = io.launch { Store.account(accId)?.let { runCatching { Mobile.pause(it.id, it.network.id) } } }
+    /** Photos, videos and files on their way out. */
+    val sending = java.util.concurrent.atomic.AtomicInteger()
     /** Send failure text; connection problems read "Disconnected, reconnecting" and kick off a reconnect. */
     private fun sendErr(key: String, e: Throwable): String {
         val m = e.message ?: ""
@@ -118,7 +122,7 @@ object Native : Listener {
         }
         return L("Send failed") + ": " + m
     }
-    fun connect(accId: String) = io.launch { Store.account(accId)?.let { runCatching { Mobile.connect(it.id, it.network.id) } } }
+    fun connect(accId: String) = io.launch { Store.account(accId)?.let { if (Rest.may(it.network.id)) runCatching { Mobile.connect(it.id, it.network.id) } else Rest.held(it.id) } }
 
     private fun net(key: String) = Store.account(key.substringBefore('|'))?.network?.id ?: ""
     private fun chatId(key: String) = key.substringAfter('|')
@@ -647,7 +651,8 @@ object Native : Listener {
         Store.mergeMessages(key, listOf(app.booper.data.Message(pid, true, caption,
             media = listOf(app.booper.data.Media(type, "bm:$pid.$ext", dur = "$name|$sz")), ts = System.currentTimeMillis(), replyId = replyTo)))
         if (replyTo.isNotBlank()) messageOf(key, replyTo).let { m -> Mobile.replyWith(pid, replyTo, m?.let { quoted(it) }.orEmpty(), m?.sender.orEmpty(), m?.out == true) }
-        runCatching { Mobile.sendMediaC(pid, key.substringBefore('|'), net(key), chatId(key), mime, name, data, wave.ifBlank { caption }, vo) }
+        sending.incrementAndGet()
+        runCatching { try { Mobile.sendMediaC(pid, key.substringBefore('|'), net(key), chatId(key), mime, name, data, wave.ifBlank { caption }, vo) } finally { sending.decrementAndGet() } }
             .onSuccess { Store.removeMessage(key, pid); if (after.isNotEmpty()) sendParts(key, after, "") }
             .onFailure {
                 if (pid in cancelled) { cancelled.remove(pid); Store.removeMessage(key, pid); return@onFailure }

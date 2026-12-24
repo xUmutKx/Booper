@@ -41,6 +41,7 @@ type tgAccount struct {
 	lastIn   map[string]int
 	selfID   int64
 	lastErr  error
+	resting  bool // paused: the next start makes a new client
 	polls    map[int64]*tgPoll
 	liveMsg  map[string]int // chat -> the live location being shared there
 }
@@ -93,7 +94,7 @@ func (a *tgAccount) loadCfg() error {
 // start runs the MTProto client in the background (idempotent).
 func (a *tgAccount) start() error {
 	a.mu.Lock()
-	if a.client != nil {
+	if a.client != nil && !a.resting {
 		a.mu.Unlock()
 		return nil
 	}
@@ -193,6 +194,7 @@ func (a *tgAccount) start() error {
 	a.ctx, a.cancel = context.WithCancel(context.Background())
 	a.ready = make(chan struct{})
 	ready := a.ready
+	a.resting = false
 	client, runCtx := a.client, a.ctx
 	a.mu.Unlock()
 	go func() {
@@ -1028,6 +1030,16 @@ func (a *tgAccount) react(chat, msgID, emoji string) {
 	}
 	_, err = a.api.MessagesSendReaction(a.ctx, &tg.MessagesSendReactionRequest{Peer: peer, MsgID: id, Reaction: []tg.ReactionClass{&tg.ReactionEmoji{Emoticon: emoji}}})
 	fail(a.id, "react", err)
+}
+
+// pause ends the connection; the old client stays in place for whoever still holds it.
+func (a *tgAccount) pause() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.client != nil && !a.resting {
+		a.cancel()
+		a.resting = true
+	}
 }
 
 func (a *tgAccount) logout() {

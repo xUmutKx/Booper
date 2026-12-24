@@ -49,6 +49,8 @@ class ClaudeApp private constructor(val accId: String) {
 
         /** True while something is asked or listened to. */
         fun busy() = waits.isNotEmpty()
+        /** Its page was closed: what still waits for an answer of it will not get one. */
+        fun dropped() { waits.keys.toList().forEach { k -> waits.remove(k)?.done?.complete(0 to L("No answer")) } }
 
         /** Called by the page, on its own thread. */
         fun hear(json: String) {
@@ -112,6 +114,7 @@ class ClaudeApp private constructor(val accId: String) {
 
     // ---------- asking
     private suspend fun ready() {
+        Rest.until(Rest.CLAUDE)
         val acc = Store.account(accId) ?: throw Failed(0, L("Account not connected"))
         var tries = 0
         val ok = withTimeoutOrNull(40_000) {

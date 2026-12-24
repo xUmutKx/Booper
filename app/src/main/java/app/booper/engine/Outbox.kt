@@ -55,6 +55,8 @@ object Outbox {
     private fun save() = Extra.keep("outbox", items.map { JSONObject().put("p", it.pid).put("k", it.key).put("t", it.text).put("r", it.reply).put("h", it.had).toString() })
 
     fun start() { main.post { load(); pump() } }
+    /** Something has not left yet; main thread. */
+    val waiting get() = items.isNotEmpty()
 
     fun add(key: String, parts: List<String>, reply: String = "") {
         main.post {

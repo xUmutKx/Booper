@@ -59,6 +59,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Mail
+import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material.icons.outlined.ClosedCaption
 import androidx.compose.material.icons.outlined.Translate
@@ -1028,6 +1029,7 @@ fun NotificationsScreen() {
     }
     SubPage(L("Notifications")) {
         item { SwitchRow(Icons.Outlined.Notifications, L("Notifications"), null, s.notifications) { v -> set { it.copy(notifications = v) } } }
+        item { BackChoices() }
         item { SwitchRow(Icons.Outlined.ChatBubbleOutline, L("Message preview"), null, s.notifPreview) { v -> set { it.copy(notifPreview = v) } } }
         item { SwitchRow(Icons.Outlined.AlternateEmail, L("Mentions always notify"), L("@you, @all and @everyone ring even in muted or Low Priority groups"), s.mentionAlways) { v -> set { it.copy(mentionAlways = v) } } }
         item { SwitchRow(Icons.Outlined.ViewAgenda, L("Custom notification layout"), L("Booper's own layout instead of Android's conversation style"), s.customNotif) { v -> set { it.copy(customNotif = v) } } }
@@ -1070,7 +1072,6 @@ fun NotificationsScreen() {
             set { it.copy(backgroundSync = v) }; if (v) SyncService.start(ctx) else SyncService.stop(ctx); app.booper.service.MailJob.plan(ctx) } }
         item { SwitchRow(Icons.Outlined.BatterySaver, L("Save battery in the background"), L("Networks that run as web pages (TikTok, Reddit…) are looked at every 3 minutes, Instagram every 90 seconds. Others arrive at once."), s.webSaver) { v ->
             set { it.copy(webSaver = v) }; if (!v) app.booper.engine.Engine.wakeWeb() } }
-        item { BackChoices() }
         item { SwitchRow(Icons.Outlined.Link, L("Open links in Booper"), L("Android asks you to switch the addresses on: tap, then Add link"), false) {
             runCatching { ctx.startActivity(android.content.Intent(if (android.os.Build.VERSION.SDK_INT >= 31) android.provider.Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS else android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:" + ctx.packageName))) }
         } }
@@ -1582,7 +1583,7 @@ private fun settingsIndex(): List<Triple<String, String, Screen>> {
         Triple(L("Date separators"), cu, Screen.Customize), Triple(L("Swipe message to reply"), cu, Screen.Customize), Triple(L("Send button"), cu, Screen.Customize),
         Triple(L("Send long texts as .txt"), cu, Screen.Customize), Triple(L("Collapse long messages after"), cu, Screen.Customize),
         Triple(L("App icon"), L("Settings"), Screen.AppIcon), Triple(L("Language"), L("Settings"), Screen.Settings),
-        Triple(L("Notifications"), no, Screen.Notifications), Triple(L("Quick reply popup"), no, Screen.Notifications), Triple(L("Notification keywords"), no, Screen.Notifications),
+        Triple(L("Notifications"), no, Screen.Notifications), Triple(L("Nothing in the background"), no, Screen.Notifications), Triple(L("Quick reply popup"), no, Screen.Notifications), Triple(L("Notification keywords"), no, Screen.Notifications),
         Triple(L("Noisy mode"), no, Screen.Notifications), Triple(L("Remind me of people"), no, Screen.Notifications), Triple(L("Car mode"), L("Spaces"), Screen.Car), Triple(L("On this day"), L("Spaces"), Screen.Past), Triple(L("Background connection"), no, Screen.Notifications), Triple(L("Sync interval"), no, Screen.Notifications),
         Triple(L("App lock"), pr, Screen.Privacy), Triple(L("Chat lock"), pr, Screen.Privacy), Triple(L("Incognito mode"), pr, Screen.Privacy),
         Triple(L("Hidden vault"), pr, Screen.Privacy), Triple(L("Remove location from photos"), pr, Screen.Privacy), Triple(L("Skip silence"), cu, Screen.Customize), Triple(L("Continue where I left off"), cu, Screen.Customize), Triple(L("Favorite pulled up"), cu, Screen.Customize), Triple(L("Favorite pulled down"), cu, Screen.Customize), Triple(L("Bookmarks"), L("Spaces"), Screen.Starred("")), Triple(L("Encryption"), pr, Screen.Privacy), Triple(L("Blur all messages"), pr, Screen.Privacy), Triple(L("Block screenshots"), pr, Screen.Privacy),
@@ -1744,22 +1745,33 @@ private fun TickMark(on: Boolean) = Box(Modifier.size(24.dp).clip(CircleShape).b
     if (on) Icon(Icons.Outlined.Check, null, Modifier.size(17.dp), tint = Color.Black)
 }
 
-/** For every network that runs as a web page: what it does once Booper is out of sight. */
+/** What each network, the mail and GitHub do once Booper is out of sight. */
 @Composable
 private fun BackChoices() {
     val accounts by app.booper.data.Store.accounts.collectAsState()
-    val nets = accounts.filter { it.enabled && it.network.kind == app.booper.data.Kind.WEB && it.network !in setOf(app.booper.data.Network.CLAUDE_WEB, app.booper.data.Network.CHATGPT_WEB, app.booper.data.Network.GEMINI_WEB) }.map { it.network }.distinct()
-    if (nets.isEmpty()) return
-    val choices = listOf("" to L("In turns"), "open" to L("Only while open"), "keep" to L("Always"))
+    val pages = setOf(app.booper.data.Network.CLAUDE_WEB, app.booper.data.Network.CHATGPT_WEB, app.booper.data.Network.GEMINI_WEB)
+    val nets = accounts.filter { it.enabled }.map { it.network }.distinct()
+    val web = nets.filter { it.kind == app.booper.data.Kind.WEB && it !in pages }
+    val rest = app.booper.engine.Rest
+    SwitchRow(Icons.Outlined.PowerSettingsNew, L("Nothing in the background"), L("A minute after you leave Booper everything stops: connections, web pages, mail, Claude and the service. No notifications until you open it again."), rest.all) { v -> app.booper.data.Extra.set("rest_all", v); rest.changed() }
+    if (rest.all) return
+    val turns = listOf("" to L("In turns"), "open" to L("Only while open"), "keep" to L("Always"))
+    val two = listOf("" to L("Always"), "open" to L("Only while open"))
+    val rows = buildList {
+        add(Triple(rest.MAIL, L("Mail"), two))
+        if (app.booper.engine.GitHub.on) add(Triple(rest.GIT, "GitHub", two))
+        nets.filter { it.native || it in pages }.forEach { add(Triple(it.id, it.title, two)) }
+        if (web.isNotEmpty()) add(Triple("all", L("Web networks"), turns))
+        web.forEach { add(Triple(it.id, it.title, turns)) }
+    }
     Column(Modifier.padding(horizontal = 32.dp, vertical = 8.dp)) {
         Text(L("In the background"))
-        Text(L("Only while open: closed 3 minutes after you leave, and no notifications from it until you come back."), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        (listOf(null) + nets).forEach { n ->
-            val key = "bg_" + (n?.id ?: "all")
-            var on by remember(key) { mutableStateOf(app.booper.data.Extra.text(key)) }
+        Text(L("Only while open: stops a few minutes after you leave, and no notifications from it until you come back."), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        rows.forEach { (id, title, choices) ->
+            val key = "bg_$id"; val on = app.booper.data.Extra.text(key)
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(n?.title ?: L("All"), Modifier.width(84.dp), maxLines = 1)
-                choices.forEach { (id, name) -> androidx.compose.material3.FilterChip(on == id, { on = id; app.booper.data.Extra.put(key, id) }, { Text(name) }) }
+                Text(title, Modifier.width(96.dp), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                choices.forEach { (v, name) -> androidx.compose.material3.FilterChip(on == v, { app.booper.data.Extra.put(key, v); rest.changed() }, { Text(name) }) }
             }
         }
     }
