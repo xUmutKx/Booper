@@ -32,6 +32,30 @@
       say({ id, end: 1, status: 200, body: '' });
     } catch (e) { say({ id, end: 1, status: 0, body: String(e) }); } finally { delete running[id]; }
   };
+  // Claude's own speech typing: sound recorded by the app goes through this page, which is signed in
+  let voice = null;
+  window.__booperVoice = {
+    start: (id, lang) => {
+      const s = new WebSocket('wss://claude.ai/api/ws/speech_to_text/voice_stream?encoding=linear16&sample_rate=16000&channels=1&endpointing_ms=300&utterance_end_ms=1000&language=' + encodeURIComponent(lang));
+      const v = voice = { id, s, held: [], closing: false };
+      const ping = setInterval(() => { if (s.readyState === 1) s.send('{"type":"KeepAlive"}'); }, 8000);
+      s.onopen = () => { s.send('{"type":"KeepAlive"}'); v.held.splice(0).forEach((x) => s.send(x)); if (v.closing) s.send('{"type":"CloseStream"}'); };
+      s.onmessage = (e) => say({ id, data: [String(e.data)] });
+      s.onclose = (e) => { clearInterval(ping); say({ id, end: 1, status: e.code, body: e.reason || '' }); };
+    },
+    feed: (b64) => {
+      const v = voice; if (!v || v.closing) return;
+      const raw = atob(b64), u8 = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; i++) u8[i] = raw.charCodeAt(i);
+      if (v.s.readyState === 1) v.s.send(u8.buffer); else if (v.s.readyState === 0) v.held.push(u8.buffer);
+    },
+    stop: () => {
+      const v = voice; if (!v) return; v.closing = true;
+      if (v.s.readyState === 1) v.s.send('{"type":"CloseStream"}');
+      // the last words come first; a server that says no goodbye is left after a moment
+      setTimeout(() => v.s.close(), 4000);
+    }
+  };
   // When claude.ai refuses a message sent from outside its own screen, it is written into the page's box, as by hand.
   const box = () => document.querySelector('div[contenteditable="true"].ProseMirror, [data-testid="chat-input"], div[contenteditable="true"], textarea');
   const words = (c) => String((c.tagName === 'TEXTAREA' ? c.value : c.innerText) || '').replace(/\s+/g, ' ').trim();

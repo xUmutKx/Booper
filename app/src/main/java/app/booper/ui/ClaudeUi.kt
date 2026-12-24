@@ -1,5 +1,6 @@
 package app.booper.ui
 
+import app.booper.data.Extra
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Unarchive
@@ -463,11 +464,34 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
     LaunchedEffect(kind, fresh) { if (kind == "code" && fresh) app.run { app.loadPlaces() } }
     LaunchedEffect(app.environments) { if (env.isEmpty()) env = app.environments.firstOrNull()?.id.orEmpty() }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { l -> scope.launch(Dispatchers.IO) { l.take(10).forEach { u -> val f = readFile(ctx, u); withContext(Dispatchers.Main) { if (f != null) files += f else Toast.makeText(ctx, L("This file is too big"), Toast.LENGTH_SHORT).show() } } } }
-    // the phone's own speech typing: what was said is added to what is in the box
+    // the phone's own speech typing, when Claude's can not be had
     val speak = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         val heard = r.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()
         if (heard.isNotBlank()) text = if (text.isBlank()) heard else text.trimEnd() + " " + heard
     }
+    // the phone may be set to English while its owner speaks what the SIM's country speaks
+    fun spoken(): String = Extra.text("claude_voice").ifBlank {
+        val sim = (ctx.getSystemService(android.content.Context.TELEPHONY_SERVICE) as? android.telephony.TelephonyManager)?.simCountryIso.orEmpty().lowercase()
+        if (sim == "tr") "tr" else java.util.Locale.getDefault().language
+    }
+    var tongue by remember { mutableStateOf(false) }
+    fun listen() {
+        val before = text.trimEnd()
+        app.hear(spoken(), { said -> text = if (before.isEmpty()) said else "$before $said" }) { ok ->
+            if (!ok) {
+                Toast.makeText(ctx, L("Claude's speech typing did not answer, using the phone's"), Toast.LENGTH_SHORT).show()
+                runCatching { speak.launch(android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                    .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, spoken())) }
+            }
+        }
+    }
+    val allow = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) listen() }
+    DisposableEffect(app) { onDispose { app.stopHearing() } }
+    if (tongue) AlertDialog({ tongue = false }, containerColor = Color.Black, confirmButton = {}, title = { Text(L("Language you speak")) }, text = {
+        Column { listOf("tr" to "Türkçe", "en" to "English", "de" to "Deutsch", "fr" to "Français", "es" to "Español").forEach { (code, name) ->
+            Text((if (code == spoken()) "✓ " else "") + name, Modifier.fillMaxWidth().clickable { Extra.put("claude_voice", code); tongue = false }.padding(vertical = 12.dp), color = Color.White, fontSize = 16.sp) } }
+    })
     val list = rememberLazyListState()
     // the same conversation of another account, when the two are merged
     var join by remember(accId, kind, t.id) { mutableStateOf(ClaudeJoin.of(accId, kind, t.id)) }
@@ -581,14 +605,16 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                         app.find(s, m)?.efforts?.firstOrNull { it.id == e }?.let { Text("  " + it.name, color = Dim, fontSize = 14.5.sp, maxLines = 1) }
                     } }
                 } else Spacer(Modifier.weight(1f))
-                Round(Icons.Outlined.Mic, L("Speak")) {
-                    runCatching { speak.launch(android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                        .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)) }
-                        .onFailure { Toast.makeText(ctx, L("This phone has no speech typing"), Toast.LENGTH_SHORT).show() }
-                }
+                // tap to speak and tap again to end; a long press chooses the language
+                Box(Modifier.size(44.dp).clip(CircleShape).background(if (app.hearing) Color(0xFFE5484D) else Color(0xFF161616)).combinedClickable(onLongClick = { tongue = true }) {
+                    if (app.hearing) app.stopHearing()
+                    else if (ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) listen()
+                    else allow.launch(android.Manifest.permission.RECORD_AUDIO)
+                }, contentAlignment = Alignment.Center) { Icon(if (app.hearing) Icons.Outlined.Stop else Icons.Outlined.Mic, L("Speak"), tint = Color.White) }
                 if (to.working && kind != "duet") Round(Icons.Outlined.Stop, L("Stop")) { to.stop() }
                 val can = (text.isNotBlank() || files.isNotEmpty()) && !(kind == "chat" && to.working) && !(kind == "code" && fresh && (env.isEmpty() || t.loading))
                 if (can || !to.working) Box(Modifier.size(44.dp).clip(CircleShape).background(if (can) Color.White else Color(0xFF1E1E1E)).combinedClickable(onLongClick = { if (kind != "duet") later = true }) {
+                    app.stopHearing(true)
                     if (can && to.send(text.trim(), files.toList(), env, repo, branch.ifBlank { repo?.branch.orEmpty() })) { text = ""; files.clear(); scope.launch { list.scrollToItem(0) } }
                 }, contentAlignment = Alignment.Center) { Icon(Icons.Outlined.ArrowUpward, L("Send"), tint = if (can) Color.Black else Dim) }
             }

@@ -1,5 +1,6 @@
 package app.booper.ui
 
+import app.booper.data.Extra
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -91,15 +92,15 @@ internal object ClaudeJoin {
     }
 }
 
-/** The picture chosen for an account, or its first letter. */
+/** The picture chosen for an account; until one is, its number among the Claude accounts. */
 @Composable
 internal fun AccountFace(accId: String, size: Int) {
     val v by Engine.mediaVersion.collectAsState()
-    val photo = Engine.avatarOverride("acc|$accId")?.let { Engine.mediaFile(it) }
-    Box(Modifier.size(size.dp).clip(CircleShape).background(Color(0xFF2A2A2A)), contentAlignment = Alignment.Center) {
-        Text(ClaudeJoin.name(accId).take(1).uppercase(), color = Color.White, fontSize = (size * 0.46f).sp, fontWeight = FontWeight.SemiBold)
-        // the version is read so that a new picture shows at once
-        if (photo != null && v >= 0) coil.compose.AsyncImage(photo, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+    val photo = remember(v, accId) { Engine.avatarOverride("acc|$accId") }
+    if (photo != null) Avatar(photo, "", size.dp, badge = false)
+    else Box(Modifier.size(size.dp).clip(CircleShape).background(Color(0xFF2A2A2A)), contentAlignment = Alignment.Center) {
+        val no = Store.accounts.value.filter { it.network == Network.CLAUDE_WEB }.indexOfFirst { it.id == accId } + 1
+        Text("$no", color = Color.White, fontSize = (size * 0.48f).sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -109,26 +110,33 @@ internal fun AccountPills(accId: String, mate: String?, toMate: Boolean, onSelf:
     val others = ClaudeJoin.others(accId)
     if (others.isEmpty()) return
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        // a long press names the account and gives it a picture
+        // a long press: its picture and name
         var naming by remember { mutableStateOf<String?>(null) }
+        var photos by remember { mutableStateOf<String?>(null) }
+        var drawing by remember { mutableStateOf<String?>(null) }
         naming?.let { id ->
             var typed by remember(id) { mutableStateOf(ClaudeJoin.name(id)) }
-            val ctx = androidx.compose.ui.platform.LocalContext.current
-            val pick = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.GetContent()) { u ->
-                val bytes = u?.let { runCatching { ctx.contentResolver.openInputStream(it)?.use { i -> i.readBytes() } }.getOrNull() }
-                if (bytes != null) Engine.setAvatarOverride("acc|$id", bytes)
-            }
             AlertDialog({ naming = null }, { TextButton({ Store.account(id)?.let { a -> if (typed.isNotBlank() && typed.trim() != ClaudeJoin.name(id)) Store.updateAccount(a.copy(name = "Claude · " + typed.trim(), custom = true)) }; naming = null }) { Text(L("Save")) } },
                 dismissButton = { TextButton({ naming = null }) { Text(L("Cancel")) } }, containerColor = Color.Black, title = { Text(L("Account")) }, text = {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                        AccountFace(id, 72)
-                        Row { TextButton({ pick.launch("image/*") }) { Text(L("Choose a photo")) }; if (Engine.avatarOverride("acc|$id") != null) TextButton({ Engine.setAvatarOverride("acc|$id", null) }) { Text(L("Remove")) } }
+                        Box(Modifier.clip(CircleShape).clickable { photos = id; naming = null }) { AccountFace(id, 76) }
+                        TextButton({ photos = id; naming = null }) { Text(L("Profile picture")) }
                         androidx.compose.material3.OutlinedTextField(typed, { typed = it }, singleLine = true, label = { Text(L("Name")) })
+                        Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(L("Show names next to the pictures"), Modifier.weight(1f), fontSize = 14.sp)
+                            androidx.compose.material3.Switch(Extra.flag("claude_names"), { Extra.set("claude_names", it) })
+                        }
                     }
                 })
         }
+        // the same choices as for a person: several photos, a moving one, a drawn one
+        photos?.let { id -> PhotosSheet("acc|$id", face = { drawing = id; photos = null }) { photos = null } }
+        drawing?.let { id -> FacePicker("acc|$id", ClaudeJoin.name(id), { photos = id; drawing = null }) { drawing = null } }
+        val named = Extra.flag("claude_names")
         @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-        @Composable fun One(t: String, on: Boolean, id: String?, click: () -> Unit) = Row(Modifier.clip(CircleShape).background(if (on) Color.White else Color(0xFF161616)).combinedClickable(onLongClick = { naming = id }, onClick = click)
+        @Composable fun One(t: String, on: Boolean, id: String?, click: () -> Unit) = if (id != null && !named) {
+            Box(Modifier.clip(CircleShape).border(2.dp, if (on) Color.White else Color.Transparent, CircleShape).combinedClickable(onLongClick = { naming = id }, onClick = click).padding(4.dp)) { AccountFace(id, 30) }
+        } else Row(Modifier.clip(CircleShape).background(if (on) Color.White else Color(0xFF161616)).combinedClickable(onLongClick = { naming = id }, onClick = click)
             .padding(start = if (id != null) 4.dp else 12.dp, end = 12.dp, top = 4.dp, bottom = 4.dp).heightIn(min = 26.dp), verticalAlignment = Alignment.CenterVertically) {
             if (id != null) { AccountFace(id, 26); Text(" ") }
             Text(t, color = if (on) Color.Black else Color.White, fontSize = 13.sp, maxLines = 1, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal)

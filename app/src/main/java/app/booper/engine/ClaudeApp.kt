@@ -147,6 +147,75 @@ class ClaudeApp private constructor(val accId: String) {
         }
     }
 
+    // ---------- speech typing
+    private var mic: kotlinx.coroutines.Job? = null
+    /** True while the microphone is on. */
+    var hearing by mutableStateOf(false)
+        private set
+    private var byHand = false
+    private var unwanted = false
+    /** [drop]: what is still on its way is no longer wanted, the message has gone. */
+    fun stopHearing(drop: Boolean = false) { byHand = true; if (drop) unwanted = true; mic?.cancel(); mic = null }
+
+    /**
+     * Listens and writes down what is said with Claude's own speech typing: [heard] gets everything said so far,
+     * [ended] whether anything could be done at all.
+     */
+    @android.annotation.SuppressLint("MissingPermission")
+    fun hear(lang: String, heard: (String) -> Unit, ended: (ok: Boolean) -> Unit) {
+        if (hearing) return
+        hearing = true; byHand = false; unwanted = false
+        mic = scope.launch {
+            var done = ""; var part = ""; var spoke = false; var fine = false
+            val id = UUID.randomUUID().toString()
+            val w = Wait(CompletableDeferred()) { d ->
+                val e = runCatching { JSONObject(d) }.getOrNull() ?: return@Wait
+                when (e.optString("type")) {
+                    "TranscriptText" -> { part = e.optString("data"); spoke = true }
+                    "TranscriptEndpoint" -> { done = (done + " " + part).trim(); part = "" }
+                    else -> return@Wait
+                }
+                val all = (done + " " + part).trim()
+                android.os.Handler(android.os.Looper.getMainLooper()).post { if (!unwanted) heard(all) }
+            }
+            var acc: app.booper.data.Account? = null
+            var record: android.media.AudioRecord? = null
+            try {
+                ready()
+                acc = Store.account(accId) ?: return@launch
+                waits[id] = w
+                Engine.eval(acc, "window.__booperVoice&&__booperVoice.start(${JSONObject.quote(id)},${JSONObject.quote(lang)})") {}
+                val rate = 16000; val piece = rate / 10 * 2
+                val min = android.media.AudioRecord.getMinBufferSize(rate, android.media.AudioFormat.CHANNEL_IN_MONO, android.media.AudioFormat.ENCODING_PCM_16BIT)
+                val r = android.media.AudioRecord(android.media.MediaRecorder.AudioSource.VOICE_RECOGNITION, rate, android.media.AudioFormat.CHANNEL_IN_MONO, android.media.AudioFormat.ENCODING_PCM_16BIT, maxOf(min, piece * 4))
+                record = r
+                r.startRecording()
+                val buf = ByteArray(piece)
+                // five minutes at most: a forgotten microphone does not stay open
+                val until = System.currentTimeMillis() + 300_000
+                while (!w.done.isCompleted && System.currentTimeMillis() < until) {
+                    val n = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { r.read(buf, 0, buf.size) }
+                    if (n <= 0) break
+                    Engine.eval(acc, "window.__booperVoice&&__booperVoice.feed('${Base64.encodeToString(buf, 0, n, Base64.NO_WRAP)}')") {}
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                // stopped by hand
+            } catch (e: Throwable) {
+                android.util.Log.w("Booper", "voice", e)
+            } finally {
+                runCatching { record?.stop() }; record?.release()
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable + kotlinx.coroutines.Dispatchers.Main) {
+                    acc?.let { Engine.eval(it, "window.__booperVoice&&__booperVoice.stop()") {} }
+                    val end = withTimeoutOrNull(5000) { w.done.await() }
+                    waits.remove(id)
+                    fine = byHand || spoke || end?.first == 1000 || end?.first == 1005
+                    hearing = false
+                    ended(fine)
+                }
+            }
+        }
+    }
+
     /** A refusal that asking again will not change. */
     fun lasting(e: Throwable) = e is Failed && e.code in 400..499 && e.code != 408
 
