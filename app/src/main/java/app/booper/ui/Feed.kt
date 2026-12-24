@@ -468,6 +468,64 @@ private suspend fun redditSubs(): Map<String, Boolean> {
 
 /** One page of the home feed, of a subreddit ("r/name") or of a search, in the chosen order. */
 private suspend fun redditPage(after: String, sort: String, query: String, nsfwOnly: Boolean = false, from: HomeFeed? = null): Pair<List<FeedPost>, String> {
+    val word = query.trim().removePrefix("/")
+    // Reddit's open news feed stands in when the usual ways bring nothing: a plain list or one subreddit, never a mature one
+    val name = if (word.startsWith("r/", true) && ' ' !in word) word.substring(2).trim('/') else ""
+    val open = !nsfwOnly && (word.isEmpty() || name.isNotEmpty() && mySubs?.second?.get(name.lowercase()) != true)
+    if (after.startsWith("rss:")) return if (open) redditRss(name, sort, after.removePrefix("rss:")) else emptyList<FeedPost>() to ""
+    var why: Exception? = null
+    val got = try { redditListed(after, sort, query, nsfwOnly, from) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { why = e; null }
+    if (got != null && got.first.isNotEmpty()) return got
+    if (open && after.isEmpty()) {
+        val spare = try { redditRss(name, sort, "") } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
+        if (spare != null && spare.first.isNotEmpty()) return spare
+    }
+    why?.let { throw it }
+    return got!!
+}
+
+/** A page of the Atom feed Reddit offers to anyone: titles, text and pictures, without votes. */
+private suspend fun redditRss(name: String, sort: String, after: String): Pair<List<FeedPost>, String> = withContext(Dispatchers.IO) {
+    val mine = mySubs?.second?.filterValues { !it }?.keys?.take(40).orEmpty()
+    val where = name.ifEmpty { mine.joinToString("+").ifEmpty { "popular" } }
+    val order = if (sort in setOf("new", "top", "hot", "rising")) "$sort/" else ""
+    val cn = java.net.URL("https://www.reddit.com/r/$where/$order.rss?limit=25" + if (after.isEmpty()) "" else "&after=$after").openConnection() as java.net.HttpURLConnection
+    try {
+        cn.connectTimeout = 8000; cn.readTimeout = 15000
+        cn.setRequestProperty("User-Agent", "android:app.booper:1.0")
+        if (cn.responseCode != 200) error("Reddit " + cn.responseCode)
+        val x = android.util.Xml.newPullParser().apply { setInput(cn.inputStream, "UTF-8") }
+        val out = ArrayList<FeedPost>()
+        var f: HashMap<String, String>? = null
+        while (x.next() != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
+            if (x.eventType == org.xmlpull.v1.XmlPullParser.END_TAG && x.name == "entry") { f?.let { rssPost(it) }?.let { out.add(it) }; f = null; continue }
+            if (x.eventType != org.xmlpull.v1.XmlPullParser.START_TAG) continue
+            if (x.name == "entry") { f = HashMap(); continue }
+            val e = f ?: continue
+            when (x.name) {
+                "id", "title", "name", "content", "published", "updated" -> { val k = x.name; e[k] = x.nextText() }
+                "category" -> e["sub"] = x.getAttributeValue(null, "term").orEmpty()
+                "link" -> e["link"] = x.getAttributeValue(null, "href").orEmpty()
+                "media:thumbnail", "thumbnail" -> e["thumb"] = x.getAttributeValue(null, "url").orEmpty()
+            }
+        }
+        out to (out.lastOrNull()?.let { "rss:" + it.id } ?: "")
+    } finally { cn.disconnect() }
+}
+
+private fun rssPost(e: Map<String, String>): FeedPost? {
+    val id = e["id"].orEmpty().substringAfterLast('/')
+    if (!id.startsWith("t3_")) return null
+    val html = e["content"].orEmpty()
+    val to = Regex("<a href=\"([^\"]+)\">\\[link\\]</a>").find(html)?.groupValues?.get(1)?.let { unesc(it) }.orEmpty()
+    val pic = to.takeIf { Regex("""\.(jpe?g|png|webp|gif)(\?.*)?$""", RegexOption.IGNORE_CASE).containsMatchIn(it) } ?: unesc(e["thumb"].orEmpty())
+    val body = if ("<!-- SC_OFF -->" in html) android.text.Html.fromHtml(html.substringAfter("<!-- SC_OFF -->").substringBefore("<!-- SC_ON -->"), android.text.Html.FROM_HTML_MODE_COMPACT).toString().trim() else ""
+    val ts = runCatching { java.time.OffsetDateTime.parse(e["published"] ?: e["updated"]).toInstant().toEpochMilli() }.getOrDefault(0L)
+    return FeedPost(id, "r/" + e["sub"].orEmpty(), "", e["title"].orEmpty() + if (body.isNotBlank()) "\n\n$body" else "", 0L, ts,
+        if (pic.startsWith("http")) listOf(FeedMedia(pic, false)) else emptyList(), Network.REDDIT, "u/" + e["name"].orEmpty().substringAfterLast('/'), e["link"].orEmpty(), false, "", false, site = to.lowercase())
+}
+
+private suspend fun redditListed(after: String, sort: String, query: String, nsfwOnly: Boolean, from: HomeFeed?): Pair<List<FeedPost>, String> {
     if (redditCookie().isBlank() && withContext(Dispatchers.IO) { redditToken() } == null) return emptyList<FeedPost>() to ""
     val word = query.trim().removePrefix("/")
     // the home feed holds only what you joined; the NSFW one only the NSFW subreddits you joined, never a search across Reddit
@@ -1340,7 +1398,7 @@ internal fun PostCard(p: FeedPost, covered: Boolean, reveal: () -> Unit, openSub
             val m = p.media[i]
             Box(Modifier.fillMaxSize().clickable { if (covered) reveal() else onOpen(m.url) }, contentAlignment = Alignment.Center) {
                 // system blur needs Android 12; older phones get a plain black cover
-                if (!covered || android.os.Build.VERSION.SDK_INT >= 31) AsyncImage(m.url.substringBefore("#v="), null, Modifier.fillMaxSize().then(if (covered) Modifier.blur(60.dp) else Modifier), contentScale = ContentScale.Fit, onSuccess = { st ->
+                if (!covered || android.os.Build.VERSION.SDK_INT >= 31) AsyncImage(m.url.substringBefore("#v="), null, Modifier.fillMaxSize().pinchLift(m.url.substringBefore("#v="), !covered).then(if (covered) Modifier.blur(60.dp) else Modifier), contentScale = ContentScale.Fit, onSuccess = { st ->
                     val d = st.result.drawable
                     if (i == 0 && d.intrinsicWidth > 0 && d.intrinsicHeight > 0) { ratio = (d.intrinsicWidth.toFloat() / d.intrinsicHeight).coerceIn(0.66f, 1.91f); mediaRatios[p.id] = ratio }
                 })

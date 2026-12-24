@@ -81,7 +81,7 @@ internal fun AiHold(text: String, from: String, quote: ((String) -> Unit)?, modi
     // the menu of a chat message: the words float in the middle, the rows under them
     if (menu) Floating({ menu = false }) {
         fun done() { menu = false }
-        Column(Modifier.widthIn(max = 330.dp).heightIn(max = 300.dp).clip(RoundedCornerShape(22.dp)).background(Color(0xFF151515)).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Column(Modifier.widthIn(max = 330.dp).heightIn(max = 300.dp).clip(RoundedCornerShape(22.dp)).background(Color.Black).border(1.dp, Color(0xFF222222), RoundedCornerShape(22.dp)).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp)) {
             Text(text.take(1500), color = Color.White, fontSize = 15.sp, lineHeight = 21.sp)
         }
         if (quote != null) {
