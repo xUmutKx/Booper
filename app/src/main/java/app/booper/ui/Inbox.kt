@@ -240,6 +240,8 @@ fun filterChats(space: String, all: List<Chat>, meta: Map<String, ChatMeta>, now
         val searching = q.isNotBlank()
         // what is in the vault is seen in the vault only
         if (x.hidden != (space == HiddenVault.SPACE) || (space == HiddenVault.SPACE && HiddenVault.decoy)) return@filter false
+        // a search leaves out Low Priority and the AI chats that are not in the inbox, unless it is told to look everywhere
+        if (searching && space != "lowp" && !searched(c, x)) return@filter false
         val base = searching || when {
             space == "inbox" -> (c.key in AiInbox.kept || !AiInbox.away(c.accountId)) && !x.archived && !x.lowPriority && !snoozed && !x.hidden && (Store.account(c.accountId)?.network?.let { n -> app.booper.data.Prefs.v.netMode(n) } ?: 0).let { v -> v == 0 || (v == 1 && !c.group) }
             space == "archive" -> x.archived && !x.lowPriority
@@ -488,7 +490,7 @@ fun InboxScreen() {
                     mixed.add(mixed.indexOfFirst { it is Chat && meta[it.key]?.pinned != true && rank(it) < at }.let { if (it < 0) mixed.size else it }, g) }
                 items(mixed, key = { (it as? Chat)?.key ?: ("lg:" + (it as LocalGroup).id) }) { x -> Box(Modifier.animateItem()) { if (x is Chat) SwipeRow(x, meta[x.key] ?: ChatMeta(), s) else LocalGroupRow(x as LocalGroup) } }
             } else items(rest, key = { it.key }) { c -> Box(Modifier.animateItem()) { SwipeRow(c, meta[c.key] ?: ChatMeta(), s) } }
-            if (Ui.searching && Ui.query.length >= 2 && Ui.space != HiddenVault.SPACE) messageHits(Store.messages.value, Ui.query) { k -> Ui.searching = false; Ui.query = ""; Nav.openChat(k) }
+            if (Ui.searching && Ui.query.length >= 2 && Ui.space != HiddenVault.SPACE) messageHits(Store.messages.value.filterKeys { k -> Store.chat(k)?.let { searched(it, Store.meta(k)) } ?: !AiInbox.away(k.substringBefore('|')) }, Ui.query) { k -> Ui.searching = false; Ui.query = ""; Nav.openChat(k) }
             if (list.isEmpty()) item {
                 Text(if (Ui.space == "requests") L("Message requests and chats from unknown numbers show up here.") else L("No chats here"),
                     Modifier.fillMaxWidth().padding(40.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1483,3 +1485,5 @@ fun BlastScreen() {
         }
     }
 }
+
+private fun searched(c: Chat, x: ChatMeta) = app.booper.data.Extra.flag("search_all") || (!x.lowPriority && (c.key in AiInbox.kept || !AiInbox.away(c.accountId)))

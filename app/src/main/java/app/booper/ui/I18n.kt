@@ -845,6 +845,8 @@ private val TR: Map<String, String> = hashMapOf(
     "Comments" to "Yorumlar",
     "Add another account" to "Başka hesap ekle",
     "Close mail" to "Postayı kapat",
+    "Search everything" to "Her yerde ara",
+    "Also Low Priority and AI chats that are not in the inbox" to "Low Priority ve gelen kutusunda olmayan AI sohbetleri de",
     "See-through bubbles" to "Şeffaf balonlar",
     "Only a line in the accent colour; in AI chats too" to "Sadece vurgu renginde çizgi; AI sohbetlerinde de",
     "Top left" to "Sol üst",

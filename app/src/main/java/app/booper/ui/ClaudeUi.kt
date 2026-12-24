@@ -634,6 +634,11 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
     }
     val toEnd = stickToEnd(list, listOf(shown.size, shown.lastOrNull()?.second, to.working))
     val row = ClaudeRow(t.id, kind, t.title, "", 0, org = t.org)
+    // opened from a notification the conversation may not know its own name yet: the list and the inbox do
+    fun bare(v: String) = v.removePrefix("cse_").removePrefix("session_")
+    val named = (app.sessions + app.chats).firstOrNull { t.id.isNotEmpty() && bare(it.id) == bare(t.id) }?.title.orEmpty()
+        .ifBlank { Store.chat("$accId|" + if (kind == "code") "/code/session_" + bare(t.id) else "/chat/" + t.id)?.title.orEmpty().takeIf { it != "Claude Code" && it != "Claude" }.orEmpty() }
+    LaunchedEffect(t.id, t.title.isBlank()) { if (kind == "code" && t.id.isNotEmpty() && t.title.isBlank() && named.isBlank()) app.run { app.loadSessions() } }
     // the same work in another account: a new conversation there that gets this one as a file, with its repository
     fun carry(other: String) {
         val past = t.items.mapNotNull { x -> when (x) { is ClaudeItem.Said -> "Me: " + x.text; is ClaudeItem.Answer -> "Claude: " + x.text; else -> null } }.joinToString("\n\n")
@@ -652,7 +657,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
         Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Round(Icons.AutoMirrored.Outlined.ArrowBack, L("Back")) { Nav.pop() }
             Column(Modifier.weight(1f).clickable(enabled = !fresh) { sheet = "info" }.padding(start = 4.dp)) {
-                Text(if (temp) L("Incognito chat") else t.title.ifBlank { app.sessions.firstOrNull { it.id == t.id }?.title.orEmpty() }.ifBlank { if (fresh) (if (kind == "code") L("New session") else L("New chat")) else if (kind == "duet") "Claude Duet" else if (kind == "code") "Claude Code" else "Claude" }, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(if (temp) L("Incognito chat") else t.title.ifBlank { named }.ifBlank { if (fresh) (if (kind == "code") L("New session") else L("New chat")) else if (kind == "duet") "Claude Duet" else if (kind == "code") "Claude Code" else "Claude" }, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val sub = listOf(t.repo.substringAfterLast('/'), t.branch).filter { it.isNotBlank() }.joinToString(" · ")
                 if (temp) Text(L("Not kept in your history"), color = Dim, fontSize = 12.sp, maxLines = 1)
                 else if (sub.isNotBlank()) Text(sub, color = Dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
