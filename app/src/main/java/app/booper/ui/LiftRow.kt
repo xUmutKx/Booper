@@ -1,5 +1,6 @@
 package app.booper.ui
 
+import androidx.compose.foundation.layout.width
 import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -55,17 +56,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
- * A row that comes up out of its list when held: a little larger, on a card of its own, with what can be done to it
- * right there. The other rows step back; [close] puts it down again.
+ * A row that is held stays where it is, marked on a card of its own, and what can be done with it opens right at it
+ * (under it, or above when the screen ends). The other rows step back; [close] puts it down again.
  */
 @Composable
 internal fun LiftRow(up: Boolean, others: Boolean, close: () -> Unit, actions: @Composable () -> Unit, row: @Composable () -> Unit) {
-    row()
-    // the menu of the inbox: the row floats over black, what can be done with it under it
-    if (up) Floating(close) {
-        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(30.dp)).background(Color.Black).border(1.dp, Color(0xFF222222), RoundedCornerShape(30.dp))) { row() }
-        Spacer(Modifier.height(10.dp))
-        Column(Modifier.fillMaxWidth(0.7f).clip(RoundedCornerShape(30.dp)).background(Color.Black).border(1.dp, Color(0xFF222222), RoundedCornerShape(30.dp)).padding(vertical = 10.dp)) { actions() }
+    val hap = LocalHapticFeedback.current
+    androidx.compose.runtime.LaunchedEffect(up) { if (up && app.booper.data.Prefs.v.haptics) hap.performHapticFeedback(HapticFeedbackType.LongPress) }
+    Box(Modifier.fillMaxWidth()) {
+        Box(Modifier.fillMaxWidth().graphicsLayer { alpha = if (others) 0.35f else 1f }
+            .then(if (up) Modifier.clip(RoundedCornerShape(18.dp)).border(1.dp, Color(0xFF333333), RoundedCornerShape(18.dp)) else Modifier)) { row() }
+        androidx.compose.material3.DropdownMenu(up, close, Modifier.width(240.dp).border(1.dp, Color(0xFF222222), RoundedCornerShape(24.dp)),
+            offset = androidx.compose.ui.unit.DpOffset(16.dp, 4.dp), containerColor = Color.Black, shape = RoundedCornerShape(24.dp)) { actions() }
     }
 }
 

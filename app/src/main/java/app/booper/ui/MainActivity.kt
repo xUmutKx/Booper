@@ -226,18 +226,19 @@ class MainActivity : FragmentActivity() {
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); handle(intent) }
     private fun handle(i: Intent?) {
         Nav.host = Nav.mainStack
-        if (i?.action == Intent.ACTION_SEND || i?.action == Intent.ACTION_SEND_MULTIPLE) {
+        if ((i?.action == Intent.ACTION_SEND || i?.action == Intent.ACTION_SEND_MULTIPLE) && i.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
             val uris = mutableListOf<android.net.Uri>()
             @Suppress("DEPRECATION")
             if (i.action == Intent.ACTION_SEND) (i.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM))?.let { uris += it }
             else i.getParcelableArrayListExtra<android.net.Uri>(Intent.EXTRA_STREAM)?.let { uris += it }
             Ui.share = ShareData(i.getStringExtra(Intent.EXTRA_TEXT).orEmpty(), uris)
             Nav.home()
-            if (i.component?.className?.endsWith(".ShareAi") == true) Nav.push(Screen.AiAll)
             // a person picked right in the share menu: straight into that chat
-            i.getStringExtra("android.intent.extra.shortcut.ID")?.takeIf { Store.chat(it) != null && !Store.meta(it).locked }?.let { Nav.openChat(it) }
+            i.getStringExtra("android.intent.extra.shortcut.ID")?.takeIf { Store.chat(it) != null && !Store.meta(it).locked }?.let { Nav.openChat(it) } ?: Nav.push(Screen.ShareTo)
             return
         }
+        // a notification or a link opened meanwhile must not get what was meant for somebody else
+        if (i != null && i.action != Intent.ACTION_MAIN) Ui.share = null
         if (i?.getBooleanExtra("update", false) == true) {
             // the tap on the notification is the answer: the download starts, the dialog shows how far it is
             val u = app.booper.engine.Updater
@@ -518,6 +519,7 @@ internal fun ScreenOf(s: Screen) {
         is Screen.Video -> GalleryScreen(listOf(GalleryItem(s.src, true)), 0)
         Screen.Accounts -> AccountsScreen()
         Screen.AiAll -> AiAllScreen()
+        Screen.ShareTo -> ShareToScreen()
         Screen.Appearance -> AppearanceScreen()
         Screen.Notifications -> NotificationsScreen()
         Screen.Privacy -> PrivacyScreen()

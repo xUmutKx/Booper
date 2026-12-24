@@ -99,7 +99,7 @@ internal suspend fun openUri(ctx: Context, u: Uri, fromOutside: Boolean) {
     }.getOrNull() }
     if (got == null) { Toast.makeText(ctx, L("This file could not be opened"), Toast.LENGTH_SHORT).show(); return }
     // sent here by another app: handing it out again would only go in a circle
-    if (fromOutside && !ownViewer(got.name) && ext(got.name) !in textExts) Ui.share = ShareData("", listOf(u)) else openFile(ctx, got, got.name)
+    if (fromOutside && !ownViewer(got.name) && ext(got.name) !in textExts) { Ui.share = ShareData("", listOf(u)); Nav.push(Screen.ShareTo) } else openFile(ctx, got, got.name)
 }
 
 @Composable

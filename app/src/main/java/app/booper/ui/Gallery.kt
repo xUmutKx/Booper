@@ -715,7 +715,7 @@ fun ShareMediaDialog(items: List<GalleryItem>, onDismiss: () -> Unit) {
             val link = items.singleOrNull()?.link.orEmpty()
             val uris = if (link.isNotBlank()) emptyList() else items.mapNotNull { localCopy(it.src, it.video) }.map { FileProvider.getUriForFile(ctx, "app.booper.files", it) }
             if (link.isBlank() && uris.isEmpty()) { Toast.makeText(ctx, L("Failed"), Toast.LENGTH_SHORT).show(); onDismiss(); return@launch }
-            if (inside) { Ui.share = ShareData(link, uris); onDismiss(); Nav.home() }
+            if (inside) { Ui.share = ShareData(link, uris); onDismiss(); Nav.home(); Nav.push(Screen.ShareTo) }
             else {
                 val i = Intent(if (uris.size > 1) Intent.ACTION_SEND_MULTIPLE else Intent.ACTION_SEND)
                 if (uris.isEmpty()) i.setType("text/plain").putExtra(Intent.EXTRA_TEXT, link)

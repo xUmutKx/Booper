@@ -27,7 +27,7 @@ No Booper server, no Booper account, no Google Play Services. Inspired by Beeper
 <p align="center"><img src="docs/notify.png" alt="Notifications, bubbles and share menu" width="100%"></p>
 
 - Conversation notifications with two quick reactions and reply, bubbles, quick reply popup
-- Share menu: recent chats as direct targets, and a "Booper AI" entry for the assistants
+- Share menu: recent chats as direct targets, or a page with pinned chats, search and a filter per network; the assistants are one tap away there
 - Keywords, car mode that reads messages out, home screen widget
 
 <p align="center"><img src="docs/calls.png" alt="WhatsApp calls" width="100%"></p>

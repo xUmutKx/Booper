@@ -198,7 +198,11 @@ object Ui {
     var labelDialog by mutableStateOf(false)
     var newChat by mutableStateOf(false)
     var joinLink by mutableStateOf<String?>(null)
-    var share by mutableStateOf<ShareData?>(null)
+    private val shared = mutableStateOf<ShareData?>(null)
+    /** Waits for a chat to be chosen; once it is taken or called off, the page for choosing goes too. */
+    var share: ShareData?
+        get() = shared.value
+        set(v) { shared.value = v; if (v == null) Nav.mainStack.remove(Screen.ShareTo) }
 }
 
 /** Content shared into Booper from another app (share sheet). */
@@ -342,14 +346,13 @@ fun InboxScreen() {
     val enabledIds = accounts.filter { it.enabled }.map { it.id }.toSet()
     val all = chatsMap.filterKeys { it in enabledIds }.values.flatten()
     val folders by Store.labels.collectAsState()
-    // a search and picking whom to send to look at everything, inbox and archive together
-    val everywhere = Ui.query.isNotBlank() || Ui.share != null
-    val list = filterChats(if (Ui.share != null) "all" else Ui.space, all, meta, now, !everywhere && (Ui.filter == "unread" || Ui.filter == "unanswered"), Ui.query).let { l ->
+    // a search looks at everything, inbox and archive together
+    val everywhere = Ui.query.isNotBlank()
+    val list = filterChats(Ui.space, all, meta, now, !everywhere && (Ui.filter == "unread" || Ui.filter == "unanswered"), Ui.query).let { l ->
         if (everywhere) l else when (Ui.filter) { "drafts" -> l.filter { Ui.drafts[it.key]?.isNotBlank() == true }; "groups" -> l.filter { it.group }; "dms" -> l.filter { !it.group }; else -> l }
     }
-    val offered = if (Ui.share != null) list.filter { meta[it.key]?.lowPriority != true } else list
     val pinned = if (s.showFavorites && Ui.space == "inbox" && !Ui.searching) list.filter { meta[it.key]?.pinned == true }.sortedBy { meta[it.key]?.pinOrder ?: 0L } else emptyList()
-    val rest = offered - pinned.toSet()
+    val rest = list - pinned.toSet()
 
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
@@ -371,13 +374,7 @@ fun InboxScreen() {
                 IconButton({ if (accounts.isEmpty()) Nav.push(Screen.Accounts) else Nav.push(Screen.NewChat) }) { Icon(Icons.Outlined.EditNote, L("New chat"), Modifier.size(30.dp)) }
             }
         }
-        Ui.share?.let { sh ->
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(18.dp)).background(Color.Black).border(1.dp, Color.White.copy(alpha = 0.7f), RoundedCornerShape(18.dp)).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(L("Choose a chat to share") + if (sh.uris.isNotEmpty()) " (${sh.uris.size})" else "", Modifier.weight(1f), color = Color.White, fontWeight = FontWeight.SemiBold)
-                Text(L("Cancel"), color = Color.White, modifier = Modifier.clickable { Ui.share = null })
-            }
-        }
-        if (s.folderBar && Ui.share == null && !Ui.searching && accounts.isNotEmpty() && (Ui.space == "inbox" || Ui.space.startsWith("label:")))
+        if (s.folderBar && !Ui.searching && accounts.isNotEmpty() && (Ui.space == "inbox" || Ui.space.startsWith("label:")))
             FolderBar(all, meta, folders)
         accounts.filter { it.enabled && !it.loggedIn && it.network.kind != Kind.AI && (it.network.kind != Kind.WEB || app.booper.engine.Engine.gaveUp(it.id)) }.forEach { a ->
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(18.dp))
