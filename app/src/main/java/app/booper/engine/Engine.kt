@@ -401,7 +401,8 @@ object Engine {
         s.visible = true
         parent.addView(s.web, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         // Login on the touch-friendly mobile site when the network allows it; background sync always runs the desktop client.
-        if (!s.account.loggedIn && !(Store.account(accId)?.loggedIn ?: false) && s.account.network.mobileLogin) setMobile(s, true, s.account.network.loginUrl)
+        // a page already on its sign-in is left as it is: a code may be half typed there
+        if (!s.mobile && !s.account.loggedIn && !(Store.account(accId)?.loggedIn ?: false) && s.account.network.mobileLogin) setMobile(s, true, s.account.network.loginUrl)
     }
 
     private fun setMobile(s: Session, on: Boolean, url: String) {
@@ -423,7 +424,7 @@ object Engine {
         (s.web.parent as? ViewGroup)?.removeView(s.web)
         s.ctx.baseContext = app
         s.visible = false
-        if (s.mobile) setMobile(s, false, s.account.network.url)
+        if (s.mobile && Store.account(accId)?.loggedIn == true) setMobile(s, false, s.account.network.url)
         offscreen(s)
     }
 

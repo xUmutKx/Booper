@@ -244,7 +244,9 @@ class MainActivity : FragmentActivity() {
         }
         if (i?.getBooleanExtra("mail", false) == true) {
             i.getStringExtra("mailAcc")?.takeIf { it.isNotBlank() }?.let { MailStore.select(it) }
-            Nav.home(); Nav.push(Screen.Mail)
+            // a sign-in that waits for this mail stays underneath
+            if (Nav.stack.none { it is Screen.Login }) Nav.home()
+            Nav.push(Screen.Mail)
             val uid = i.getLongExtra("uid", 0)
             if (uid > 0) Nav.push(Screen.MailView("INBOX", uid, i.getStringExtra("from").orEmpty(), i.getStringExtra("subject").orEmpty(), i.getLongExtra("date", 0), i.getStringExtra("mailAcc").orEmpty()))
         }

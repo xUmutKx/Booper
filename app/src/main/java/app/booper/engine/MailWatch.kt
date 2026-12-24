@@ -9,6 +9,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -25,7 +27,12 @@ object MailWatch {
 
     /** Called whenever the service starts or the phone wakes it. */
     @Synchronized fun start() {
-        if (loop?.isActive != true) loop = io.launch { while (isActive) { look(); delay(every) } }
+        if (loop?.isActive != true) loop = io.launch {
+            while (isActive) {
+                look()
+                if (Engine.front.value > 0) delay(10_000) else withTimeoutOrNull(every) { Engine.front.first { it > 0 } }
+            }
+        }
         else io.launch { look() }
     }
 
@@ -33,7 +40,8 @@ object MailWatch {
     suspend fun look(woken: Boolean = false) {
         val now = System.currentTimeMillis()
         synchronized(this) {
-            if (!enabled || (!woken && !Prefs.v.backgroundSync) || now - last in 0 until (if (woken) every / 2 else every - 20_000)) return
+            val pause = if (Engine.front.value > 0) 8_000L else every - 20_000
+            if (!enabled || (!woken && !Prefs.v.backgroundSync) || now - last in 0 until (if (woken) every / 2 else pause)) return
             last = now
         }
         val accounts = MailStore.accounts()
@@ -46,7 +54,12 @@ object MailWatch {
         ?: sp().getString("mailMark", "").orEmpty().takeIf { it.startsWith("$who ") }?.substringAfterLast(' ')?.toLongOrNull()
     private fun mark(who: String, v: Long) = sp().edit().putString("mailMark_$who", "$v").apply()
 
+    private val imapAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private fun imap(a: MailStore.Account) {
+        // a sign-in each time: mail servers do not like that every few seconds
+        val now = System.currentTimeMillis()
+        if (now - (imapAt[a.user] ?: 0L) < 30_000) return
+        imapAt[a.user] = now
         // its own connection: the open mail screen keeps using the shared one
         val s = ImapSession(a.imap, a.user, a.pass)
         val heads = try { s.connect(); s.page("INBOX", 0, 20).first } finally { s.close() }
@@ -61,19 +74,23 @@ object MailWatch {
         if (seen == null || top != seen) mark(who, top)
     }
 
+    private fun tag(s: String, n: String) = Regex("<$n>(.*?)</$n>", RegexOption.DOT_MATCHES_ALL).find(s)?.groupValues?.get(1)?.let { Html.fromHtml(it, Html.FROM_HTML_MODE_LEGACY).toString().trim() }.orEmpty()
+    private fun entries(feed: GmailPage.Companion.Unread) = feed.entries.mapNotNull { e ->
+        (Regex("message_id=([0-9a-f]+)").find(e)?.groupValues?.get(1)?.toLongOrNull(16) ?: tag(e, "id").substringAfterLast(':').toLongOrNull())?.let { it to e }
+    }.sortedBy { it.first }
+    /** The unread mails of Gmail's list as the app knows mails. */
+    fun heads(feed: GmailPage.Companion.Unread): List<MailHead> = entries(feed).map { (id, e) ->
+        val by = e.substringAfter("<author>", "")
+        MailHead(id, tag(by, "name").ifBlank { tag(by, "email") }, tag(by, "email"), "", tag(e, "title").ifBlank { "(no subject)" }, runCatching { java.time.Instant.parse(tag(e, "issued")).toEpochMilli() }.getOrDefault(0L), true, false, tag(e, "summary"))
+    }.filter { it.date > 0 }
+
     /** Gmail's own list of unread mails, read with the sign-in of the mail page. */
     private suspend fun gmail(n: Int, user: String) {
         val feed = GmailPage.unread(n) ?: return
         // the places move when an account signs out: never tell about one account's mail under the name of another
         if (user.isNotBlank() && !feed.user.equals(user, true)) { MailStore.adopt(false); return }
-        fun tag(s: String, n: String) = Regex("<$n>(.*?)</$n>", RegexOption.DOT_MATCHES_ALL).find(s)?.groupValues?.get(1)?.let { Html.fromHtml(it, Html.FROM_HTML_MODE_LEGACY).toString().trim() }.orEmpty()
-        val list = feed.entries.mapNotNull { e ->
-            (Regex("message_id=([0-9a-f]+)").find(e)?.groupValues?.get(1)?.toLongOrNull(16) ?: tag(e, "id").substringAfterLast(':').toLongOrNull())?.let { it to e }
-        }.sortedBy { it.first }
-        if (user.isNotBlank()) MailBoxes.found(user, list.map { (id, e) ->
-            val by = e.substringAfter("<author>", "")
-            MailHead(id, tag(by, "name").ifBlank { tag(by, "email") }, tag(by, "email"), "", tag(e, "title").ifBlank { "(no subject)" }, runCatching { java.time.Instant.parse(tag(e, "issued")).toEpochMilli() }.getOrDefault(0L), true, false, tag(e, "summary"))
-        }.filter { it.date > 0 }, feed.entries.size < 20)
+        val list = entries(feed)
+        if (user.isNotBlank()) MailBoxes.found(user, heads(feed), feed.entries.size < 20)
         val who = "gmail:" + feed.user
         val seen = mark(who)
         if (seen != null) list.filter { it.first > seen }.takeLast(8).forEach { (id, e) ->

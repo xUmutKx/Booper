@@ -442,7 +442,7 @@ fun kindLabel(k: Kind) = when (k) { Kind.NATIVE -> L("Native (on-device protocol
 fun LoginScreen(accId: String, fresh: Boolean = false) {
     val acc = Store.account(accId) ?: run { Nav.pop(); return }
     // leaving a brand-new account without finishing login removes it again
-    DisposableEffect(accId) { onDispose { if (fresh && Store.account(accId)?.loggedIn != true) { Engine.logout(accId); Store.removeAccount(accId) } } }
+    DisposableEffect(accId) { onDispose { if (fresh && Store.account(accId)?.loggedIn != true && Nav.stack.none { it == Screen.Login(accId, true) }) { Engine.logout(accId); Store.removeAccount(accId) } } }
     when (acc.network.kind) {
         Kind.WEB -> WebScreen(accId)
         Kind.AI -> AiSetup(accId)
@@ -666,7 +666,8 @@ fun WebScreen(accId: String, title: String = "") {
             if (refused) Hint(L("Google refused this sign-in. If the account is signed in under Mail in Booper, use that one."))
             OutlinedButton({ if (Engine.borrowGoogle(accId)) Engine.openPage(accId, "/app?hl=en") else Toast.makeText(ctx, L("No Google account is signed in under Mail on Gmail's own page"), Toast.LENGTH_LONG).show() }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) { Text(L("Use the Google account from Mail")) }
         }
-        AndroidView({ c -> FrameLayout(c).also { it.setBackgroundColor(android.graphics.Color.BLACK); Engine.attach(accId, it, ctx) } }, Modifier.fillMaxSize().background(Color.Black))
+        AndroidView({ c -> FrameLayout(c).also { it.setBackgroundColor(android.graphics.Color.BLACK); Engine.attach(accId, it, ctx) } }, Modifier.weight(1f).fillMaxWidth().background(Color.Black))
+        if (!loggedIn && title.isBlank()) LoginMail(accId)
     }
 }
 

@@ -324,7 +324,7 @@ private fun MailInbox(user: String, add: () -> Unit, openWeb: (String) -> Unit, 
             // never while the app is away: the look for new mail has its own, lighter way
             Engine.front.first { it > 0 }
             boxes.forEach { b -> launch { MailBoxes.refresh(b) } }
-            kotlinx.coroutines.delay(3 * 60_000L)
+            kotlinx.coroutines.delay(20_000L)
         }
     }
     LaunchedEffect(user) {
