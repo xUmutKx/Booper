@@ -1,5 +1,6 @@
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.Download
 import android.content.Intent
 import android.webkit.WebView
 import android.widget.Toast
@@ -81,6 +82,12 @@ internal fun AiHold(text: String, from: String, quote: ((String) -> Unit)?, modi
 /** The quoted words as they are put into the box. */
 internal fun quoted(what: String, typed: String) = what.trim().take(600).lines().joinToString("\n") { "> $it" } + "\n\n" + typed
 
+private fun artifactName(title: String, kind: String): String {
+    val name = title.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").trim().take(60).ifBlank { "artifact" }
+    val end = when (kind) { "html", "svg", "md" -> kind; "python" -> "py"; "javascript" -> "js"; "typescript" -> "ts"; "kotlin" -> "kt"; else -> "txt" }
+    return if (name.endsWith(".$end", true) || Regex("\\.[a-zA-Z0-9]{1,5}$").containsMatchIn(name)) name else "$name.$end"
+}
+
 /** A document or page the assistant made (an artifact): a card in the conversation that opens it. */
 @Composable
 internal fun ArtifactCard(title: String, kind: String, content: String) {
@@ -109,6 +116,7 @@ private fun ArtifactView(title: String, kind: String, content: String, close: ()
                 if (page || kind == "md") TextButton({ source = !source }) { Text(if (source) L("Preview") else L("Code"), color = Color.White) }
                 IconButton({ clip.setText(AnnotatedString(content)); Toast.makeText(ctx, L("Copied"), Toast.LENGTH_SHORT).show() }) { Icon(Icons.Outlined.ContentCopy, L("Copy"), tint = Color.White) }
                 IconButton({ shareText(ctx, content) }) { Icon(Icons.Outlined.Share, L("Share"), tint = Color.White) }
+                IconButton({ keepBytes(ctx, artifactName(title, kind), content.toByteArray()) }) { Icon(Icons.Outlined.Download, L("Save"), tint = Color.White) }
             }
             when {
                 source -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) { CodeBlock(content, kind) }

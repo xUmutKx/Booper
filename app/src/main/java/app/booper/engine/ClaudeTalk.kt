@@ -30,6 +30,8 @@ sealed class ClaudeItem { abstract val id: String
     data class Work(override val id: String, val steps: List<ClaudeStep>) : ClaudeItem()
     /** A page or document that was made (an artifact); [kind]: html, svg, md or the name of a language. */
     data class Doc(override val id: String, val title: String, val kind: String, val body: String) : ClaudeItem()
+    /** Pictures a step brought back: what Claude looked at. */
+    data class Seen(override val id: String, val files: List<ClaudeFile>) : ClaudeItem()
     data class Note(override val id: String, val text: String, val bad: Boolean = false) : ClaudeItem()
     /** Claude waits for a yes or no. [raw] is the request as it came. */
     data class Ask(override val id: String, val tool: String, val title: String, val about: String, val raw: JSONObject) : ClaudeItem()
@@ -191,6 +193,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
                     if (wants) { flush(); out += ClaudeItem.Ask(s.id, s.tool, s.title, s.input, b); return@forEachIndexed }
                     claudeDoc(s.id, b.str("name"), b.optJSONObject("input") ?: JSONObject())?.let { d -> flush(); out += d }
                     steps += if (r == null) s.copy(done = !live) else s.copy(done = true, failed = r.optBoolean("is_error"), output = said(r.opt("content")).take(8000))
+                    seen(s.id, r).takeIf { it.isNotEmpty() }?.let { flush(); out += ClaudeItem.Seen("${s.id}-seen", it) }
                 }
             }
         }
@@ -477,6 +480,20 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
 
     fun more() { if (!older || loading) return; loading = true; act { try { if (kind == "code") { page(next); draw() } else if (kind == "duet") timeline(next) } finally { loading = false } } }
 
+    /** Read once per step: the list is redrawn often, and a picture is long to decode. */
+    private val pictures = HashMap<String, List<ClaudeFile>>()
+    @Synchronized private fun seen(id: String, result: JSONObject?): List<ClaudeFile> {
+        if (result == null) return emptyList()
+        return pictures.getOrPut(id) {
+            (result.opt("content") as? JSONArray).objects().filter { it.str("type") == "image" }.mapIndexedNotNull { n, x ->
+                val from = x.optJSONObject("source") ?: return@mapIndexedNotNull null
+                val data = from.str("data"); if (data.isEmpty()) return@mapIndexedNotNull null
+                val mime = from.str("media_type").ifBlank { "image/png" }
+                runCatching { ClaudeFile(L("Photo") + " ${n + 1}." + mime.substringAfter('/'), mime, android.util.Base64.decode(data, android.util.Base64.DEFAULT)) }.getOrNull()
+            }
+        }
+    }
+
     private fun said(c: Any?): String = when (c) {
         is String -> c
         is JSONArray -> c.objects().joinToString("\n") { if (it.str("type") == "text") it.str("text") else if (it.str("title").isNotEmpty()) it.str("title") + " " + it.str("url") else if (it.str("type") == "image") L("Photo") else "" }.trim()
@@ -520,6 +537,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
                             val r = results[x.str("id")]; val s = made.getOrPut(x.str("id")) { claudeStep(x.str("id"), name.substringAfterLast("__"), i) }
                             steps[s.id] = if (r == null) s else s.copy(done = true, failed = r.optBoolean("is_error"), output = said(r.opt("content")).take(8000))
                             claudeDoc(s.id, name, i)?.let { d -> flush(); out += d }
+                            seen(s.id, r).takeIf { it.isNotEmpty() }?.let { flush(); out += ClaudeItem.Seen("${s.id}-seen", it) }
                         }
                     } }
                 }

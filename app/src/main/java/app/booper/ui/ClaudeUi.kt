@@ -1,5 +1,7 @@
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Unarchive
 import androidx.compose.material.icons.outlined.Forum
 import app.booper.data.Network
@@ -426,8 +428,19 @@ internal fun FileThumb(f: ClaudeFile, size: Int, remove: (() -> Unit)? = null) {
         if (remove != null) Box(Modifier.align(Alignment.TopEnd).padding(3.dp).size(22.dp).clip(CircleShape).background(Color(0xCC000000)).clickable(onClick = remove), contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Close, L("Remove"), Modifier.size(14.dp), tint = Color.White) }
     }
     if (big) androidx.compose.ui.window.Dialog({ big = false }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
-        Box(Modifier.fillMaxSize().background(Color.Black).clickable { big = false }) { coil.compose.AsyncImage(f.bytes, f.name, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Fit) }
+        Box(Modifier.fillMaxSize().background(Color.Black).clickable { big = false }) {
+            coil.compose.AsyncImage(f.bytes, f.name, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Fit)
+            Box(Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(20.dp).size(48.dp).clip(CircleShape).background(Color(0xCC1E1E1E)).clickable { keepBytes(ctx, f.name, f.bytes) }, contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Download, L("Save"), tint = Color.White) }
+        }
     }
+}
+
+/** Puts what is at hand into the phone's Download folder. */
+internal fun keepBytes(ctx: android.content.Context, name: String, bytes: ByteArray) {
+    val ok = runCatching {
+        val f = java.io.File(java.io.File(ctx.cacheDir, "media/claude").apply { mkdirs() }, name.replace('/', '_').take(80)); f.writeBytes(bytes); saveToDownloads(ctx, f, f.name)
+    }.getOrDefault(false)
+    Toast.makeText(ctx, if (ok) L("Saved to Download") else L("Couldn't save"), Toast.LENGTH_SHORT).show()
 }
 
 /** One conversation with Claude, a Code session or Duet. */
@@ -450,6 +463,11 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
     LaunchedEffect(kind, fresh) { if (kind == "code" && fresh) app.run { app.loadPlaces() } }
     LaunchedEffect(app.environments) { if (env.isEmpty()) env = app.environments.firstOrNull()?.id.orEmpty() }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { l -> scope.launch(Dispatchers.IO) { l.take(10).forEach { u -> val f = readFile(ctx, u); withContext(Dispatchers.Main) { if (f != null) files += f else Toast.makeText(ctx, L("This file is too big"), Toast.LENGTH_SHORT).show() } } } }
+    // the phone's own speech typing: what was said is added to what is in the box
+    val speak = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        val heard = r.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()
+        if (heard.isNotBlank()) text = if (text.isBlank()) heard else text.trimEnd() + " " + heard
+    }
     val list = rememberLazyListState()
     // the same conversation of another account, when the two are merged
     var join by remember(accId, kind, t.id) { mutableStateOf(ClaudeJoin.of(accId, kind, t.id)) }
@@ -556,6 +574,11 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                         app.find(s, m)?.efforts?.firstOrNull { it.id == e }?.let { Text("  " + it.name, color = Dim, fontSize = 14.5.sp, maxLines = 1) }
                     } }
                 } else Spacer(Modifier.weight(1f))
+                Round(Icons.Outlined.Mic, L("Speak")) {
+                    runCatching { speak.launch(android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                        .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)) }
+                        .onFailure { Toast.makeText(ctx, L("This phone has no speech typing"), Toast.LENGTH_SHORT).show() }
+                }
                 if (to.working && kind != "duet") Round(Icons.Outlined.Stop, L("Stop")) { to.stop() }
                 val can = (text.isNotBlank() || files.isNotEmpty()) && !(kind == "chat" && to.working) && !(kind == "code" && fresh && (env.isEmpty() || t.loading))
                 if (can || !to.working) Box(Modifier.size(44.dp).clip(CircleShape).background(if (can) Color.White else Color(0xFF1E1E1E)).combinedClickable(onLongClick = { if (kind != "duet") later = true }) {
@@ -682,6 +705,7 @@ private fun ItemView(t: ClaudeTalk, x: ClaudeItem, app: ClaudeApp, quote: (Strin
                 if (open && x.text.isNotBlank()) Text(x.text, Modifier.padding(start = 26.dp, top = 6.dp), color = Dim, fontSize = 14.sp, lineHeight = 20.sp, fontStyle = FontStyle.Italic)
             } }
         is ClaudeItem.Doc -> ArtifactCard(x.title, x.kind, x.body)
+        is ClaudeItem.Seen -> Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) { x.files.forEach { FileThumb(it, 120) } }
         is ClaudeItem.Work -> WorkView(x, t.working && t.items.lastOrNull { it !is ClaudeItem.Said || !it.waiting }?.id == x.id)
         is ClaudeItem.Note -> Text(x.text, Modifier.fillMaxWidth().padding(vertical = 2.dp), color = if (x.bad) Color(0xFFFF9C9C) else Dim, fontSize = 13.5.sp)
         is ClaudeItem.Ask -> Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Card).border(1.dp, Warn.copy(alpha = 0.5f), RoundedCornerShape(20.dp)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
