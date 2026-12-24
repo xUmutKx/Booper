@@ -206,6 +206,8 @@ fun ClaudeHome(accId: String) {
     var find by rememberSaveable { mutableStateOf<String?>(null) }
     var usage by remember { mutableStateOf(false) }
     var switch by remember { mutableStateOf(false) }
+    var naming by remember { mutableStateOf<String?>(null) }
+    AccountEditor(naming) { naming = null }
     var menu by remember { mutableStateOf<ClaudeRow?>(null) }
     var acting by remember { mutableStateOf<Pair<ClaudeRow, String>?>(null) }
     val others = ClaudeJoin.others(accId)
@@ -223,7 +225,8 @@ fun ClaudeHome(accId: String) {
             Spacer(Modifier.weight(1f))
             // one tap on a face brings that account to the front
             if (others.isNotEmpty()) (ClaudeJoin.others("").map { it.id }).forEach { a ->
-                Box(Modifier.clip(CircleShape).border(2.dp, if (a == accId) Color.White else Color.Transparent, CircleShape).clickable { if (a != accId) Nav.replace(Screen.Claude(a)) }.padding(4.dp)) { AccountFace(a, 30) }
+                // a tap on the one already chosen, or a long press on any: its name and picture
+                Box(Modifier.clip(CircleShape).border(2.dp, if (a == accId) Color.White else Color.Transparent, CircleShape).combinedClickable(onLongClick = { naming = a }) { if (a != accId) Nav.replace(Screen.Claude(a)) else naming = a }.padding(4.dp)) { AccountFace(a, 30) }
             }
             Round(Icons.Outlined.Search, L("Search"), find != null) { find = if (find == null) "" else null }
             Round(Icons.Outlined.DataUsage, L("Usage")) { usage = true }
@@ -269,7 +272,10 @@ fun ClaudeHome(accId: String) {
             // the other accounts' below, so that both are in one list with the chosen one first
             if (!shelf && (tab == "chat" || tab == "code")) others.forEach { a ->
                 val o = ClaudeApp.of(a.id)
-                val theirs = (if (tab == "chat") o.chats.filter { it.id !in o.away } else o.sessions).filter { r -> find.isNullOrBlank() || r.title.contains(find!!, true) || r.sub.contains(find!!, true) }
+                // one that is merged with a conversation listed above is already there
+                val mine = (if (tab == "chat") app.chats else app.sessions).mapTo(HashSet()) { it.id }
+                val theirs = (if (tab == "chat") o.chats.filter { it.id !in o.away } else o.sessions).filter { r -> (find.isNullOrBlank() || r.title.contains(find!!, true) || r.sub.contains(find!!, true)) &&
+                    ClaudeJoin.of(a.id, r.kind, r.id).let { j -> j == null || j.acc != accId || j.id !in mine } }
                 if (theirs.isNotEmpty()) item(key = "who" + a.id) { Row(Modifier.padding(start = 12.dp, top = 18.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) { AccountFace(a.id, 22); Spacer(Modifier.width(8.dp)); Text(ClaudeJoin.name(a.id), color = Dim, fontSize = 13.5.sp) } }
                 items(theirs, key = { a.id + it.id }) { r -> Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).clickable { Nav.push(Screen.ClaudeTalk(a.id, r.kind, r.id, r.org)) }.padding(horizontal = 14.dp, vertical = 11.dp)) {
                     Text(r.title.ifBlank { "Claude" }, color = Color.White, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
