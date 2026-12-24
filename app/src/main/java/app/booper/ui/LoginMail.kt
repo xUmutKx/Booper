@@ -55,17 +55,18 @@ private fun read(subject: String, text: String, html: String): Read {
 
 /** Under a sign-in page: the mail that has just come, so that its code or link can be used without leaving the page. */
 @Composable
-internal fun LoginMail(accId: String) {
+internal fun LoginMail(accId: String, all: Boolean = false) {
     val accounts = remember { MailStore.accounts() }
     var mails by remember { mutableStateOf<List<Came>>(emptyList()) }
-    var open by remember { mutableStateOf(true) }
+    var open by remember(all) { mutableStateOf(true) }
     var picked by remember { mutableStateOf<Came?>(null) }
     var shown by remember { mutableStateOf<Read?>(null) }
     val boxes = remember { HashMap<String, MailBox>() }
-    val since = remember { System.currentTimeMillis() - 30 * 60_000L }
+    // the box opened from the top shows what is there; the strip below only what has just come
+    val since = if (all) 0L else remember { System.currentTimeMillis() - 30 * 60_000L }
     val clip = LocalClipboardManager.current; val ctx = LocalContext.current; val scope = rememberCoroutineScope()
     DisposableEffect(Unit) { onDispose { boxes.values.toList().forEach { b -> Thread { runCatching { b.close() } }.start() } } }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(all) {
         val found = HashMap<String, List<MailHead>>()
         val imaps = HashMap<String, ImapSession>()
         try {
@@ -78,11 +79,11 @@ internal fun LoginMail(accId: String) {
                         found[user] = if (a == null || a.page >= 0) GmailPage.unread(a?.page ?: 0)?.takeIf { user.isBlank() || it.user.equals(user, true) }?.let { MailWatch.heads(it) }.orEmpty()
                         else withContext(Dispatchers.IO) {
                             val s = imaps[user] ?: ImapSession(a.imap, a.user, a.pass).also { it.connect(); imaps[user] = it }
-                            try { s.page("INBOX", 0, 8).first } catch (e: Exception) { imaps.remove(user); s.close(); throw e }
+                            try { s.page("INBOX", 0, 20).first } catch (e: Exception) { imaps.remove(user); s.close(); throw e }
                         }
                     }
                 }
-                mails = found.flatMap { (u, l) -> l.filter { it.date >= since }.map { Came(u, it) } }.sortedByDescending { it.head.date }.take(3)
+                mails = found.flatMap { (u, l) -> l.filter { it.date >= since }.map { Came(u, it) } }.sortedByDescending { it.head.date }.take(if (all) 20 else 3)
                 delay(3000)
             }
         } finally { imaps.values.forEach { s -> Thread { runCatching { s.close() } }.start() } }
@@ -112,7 +113,7 @@ internal fun LoginMail(accId: String) {
             Text(mails.firstOrNull()?.let { it.head.from + ": " + it.head.subject } ?: L("Waiting for mail"), Modifier.weight(1f), color = Color.White, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Icon(if (open) Icons.Outlined.ExpandMore else Icons.Outlined.ExpandLess, null, tint = Color.White)
         }
-        if (open && mails.isNotEmpty()) Column(Modifier.fillMaxWidth().heightIn(max = 260.dp).verticalScroll(rememberScrollState())) {
+        if (open && mails.isNotEmpty()) Column(Modifier.fillMaxWidth().heightIn(max = if (all) 420.dp else 260.dp).verticalScroll(rememberScrollState())) {
             mails.forEach { c ->
                 val on = picked?.let { it.user == c.user && it.head.uid == c.head.uid } == true
                 Column(Modifier.fillMaxWidth().clickable { pick(c) }.padding(horizontal = 16.dp, vertical = 7.dp)) {

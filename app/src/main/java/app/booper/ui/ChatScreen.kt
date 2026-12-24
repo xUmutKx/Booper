@@ -555,6 +555,8 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
         }
         var bytes = withContext(Dispatchers.IO) { cr.openInputStream(uri)?.use { it.readBytes() } } ?: return@launch
         var outMime = mime
+        // a live photo is a picture with its short video behind it: making the picture small must not drop the video
+        val clip = if (acc?.network == Network.WHATSAPP && mime.startsWith("image/")) withContext(Dispatchers.IO) { liveClip(bytes) } else null
         if (!hd && mime.startsWith("image/") && !mime.contains("gif")) {
             // SD: shrink to 1280px JPEG
             withContext(Dispatchers.IO) {
@@ -566,7 +568,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                     val k = 1280f / maxOf(bmp.width, bmp.height)
                     val sm = if (k < 1f) android.graphics.Bitmap.createScaledBitmap(bmp, (bmp.width * k).toInt(), (bmp.height * k).toInt(), true) else bmp
                     val os = java.io.ByteArrayOutputStream(); sm.compress(android.graphics.Bitmap.CompressFormat.JPEG, 78, os)
-                    if (os.size() < bytes.size) { bytes = os.toByteArray(); outMime = "image/jpeg" }
+                    if (os.size() + (clip?.size ?: 0) < bytes.size) { bytes = os.toByteArray() + (clip ?: ByteArray(0)); outMime = "image/jpeg" }
                 }
             }
         }
@@ -2578,4 +2580,16 @@ private fun doubleTap(msg: Message, chatKey: String, reply: () -> Unit): (() -> 
         "copy" -> ({ clip.setText(androidx.compose.ui.text.AnnotatedString(msg.text)) })
         else -> null
     }
+}
+
+/** The video inside a motion photo (a JPEG with an MP4 behind it), as the sending side looks for it (motion.go). */
+private fun liveClip(b: ByteArray): ByteArray? {
+    if (b.size < 64 || b[0] != 0xFF.toByte() || b[1] != 0xD8.toByte()) return null
+    fun four(at: Int) = String(b, at, 4, Charsets.ISO_8859_1)
+    for (i in 8..b.size - 12) {
+        if (b[i] != 'f'.code.toByte() || four(i) != "ftyp") continue
+        val size = (0 until 4).fold(0) { n, k -> (n shl 8) or (b[i - 4 + k].toInt() and 255) }
+        if (size in 16..64 && four(i + 4) in listOf("isom", "iso2", "mp41", "mp42", "avc1", "qt  ")) return b.copyOfRange(i - 4, b.size)
+    }
+    return null
 }

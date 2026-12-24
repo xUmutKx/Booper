@@ -645,6 +645,7 @@ fun WebScreen(accId: String, title: String = "") {
     val before = remember(accId) { loggedIn }
     LaunchedEffect(loggedIn) { if (loggedIn && !before && title.isBlank() && acc.network in aiSites) { kotlinx.coroutines.delay(1200); if (Nav.stack.lastOrNull().let { it == Screen.Login(accId, true) || it == Screen.Login(accId) || it == Screen.Web(accId) }) Nav.replace(aiHome(acc.network, accId)) } }
     var refused by remember(accId) { mutableStateOf(false) }
+    var box by remember(accId) { mutableStateOf(false) }
     val google = acc.network == Network.GEMINI_WEB
     if (!loggedIn && acc.network in aiSites) LaunchedEffect(accId) { while (true) { kotlinx.coroutines.delay(1000); val u = Engine.session(accId)?.web?.url.orEmpty(); refused = "accounts.google.com" in u && ("/rejected" in u || "disallowed_useragent" in u) } }
     LaunchedEffect(loggedIn) { if (loggedIn && Engine.isMobile(accId)) { kotlinx.coroutines.delay(1500); Engine.toggleMobile(accId) } }
@@ -656,6 +657,8 @@ fun WebScreen(accId: String, title: String = "") {
                 Text(title.ifBlank { acc.name }, fontSize = 18.sp, maxLines = 1)
                 Text(status[accId] ?: "", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            // the mail, for a code or a link, without leaving the page
+            IconButton({ box = !box }) { Icon(Icons.Outlined.Mail, L("Mail"), tint = if (box) MaterialTheme.colorScheme.primary else androidx.compose.material3.LocalContentColor.current) }
             IconButton({ Engine.reload(accId) }) { Icon(Icons.Outlined.Refresh, null) }
         }
         if (loggedIn && title.isBlank()) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFF16C47F)).clickable { if (acc.network in aiSites) Nav.replace(aiHome(acc.network, accId)) else Nav.home() }.padding(14.dp)) {
@@ -667,7 +670,7 @@ fun WebScreen(accId: String, title: String = "") {
             OutlinedButton({ if (Engine.borrowGoogle(accId)) Engine.openPage(accId, "/app?hl=en") else Toast.makeText(ctx, L("No Google account is signed in under Mail on Gmail's own page"), Toast.LENGTH_LONG).show() }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) { Text(L("Use the Google account from Mail")) }
         }
         AndroidView({ c -> FrameLayout(c).also { it.setBackgroundColor(android.graphics.Color.BLACK); Engine.attach(accId, it, ctx) } }, Modifier.weight(1f).fillMaxWidth().background(Color.Black))
-        if (!loggedIn && title.isBlank()) LoginMail(accId)
+        if (box) LoginMail(accId, true) else if (!loggedIn && title.isBlank()) LoginMail(accId)
     }
 }
 
