@@ -235,7 +235,7 @@ fun ClaudeHome(accId: String) {
     BackHandler(find != null) { find = null }
     BackHandler(shelf) { shelf = false }
     LaunchedEffect(app.showProjects) { if (!app.showProjects && tab == "projects") tab = "chat" }
-    Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding().imePadding()) {
+    Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding().imePadding().turnsPages("claude")) {
         OfflineLine()
         Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Round(Icons.AutoMirrored.Outlined.ArrowBack, L("Back")) { Nav.pop() }

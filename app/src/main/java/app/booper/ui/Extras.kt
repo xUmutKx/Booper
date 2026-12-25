@@ -465,7 +465,9 @@ internal fun pageStep(here: String, way: Int, ctx: android.content.Context) {
     val pages = swipePages()
     val now = pages.indexOf(here.ifEmpty { Ui.space })
     if (now < 0) return
-    val to = pages.getOrNull(now + way) ?: return
+    // round and round: after the last comes the first
+    val to = pages[(now + way + pages.size) % pages.size]
+    if (to == here.ifEmpty { Ui.space }) return
     if (to == "inbox" || to == "archive") { if (here.isNotEmpty()) Nav.home(); Ui.searching = false; Ui.query = ""; Ui.selected.clear(); Ui.space = to; return }
     goShortcut(to, ctx) { if (here.isEmpty()) Nav.pushFrom(it, way) else if (to == "claude") { Nav.home(); Nav.pushFrom(it, way) } else Nav.turnTo(it, way) }
 }

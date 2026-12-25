@@ -6,8 +6,6 @@ import android.app.job.JobScheduler
 import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
-import app.booper.data.Prefs
-import app.booper.data.Store
 import app.booper.engine.MailWatch
 import app.booper.engine.Rest
 import kotlinx.coroutines.CoroutineScope
@@ -30,8 +28,8 @@ class MailJob : JobService() {
         fun plan(c: Context) { runCatching { arrange(c) } }
         private fun arrange(c: Context) {
             val js = c.getSystemService(JobScheduler::class.java)
-            // while the chats are kept connected anyway, their service looks for mail too, unless a longer pause was chosen
-            val mail = MailWatch.enabled && !Rest.off(Rest.MAIL) && (MailWatch.minutes > 0 || !Prefs.v.backgroundSync || Store.accounts.value.isEmpty())
+            // also beside the connected chats: their service's own clock stands still while the phone sleeps
+            val mail = MailWatch.enabled && !Rest.off(Rest.MAIL)
             val needed = mail || app.booper.engine.GitWatch.on && !Rest.off(Rest.GIT)
             if (!needed) { js.cancel(ID); return }
             val every = MailWatch.minutes.coerceAtLeast(15) * 60_000L

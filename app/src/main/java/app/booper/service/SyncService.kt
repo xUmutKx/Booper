@@ -219,5 +219,11 @@ class ActionReceiver : BroadcastReceiver() {
 }
 
 class BootReceiver : BroadcastReceiver() {
-    override fun onReceive(c: Context, i: Intent) { if (Rest.all) return; SyncService.start(c); runCatching { Engine.startAll(); app.booper.engine.Streak.tick() } }
+    override fun onReceive(c: Context, i: Intent) {
+        if (Rest.all) return
+        SyncService.start(c); runCatching { Engine.startAll(); app.booper.engine.Streak.tick() }
+        // mail is asked for right here: the phone stays awake until the receiver says it is done
+        val pending = goAsync()
+        Thread { runCatching { kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeoutOrNull(25_000) { app.booper.engine.MailWatch.look(true) } } }; runCatching { pending.finish() } }.start()
+    }
 }

@@ -40,6 +40,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -100,7 +104,7 @@ private class ForumPage(val title: String, val label: String, val kind: String, 
 
 private val presets = listOf(
     "Technopat Sosyal" to "https://www.technopat.net/sosyal/", "DonanımHaber" to "https://forum.donanimhaber.com/", "ShiftDelete" to "https://forum.shiftdelete.net/",
-    "Tamindir" to "https://forum.tamindir.com/", "Mobilism" to "https://forum.mobilism.org/", "Platinmods" to "https://platinmods.com/",
+    "Tamindir" to "https://forum.tamindir.com/", "Mobilism" to "https://forum.mobilism.org/", "Platinmods" to "https://platinmods.com/", "XDA" to "https://xdaforums.com/",
     "R10" to "https://www.r10.net/", "TurkMMO" to "https://forum.turkmmo.com/", "FrmTR" to "https://www.frmtr.com/",
 )
 
@@ -111,7 +115,7 @@ private fun kindOf(site: String): String { val h = hostOf(site); return when {
     h.endsWith("r10.net") -> "r10"
     h.endsWith("mobilism.org") -> "phpbb"
     h.endsWith("frmtr.com") -> "vb"
-    listOf("technopat.net", "shiftdelete.net", "tamindir.com", "platinmods.com", "turkmmo.com").any { h.endsWith(it) } -> "xf"
+    listOf("xdaforums.com", "technopat.net", "shiftdelete.net", "tamindir.com", "platinmods.com", "turkmmo.com").any { h.endsWith(it) } -> "xf"
     else -> Extra.text("forumKind_$h")
 } }
 /** What a forum looks like here: its own colour and its own kind of rows (tree, table, cards, lines, faces). */
@@ -772,7 +776,8 @@ private fun ForumSites(modifier: Modifier) {
             IconButton({ adding = true }) { Icon(Icons.Outlined.Add, L("Add a forum")) }
         }
         val rest = more.filter { m -> list.none { hostOf(it.second) == hostOf(m.second) } }
-        LazyColumn(contentPadding = PaddingValues(bottom = 90.dp)) {
+        val across = androidx.compose.ui.platform.LocalConfiguration.current.let { if (it.screenWidthDp > it.screenHeightDp) 2 else 1 }
+        LazyVerticalGrid(GridCells.Fixed(across), contentPadding = PaddingValues(bottom = 90.dp)) {
             items(list) { s ->
                 Row(Modifier.fillMaxWidth().combinedClickable(onLongClick = { remove = s }) { ForumPlace.path = emptyList(); ForumPlace.search = ""; ForumPlace.feed = ""; ForumPlace.site = s }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     ForumFace(siteIcon(s.second), s.first, 44, s.second)
@@ -782,7 +787,7 @@ private fun ForumSites(modifier: Modifier) {
                     }
                 }
             }
-            if (rest.isNotEmpty()) item { Text(L("Add more"), Modifier.padding(start = 18.dp, top = 16.dp, bottom = 4.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            if (rest.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { Text(L("Add more"), Modifier.padding(start = 18.dp, top = 16.dp, bottom = 4.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             items(rest) { m ->
                 Row(Modifier.fillMaxWidth().clickable { keepSites(list + m) }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     ForumFace(siteIcon(m.second), m.first, 34, m.second)

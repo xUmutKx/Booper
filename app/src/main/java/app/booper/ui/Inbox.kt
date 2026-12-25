@@ -882,7 +882,7 @@ private fun BottomBar(unreadOnly: Boolean, here: String = "") {
                 }
             }
             "claude" -> Box(Modifier.clip(RoundedCornerShape(26.dp)).combinedClickable(onLongClick = { choose = true }) { goShortcut("claude", ctx) { Nav.push(it) } }.padding(horizontal = 13.dp, vertical = 12.dp)) { NetBadge(app.booper.data.Network.CLAUDE_WEB, size = 28.dp) }
-            "settings" -> BarBtn(Icons.Outlined.Settings, false) { Nav.push(Screen.Settings) }
+            "settings" -> BarBtn(Icons.Outlined.Settings, false, onLong = { goShortcut("claude", ctx) { Nav.push(it) } }) { Nav.push(Screen.Settings) }
         } }
     }
 }
@@ -894,8 +894,18 @@ internal fun Tabbed(here: String, content: @Composable () -> Unit) {
     // beside the inbox, or in a window of its own, there already is one, or none is wanted
     val bar = !Nav.wide && !Nav.inBubble && !typing
     Column(Modifier.fillMaxSize().background(Color.Black).imePadding()) {
-        Box(Modifier.weight(1f).fillMaxWidth().let { if (bar) it.consumeWindowInsets(WindowInsets.navigationBars) else it }) { content() }
+        Box(Modifier.weight(1f).fillMaxWidth().let { if (bar) it.consumeWindowInsets(WindowInsets.navigationBars) else it }.turnsPages(here)) { content() }
         if (bar) BottomBar(Ui.filter != "all", here)
+    }
+}
+
+/** A sideways swipe that nothing on the page took for itself goes one page along. */
+@Composable
+internal fun Modifier.turnsPages(here: String): Modifier {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    return pointerInput(here) {
+        var moved = 0f
+        sideways(can = { !Nav.wide }, onStart = { moved = 0f }, onEnd = { if (kotlin.math.abs(moved) > 90.dp.toPx()) pageStep(here, if (moved < 0) 1 else -1, ctx) }) { _, d -> moved += d }
     }
 }
 
