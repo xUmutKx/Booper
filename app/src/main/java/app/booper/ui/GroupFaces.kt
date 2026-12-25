@@ -40,16 +40,17 @@ internal object GroupPages {
 /** Pictures of group members, in full size, asked one after another so that WhatsApp is not flooded. */
 internal object MemberPics {
     val byId = mutableStateMapOf<String, String>()
-    private val asked = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+    /** When a member was asked about without an answer: again after a while, the line may only have been down. */
+    private val asked = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val one = Mutex()
     suspend fun fetch(acc: String, id: String, name: String) {
         if (id.isBlank()) return
         one.withLock {
-            val url = byId[id] ?: if (asked.containsKey(id)) return else withContext(Dispatchers.IO) { Native.memberPic(acc, id) }.also { asked[id] = true; delay(100) }
+            val url = byId[id] ?: if (System.currentTimeMillis() - (asked[id] ?: 0L) < 600_000L) return else withContext(Dispatchers.IO) { Native.memberPic(acc, id) }.also { asked[id] = System.currentTimeMillis(); delay(100) }
             if (url.isBlank()) return
             byId[id] = url
             // the same face stands beside the member's messages
-            Native.senderAvatars[name] = url
+            Native.face(name, url)
         }
     }
 }

@@ -286,8 +286,16 @@ object Native : Listener {
             } to o.optBoolean("readOnly")
         }.onFailure { android.util.Log.w("booper", "readers", it) }.getOrNull()
     }
-    /** Group member name -> profile photo URL. */
-    val senderAvatars = androidx.compose.runtime.mutableStateMapOf<String, String>()
+    /** Group member name -> profile photo URL; kept, so the faces are still there after Booper was closed. */
+    val senderAvatars = androidx.compose.runtime.mutableStateMapOf<String, String>().also { m ->
+        runCatching { faceStore().all.forEach { (k, v) -> if (v is String) m[k] = v } }
+    }
+    private fun faceStore() = Engine.appContext().getSharedPreferences("booper_faces", 0)
+    fun face(name: String, url: String) {
+        if (name.isBlank() || url.isBlank() || senderAvatars[name] == url) return
+        senderAvatars[name] = url
+        runCatching { faceStore().edit().putString(name, url).apply() }
+    }
     private var lastTyping = 0L
     fun typing(key: String, on: Boolean) {
         val t = System.currentTimeMillis()
@@ -921,7 +929,7 @@ object Native : Listener {
                 (if (older[k] == null) Store.linked(k).filter { older[it] == 1 } else listOf(k)).forEach { olderCame(it, st) }
             }
             "media" -> { Engine.mediaVersion.value++; io.launch { videoCover(o.optString("key")); toGallery(o.optString("key")) } }
-            "senderAvatar" -> { val n = o.optString("name"); val u = o.optString("url"); if (n.isNotBlank() && u.isNotBlank()) { senderAvatars[Contacts.name(n)] = u; senderAvatars[n] = u } }
+            "senderAvatar" -> { val n = o.optString("name"); val u = o.optString("url"); if (n.isNotBlank() && u.isNotBlank()) { face(Contacts.name(n), u); face(n, u) } }
             "avatar" -> Store.setChatField("$acc|${o.getString("chat")}") { it.copy(avatar = o.getString("url").ifBlank { null }) }
             "title" -> o.optString("title").takeIf { it.isNotBlank() }?.let { t -> Store.setChatField("$acc|${o.getString("chat")}") { it.copy(title = t) } }
             "star" -> Store.starred("$acc|${o.getString("chat")}", o.getString("id"), o.optBoolean("on"))
