@@ -2614,18 +2614,11 @@ private fun CallDialog(key: String, onDismiss: () -> Unit) {
                 CallRow(Icons.Outlined.Call, L("Phone call")) {
                     onDismiss(); runCatching { ctx.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:+$phone")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                 }
-            } else if (acc?.network == Network.TELEGRAM && !Store.isCrowd(key)) {
+            } else if (WebCallActivity.can(key)) {
                 CallRow(Icons.Outlined.Call, L("Voice call")) { onDismiss(); app.booper.engine.Calls.start(ctx, key, false) }
                 CallRow(Icons.Outlined.Videocam, L("Video call")) { onDismiss(); app.booper.engine.Calls.start(ctx, key, true) }
             } else if (acc?.network?.kind == Kind.WEB) {
                 CallRow(Icons.Outlined.Call, L("Call")) { onDismiss(); Engine.call(key) }
-            } else if (acc?.network == Network.INSTAGRAM && !Store.isCrowd(key)) {
-                CallRow(Icons.Outlined.Call, L("Call in Instagram")) {
-                    onDismiss()
-                    val to = Uri.parse("https://www.instagram.com/direct/t/" + key.substringAfter('|') + "/")
-                    runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, to).setPackage("com.instagram.android").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                        .onFailure { Toast.makeText(ctx, L("Instagram is not installed"), Toast.LENGTH_SHORT).show() }
-                }
             } else Text(L("Calls open in the official app"), Modifier.padding(horizontal = 18.dp, vertical = 13.dp), color = Color.White, fontSize = 15.sp)
         }
     }

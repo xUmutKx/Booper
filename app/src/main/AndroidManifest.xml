@@ -53,6 +53,8 @@
         <activity android:name=".ui.CallActivity" android:exported="false" android:theme="@style/Theme.Booper" android:launchMode="singleTask" android:supportsPictureInPicture="true" android:resizeableActivity="true"
             android:taskAffinity="app.booper.call" android:screenOrientation="portrait" android:showWhenLocked="true" android:turnScreenOn="true"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode|density"/>
+        <activity android:name=".ui.WebCallActivity" android:exported="false" android:theme="@style/Theme.Booper" android:launchMode="singleTask" android:taskAffinity="app.booper.webcall" android:excludeFromRecents="false"
+            android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode|density"/>
         <activity android:name=".ui.BubbleActivity" android:exported="false" android:theme="@style/Theme.Booper"
             android:windowSoftInputMode="adjustResize" android:allowEmbedded="true" android:resizeableActivity="true" android:documentLaunchMode="always"/>
         <activity-alias android:name=".IconDefault" android:targetActivity=".ui.MainActivity" android:exported="true"

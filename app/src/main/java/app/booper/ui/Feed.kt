@@ -389,7 +389,11 @@ private suspend fun bearer(path: String): String? {
 /** Several Reddit JSON pages at once, asked by one signed-in page; null for the ones it did not get. */
 @android.annotation.SuppressLint("SetJavaScriptEnabled")
 private suspend fun webJsons(paths: List<String>): List<String?> {
-    val got = plain(paths.first()) ?: bearer(paths.first()) ?: return webAll(paths)
+    if (paths.any { RedditWeb.only(it) }) return kotlinx.coroutines.coroutineScope { paths.map { p -> async { runCatching { redditGet(p) }.getOrNull() } }.map { it.await() } }
+    val got = plain(paths.first()) ?: bearer(paths.first()) ?: return if (paths.all { RedditWeb.knows(it) }) {
+        val l = kotlinx.coroutines.coroutineScope { paths.map { p -> async { RedditWeb.get(p) } }.map { it.await() } }
+        if (l.any { it != null }) l else webAll(paths)
+    } else webAll(paths)
     val rest = kotlinx.coroutines.coroutineScope { paths.drop(1).map { p -> async { plain(p) ?: bearer(p) } }.map { it.await() } }
     val all = listOf<String?>(got) + rest
     val missing = paths.indices.filter { all[it] == null }
@@ -426,8 +430,14 @@ private suspend fun webAll(paths: List<String>): List<String?> = withContext(Dis
 /** One Reddit JSON page: the web session first when there is one (it shows what the site shows), else the official API. */
 private suspend fun redditGet(path: String): String {
     val session = "reddit_session" in redditCookie()
+    if (RedditWeb.only(path)) return RedditWeb.get(path) ?: error(L("Reddit did not answer"))
     // an answer without data is a refusal: then the API gets its chance
     if (session) (plain(path) ?: bearer(path))?.let { return it }
+    // the site itself, out of sight: also signed out, and without any key
+    if (RedditWeb.knows(path) && (session || rp("redditId").isBlank())) {
+        RedditWeb.get(path)?.let { return it }
+        if (!session) error(L("Reddit did not answer"))
+    }
     if (session) runCatching { val t = webJson("https://old.reddit.com/$path"); if (t.startsWith("[") || "\"data\"" in t) return t }
     return withContext(Dispatchers.IO) {
         val tok = redditToken()
@@ -487,7 +497,7 @@ private suspend fun redditPage(after: String, sort: String, query: String, nsfwO
 }
 
 private suspend fun redditListed(after: String, sort: String, query: String, nsfwOnly: Boolean, from: HomeFeed?): Pair<List<FeedPost>, String> {
-    if (redditCookie().isBlank() && withContext(Dispatchers.IO) { redditToken() } == null) return emptyList<FeedPost>() to ""
+    if (redditAcc() == null) return emptyList<FeedPost>() to ""
     val word = query.trim().removePrefix("/")
     // the home feed holds only what you joined; the NSFW one only the NSFW subreddits you joined, never a search across Reddit
     if (word.isBlank()) return (from ?: HomeFeed()).page(after.isBlank(), sort, nsfwOnly)
@@ -633,7 +643,7 @@ internal class HomeFeed {
             queue.clear(); had.clear(); started = true
             mine.filter { !nsfwOnly || it.value }.keys.shuffled().chunked(6).forEach { queue.add(Part(it)) }
         }
-        val now = (0 until minOf(6, queue.size)).map { queue.removeFirst() }
+        val now = (0 until minOf(if (RedditWeb.inUse) 2 else 6, queue.size)).map { queue.removeFirst() }
         if (now.isEmpty()) return emptyList<FeedPost>() to ""
         val stages = (listOf((if (sort == "best") "hot" else sort) to "day", "top" to "week", "top" to "month", "top" to "year") + if (sort == "top") listOf("top" to "all") else emptyList())
             .let { l -> val from = if (sort == "top") l.indexOfFirst { it.second == topSpan("day") }.coerceAtLeast(0) else 0; l.drop(from) }

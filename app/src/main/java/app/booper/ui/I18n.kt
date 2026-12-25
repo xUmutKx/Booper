@@ -845,6 +845,8 @@ private val TR: Map<String, String> = hashMapOf(
     "Comments" to "Yorumlar",
     "Add another account" to "Başka hesap ekle",
     "Close mail" to "Postayı kapat",
+    "End the call" to "Aramayı bitir",
+    "Sign in here once, then calls start from Booper" to "Buraya bir kez giriş yap, sonra aramalar Booper'dan başlar",
     "Split the text" to "Metni böl",
     "Split" to "Böl",
     "Number of parts" to "Kaç parça",

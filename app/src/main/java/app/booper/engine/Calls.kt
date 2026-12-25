@@ -16,8 +16,8 @@ import app.booper.data.Store
 import app.booper.ui.L
 
 /**
- * Starts a call at once. WhatsApp calls run in Booper itself (see [Voip]). WhatsApp and Telegram also put a "call" entry on the contacts they know; opening that entry rings
- * without another tap. The call itself runs in their app, no other app is let into it.
+ * Starts a call at once. WhatsApp calls run in Booper itself (see [Voip]). Telegram and Instagram calls run on their
+ * websites, also in Booper (see [app.booper.ui.WebCallActivity]). WhatsApp puts a "call" entry on the contacts it knows; opening that entry rings in its app.
  */
 object Calls {
     private fun installed(c: Context, p: String) = runCatching { c.packageManager.getPackageInfo(p, 0) }.isSuccess
@@ -30,10 +30,10 @@ object Calls {
     fun start(c: Context, key: String, video: Boolean) {
         val net = Store.account(key.substringBefore('|'))?.network
         if (Store.isCrowd(key)) { toast(c, L("Calls open in the official app")); return }
-        val here = if (net == Network.TELEGRAM || net?.kind == Kind.WEB) null else Voip.target(key)
+        val here = if (net == Network.TELEGRAM || net == Network.INSTAGRAM || net?.kind == Kind.WEB) null else Voip.target(key)
         if (here != null) { CallActivity.call(c, here, video); return }
         when {
-            net == Network.TELEGRAM -> telegram(c, key, video)
+            app.booper.ui.WebCallActivity.can(key) -> app.booper.ui.WebCallActivity.call(c, key, video)
             net?.kind == Kind.WEB -> Engine.call(key)
             number(key) != null -> whatsApp(c, number(key)!!, video)
             else -> toast(c, L("Calls open in the official app"))
@@ -66,14 +66,5 @@ object Calls {
         if (entry(c, "vnd.android.cursor.item/vnd.$pkg." + (if (video) "video.call" else "voip.call"), listOf("$n@s.whatsapp.net"), pkg)) return
         toast(c, L("Save this number in your contacts to call in one step"))
         runCatching { c.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$n")).setPackage(pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-    }
-    private fun telegram(c: Context, key: String, video: Boolean) {
-        val pkg = listOf("org.telegram.messenger", "org.telegram.messenger.web").firstOrNull { installed(c, it) }
-        if (pkg == null) { toast(c, L("Telegram is not installed")); return }
-        if (!may(c)) return
-        val id = key.substringAfter('|').filter { it.isDigit() }
-        if (entry(c, "vnd.android.cursor.item/vnd.org.telegram.messenger.android.call" + if (video) ".video" else "", listOf(id), pkg)) return
-        toast(c, L("Save this number in your contacts to call in one step"))
-        runCatching { c.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("tg://openmessage?user_id=$id")).setPackage(pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
 }
