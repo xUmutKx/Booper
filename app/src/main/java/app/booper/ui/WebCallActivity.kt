@@ -94,6 +94,7 @@ class WebCallActivity : ComponentActivity() {
         }
         runCatching { Engine.cookies(accId).setAcceptThirdPartyCookies(w, true) }
         w.webViewClient = object : WebViewClient() {
+            override fun onReceivedError(v: WebView, r: WebResourceRequest, e: android.webkit.WebResourceError) = v.trouble(r, e)
             override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest) = r.url.scheme != "https"
             override fun onRenderProcessGone(v: WebView, d: android.webkit.RenderProcessGoneDetail): Boolean { finish(); return true }
         }
