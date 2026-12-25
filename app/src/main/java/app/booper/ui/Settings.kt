@@ -268,7 +268,7 @@ fun SettingsScreen() {
             item { MenuRow(Icons.Outlined.Download, L("Restore backup")) { backupIn.launch(arrayOf("application/zip", "*/*")) } }
         }
         item { MenuRow(Icons.Outlined.BugReport, L("Crash log"), sub = L("View, copy or share error logs")) { Nav.push(Screen.CrashLog) } }
-        item { MenuRow(Icons.Outlined.Info, L("About"), sub = "Booper ${BuildConfig.VERSION_NAME} · GPL-3.0") { Nav.push(Screen.About) } }
+        item { MenuRow(Icons.Outlined.Info, L("About"), sub = "Booper ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · GPL-3.0") { Nav.push(Screen.About) } }
     }
     if (lang) AlertDialog(onDismissRequest = { lang = false }, confirmButton = { TextButton({ lang = false }) { Text(L("Close")) } }, title = { Text(L("Language")) }, text = {
         Column { listOf(L("System"), "English", "Türkçe").forEachIndexed { i, n ->
@@ -1512,7 +1512,7 @@ fun AboutScreen() {
         item {
             Column(Modifier.padding(26.dp)) {
                 Text("Booper", fontSize = 34.sp, fontWeight = FontWeight.Bold)
-                Text(L("Version") + " ${BuildConfig.VERSION_NAME}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(L("Version") + " ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(Native.version(), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
                 Spacer(Modifier.height(16.dp))
                 Text(L("A free and open source (GPL-3.0) unified messenger that runs entirely on your phone: no server, no Google Play Services. WhatsApp, Telegram, Instagram, Signal and Discord connect natively through an in-app Go core; networks without any open protocol run in a hidden session behind the same native UI. Not affiliated with Beeper."))
