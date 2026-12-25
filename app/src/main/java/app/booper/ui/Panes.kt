@@ -194,7 +194,7 @@ fun Modifier.paneSource(screen: Screen, name: String, tap: () -> Unit, long: () 
 }
 
 /** Pictures, videos, maps and two chats at once cover everything. */
-private fun covers(s: Screen) = s is Screen.MediaView || s is Screen.Gallery || s is Screen.Video || s is Screen.PhotoStack || s is Screen.Place || s is Screen.Split
+private fun covers(s: Screen) = s is Screen.MediaView || s is Screen.Face || s is Screen.Gallery || s is Screen.Video || s is Screen.PhotoStack || s is Screen.Place || s is Screen.Split
 
 /** The columns, with bars between them that can be dragged; a tap on a bar offers to close or swap. */
 @Composable

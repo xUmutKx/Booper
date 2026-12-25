@@ -858,6 +858,7 @@ private val TR: Map<String, String> = hashMapOf(
     "Comments" to "Yorumlar",
     "Add another account" to "Başka hesap ekle",
     "Close mail" to "Postayı kapat",
+    "No profile photo, or it is hidden from you" to "Profil fotoğrafı yok ya da senden gizli",
     "Live photo" to "Canlı fotoğraf",
     "This connection does not find the site. The internet may be off, or the network or its DNS blocks the site." to "Bu bağlantı siteyi bulamıyor. İnternet kapalı olabilir ya da ağ veya DNS siteyi engelliyor.",
     "The site does not answer on this connection." to "Site bu bağlantıda cevap vermiyor.",

@@ -241,6 +241,7 @@ import app.booper.engine.Engine
 import app.booper.engine.Split
 import app.booper.engine.Notifier
 import app.booper.service.ActionReceiver
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -406,7 +407,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     LaunchedEffect(key) { withContext(Dispatchers.IO) { Native.loadPeople(key) }; Native.nameOld(key.substringBefore('|'), key) }
     LaunchedEffect(key, msgs.lastOrNull()?.id) { ttAhead(msgs.takeLast(40).flatMap { m -> m.media.map { it.src } }.filter { "tiktok.com" in it }.reversed()) }
     // a chat that is sliding out must not take this back
-    SideEffect { if (Engine.visibleChat == null || Engine.visibleChat == key) Ui.chatKey = key }
+    SideEffect { if (bubble || Engine.visibleChat == null || Engine.visibleChat == key) Ui.chatKey = key }
     var attach by remember { mutableStateOf(false) }
     // "Gallery" makes the pictures under the buttons tall instead of opening another screen
     var bigGrid by remember(attach) { mutableStateOf(false) }
@@ -509,13 +510,13 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     // beside the open list the words of the whole app would change: only the keyboard follows there
     if (!quick && !split && !Nav.wide) DisposableEffect(m.lang) { chatLang = m.lang; onDispose { chatLang = "" } }
     DisposableEffect(key) {
-        Engine.visibleChat = key
+        if (!bubble) Engine.visibleChat = key
         Engine.openChat(key)
         Store.linked(key).forEach { k -> if (k != key) { Engine.openChat(k); Engine.closeChat(k) } }
         Engine.seen(key, keepNotice = bubble)
         onDispose {
             // with two panes the next chat is already open by now
-            Engine.leftChat(key)
+            if (!bubble) Engine.leftChat(key)
             Voice.stop()
             Store.editMeta(key) { it.copy(lastSeenMsg = Store.messages.value[key]?.lastOrNull()?.id ?: it.lastSeenMsg) }
             Engine.closeChat(key)
@@ -524,7 +525,17 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     }
     // back from another app: what came in the meantime is read now (a locked app takes this screen away first)
     val front by Engine.front.collectAsState()
-    LaunchedEffect(key, front > 0) { if (front > 0) { kotlinx.coroutines.delay(400); if (Engine.isOpen(key)) Engine.seen(key, keepNotice = bubble) } }
+    if (bubble) DisposableEffect(key, recLife) {
+        fun fold() = Engine.bubbleUp.update { it - key }
+        val o = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) Engine.bubbleUp.update { it + key } else if (e == androidx.lifecycle.Lifecycle.Event.ON_PAUSE) fold()
+        }
+        recLife.lifecycle.addObserver(o)
+        onDispose { recLife.lifecycle.removeObserver(o); fold() }
+    }
+    val up by Engine.bubbleUp.collectAsState()
+    val here = if (bubble) key in up else remember(front, up) { Engine.isOpen(key) }
+    LaunchedEffect(key, here) { if (here) { kotlinx.coroutines.delay(400); if (Engine.isOpen(key)) Engine.seen(key, keepNotice = bubble) } }
     var newBelow by remember { mutableStateOf(0) }
     // unread messages that mention me, the oldest first: those waiting when the chat was opened and what comes meanwhile
     val mentions = remember(key) { androidx.compose.runtime.mutableStateListOf<String>() }
@@ -1413,7 +1424,7 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
         Box(Modifier.padding(start = 6.dp, top = 14.dp).size(28.dp).clip(CircleShape).background(Color.Black)
             // the coloured ring only stands in for a missing picture
             .then(if (Native.senderAvatars[nm] == null) Modifier.border(1.dp, nameColor(nm).copy(alpha = 0.8f), CircleShape) else Modifier)
-            .clickable { openPerson(chatKey.substringBefore('|'), nm, group = chatKey, msg = msg.id) }, contentAlignment = Alignment.Center) {
+            .clickable { Nav.push(Screen.Face(chatKey.substringBefore('|'), nm, group = chatKey, msg = msg.id)) }, contentAlignment = Alignment.Center) {
             Text(nm.trimStart('~', '+', ' ').take(1).uppercase().ifBlank { "?" }, fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.Bold)
             Native.senderAvatars[nm]?.let { AsyncImage(it, null, Modifier.fillMaxSize().clip(CircleShape), contentScale = ContentScale.Crop) }
         }
@@ -1875,16 +1886,16 @@ fun ChatInfoScreen(key: String, from: Screen.Person? = null) {
         item { Row(Modifier.fillMaxWidth().padding(10.dp)) { IconButton({ Nav.pop() }) { Icon(Icons.Outlined.Close, null, Modifier.size(24.dp)) } } }
         item {
             Box {
-                val avs = if (mv >= 0) c?.avatarSrc() else null
+                val avs = (if (mv >= 0) c?.avatarSrc() else null) ?: from?.let { MemberPics.byId[it.id] ?: Native.senderAvatars[it.name] }
                 // the small picture is there at once; the sharp one is asked for and lies itself over it
                 var large by remember(key) { mutableStateOf<String?>(null) }
                 LaunchedEffect(key) {
                     if (c?.group != true && (acc?.network == Network.WHATSAPP || acc?.network == Network.TELEGRAM) && Engine.avatarOverride(key) == null)
-                        large = withContext(Dispatchers.IO) { runCatching { org.json.JSONObject(Native.personCard(acc.id, from?.group.orEmpty(), from?.msg.orEmpty(), from?.id?.ifBlank { null } ?: key.substringAfter('|'), c?.title.orEmpty())).optString("pic") }.getOrNull() }?.takeIf { it.isNotBlank() }
+                        large = largeFace(Screen.Face(acc.id, from?.name ?: c?.title.orEmpty(), from?.id?.ifBlank { null } ?: key.substringAfter('|'), from?.group.orEmpty(), from?.msg.orEmpty()))
                 }
                 Box(Modifier.clip(CircleShape).clickable {
                     // all photos: the ones chosen here, then the network's own
-                    val l = (Engine.photos(key) + listOfNotNull(large ?: c?.avatar)).distinct().map { GalleryItem(it, Engine.mediaFile(it)?.let { x -> Engine.isClip(x) } == true) }
+                    val l = (Engine.photos(key) + listOfNotNull(large ?: c?.avatar ?: avs)).distinct().map { GalleryItem(it, Engine.mediaFile(it)?.let { x -> Engine.isClip(x) } == true) }
                     if (l.isNotEmpty()) Nav.push(Screen.Gallery(l, 0)) else dlg = if (c?.group == true) "icon" else "face"
                 }) {
                     if (c?.group == true && avs == null) GroupHead(c.key, 88.dp) else Avatar(avs, c?.name() ?: "", 88.dp, badge = false)
@@ -1952,7 +1963,7 @@ fun ChatInfoScreen(key: String, from: Screen.Person? = null) {
                 items(gPeople.filter { pq.isBlank() || it.name.contains(pq, true) || it.phone.contains(pq) }) { gp ->
                     val nm = if (gp.me) L("You") else gp.name; val ph = gp.phone; val adm = gp.admin
                     Row(Modifier.fillMaxWidth().clickable(enabled = !gp.me) { openPerson(acc?.id.orEmpty(), gp.name, gp.id, gp.phone, key, gp.admin, gAdmin) }.padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        MemberFace(acc?.id.orEmpty(), gp.id, gp.name, 40, nameColor(nm))
+                        Box(Modifier.clip(CircleShape).clickable(enabled = !gp.me) { Nav.push(Screen.Face(acc?.id.orEmpty(), gp.name, gp.id, key)) }) { MemberFace(acc?.id.orEmpty(), gp.id, gp.name, 40, nameColor(nm)) }
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(nm, fontSize = 16.sp); if (ph.isNotBlank() && ph != nm.removePrefix("+")) Text("+$ph", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)

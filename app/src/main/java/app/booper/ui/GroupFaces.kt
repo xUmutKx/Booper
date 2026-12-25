@@ -1,5 +1,11 @@
 package app.booper.ui
 
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -87,5 +93,32 @@ internal fun GroupFacesFor(key: String) {
             val o = ps.getJSONObject(i)
             MemberPics.fetch(acc.id, o.optString("id"), app.booper.engine.Contacts.name(o.optString("name").ifBlank { "+" + o.optString("phone") }))
         }
+    }
+}
+
+/** The large picture of a member, asked for under every id WhatsApp has for them; once more after a while when the line was down. */
+internal suspend fun largeFace(p: Screen.Face): String? {
+    for (wait in longArrayOf(0, 2500, 6000)) {
+        delay(wait)
+        val got = withContext(Dispatchers.IO) {
+            runCatching { org.json.JSONObject(Native.personCard(p.accId, p.group, p.msg, p.id, p.name)).optString("pic") }.getOrDefault("").ifBlank { if (p.id.isBlank()) "" else Native.memberPic(p.accId, p.id) }
+        }
+        if (got.isNotBlank()) { if (got.startsWith("http")) { if (p.id.isNotBlank()) MemberPics.byId[p.id] = got; Native.face(p.name, got) }; return got }
+    }
+    return null
+}
+
+/** A profile picture on the whole screen: the small one at once, the large one in its place as soon as it is there. */
+@Composable
+internal fun FaceScreen(p: Screen.Face) {
+    val small = remember(p) { MemberPics.byId[p.id] ?: Native.senderAvatars[p.name] }
+    var pic by remember(p) { mutableStateOf(small) }
+    var looking by remember(p) { mutableStateOf(true) }
+    LaunchedEffect(p) { largeFace(p)?.let { pic = it }; looking = false }
+    val now = pic
+    if (now != null) androidx.compose.runtime.key(now) { GalleryScreen(listOf(GalleryItem(now, false)), 0) }
+    else Box(Modifier.fillMaxSize().background(Color.Black).clickable { Nav.pop() }, contentAlignment = Alignment.Center) {
+        if (looking) androidx.compose.material3.CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp)
+        else Text(L("No profile photo, or it is hidden from you"), Modifier.padding(32.dp), color = Color.White)
     }
 }

@@ -62,11 +62,16 @@ object Engine {
     // more than one when two chats stand side by side; the one opened last is at the end
     private val opened = java.util.concurrent.CopyOnWriteArrayList<String>()
     /** The chat that is being looked at, null while the app is in the background. */
-    var visibleChat: String? get() = opened.lastOrNull()?.takeIf { front.value > 0 }; set(v) { if (v != null) { opened.remove(v); opened.add(v) } }
+    var visibleChat: String? get() = opened.lastOrNull()?.takeIf { inApp() }; set(v) { if (v != null) { opened.remove(v); opened.add(v) } }
     /** The chat is on the screen, under this or another id of the same person. */
-    fun looking(key: String): Boolean = front.value > 0 && opened.any { v -> v == key || key in Store.linked(v) }
+    fun looking(key: String): Boolean = ((if (inApp()) opened else emptyList()) + bubbleUp.value).any { v -> v == key || key in Store.linked(v) }
     /** The chat itself is on the screen. */
-    fun isOpen(key: String): Boolean = front.value > 0 && key in opened
+    fun isOpen(key: String): Boolean = inApp() && key in opened || key in bubbleUp.value
+    /** Chats whose bubble is unfolded right now. One that was folded away again stays alive behind its picture, but nobody reads it. */
+    val bubbleUp = kotlinx.coroutines.flow.MutableStateFlow<Set<String>>(emptySet())
+    /** How many of [front] are bubbles: they do not show the chat that is open in Booper itself. */
+    @Volatile var bubbleFront = 0
+    private fun inApp() = front.value - bubbleFront > 0
     fun leftChat(key: String) { opened.remove(key) }
     /** The chat was looked at: its messages are read under every id of the person. */
     fun seen(key: String, keepNotice: Boolean = false) {

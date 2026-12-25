@@ -83,6 +83,8 @@ sealed class Screen {
     /** [from]: set when a person was tapped somewhere, for the group they were tapped in. */
     data class ChatInfo(val key: String, val from: Person? = null) : Screen()
     data class MediaView(val src: String) : Screen()
+    /** Somebody's profile picture, large. */
+    data class Face(val accId: String, val name: String, val id: String = "", val group: String = "", val msg: String = "") : Screen()
     data class Web(val accId: String, val title: String = "") : Screen()
     /** Reddit's own page, looked at without an account. */
     data class Look(val path: String = "") : Screen()

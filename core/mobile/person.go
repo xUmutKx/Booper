@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -106,15 +107,11 @@ func (a *waAccount) person(chat, msgID, id, name string) (jPerson, error) {
 	if to.Server == types.DefaultUserServer {
 		p.Phone = to.User
 	}
-	for _, x := range []types.JID{to, j} {
-		if info, err := a.client.GetProfilePictureInfo(ctx, x, &whatsmeow.GetProfilePictureParams{}); err == nil && info != nil && info.URL != "" {
-			p.Pic = info.URL
-			break
-		}
-		if to == j {
-			break
-		}
+	also := types.EmptyJID
+	if msgID != "" {
+		also, _ = a.senderOf(msgID)
 	}
+	p.Pic = a.largePic(ctx, to, j, also.ToNonAD())
 	if to.Server == types.DefaultUserServer || to.Server == types.HiddenUserServer {
 		if m, err := a.client.GetUserInfo(ctx, []types.JID{to}); err == nil {
 			for _, u := range m {
@@ -343,13 +340,33 @@ func MemberPic(acc, network, id string) string {
 	j = j.ToNonAD()
 	ctx, stop := context.WithTimeout(context.Background(), 15*time.Second)
 	defer stop()
-	to := a.canon(j, types.EmptyJID)
-	for _, x := range []types.JID{to, j} {
-		if info, err := a.client.GetProfilePictureInfo(ctx, x, &whatsmeow.GetProfilePictureParams{}); err == nil && info != nil && info.URL != "" {
-			return info.URL
+	return a.largePic(ctx, a.canon(j, types.EmptyJID), j)
+}
+
+// largePic is the address of somebody's picture. WhatsApp knows a person by number and by a hidden id and may give the
+// picture of a group member under only one of them, so each is asked; the small one is better than none.
+func (a *waAccount) largePic(ctx context.Context, ids ...types.JID) string {
+	var all []types.JID
+	add := func(j types.JID) {
+		if !j.IsEmpty() && !slices.Contains(all, j) {
+			all = append(all, j)
 		}
-		if to == j {
-			break
+	}
+	for _, j := range ids {
+		add(j)
+	}
+	for _, j := range ids {
+		if j.Server == types.DefaultUserServer && a.client.Store.LIDs != nil {
+			if l, err := a.client.Store.LIDs.GetLIDForPN(ctx, j); err == nil {
+				add(l.ToNonAD())
+			}
+		}
+	}
+	for _, small := range []bool{false, true} {
+		for _, j := range all {
+			if info, err := a.client.GetProfilePictureInfo(ctx, j, &whatsmeow.GetProfilePictureParams{Preview: small}); err == nil && info != nil && info.URL != "" {
+				return info.URL
+			}
 		}
 	}
 	return ""

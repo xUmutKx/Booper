@@ -393,10 +393,11 @@ class QuickReplyActivity : FragmentActivity() {
 /** Chat inside an Android conversation bubble (no lock prompt unless enabled in Labs). */
 class BubbleActivity : FragmentActivity() {
     private val stack = mutableStateListOf<Screen>()
-    override fun onStart() { super.onStart(); app.booper.engine.Engine.front.value++ }
-    override fun onStop() { super.onStop(); app.booper.engine.Engine.front.value--; Store.flush() }
+    override fun onStop() { super.onStop(); Store.flush() }
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean { Nav.host = stack; return super.dispatchTouchEvent(ev) }
-    override fun onResume() { super.onResume(); Nav.host = stack }
+    // folded away, a bubble is not always stopped: only an unfolded one is in front
+    override fun onResume() { super.onResume(); Nav.host = stack; app.booper.engine.Engine.bubbleFront++; app.booper.engine.Engine.front.value++ }
+    override fun onPause() { super.onPause(); app.booper.engine.Engine.front.value--; app.booper.engine.Engine.bubbleFront-- }
     override fun onDestroy() { if (Nav.host === stack) Nav.host = Nav.mainStack; super.onDestroy() }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -498,6 +499,7 @@ internal fun ScreenOf(s: Screen) {
         }
         is Screen.Split -> SplitScreen(s.a, s.b)
         is Screen.ChatInfo -> ChatInfoScreen(s.key, s.from)
+        is Screen.Face -> FaceScreen(s)
         is Screen.MediaView -> GalleryScreen(listOf(GalleryItem(s.src, false)), 0)
         is Screen.Gallery -> GalleryScreen(s.items, s.start)
         is Screen.TextFile -> TextFileScreen(s.path, s.name)

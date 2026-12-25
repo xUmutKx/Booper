@@ -421,7 +421,12 @@ object Notifier {
         val person = androidx.core.app.Person.Builder().setName(senderName).setKey(c.key + senderName).setImportant(true)
             .setIcon(androidx.core.graphics.drawable.IconCompat.createWithBitmap(senderIcon)).build()
         val me = androidx.core.app.Person.Builder().setName(acc.name).build()
-        val msg = NotificationCompat.MessagingStyle.Message(text.ifBlank { L("Photo") }, System.currentTimeMillis(), person)
+        // Android shows the words beside a bubble only when they differ from the last ones: the same words twice, or
+        // "New message" for a chat that is not to be read, get a mark nobody sees
+        val before = if (canBubble) runCatching { app.getSystemService(NotificationManager::class.java).activeNotifications.firstOrNull { it.id == id }?.notification?.extras?.getCharSequence(android.app.Notification.EXTRA_TEXT)?.toString() }.getOrNull() else null
+        val said = text.ifBlank { L("Photo") }
+        val mark = if (before != null && (before == said || before == body)) "\u200B" else ""
+        val msg = NotificationCompat.MessagingStyle.Message(said + mark, System.currentTimeMillis(), person)
         if (image != null && !hidden && !(s.obscureAll || m.obscure)) runCatching {
             // stickers (webp, often animated) don't show in many notification shades: send a PNG of the first frame
             val img = if (image.name.endsWith(".webp")) java.io.File(image.parentFile, image.name + ".notif.png").also { png ->
@@ -445,7 +450,7 @@ object Notifier {
         val nb = NotificationCompat.Builder(app, if (hit || (s.bypassDnd && s.showBypassDnd)) CH_KEY else channel(c.key))
             .setSmallIcon(acc.network.glyph.takeIf { it != 0 && s.netBadge } ?: R.drawable.ic_notify)
             .setContentTitle(chatTitle)
-            .setContentText(body)
+            .setContentText(body + mark)
             .apply {
                 if (own) return@apply
                 if (large != null) setStyle(NotificationCompat.BigPictureStyle().bigPicture(large).setBigContentTitle(chatTitle)
