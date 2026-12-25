@@ -91,8 +91,11 @@ object Native : Listener {
         if (net(from) != "whatsapp" || Store.isCrowd(from) || app.booper.ui.isStoryChat(from.substringAfter('|'))) return
         val f = File(Engine.mediaDir(), key).takeIf { it.exists() } ?: return
         val video = key.endsWith(".mp4")
-        runCatching {
+        synchronized(Kept) { runCatching {
             val cr = appCtx.contentResolver
+            // the same picture sent again, by whomever and however packed, is in the gallery already
+            val look = Kept.look(f, video)
+            if (Kept.has(appCtx, look)) return
             val cv = android.content.ContentValues().apply {
                 put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, "Booper_" + key.substringAfterLast('_'))
                 put(android.provider.MediaStore.MediaColumns.MIME_TYPE, if (video) "video/mp4" else if (key.endsWith(".webp")) "image/webp" else "image/jpeg")
@@ -100,7 +103,8 @@ object Native : Listener {
             }
             val uri = cr.insert(if (video) android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI else android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv) ?: return
             cr.openOutputStream(uri)?.use { o -> f.inputStream().use { it.copyTo(o) } }
-        }
+            Kept.add(appCtx, look, android.content.ContentUris.parseId(uri), video)
+        } }
     }
     private lateinit var appCtx: Context
 

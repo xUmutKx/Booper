@@ -678,13 +678,27 @@ internal class HomeFeed {
     private val queue = ArrayDeque<Part>()
     private val had = HashSet<String>()
     private var started = false
+    /** Read already and not shown yet, by subreddit. */
+    private val rest = LinkedHashMap<String, ArrayDeque<FeedPost>>()
+    /** At most two of a subreddit on a page: what a big one has more of waits for the next page instead of filling this one. */
+    private fun deal(): List<FeedPost> {
+        val seen = if (app.booper.data.Prefs.v.feedHideSeen) SeenPosts.all() else emptySet()
+        rest.values.forEach { l -> l.removeAll { it.id in seen } }
+        val out = ArrayList<FeedPost>()
+        repeat(2) { out.addAll(rest.values.mapNotNull { it.removeFirstOrNull() }.shuffled()) }
+        rest.values.removeAll { it.isEmpty() }
+        return out
+    }
     suspend fun page(fresh: Boolean, sort: String, nsfwOnly: Boolean): Pair<List<FeedPost>, String> {
         val mine = redditSubs()
         if (fresh || !started) {
-            queue.clear(); had.clear(); started = true
+            queue.clear(); had.clear(); rest.clear(); started = true
             mine.filter { !nsfwOnly || it.value }.keys.shuffled().chunked(6).forEach { queue.add(Part(it)) }
         }
-        val now = (0 until minOf(if (RedditWeb.inUse) 2 else 6, queue.size)).map { queue.removeFirst() }
+        // enough different ones wait already: nothing has to be asked
+        if (sort != "new" && !fresh && rest.size >= 25) return deal() to "more"
+        val now = (0 until minOf(if (RedditWeb.inUse) 4 else 6, queue.size)).map { queue.removeFirst() }
+        if (now.isEmpty() && rest.isNotEmpty()) return deal().let { it to if (rest.isEmpty()) "" else "more" }
         if (now.isEmpty()) return emptyList<FeedPost>() to ""
         val stages = (listOf((if (sort == "best") "hot" else sort) to "day", "top" to "week", "top" to "month", "top" to "year") + if (sort == "top") listOf("top" to "all") else emptyList())
             .let { l -> val from = if (sort == "top") l.indexOfFirst { it.second == topSpan("day") }.coerceAtLeast(0) else 0; l.drop(from) }
@@ -704,10 +718,9 @@ internal class HomeFeed {
             posts.filter { it.user.removePrefix("r/").lowercase() in mine && had.add(it.id) }.forEach { lists.getOrPut(it.user) { ArrayList() }.add(it.copy(joined = true)) }
             if (next.isNotBlank()) queue.add(Part(p.subs, next, p.stage)) else if (p.stage < stages.lastIndex) queue.add(Part(p.subs, "", p.stage + 1))
         }
-        val out = ArrayList<FeedPost>()
-        var row = 0
-        while (true) { val turn = lists.values.mapNotNull { it.getOrNull(row) }; if (turn.isEmpty()) break; out.addAll(turn.shuffled()); row++ }
-        return (if (sort == "new") out.sortedByDescending { it.ts } else out) to if (queue.isEmpty()) "" else "more"
+        if (sort == "new") return lists.values.flatten().sortedByDescending { it.ts } to if (queue.isEmpty()) "" else "more"
+        lists.forEach { (r, l) -> rest.getOrPut(r) { ArrayDeque() }.addAll(l) }
+        return deal() to if (queue.isEmpty() && rest.isEmpty()) "" else "more"
     }
 }
 
@@ -970,7 +983,7 @@ fun FeedScreen() {
     fun pick(k: String) { picked = k; rsp().edit().putString("feedSrc", k).apply() }
     // posts from subreddits you do not follow, mixed in like on Reddit's own home page
     var suggest by remember { mutableStateOf(sp.getBoolean("feedSuggest", true)) }
-    var igSuggest by remember { mutableStateOf(sp.getBoolean("igSuggest", true)) }
+    var igSuggest by remember { mutableStateOf(sp.getBoolean("igSuggest", false)) }
     var spoilers by remember { mutableStateOf(sp.getBoolean("feedSpoilers", false)) }
     var blur by remember { mutableStateOf(sp.getBoolean("feedBlur", true)) }
     val revealed = FeedCache.revealed
@@ -1121,7 +1134,7 @@ fun FeedScreen() {
         }
         if (redditDlg) RedditKeyDialog { redditDlg = false; if (it) { rToken = ""; mySubs = null; scope.launch { load(true) } } }
         if (settings) FeedSettings({ settings = false }) {
-            if (src == "ig") SwitchRow(Icons.Outlined.AutoAwesome, L("Suggested posts"), null, igSuggest) { igSuggest = it; sp.edit().putBoolean("igSuggest", it).apply() }
+            if (src == "ig") SwitchRow(Icons.Outlined.AutoAwesome, L("Suggested posts (Explore)"), null, igSuggest) { igSuggest = it; sp.edit().putBoolean("igSuggest", it).apply() }
             if (talk && src == "rd") {
                 SwitchRow(Icons.Outlined.NoAdultContent, L("Only NSFW"), L("Reddit shows only the NSFW subreddits you joined"), nsfwPicked) { revealed.clear(); setNsfw(it) }
                 SwitchRow(Icons.Outlined.BlurOn, L("Blur NSFW"), null, blur) { blur = it; revealed.clear(); sp.edit().putBoolean("feedBlur", it).apply() }

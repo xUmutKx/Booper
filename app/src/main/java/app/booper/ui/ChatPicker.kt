@@ -3,6 +3,13 @@ package app.booper.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -70,8 +77,13 @@ fun ChatPicker(title: String, action: String, start: Set<String> = emptySet(), w
     }
     val shown = all.filter { q.isBlank() || it.name().contains(q.trim(), true) || app.booper.engine.Contacts.name(it.title).contains(q.trim(), true) }
     fun pick(k: String) { if (single) onDone(setOf(k)) else sel = if (k in sel) sel - k else sel + k }
+    // the bars are measured on the app's own window: inside the dialog they cannot be relied on, and the last rows lay below its edge
+    val bars = WindowInsets.systemBars.union(WindowInsets.displayCutout).asPaddingValues()
+    val state = androidx.compose.foundation.lazy.rememberLazyListState()
     Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().navigationBarsPadding().imePadding()) {
+        WholeScreen()
+        val low = with(androidx.compose.ui.platform.LocalDensity.current) { WindowInsets.ime.getBottom(this).toDp() }
+        Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(top = bars.calculateTopPadding(), bottom = maxOf(bars.calculateBottomPadding(), low))) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onDismiss) { Icon(Icons.Outlined.Close, L("Close"), tint = MaterialTheme.colorScheme.onBackground) }
                 Text(title + if (!single && sel.isNotEmpty()) " · ${sel.size}" else "", Modifier.weight(1f), color = MaterialTheme.colorScheme.onBackground, fontSize = 20.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -79,7 +91,7 @@ fun ChatPicker(title: String, action: String, start: Set<String> = emptySet(), w
             }
             TextField(q, { q = it }, Modifier.fillMaxWidth().padding(horizontal = 12.dp), placeholder = { Text(L("Search")) }, singleLine = true,
                 colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent), shape = RoundedCornerShape(16.dp))
-            LazyColumn(Modifier.weight(1f)) {
+            LazyColumn(Modifier.weight(1f).fillMaxWidth().vScrollbar(state), state = state, contentPadding = PaddingValues(bottom = 24.dp)) {
                 items(shown, key = { it.key }) { c ->
                     Row(Modifier.fillMaxWidth().clickable { pick(c.key) }.padding(horizontal = 18.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
                         Avatar(c.avatarSrc(), c.name(), 40.dp, Store.account(c.accountId)?.network, accId = c.accountId)

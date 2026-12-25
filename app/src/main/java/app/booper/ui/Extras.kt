@@ -26,6 +26,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Image
@@ -454,6 +456,8 @@ fun ExtraRows(part: String) {
     if (part == "customize") {
         SwitchRow(Icons.Outlined.PanTool, L("One-hand mode"), L("Everything starts lower on the screen"), Extra.flag("oneHand")) { Extra.set("oneHand", it) }
         MenuRow(Icons.Outlined.SpaceBar, L("Bottom bar"), sub = barOrder().joinToString(" · ") { id -> L(barItems.first { it.first == id }.second) }) { dlg = "bar" }
+        SwitchRow(Icons.Outlined.Keyboard, L("Keep the keyboard open with the + menu"), L("Otherwise it makes room for the pictures and comes back afterwards"), Extra.flag("kbStay")) { Extra.set("kbStay", it) }
+        SwitchRow(Icons.Outlined.Folder, L("AI chats: + opens the phone's file picker"), L("Otherwise the newest pictures, as in a chat"), Extra.flag("aiFiles")) { Extra.set("aiFiles", it) }
         SwitchRow(Icons.Outlined.Image, L("Load pictures in mails"), L("The sender can tell that the mail was opened"), !Extra.flag("mailPicsAsk")) { Extra.set("mailPicsAsk", !it) }
         val taps = listOf("" to L("Off"), "react" to L("React"), "reply" to L("Reply"), "copy" to L("Copy"))
         MenuRow(Icons.Outlined.TouchApp, L("Double tap on a message"), sub = taps.firstOrNull { it.first == Extra.text("doubleTap") }?.second) {

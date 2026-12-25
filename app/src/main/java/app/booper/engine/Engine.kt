@@ -427,6 +427,7 @@ object Engine {
     // a profile that was used can not be deleted before the next start: until then it is empty, and its name is kept
     private fun graves() = app.getSharedPreferences("booper_web", 0)
     private fun dropProfile(accId: String) {
+        TalkShelf.drop(accId)
         if (!multiProfile) return
         graves().edit().putStringSet("dead", graves().getStringSet("dead", emptySet()).orEmpty() + accId).apply()
         runCatching { ProfileStore.getInstance().getOrCreateProfile("acc_$accId").apply { cookieManager.removeAllCookies(null); cookieManager.flush(); webStorage.deleteAllData() } }
@@ -444,13 +445,15 @@ object Engine {
      * The account's own page stays where it is, so nothing it is busy with is cut off.
      */
     @SuppressLint("SetJavaScriptEnabled")
-    suspend fun <T> aside(accId: String, url: String, use: suspend (suspend (String) -> String?) -> T): T = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+    suspend fun <T> aside(accId: String, url: String, early: String = "", use: suspend (suspend (String) -> String?) -> T): T = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
         val w = WebView(app)
         try {
             useProfile(w, accId)
             w.settings.apply { javaScriptEnabled = true; domStorageEnabled = true; userAgentString = Store.account(accId)?.let { agent(it.network, false) } ?: DESKTOP_UA }
             cookies(accId).setAcceptThirdPartyCookies(w, true)
             w.webViewClient = QuietClient()
+            // what has to listen before the page's own scripts start
+            if (early.isNotEmpty() && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) WebViewCompat.addDocumentStartJavaScript(w, early, setOf("*"))
             val d = app.resources.displayMetrics.density
             val wide = (1366 * d).toInt(); val high = (2000 * d).toInt()
             w.measure(View.MeasureSpec.makeMeasureSpec(wide, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(high, View.MeasureSpec.EXACTLY))

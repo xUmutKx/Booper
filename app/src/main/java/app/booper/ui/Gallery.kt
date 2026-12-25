@@ -575,6 +575,23 @@ private fun TikTokPage(id: String, src: String, current: Boolean, playing: Boole
     }
 }
 
+internal fun tiktokNo(src: String) = tiktokId.find(src)?.groupValues?.get(1)
+/** The address of a video that was read elsewhere, with the sign-in it belongs to. */
+internal fun ttSeed(id: String, url: String, cookies: String, agent: String) { if (url.startsWith("https")) ttReady[id] = (System.currentTimeMillis() + 50 * 60_000L) to TT(url, cookies, emptyList(), agent) }
+/** A TikTok story: the video alone, the viewer around it does the rest. */
+@Composable
+internal fun TtStory(id: String, playing: Boolean, video: VideoState, modifier: Modifier, onEnd: () -> Unit) {
+    val local = remember(id) { ttFile(id).takeIf { it.exists() } }
+    var direct by remember(id) { mutableStateOf<TT?>(null) }
+    var failed by remember(id) { mutableStateOf(false) }
+    LaunchedEffect(id) { if (local == null) { direct = tiktokResolve(id); failed = direct?.url.isNullOrBlank() } }
+    val d = direct
+    if (local != null) VideoPlayer(local.path, emptyMap(), playing, 1f, video, modifier, onEnd = onEnd)
+    else if (failed) Text(L("Could not play video"), color = Color.White)
+    else if (d == null) CircularProgressIndicator(color = Color.White)
+    else VideoPlayer("tt:$id", emptyMap(), playing, 1f, video, modifier, source = { TtSource(ttLoad(id, d)) }, onError = { ttReady.remove(id); failed = true }, onEnd = onEnd)
+}
+
 /** A local file with the item's content, downloading it first if it only exists online. */
 private suspend fun localCopy(src: String, video: Boolean): File? = withContext(Dispatchers.IO) {
     runCatching {
@@ -598,7 +615,7 @@ private suspend fun localCopy(src: String, video: Boolean): File? = withContext(
         val f = File(Engine.mediaDir(), Engine.hash(from) + if (video) ".mp4" else ".jpg")
         if (!f.exists()) {
             val cn = URL(from).openConnection() as HttpURLConnection
-            if (direct != null) { cn.setRequestProperty("Cookie", direct.cookies); cn.setRequestProperty("Referer", "https://www.tiktok.com/"); cn.setRequestProperty("User-Agent", TT_UA) }
+            if (direct != null) { cn.setRequestProperty("Cookie", direct.cookies); cn.setRequestProperty("Referer", "https://www.tiktok.com/"); cn.setRequestProperty("User-Agent", direct.agent) }
             val tmp = File(f.path + ".part")
             cn.inputStream.use { i -> tmp.outputStream().use { i.copyTo(it) } }
             tmp.renameTo(f)

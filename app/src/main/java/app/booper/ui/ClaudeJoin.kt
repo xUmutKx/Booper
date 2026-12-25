@@ -113,17 +113,19 @@ internal fun AccountFace(accId: String, size: Int) {
 
 /** Who the next message goes out as; shown once there is more than one Claude account. */
 @Composable
-internal fun AccountPills(accId: String, mate: String?, toMate: Boolean, onSelf: () -> Unit, onOther: (String) -> Unit, onUnlink: () -> Unit) {
+internal fun AccountPills(accId: String, mate: String?, toMate: Boolean, onSelf: () -> Unit, onOther: (String) -> Unit) {
     val others = ClaudeJoin.others(accId)
     if (others.isEmpty()) return
     // what each has used, kept fresh while this is on the screen; asking also brings the account's name
     androidx.compose.runtime.LaunchedEffect(accId) {
+        // this account first; the others only once the conversation is there, their pages would slow it down
+        ClaudeApp.of(accId).let { o -> o.run { o.loadUsage() } }; kotlinx.coroutines.delay(5_000)
         while (true) { (others.map { it.id } + accId).forEach { id -> val o = ClaudeApp.of(id); o.run { o.loadUsage() } }; kotlinx.coroutines.delay(120_000) }
     }
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         var naming by remember { mutableStateOf<String?>(null) }
         AccountEditor(naming) { naming = null }
-        val named = Extra.flag("claude_names")
+        val named = !Extra.flag("claude_faces")
         @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
         @Composable fun One(t: String, on: Boolean, id: String?, click: () -> Unit) = if (id != null && !named) {
             Row(Modifier.clip(CircleShape).border(2.dp, if (on) Color.White else Color.Transparent, CircleShape).combinedClickable(onLongClick = { naming = id }, onClick = click).padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -134,10 +136,10 @@ internal fun AccountPills(accId: String, mate: String?, toMate: Boolean, onSelf:
             .padding(start = if (id != null) 4.dp else 12.dp, end = 12.dp, top = 4.dp, bottom = 4.dp).heightIn(min = 26.dp), verticalAlignment = Alignment.CenterVertically) {
             if (id != null) { AccountFace(id, 26); Text(" ") }
             Text(t, color = if (on) Color.Black else Color.White, fontSize = 13.sp, maxLines = 1, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal)
+            if (id != null && ClaudeApp.of(id).limits.isNotEmpty()) { val p = ClaudeJoin.spent(id); Text("$p%", Modifier.padding(start = 6.dp), color = if (p >= 80) Color(0xFFE07A1F) else if (on) Color(0xFF6E6E72) else Color(0xFF9A9AA0), fontSize = 12.sp) }
         }
         One(ClaudeJoin.name(accId), !toMate, accId, onSelf)
         others.forEach { a -> One(ClaudeJoin.name(a.id), toMate && a.id == mate, a.id) { onOther(a.id) } }
-        if (mate != null) One(L("Unmerge"), false, null, onUnlink)
     }
 }
 
@@ -225,7 +227,7 @@ internal fun AccountEditor(naming: String?, close: () -> Unit) {
                         androidx.compose.material3.OutlinedTextField(typed, { typed = it }, singleLine = true, label = { Text(L("Name")) })
                         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(L("Show names next to the pictures"), Modifier.weight(1f), fontSize = 14.sp)
-                            androidx.compose.material3.Switch(Extra.flag("claude_names"), { Extra.set("claude_names", it) })
+                            androidx.compose.material3.Switch(!Extra.flag("claude_faces"), { Extra.set("claude_faces", !it) })
                         }
                     }
                 })

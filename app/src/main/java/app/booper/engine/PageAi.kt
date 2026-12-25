@@ -249,7 +249,12 @@ class AiTalk(val app: PageAi, id0: String, title0: String, private val path: Str
         opening = app.scope.launch {
             loading = items.isEmpty() && id.isNotEmpty(); problem = ""
             try {
-                if (id.isNotEmpty()) read(true)
+                if (id.isNotEmpty()) {
+                    // as it was at the last visit, until the page has answered
+                    if (items.isEmpty() && !temp) shelf().let { if (it.isNotEmpty()) { items = it; loading = false } }
+                    read(true)
+                    if (!temp && items.isNotEmpty()) keepShelf(items)
+                }
                 loading = false
                 // the page goes there now, so that the first message does not have to wait
                 if (!app.gem || id.isEmpty()) try { own { } }
@@ -260,7 +265,15 @@ class AiTalk(val app: PageAi, id0: String, title0: String, private val path: Str
             } catch (e: CancellationException) { throw e } catch (e: Throwable) { problem = app.fail(e) } finally { loading = false }
         }
     }
-    fun close() { shown = false; opening?.cancel(); app.keep(this) }
+    fun close() { shown = false; opening?.cancel(); app.keep(this); if (!temp && id.isNotEmpty() && !working && items.isNotEmpty()) { val l = items; app.scope.launch(kotlinx.coroutines.Dispatchers.IO) { keepShelf(l) } } }
+    private suspend fun shelf(): List<AiTurn> = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching {
+        val a = org.json.JSONArray(TalkShelf.read(app.accId, "ai|$id").ifEmpty { "[]" })
+        fun l(o: JSONObject, k: String) = o.optJSONArray(k)?.let { x -> (0 until x.length()).map { x.getString(it) } }.orEmpty()
+        (0 until a.length()).map { a.getJSONObject(it) }.map { AiTurn(it.optString("id"), it.optBoolean("me"), it.optString("text"), l(it, "images"), l(it, "files")) }
+    }.getOrDefault(emptyList()) }
+    private suspend fun keepShelf(l: List<AiTurn>) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        TalkShelf.keep(app.accId, "ai|$id", org.json.JSONArray(l.filter { !it.failed && !it.waiting }.takeLast(200).map { JSONObject().put("id", it.id).put("me", it.me).put("text", it.text).put("images", org.json.JSONArray(it.images)).put("files", org.json.JSONArray(it.files)) }).toString())
+    }
 
     private suspend fun read(first: Boolean) {
         if (!app.gem) {
@@ -272,7 +285,7 @@ class AiTalk(val app: PageAi, id0: String, title0: String, private val path: Str
             var before = -1
             for (i in 0 until 12) { // the page brings a long conversation piece by piece
                 val s = app.snap(300); val l = turns(s)
-                if (l.isNotEmpty()) items = l
+                if (l.isNotEmpty() && (l.size >= items.size || l.size == before)) items = l
                 if (l.size == before && s?.optBoolean("busy") != true) break
                 before = l.size; delay(if (first) 500 else 300)
             }

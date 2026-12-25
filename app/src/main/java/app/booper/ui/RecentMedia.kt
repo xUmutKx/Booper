@@ -33,7 +33,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.MotionPhotosOn
+import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -94,12 +94,21 @@ private suspend fun shots(ctx: android.content.Context, since: Long = 0): List<S
     out
 }
 
+/** The phone's own camera, opened from an attach menu: what it takes meanwhile is chosen in the grid on the way back. */
+internal class PhoneCamera {
+    var left by mutableLongStateOf(0L)
+    fun open(ctx: android.content.Context) {
+        left = System.currentTimeMillis() / 1000
+        runCatching { ctx.startActivity(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)) }.onFailure { left = 0; Toast.makeText(ctx, L("Failed"), Toast.LENGTH_SHORT).show() }
+    }
+}
+
 /**
  * The newest pictures and videos of the phone in a grid. A tap chooses one or lets go of it; a finger drawn sideways, or held
  * and then drawn, takes every one it passes. [chosen] are those taken, in their order; [change] adds and takes away.
  */
 @Composable
-internal fun RecentMedia(big: Boolean, chosen: List<Uri>, change: (List<Pair<Uri, String>>, List<Uri>) -> Unit) {
+internal fun RecentMedia(big: Boolean, chosen: List<Uri>, phone: PhoneCamera, camera: () -> Unit, change: (List<Pair<Uri, String>>, List<Uri>) -> Unit) {
     val ctx = LocalContext.current
     val perms = if (Build.VERSION.SDK_INT >= 33) arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO) else arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
     fun granted() = perms.any { ContextCompat.checkSelfPermission(ctx, it) == PackageManager.PERMISSION_GRANTED } ||
@@ -111,8 +120,6 @@ internal fun RecentMedia(big: Boolean, chosen: List<Uri>, change: (List<Pair<Uri
     var media by remember { mutableStateOf<List<Shot>>(emptyList()) }
     val taken by rememberUpdatedState(chosen)
     val tell by rememberUpdatedState(change)
-    // the phone's own camera was opened from here: what it took meanwhile is chosen on the way back
-    var left by remember { mutableLongStateOf(0L) }
     val life = LocalLifecycleOwner.current
     DisposableEffect(life) {
         val o = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_START) turn++ }
@@ -121,7 +128,7 @@ internal fun RecentMedia(big: Boolean, chosen: List<Uri>, change: (List<Pair<Uri
     }
     LaunchedEffect(ok, turn) {
         if (!ok) return@LaunchedEffect
-        val from = left
+        val from = phone.left
         // the camera may still be writing the last one
         if (from > 0) for (i in 0 until 6) {
             val new = shots(ctx, from).reversed().filter { it.uri !in taken }
@@ -129,7 +136,7 @@ internal fun RecentMedia(big: Boolean, chosen: List<Uri>, change: (List<Pair<Uri
             if (i == 0) media = shots(ctx)
             delay(800)
         }
-        left = 0
+        phone.left = 0
         media = shots(ctx)
     }
     if (!ok) {
@@ -199,12 +206,9 @@ internal fun RecentMedia(big: Boolean, chosen: List<Uri>, change: (List<Pair<Uri
         },
         state = grid, contentPadding = PaddingValues(6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         item {
-            Column(Modifier.aspectRatio(1f).clip(RoundedCornerShape(10.dp)).background(Color(0xFF1C1C1E)).clickable {
-                left = System.currentTimeMillis() / 1000
-                runCatching { ctx.startActivity(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)) }.onFailure { left = 0; Toast.makeText(ctx, L("Failed"), Toast.LENGTH_SHORT).show() }
-            }, verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(Icons.Outlined.MotionPhotosOn, null, Modifier.size(30.dp), tint = Color.White)
-                Text(L("Phone's camera"), Modifier.padding(top = 6.dp, start = 6.dp, end = 6.dp), color = Color.White, fontSize = 12.sp, lineHeight = 14.sp, textAlign = TextAlign.Center)
+            Column(Modifier.aspectRatio(1f).clip(RoundedCornerShape(10.dp)).background(Color(0xFF1C1C1E)).clickable(onClick = camera), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(Icons.Outlined.PhotoCamera, null, Modifier.size(30.dp), tint = Color.White)
+                Text(L("Camera"), Modifier.padding(top = 6.dp, start = 6.dp, end = 6.dp), color = Color.White, fontSize = 12.sp, lineHeight = 14.sp, textAlign = TextAlign.Center)
             }
         }
         items(media, key = { it.uri.toString() }) { x ->

@@ -121,6 +121,7 @@ import app.booper.engine.AiRow
 import app.booper.engine.AiTalk
 import app.booper.engine.AiTurn
 import app.booper.engine.ClaudeFile
+import app.booper.data.Extra
 import app.booper.engine.Engine
 import app.booper.engine.PageAi
 import app.booper.service.SyncService
@@ -404,6 +405,9 @@ fun AiTalkScreen(accId: String, id: String, title: String, path: String = "", te
     var sheet by remember { mutableStateOf("") }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { l -> scope.launch(Dispatchers.IO) { l.take(10).forEach { u -> val f = readFile(ctx, u); withContext(Dispatchers.Main) { if (f != null) files += f else Toast.makeText(ctx, L("Could not read the file"), Toast.LENGTH_SHORT).show() } } } }
     fun attach(l: List<android.net.Uri>) { scope.launch(Dispatchers.IO) { l.take(10).forEach { u -> val f = runCatching { readFile(ctx, u) }.getOrNull(); withContext(Dispatchers.Main) { if (f != null) files += f else Toast.makeText(ctx, L("Could not read the file"), Toast.LENGTH_SHORT).show() } } } }
+    var plus by remember { mutableStateOf(false) }
+    val aside = rememberKeyboardAside(keys); val taken = remember(draft) { Taken() }
+    androidx.activity.compose.BackHandler(plus) { plus = false }
     // something shared from another app waits in the box until it is sent
     LaunchedEffect(Unit) {
         val sh = Ui.share ?: return@LaunchedEffect
@@ -452,7 +456,9 @@ fun AiTalkScreen(accId: String, id: String, title: String, path: String = "", te
                     decorationBox = { inner -> Box { if (text.isEmpty()) Text(L("Ask %s").format(app.name), color = Dim, fontSize = 16.5.sp); inner() } })
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Round(Icons.Outlined.Add, L("Attach")) { sheet = "plus" }
+                Round(if (plus) Icons.Outlined.Close else Icons.Outlined.Add, L("Attach"), plus) {
+                    if (Extra.flag("aiFiles")) sheet = "plus" else { plus = !plus; if (plus) aside.hide() else aside.back() }
+                }
                 val on = app.models.firstOrNull { it.id == t.model } ?: app.models.firstOrNull { it.on }
                 Box(Modifier.weight(1f)) { if (app.models.isNotEmpty()) Row(Modifier.height(44.dp).clip(CircleShape).background(Color(0xFF161616)).clickable { sheet = "model" }.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Outlined.Tune, null, Modifier.size(17.dp), tint = Dim); Spacer(Modifier.width(8.dp)); Text(on?.name ?: L("Model"), color = Color.White, fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -460,10 +466,11 @@ fun AiTalkScreen(accId: String, id: String, title: String, path: String = "", te
                 val can = (text.isNotBlank() || files.isNotEmpty()) && !t.working && !t.loading
                 if (t.working) StopTwice { t.stop() }
                 if (!t.working || text.isNotBlank()) Box(Modifier.size(44.dp).clip(CircleShape).background(if (can) Color.White else Color(0xFF1E1E1E)).combinedClickable(onLongClick = { later = true }) {
-                    if (can && t.send(text.trim(), files.toList())) { text = ""; files.clear(); sent(); scope.launch { list.scrollToItem(0) } }
+                    if (can && t.send(text.trim(), files.toList())) { text = ""; files.clear(); if (plus) { plus = false; aside.back() }; sent(); scope.launch { list.scrollToItem(0) } }
                 }, contentAlignment = Alignment.Center) { Icon(Icons.Outlined.ArrowUpward, L("Send"), tint = if (can) Color.Black else Dim) }
             }
         }
+        if (plus) AttachPanel(files, taken, aside, scope, { u -> listOfNotNull(readFile(ctx, u)) }, { pick.launch("*/*") }) { sheet = "plus" }
     }
     if (later) AiScheduleSheet(AiTarget(accId, false, "", t.id, "", t.title), text, files.toList(), { text = ""; files.clear() }) { later = false }
     when (sheet) {
@@ -522,7 +529,6 @@ private fun TurnView(t: AiTalk, x: AiTurn, quote: (String) -> Unit) {
     } else Column(Modifier.fillMaxWidth()) {
         if (x.text.isNotBlank()) AiHold(x.text, t.app.accId + "|ai", quote) { AiAnswer(x.text) }
         pictures(420.dp)
-        if (!x.live && x.text.isNotBlank()) Icon(Icons.Outlined.ContentCopy, L("Copy"), Modifier.padding(top = 4.dp).size(34.dp).clip(CircleShape).clickable { copy(x.text) }.padding(9.dp), tint = Color(0xFF6E6E72))
     }
 }
 

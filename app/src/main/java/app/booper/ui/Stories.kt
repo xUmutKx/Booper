@@ -83,6 +83,7 @@ import app.booper.data.Message
 import app.booper.data.Store
 import app.booper.engine.Engine
 import coil.compose.AsyncImage
+import kotlinx.coroutines.flow.first
 
 /** Chat ids that carry stories/statuses rather than conversations. */
 fun isStoryChat(id: String) = id == "status@broadcast" || id.endsWith("@status")
@@ -182,7 +183,9 @@ fun StoriesScreen() {
     var ig by remember { mutableStateOf(listOf<StoryGroup>()) }
     var hv by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) { ig = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { igStoryGroups() } }
-    val groups = remember(msgs, ig, hv, pinned.value, seenItems.size) { sortStories(storyGroups() + ig) }
+    val tt by TikTokStories.list
+    LaunchedEffect(Unit) { TikTokStories.load() }
+    val groups = remember(msgs, ig, tt, hv, pinned.value, seenItems.size) { sortStories(storyGroups() + ig + tt) }
     // the list as it was when it was opened: what gets seen moves in the list behind the viewer
     var open by remember { mutableStateOf<Pair<List<StoryGroup>, Int>?>(null) }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()) {
@@ -285,7 +288,9 @@ fun StoryViewer(all: List<StoryGroup>, start: Int, onClose: () -> Unit) {
                     val media = item.media.firstOrNull()
                     val model = media?.let { val u = it.src.substringBefore("#v="); Engine.mediaFile(u) ?: u.takeIf { s -> s.startsWith("http") } }
                     if (model != null) AsyncImage(model, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-                    if (tg == gi && ti == ii && vsrc != null) VideoPlayer(vsrc, emptyMap(), !paused, 1f, video, Modifier.fillMaxSize(), onEnd = { next() })
+                    val clip = vsrc?.let(::tiktokNo)
+                    if (tg == gi && ti == ii && clip != null) TtStory(clip, !paused, video, Modifier.fillMaxSize()) { next() }
+                    else if (tg == gi && ti == ii && vsrc != null) VideoPlayer(vsrc, emptyMap(), !paused, 1f, video, Modifier.fillMaxSize(), onEnd = { next() })
                     if (item.text.isNotBlank()) Text(item.text, Modifier.align(if (model != null) Alignment.BottomCenter else Alignment.Center).padding(24.dp).padding(bottom = 80.dp)
                         .clip(RoundedCornerShape(12.dp)).background(Color.Black.copy(alpha = if (model != null) 0.55f else 0f)).padding(10.dp),
                         color = Color.White, fontSize = if (model != null) 16.sp else 26.sp, textAlign = TextAlign.Center)
@@ -465,7 +470,9 @@ fun StoriesRow(instagram: Boolean = false) {
     var ig by igStoryCache
     LaunchedEffect(Unit) { val new = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { igStoryGroups() }; if (new.isNotEmpty()) ig = new }
     var hv by remember { mutableIntStateOf(0) }
-    val groups = remember(msgs, ig, hv, pinned.value, seenItems.size) { sortStories(storyGroups() + ig) }
+    val tt by TikTokStories.list
+    LaunchedEffect(Unit) { TikTokStories.load() }
+    val groups = remember(msgs, ig, tt, hv, pinned.value, seenItems.size) { sortStories(storyGroups() + ig + tt) }
     var open by remember { mutableStateOf<Pair<List<StoryGroup>, Int>?>(null) }
     var menu by remember { mutableStateOf<Circle?>(null) }
     var round by remember { mutableIntStateOf(0) }
@@ -558,6 +565,8 @@ internal fun RingsKeeper() {
         if (stories.isNotEmpty()) ig = stories
         readNotes(ids.first())
     }
+    val tt by TikTokStories.list
+    LaunchedEffect(accs.size) { kotlinx.coroutines.delay(20_000); while (true) { app.booper.engine.Engine.front.first { it > 0 }; TikTokStories.load(); kotlinx.coroutines.delay(5 * 60_000L) } }
     LaunchedEffect(ids, chats.size, msgs.size) {
         // right after the start no thread has been read yet: asked again a few times until there is something
         for (wait in listOf(5_000L, 15_000L, 40_000L, 0L)) {
@@ -571,7 +580,24 @@ internal fun RingsKeeper() {
     val hidden = hiddenStories().map { it.lowercase() }.toSet()
     val songs = singing()
     val seenCount = seenItems.size
-    LaunchedEffect(msgs, ig, seenCount, hidden, songs) { rings.value = (storyGroups() + ig).filter { !it.seen }.map { it.who.lowercase() }.toSet() + songs - hidden }
+    LaunchedEffect(msgs, ig, tt, seenCount, hidden, songs) { rings.value = (storyGroups() + ig + tt).filter { !it.seen }.map { it.who.lowercase() }.toSet() + songs - hidden }
 }
-/** Whether the face of this chat gets the ring. */
-internal fun ringed(c: app.booper.data.Chat) = !c.group && rings.value.let { it.isNotEmpty() && (handles.value[c.key] in it || c.title.lowercase() in it) }
+/** Whether the face of this chat gets the ring; a merged person has it from any of their chats. */
+internal fun ringed(c: app.booper.data.Chat): Boolean {
+    val on = rings.value
+    if (c.group || on.isEmpty()) return false
+    fun has(k: String, title: String) = handles.value[k] in on || title.lowercase() in on
+    return has(c.key, c.title) || Store.meta(c.key).link.isNotBlank() && Store.linked(c.key).any { k -> Store.chat(k)?.let { has(k, it.title) } == true }
+}
+internal fun Modifier.storyEdge(new: Boolean) = border(2.dp, if (new) Brush.sweepGradient(listOf(Color(0xFFFEDA75), Color(0xFFFA7E1E), Color(0xFFD62976), Color(0xFF962FBF), Color(0xFFFEDA75))) else Brush.linearGradient(listOf(Color.Gray, Color.Gray)), CircleShape)
+
+/** The running stories of the person these chats are with, what is new first. */
+@Composable
+internal fun storiesWith(keys: List<String>): List<StoryGroup> {
+    val ig by igStoryCache
+    val tt by TikTokStories.list
+    return remember(keys, ig, tt, handles.value, seenItems.size) {
+        val names = keys.flatMap { listOfNotNull(handles.value[it], Store.chat(it)?.title?.lowercase()) }.filter { it.isNotBlank() }.toSet()
+        (storyGroups() + ig + tt).filter { it.who.lowercase() in names }.sortedBy { it.seen }
+    }
+}

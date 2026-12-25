@@ -163,6 +163,7 @@ import app.booper.engine.ClaudeRow
 import app.booper.engine.ClaudeStep
 import app.booper.engine.ClaudeTalk
 import app.booper.engine.Engine
+import app.booper.engine.Safe
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -668,6 +669,9 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
     LaunchedEffect(kind, fresh) { if (kind == "code" && fresh) app.run { app.loadPlaces() } }
     LaunchedEffect(app.environments) { if (env.isEmpty()) env = app.environments.firstOrNull()?.id.orEmpty() }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { l -> scope.launch(Dispatchers.IO) { l.forEach { u -> val f = readFiles(ctx, u); withContext(Dispatchers.Main) { if (f.isNotEmpty()) files.addAll(f) else Toast.makeText(ctx, L("This file is too big"), Toast.LENGTH_SHORT).show() } } } }
+    var plus by remember { mutableStateOf(false) }
+    val aside = rememberKeyboardAside(keys); val taken = remember(draft) { Taken() }
+    androidx.activity.compose.BackHandler(plus) { plus = false }
     // the phone's own speech typing, when Claude's can not be had
     val speak = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         val heard = r.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()
@@ -802,7 +806,11 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                 Text(if (temp) L("Incognito chat") else t.title.ifBlank { named }.ifBlank { if (fresh) (if (kind == "code") L("New session") else L("New chat")) else if (kind == "duet") "Claude Duet" else if (kind == "code") "Claude Code" else "Claude" }, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val sub = listOf(t.repo.substringAfterLast('/'), t.branch).filter { it.isNotBlank() }.joinToString(" · ")
                 if (temp) Text(L("Not kept in your history"), color = Dim, fontSize = 12.sp, maxLines = 1)
-                else if (sub.isNotBlank()) Text(sub, color = Dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                else if (kind != "duet") Row(verticalAlignment = Alignment.CenterVertically) {
+                    // whose account this is: with two that are merged, the one the next message goes out as
+                    AccountFace(to.app.accId, 15); Spacer(Modifier.width(5.dp))
+                    Text(ClaudeJoin.name(to.app.accId) + if (sub.isBlank()) "" else " · $sub", color = Dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                } else if (sub.isNotBlank()) Text(sub, color = Dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             // the plan's use as a ring: what is used up, or with the switch in the sheet what is left
             if (kind != "duet") {
@@ -820,6 +828,11 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                     if (kind == "code") androidx.compose.material3.DropdownMenuItem({ Text(L("Changes"), color = Color.White) }, { menu = false; sheet = "changes" })
                     if (t.id.isNotEmpty()) androidx.compose.material3.DropdownMenuItem({ Text(L(if (AiInbox.inInbox(accId, kind, t.id)) "Remove from inbox" else "Show in inbox"), color = Color.White) }, { menu = false; AiInbox.flip(accId, kind, t.id, t.title.ifBlank { row.title }) })
                     androidx.compose.material3.DropdownMenuItem({ Text(L("Info"), color = Color.White) }, { menu = false; sheet = "info" })
+                    // merging and taking apart stand here, where no finger slips onto them
+                    if (!temp && t.id.isNotEmpty() && kind != "duet") {
+                        if (join != null) androidx.compose.material3.DropdownMenuItem({ Text(L("Unmerge"), color = Color.White) }, { menu = false; ClaudeJoin.cut(accId, kind, t.id); join = null; toMate = false })
+                        ClaudeJoin.others(accId).filter { it.id != join?.acc }.forEach { a -> androidx.compose.material3.DropdownMenuItem({ Text(L("Merge with %s").format(ClaudeJoin.name(a.id)), color = Color.White) }, { menu = false; joining = a.id }) }
+                    }
                     androidx.compose.material3.DropdownMenuItem({ Text(L("Moving background") + if (Extra.flag("ai_bg")) " ✓" else "", color = Color.White) }, { menu = false; Extra.set("ai_bg", !Extra.flag("ai_bg")) })
                     if (kind == "code") androidx.compose.material3.DropdownMenuItem({ Text(L("Archive"), color = Color.White) }, { menu = false; app.run { app.archive(row); withContext(Dispatchers.Main) { Nav.pop() } } })
                     androidx.compose.material3.DropdownMenuItem({ Text(L(if (Extra.flag("claude_who")) "Hide who wrote each message" else "Show who wrote each message"), color = Color.White) }, { menu = false; Extra.set("claude_who", !Extra.flag("claude_who")) })
@@ -918,7 +931,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                             Toast.makeText(ctx, L("Merged with the chat of the same name"), Toast.LENGTH_SHORT).show() }
                     }
                 }
-            }) { ClaudeJoin.cut(accId, kind, t.id); join = null; toMate = false }
+            })
             if (files.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { files.toList().forEach { f -> FileThumb(f, 72, remove = { files.remove(f) }, all = files.toList()) } }
             if (app.hearing) Listening()
             // a small text file can just as well be part of the message
@@ -943,7 +956,9 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                     decorationBox = { inner -> Box { if (text.isEmpty()) Text((if (kind == "code") (if (t.working) L("Add something while it works") else L("Tell Claude what to do")) else if (kind == "duet") L("Write to Duet") else L("Ask Claude")) + (if (mate != null) " · " + ClaudeJoin.name(to.app.accId) else ""), color = Dim, fontSize = 16.5.sp); inner() } }) }
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (kind != "duet") Round(Icons.Outlined.Add, L("Attach")) { pick.launch("*/*") }
+                if (kind != "duet") Round(if (plus) Icons.Outlined.Close else Icons.Outlined.Add, L("Attach"), plus) {
+                    if (Extra.flag("aiFiles")) pick.launch("*/*") else { plus = !plus; if (plus) aside.hide() else aside.back() }
+                }
                 val s = if (kind == "chat") "chat" else "code"
                 if (kind != "duet") {
                     val m = to.model.ifEmpty { to.app.model[s].orEmpty() }; val e = (if (kind == "chat") to.app.effort["chat"] else to.effort.ifEmpty { to.app.effort["code"] }).orEmpty()
@@ -965,10 +980,11 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                 val can = (text.isNotBlank() || files.isNotEmpty()) && !(kind == "chat" && to.working) && !(kind == "code" && fresh && (env.isEmpty() || t.loading))
                 if (can || !to.working) Box(Modifier.size(44.dp).clip(CircleShape).background(if (can) Color.White else Color(0xFF1E1E1E)).combinedClickable(onLongClick = { if (kind != "duet") later = true }) {
                     app.stopHearing(true)
-                    if (can && to.send(text.trim(), files.toList(), env, repo, branch.ifBlank { repo?.branch.orEmpty() })) { text = ""; files.clear(); toEnd(); scope.launch { list.scrollToItem(0) } }
+                    if (can && to.send(text.trim(), files.toList(), env, repo, branch.ifBlank { repo?.branch.orEmpty() })) { text = ""; files.clear(); if (plus) { plus = false; aside.back() }; toEnd(); scope.launch { list.scrollToItem(0) } }
                 }, contentAlignment = Alignment.Center) { Icon(Icons.Outlined.ArrowUpward, L("Send"), tint = if (can) Color.Black else Dim) }
             }
         }
+        if (plus) AttachPanel(files, taken, aside, scope, { u -> readFiles(ctx, u) }, { pick.launch("*/*") })
     }
     }
     if (later) AiScheduleSheet(AiTarget(to.app.accId, true, kind, to.id, to.org, to.title), text, files.toList(), { text = ""; files.clear() }) { later = false }
@@ -1113,7 +1129,6 @@ private fun ItemView(t: ClaudeTalk, x: ClaudeItem, app: ClaudeApp, back: (Claude
         }
         is ClaudeItem.Answer -> Column(Modifier.fillMaxWidth()) {
             AiHold(x.text, app.accId + "|ai", quote) { AiAnswer(x.text) }
-            if (!x.live) Icon(Icons.Outlined.ContentCopy, L("Copy"), Modifier.padding(top = 4.dp).size(34.dp).clip(CircleShape).clickable { copy(x.text) }.padding(9.dp), tint = Color(0xFF6E6E72))
         }
         is ClaudeItem.Thought -> { var open by rememberSaveable(x.id) { mutableStateOf(false) }
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { open = !open }.animateContentSize()) {
@@ -1132,24 +1147,24 @@ private fun ItemView(t: ClaudeTalk, x: ClaudeItem, app: ClaudeApp, back: (Claude
             Text(L("Claude wants to use") + " " + x.tool, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.5.sp)
             if (x.title.isNotBlank()) Text(x.title, color = Color(0xFFD5D5D8), fontSize = 14.5.sp)
             if (x.about.isNotBlank()) { val plan = x.raw.optString("tool_name") == "ExitPlanMode"; if (plan) MarkdownText(x.about, 15f) else if (x.about.startsWith("+") || x.about.startsWith("-") || "\n+" in x.about) DiffView(x.about.split('\n')) else CodeBlock(x.about, x.tool) }
-            var no by remember(x.id) { mutableStateOf(false) }; var why by remember(x.id) { mutableStateOf("") }
-            if (no) OutlinedTextField(why, { why = it }, Modifier.fillMaxWidth(), placeholder = { Text(L("What should it do instead?")) }, shape = RoundedCornerShape(16.dp))
+            val said = AskDraft.of(x.id); var no by remember(x.id) { mutableStateOf(said.own[""].orEmpty().isNotEmpty()) }; val why = said.own[""].orEmpty()
+            if (no) OutlinedTextField(why, { said.type("", it) }, Modifier.fillMaxWidth(), placeholder = { Text(L("What should it do instead?")) }, shape = RoundedCornerShape(16.dp))
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (!no) { Press(L("Allow"), true) { t.allow(x, true) }; if ((x.raw.optJSONArray("permission_suggestions")?.length() ?: 0) > 0 && !x.raw.optBoolean("suppress_always_allow_rule")) Press(L("Always allow"), false) { t.allow(x, true, always = true) } }
-                Press(L("Deny"), no) { if (no || t.kind == "chat") t.allow(x, false, why = why.trim()) else no = true }
+                Press(L("Deny"), no) { if (no || t.kind == "chat") { t.allow(x, false, why = why.trim()); said.done() } else no = true }
             }
         }
-        is ClaudeItem.Choose -> { val picked = remember(x.id) { mutableStateMapOf<String, List<String>>() }; val own = remember(x.id) { mutableStateMapOf<String, String>() }
+        is ClaudeItem.Choose -> { val said = AskDraft.of(x.id); val picked = said.picked; val own = said.own
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Card).border(1.dp, Clay.copy(alpha = 0.5f), RoundedCornerShape(20.dp)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 x.questions.forEach { q ->
                     Text(q.text, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.5.sp)
                     q.options.forEach { o -> val on = o.id in picked[q.text].orEmpty()
-                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(if (on) Color(0xFF241711) else Color.Black).border(1.dp, if (on) Clay else Color.Transparent, RoundedCornerShape(14.dp)).clickable { own.remove(q.text); picked[q.text] = if (q.many) (if (on) picked[q.text].orEmpty() - o.id else picked[q.text].orEmpty() + o.id) else listOf(o.id) }.padding(12.dp)) {
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(if (on) Color(0xFF241711) else Color.Black).border(1.dp, if (on) Clay else Color.Transparent, RoundedCornerShape(14.dp)).clickable { picked[q.text] = if (q.many) (if (on) picked[q.text].orEmpty() - o.id else picked[q.text].orEmpty() + o.id) else listOf(o.id) }.padding(12.dp)) {
                             Column { Text(o.name, color = Color.White, fontSize = 15.sp); if (o.about.isNotBlank()) Text(o.about, color = Dim, fontSize = 13.sp) } } }
-                    OutlinedTextField(own[q.text].orEmpty(), { own[q.text] = it; if (it.isNotBlank()) picked.remove(q.text) }, Modifier.fillMaxWidth(), placeholder = { Text(L("Something else")) }, shape = RoundedCornerShape(16.dp))
+                    OutlinedTextField(own[q.text].orEmpty(), { said.type(q.text, it); if (it.isNotBlank()) picked.remove(q.text) }, Modifier.fillMaxWidth(), placeholder = { Text(L("Something else")) }, shape = RoundedCornerShape(16.dp))
                 }
-                val ans = x.questions.associate { q -> q.text to (own[q.text]?.trim()?.ifEmpty { null } ?: picked[q.text].orEmpty().joinToString(", ")) }
-                Press(L("Send"), true, ans.values.all { it.isNotBlank() }) { t.choose(x, ans) }
+                val ans = x.questions.associate { q -> q.text to picked[q.text].orEmpty().joinToString(", ").ifEmpty { own[q.text].orEmpty().trim() } }
+                Press(L("Send"), true, ans.values.all { it.isNotBlank() }) { t.choose(x, ans); said.done() }
             } }
     }
 }
@@ -1238,5 +1253,26 @@ private fun UsageRing(used: Int?, full: Float = 0f, tap: () -> Unit) {
     }, contentAlignment = Alignment.Center) {
         if (used == null) Icon(Icons.Outlined.DataUsage, L("Usage"), Modifier.size(20.dp), tint = Color.White)
         else Text("${(if (left) 100 - used else used).coerceIn(0, 100)}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+/** What was chosen and typed for a question of Claude's: it is still there after scrolling away, leaving the chat or closing the app. */
+internal class AskDraft private constructor(private val id: String) {
+    val picked = mutableStateMapOf<String, List<String>>()
+    val own = mutableStateMapOf<String, String>()
+    fun type(q: String, t: String) {
+        own[q] = t
+        val o = org.json.JSONObject(); own.forEach { (k, v) -> if (v.isNotEmpty()) o.put(k, v) }
+        val e = sp().edit(); if (o.length() == 0) e.remove(id) else e.putString(id, Safe.lock(o.toString()))
+        sp().all.keys.takeIf { it.size > 40 && id !in it }?.first()?.let { e.remove(it) }
+        e.apply()
+    }
+    fun done() { all.remove(id); sp().edit().remove(id).apply() }
+    companion object {
+        private val all = HashMap<String, AskDraft>()
+        private fun sp() = Engine.appContext().getSharedPreferences("booper_ask", 0)
+        fun of(id: String) = all.getOrPut(id) { AskDraft(id).also { d ->
+            runCatching { org.json.JSONObject(Safe.unlock(sp().getString(id, "").orEmpty())) }.getOrNull()?.let { o -> o.keys().forEach { k -> d.own[k] = o.optString(k) } }
+        } }
     }
 }

@@ -165,6 +165,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         if (follow?.isActive == true) return
         if (id.isEmpty()) { loading = false; app.run { }; return }
         follow = scope.launch {
+            restore()
             var wait = 1500L; var bad = 0L
             while (isActive) {
                 try {
@@ -184,6 +185,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
     /** An answer that is being written goes on; only the listening stops. */
     fun close() {
         shown = false
+        if (kind == "code" && fine) scope.launch { runCatching { keepCode() } }
         val f = follow ?: return
         if (kind != "code" || !working && synchronized(waiting) { waiting.values.none { !it.failed } }) { f.cancel(); follow = null; return }
         // a session at work is listened to a while longer, so that its end can be told
@@ -229,6 +231,39 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         var c: JSONObject? = null; var err: Throwable? = null
         for (o in app.orgsFor(org)) try { c = app.ask("GET", "/api/organizations/$o/chat_conversations/$id?tree=True&rendering_mode=messages&render_all_tools=true", org = o); org = o; break } catch (e: ClaudeApp.Failed) { err = e; if (e.code != 404 && e.code != 403) throw e }
         val o = c ?: throw (err ?: ClaudeApp.Failed(0, L("No answer")))
+        val was = leaf
+        showChat(o, mine)
+        if (stale || was != leaf) { stale = false; if (!temp) scope.launch { TalkShelf.keep(app.accId, "chat|$id", o.toString()) } }
+    }
+    /** What stands here is from the last visit; the page has not been asked yet. */
+    @Volatile private var stale = false
+    private fun restore() {
+        if (id.isEmpty() || temp || items.isNotEmpty()) return
+        runCatching {
+            if (kind == "chat") { val t = TalkShelf.read(app.accId, "chat|$id"); if (t.isNotEmpty()) { showChat(JSONObject(t), false); stale = true } }
+            else if (kind == "code") {
+                val t = TalkShelf.read(app.accId, "code|" + bare()); if (t.isEmpty()) return
+                val o = JSONObject(t); if (title.isEmpty()) title = o.str("title"); if (model.isEmpty()) model = o.str("model")
+                val l = o.optJSONArray("events").objects().associateBy { it.str("_k") }.filterKeys { it.isNotEmpty() }
+                synchronized(events) { if (events.isNotEmpty()) return; events.putAll(l); old = l }
+                draw()
+                // whether it is at work now is not known yet
+                working = false; doing = ""
+            }
+        }
+    }
+    /** The events that came from the last visit, until the newest page was read. */
+    private var old: Map<String, JSONObject> = emptyMap()
+    private fun keepCode() {
+        if (id.isEmpty() || temp) return
+        val l = synchronized(events) { events.entries.map { it.key to it.value } }.sortedByDescending { it.second.optLong("_n") }
+        var room = 1_500_000; val a = ArrayList<String>()
+        for ((k, p) in l) { val s = JSONObject(p, p.keys().asSequence().toList().toTypedArray()).put("_k", k).toString(); room -= s.length; if (room < 0 || a.size >= 200) break; a += s }
+        val head = JSONObject().put("title", title).put("model", model).toString().dropLast(1)
+        TalkShelf.keep(app.accId, "code|" + bare(), head + ",\"events\":[" + a.joinToString(",") + "]}")
+    }
+
+    private fun showChat(o: JSONObject, mine: Boolean) {
         title = o.str("name"); if (o.str("model").isNotEmpty() && model.isEmpty()) model = o.str("model")
         val all = o.optJSONArray("chat_messages").objects(); val by = all.associateBy { it.str("uuid") }
         val line = ArrayList<JSONObject>(); var m = by[o.str("current_leaf_message_uuid")]
@@ -256,6 +291,11 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
             try {
                 app.start(); if (org.isEmpty()) org = app.org
                 val fresh = id.isEmpty(); if (fresh) id = app.newChat(temp, project, org)
+                // shown from the last visit: the message must follow what was said since, wherever that was
+                if (stale && !fresh) {
+                    val o = app.ask("GET", "/api/organizations/$org/chat_conversations/$id?tree=True&rendering_mode=messages", org = org)
+                    o.str("current_leaf_message_uuid").let { if (it.isNotEmpty()) leaf = it }; stale = false
+                }
                 val att = JSONArray(); val up = JSONArray()
                 if (files.isNotEmpty()) uploading = mine.id
                 files.forEach { f -> if (isText(f)) att.put(JSONObject().put("file_name", f.name).put("file_type", f.mime).put("file_size", f.bytes.size).put("extracted_content", String(f.bytes))) else up.put(app.upload(id, org, f)) }
@@ -492,7 +532,11 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
     private suspend fun followCode() {
         // after a break only the newest page is read again; what is known stays
         runCatching { about() }.onFailure { if (it is CancellationException || it is ClaudeApp.Failed && it.code == 404) throw it }
-        page(""); draw(); loading = false; problem = ""; fine = true
+        page("")
+        // more may have happened than one page holds: what is from the last visit and not on it would leave a hole
+        if (old.isNotEmpty()) { synchronized(events) { events.entries.removeAll { old[it.key] === it.value } }; old = emptyMap() }
+        draw(); loading = false; problem = ""; fine = true
+        scope.launch { runCatching { keepCode() } }
         // the stream alone falls behind now and then (it can stall without ending): the newest events are asked for too,
         // and words held back by the drawing limit are drawn a moment later
         val watch = scope.launch {

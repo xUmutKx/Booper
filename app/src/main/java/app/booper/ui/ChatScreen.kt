@@ -121,7 +121,7 @@ import androidx.compose.material.icons.outlined.Bedtime
 import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Call
-import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material.icons.outlined.MotionPhotosOn
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -734,6 +734,10 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
         }
     }
 
+    val focus = remember { FocusRequester() }
+    val aside = rememberKeyboardAside(focus)
+    val phone = remember { PhoneCamera() }
+    androidx.activity.compose.BackHandler(attach) { attach = false }
     fun send() {
         val t = text.trim()
         editing?.let { em -> if (t.isNotEmpty()) Native.editMsg(sk(em), em.id, t); editing = null; text = ""; return }
@@ -741,7 +745,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
             val once = single; single = emptySet()
             val to = answered()
             pending.forEachIndexed { i, (u, m) -> sendBytes(u, m, if (i == 0) t else "", u in once, if (i == 0) to else "") }
-            pending = emptyList(); text = ""; reply = null; attach = false; return
+            pending = emptyList(); text = ""; reply = null; if (attach) { attach = false; aside.back() }; return
         }
         if (t.isEmpty()) return
         if (quotes.isNotEmpty()) {
@@ -753,7 +757,6 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
         text = ""; reply = null; Ui.setDraft(key, "")
     }
 
-    val focus = remember { FocusRequester() }
     val kb = LocalSoftwareKeyboardController.current
     var entered by remember { mutableStateOf(!quick) }
     LaunchedEffect(Unit) { entered = true; if (quick) { kotlinx.coroutines.delay(250); runCatching { focus.requestFocus(); kb?.show() } } }
@@ -776,10 +779,15 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                 Row(Modifier.weight(1f).clickable { if (!quick) Nav.push(Screen.ChatInfo(key)) }, verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = if (quick) Arrangement.Center else Arrangement.Start) {
                     val head = if (mv >= 0) chat?.avatarSrc() else null
+                    // the picture is the way to the person's story while there is one
+                    val tales = if (quick || chat?.group == true) emptyList() else storiesWith(links + key)
+                    var tale by remember { mutableStateOf<List<StoryGroup>?>(null) }
+                    tale?.let { l -> StoryViewer(l, 0) { tale = null } }
                     Box {
-                        Box(Modifier.clip(CircleShape).clickable { if (quick) return@clickable; if (head != null) Nav.push(Screen.MediaView(head)) else Nav.push(Screen.ChatInfo(key)) }) {
+                        Box(Modifier.clip(CircleShape).clickable { if (quick) return@clickable; if (tales.isNotEmpty()) tale = tales else if (head != null) Nav.push(Screen.MediaView(head)) else Nav.push(Screen.ChatInfo(key)) }) {
                             if (chat?.group == true && head == null) GroupHead(chat.key, 38.dp) else Avatar(head, chat?.name() ?: "", 38.dp, badge = false)
                         }
+                        if (tales.isNotEmpty()) Box(Modifier.matchParentSize().storyEdge(tales.any { !it.seen }))
                         if (chat?.group != true) OnlineDot(links, 12.dp, Modifier.align(Alignment.TopEnd))
                     }
                     Spacer(Modifier.width(12.dp))
@@ -1065,7 +1073,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
             }
         }
         if (!readOnly) Row(Modifier.fillMaxWidth().let { if (!attach && !emojis) it.navigationBarsPadding() else it }.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(42.dp).clip(CircleShape).background(if (attach) Color.White else Color.Transparent).clickable { attach = !attach; emojis = false; stickers = false }, contentAlignment = Alignment.Center) {
+            Box(Modifier.size(42.dp).clip(CircleShape).background(if (attach) Color.White else Color.Transparent).clickable { attach = !attach; emojis = false; stickers = false; if (attach) aside.hide() else aside.back() }, contentAlignment = Alignment.Center) {
                 Icon(if (attach) Icons.Outlined.Close else Icons.Outlined.Add, null, Modifier.size(24.dp), tint = if (attach) Color.Black else MaterialTheme.colorScheme.onSurface)
             }
             // merged across networks: a small arrow picks where to send, shown as icons only
@@ -1113,7 +1121,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
             }
         }
         if (attach && !readOnly) LazyRow(Modifier.navigationBarsPadding().padding(bottom = 14.dp), contentPadding = PaddingValues(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            item { AttachBtn(Icons.Outlined.CameraAlt, L("Camera")) { camera() } }
+            item { AttachBtn(Icons.Outlined.MotionPhotosOn, L("Phone's camera")) { phone.open(ctx) } }
             item { AttachBtn(Icons.Outlined.PhotoLibrary, L("Gallery")) { bigGrid = !bigGrid } }
             item { AttachBtn(Icons.Outlined.LocationOn, L("Location")) { attach = false; locSheet = true } }
             if (acc?.network == Network.WHATSAPP || acc?.network == Network.TELEGRAM) item { AttachBtn(Icons.Outlined.Poll, L("Poll")) { attach = false; newPoll = true } }
@@ -1133,7 +1141,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
             item { AttachBtn(Icons.Outlined.EmojiEmotions, L("Emojis")) { attach = false; emojis = true } }
         }
         // the grid stays open: what is chosen stands above the text at once, a tap there opens it for changes
-        if (attach && !readOnly) RecentMedia(bigGrid, pending.map { madeFrom[it.first] ?: it.first }) { add, drop ->
+        if (attach && !readOnly && aside.room) RecentMedia(bigGrid, pending.map { madeFrom[it.first] ?: it.first }, phone, { camera() }) { add, drop ->
             pending = pending.filter { (madeFrom[it.first] ?: it.first) !in drop } + add
         }
         if (stickers && !readOnly) Box(Modifier.navigationBarsPadding()) { StickerPanel(key) { stickers = false } }
@@ -1306,7 +1314,7 @@ private fun SendButton(style: Int, onLong: () -> Unit = {}, onClick: () -> Unit)
 }
 
 @Composable
-private fun AttachBtn(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
+internal fun AttachBtn(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
     Column(Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Icon(icon, null, Modifier.size(22.dp)); Spacer(Modifier.height(4.dp)); Text(label, fontSize = 11.sp)
     }

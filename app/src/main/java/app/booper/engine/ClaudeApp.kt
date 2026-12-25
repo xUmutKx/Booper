@@ -351,12 +351,23 @@ class ClaudeApp private constructor(val accId: String) {
     // ---------- the account
     suspend fun start() {
         if (org.isNotEmpty()) return
+        // known from the last time: nothing waits for it, and it is looked up again beside the first questions
+        val had = sp.getString("orgs", "").orEmpty().split(',').filter { it.isNotEmpty() }
+        if (had.isNotEmpty()) {
+            orgs = had.drop(1); org = had.first()
+            scope.launch { runCatching { lookUp() } }
+            return
+        }
+        lookUp()
+    }
+    private suspend fun lookUp() {
         val l = ask("GET", "/api/organizations", org = "").optJSONArray("data").objects()
         val chat = l.filter { "chat" in it.optJSONArray("capabilities").strings() }.ifEmpty { l }
         if (chat.isEmpty()) throw Failed(401, L("Claude wants you to sign in again"))
         orgs = chat.map { it.str("uuid") }
         val was = Store.account(accId)?.let { a -> val d = CompletableDeferred<String?>(); Engine.eval(a, "(/(?:^|; )lastActiveOrg=([^;]+)/.exec(document.cookie)||[])[1]||''") { d.complete(it) }; withTimeoutOrNull(4000) { d.await() }?.trim('"') }.orEmpty()
         org = was.takeIf { it in orgs } ?: orgs.first()
+        sp.edit().putString("orgs", (listOf(org) + orgs).joinToString(",")).apply()
         runCatching { settings() }
     }
 

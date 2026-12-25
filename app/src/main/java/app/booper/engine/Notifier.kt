@@ -436,7 +436,9 @@ object Notifier {
             app.grantUriPermission("com.android.systemui", uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             msg.setData(if (img.name.endsWith(".png")) "image/png" else if (img.name.endsWith(".webp")) "image/webp" else "image/jpeg", uri)
         }
-        val large = if (s.bigPhoto && !custom && !hidden && !(s.obscureAll || m.obscure) && image != null && !image.name.endsWith(".webp"))
+        // a bubble lives only on a conversation: with the large picture in its place Android closed it. There the picture goes
+        // along inside the conversation.
+        val large = if (s.bigPhoto && !custom && !canBubble && !hidden && !(s.obscureAll || m.obscure) && image != null && !image.name.endsWith(".webp"))
             picture(image, 1080)?.takeIf { maxOf(it.width, it.height) >= 400 } else null
         val style = NotificationCompat.MessagingStyle(me).setConversationTitle(if (c.group) chatTitle else null).setGroupConversation(c.group)
         if (!hidden) runCatching {
