@@ -305,7 +305,7 @@ internal val netTurn: kotlinx.coroutines.flow.StateFlow<Int> by lazy {
     val cm = app.booper.engine.Engine.appContext().getSystemService(android.net.ConnectivityManager::class.java)
     runCatching { cm.registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
         private var last: android.net.Network? = null
-        override fun onAvailable(n: android.net.Network) { val other = last != null && last != n; last = n; if (other) { plainOff = 0L; turn.value++ } }
+        override fun onAvailable(n: android.net.Network) { val other = last != null && last != n; last = n; if (other) { plainOff = 0L; RedditWeb.drop(); turn.value++ } }
     }) }
     turn
 }
@@ -951,7 +951,7 @@ fun FeedScreen() {
     // it goes on when the screen is left, so the next visit finds it done
     suspend fun load(reset: Boolean, quiet: Boolean = false) {
         if (src == "dc" || src == "gh" || src == "tt" || src == "fo") return
-        if (reset && refreshing) mySubs = null
+        if (reset && refreshing) { mySubs = null; plainOff = 0L }
         val to = cache; val what = ask
         try { feedScope.async { fill(to, what, reset, quiet) }.await() } finally { if (reset && !quiet) refreshing = false }
     }

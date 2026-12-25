@@ -370,7 +370,7 @@ fun StoryViewer(all: List<StoryGroup>, start: Int, onClose: () -> Unit) {
  * of a full-screen dialog is taller than its window and whatever sits at the bottom is cut off.
  */
 @Composable
-private fun WholeScreen() {
+internal fun WholeScreen() {
     val view = androidx.compose.ui.platform.LocalView.current
     androidx.compose.runtime.SideEffect {
         val w = (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window ?: return@SideEffect

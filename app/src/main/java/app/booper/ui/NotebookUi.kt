@@ -155,7 +155,7 @@ fun NotebookScreen(accId: String, id: String, name: String) {
                     item { if (n.summary.isNotBlank()) AiHold(n.summary, "$accId|ai", { q -> text = quoted(q, text) }) { Text(n.summary, color = Grey, fontSize = 14.5.sp, lineHeight = 20.sp) } }
                     itemsIndexed(n.msgs) { _, m ->
                         if (m.me) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                            AiHold(m.text, "$accId|ai", { q -> text = quoted(q, text) }, Modifier.widthIn(max = 320.dp).clip(RoundedCornerShape(20.dp)).background(Color(0xFF1E1E1E)).padding(horizontal = 16.dp, vertical = 11.dp)) { Text(m.text, color = Color.White, fontSize = 16.sp, lineHeight = 22.sp) }
+                            AiHold(m.text, "$accId|ai", { q -> text = quoted(q, text) }, Modifier.widthIn(max = 320.dp).clip(RoundedCornerShape(20.dp)).background(Color(0xFF1E1E1E)).padding(horizontal = 16.dp, vertical = 11.dp), mine = true) { Text(m.text, color = Color.White, fontSize = 16.sp, lineHeight = 22.sp) }
                         } else AiHold(m.text, "$accId|ai", { q -> text = quoted(q, text) }) { AiAnswer(m.text) }
                     }
                     if (n.working) item { Text(L("Thinking…"), color = Grey, fontSize = 14.sp) }

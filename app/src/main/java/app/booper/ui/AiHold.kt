@@ -44,6 +44,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -62,7 +64,7 @@ private fun shareText(ctx: android.content.Context, text: String) {
 /** A message of an AI conversation: a long press brings what can be done with it. [from]: the account it is forwarded out of. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun AiHold(text: String, from: String, quote: ((String) -> Unit)?, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+internal fun AiHold(text: String, from: String, quote: ((String) -> Unit)?, modifier: Modifier = Modifier, mine: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     var menu by remember { mutableStateOf(false) }
     var passOn by remember { mutableStateOf(false) }
     var pick by remember { mutableStateOf(false) }
@@ -78,27 +80,38 @@ internal fun AiHold(text: String, from: String, quote: ((String) -> Unit)?, modi
         .combinedClickable(onLongClick = { if (text.isNotBlank() && !selecting) menu = true }) { if (selecting) AiPick.flip(text) }) {
         CompositionLocalProvider(LocalHold provides true) { content() }
     }
-    // the menu of a chat message: the words float in the middle, the rows under them
-    if (menu) Floating({ menu = false }) {
+    // the same menu as on a message of a chat: blurred behind, the words, the reactions and the rows on the message's own side
+    if (menu) Dialog({ menu = false }, DialogProperties(usePlatformDefaultWidth = false)) {
         fun done() { menu = false }
-        Column(Modifier.widthIn(max = 330.dp).heightIn(max = 300.dp).clip(RoundedCornerShape(22.dp)).background(Color.Black).border(1.dp, Color(0xFF222222), RoundedCornerShape(22.dp)).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp)) {
-            Text(text.take(1500), color = Color.White, fontSize = 15.sp, lineHeight = 21.sp)
-        }
-        if (quote != null) {
-            Spacer(Modifier.height(8.dp))
-            // as in a chat: a tap puts the emoji into the box, under what it answers
-            Row(Modifier.widthIn(max = 330.dp).clip(RoundedCornerShape(24.dp)).background(Color.Black).border(1.dp, Color(0xFF222222), RoundedCornerShape(24.dp)).horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 3.dp)) {
-                app.booper.data.Prefs.v.emojis().forEach { e -> Text(e, Modifier.clip(CircleShape).clickable { AiPick.tail = e; quote(text); done() }.padding(horizontal = 6.dp, vertical = 4.dp), fontSize = 22.sp) }
+        val view = LocalView.current
+        SideEffect {
+            (view.parent as? DialogWindowProvider)?.window?.let { w ->
+                w.setDimAmount(0f)
+                if (android.os.Build.VERSION.SDK_INT >= 31) { w.addFlags(android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND); w.attributes = w.attributes.apply { blurBehindRadius = 60 } }
             }
         }
-        Spacer(Modifier.height(10.dp))
-        Column(Modifier.width(230.dp).clip(RoundedCornerShape(20.dp)).background(Color.Black).border(1.dp, Color(0xFF222222), RoundedCornerShape(20.dp)).padding(vertical = 6.dp)) {
-            PopRow(Icons.Outlined.ContentCopy, L("Copy")) { clip.setText(AnnotatedString(text)); Toast.makeText(ctx, L("Copied"), Toast.LENGTH_SHORT).show(); done() }
-            PopRow(Icons.Outlined.TextFields, L("Select text")) { pick = true; done() }
-            PopRow(Icons.Outlined.CheckCircle, L("Select")) { AiPick.flip(text); done() }
-            PopRow(Icons.AutoMirrored.Outlined.Forward, L("Forward")) { passOn = true; done() }
-            PopRow(Icons.Outlined.Share, L("Share")) { shareText(ctx, text); done() }
-            PopRow(Icons.Outlined.Description, L("Save to my notes")) { Notes.add(text); Toast.makeText(ctx, L("Saved"), Toast.LENGTH_SHORT).show(); done() }
+        val s by app.booper.data.Prefs.s.collectAsState()
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f)).clickable(interactionSource = null, indication = null) { done() }, contentAlignment = Alignment.Center) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp).verticalScroll(rememberScrollState()), horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
+                Box(Modifier.widthIn(max = 330.dp).clip(RoundedCornerShape(22.dp)).background(Color.Black).border(1.dp, Color(0xFF3A3A3C), RoundedCornerShape(22.dp)).padding(horizontal = 14.dp, vertical = 9.dp)) {
+                    Text(text.take(1500), color = Color.White, maxLines = 8, overflow = TextOverflow.Ellipsis, fontSize = s.msgFontSize.sp, lineHeight = (s.msgFontSize * 1.25f).sp)
+                }
+                Spacer(Modifier.height(6.dp))
+                if (quote != null) Row(Modifier.clip(RoundedCornerShape(24.dp)).background(Color.Black).horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                    // as in a chat, only that a tap puts the emoji into the box, under what it answers
+                    s.emojis().forEach { e -> Text(e, Modifier.clip(CircleShape).clickable { AiPick.tail = e; quote(text); done() }.padding(horizontal = 5.dp, vertical = 4.dp), fontSize = 22.sp) }
+                }
+                Spacer(Modifier.height(8.dp))
+                Column(Modifier.width(218.dp).clip(RoundedCornerShape(20.dp)).background(Color.Black).padding(vertical = 6.dp)) {
+                    PopRow(Icons.Outlined.CheckCircle, L("Select")) { AiPick.flip(text); done() }
+                    PopRow(Icons.Outlined.ContentCopy, L("Copy")) { clip.setText(AnnotatedString(text)); Toast.makeText(ctx, L("Copied"), Toast.LENGTH_SHORT).show(); done() }
+                    PopRow(Icons.Outlined.TextFields, L("Select text")) { pick = true; done() }
+                    if (quote != null) PopRow(Icons.Outlined.FormatQuote, L("Add to reply")) { quote(text); done() }
+                    PopRow(Icons.Outlined.Description, L("Save to my notes")) { Notes.add(text); Toast.makeText(ctx, L("Saved"), Toast.LENGTH_SHORT).show(); done() }
+                    PopRow(Icons.AutoMirrored.Outlined.Forward, L("Forward")) { passOn = true; done() }
+                    PopRow(Icons.Outlined.Share, L("Share")) { shareText(ctx, text); done() }
+                }
+            }
         }
     }
     if (pick) AlertDialog({ pick = false }, { TextButton({ pick = false }) { Text(L("Close")) } }, containerColor = Color.Black,
@@ -161,8 +174,10 @@ private fun ArtifactView(title: String, kind: String, content: String, close: ()
     val clip = LocalClipboardManager.current; val ctx = LocalContext.current
     val page = kind == "html" || kind == "svg"
     var source by remember { mutableStateOf(!page && kind != "md") }
-    Dialog(close, DialogProperties(usePlatformDefaultWidth = false)) {
-        Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding()) {
+    val bars = WindowInsets.systemBars.union(WindowInsets.displayCutout).asPaddingValues()
+    Dialog(close, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        WholeScreen()
+        Column(Modifier.fillMaxSize().background(Color.Black).padding(bars)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(close) { Icon(Icons.Outlined.Close, L("Close"), tint = Color.White) }
                 Text(title, Modifier.weight(1f), color = Color.White, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)

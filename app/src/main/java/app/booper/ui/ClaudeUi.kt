@@ -40,6 +40,11 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -534,7 +539,10 @@ internal fun FileThumb(f: ClaudeFile, size: Int, remove: (() -> Unit)? = null, a
         if (remove != null && picture) Text(f.name, Modifier.align(Alignment.BottomCenter).width(size.dp).background(Color(0xB3000000)).padding(horizontal = 6.dp, vertical = 1.dp), color = Color.White, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (remove != null) Box(Modifier.align(Alignment.TopEnd).padding(3.dp).size(22.dp).clip(CircleShape).background(Color(0xCC000000)).clickable(onClick = remove), contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Close, L("Remove"), Modifier.size(14.dp), tint = Color.White) }
     }
-    if (big) androidx.compose.ui.window.Dialog({ big = false }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+    // the bars are measured on the app's own window: inside the dialog they cannot be relied on, and what stood low was cut off
+    val bars = WindowInsets.systemBars.union(WindowInsets.displayCutout).asPaddingValues()
+    if (big) androidx.compose.ui.window.Dialog({ big = false }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        WholeScreen()
         val pics = remember(all, f) { all.filter { it.mime.startsWith("image/") || it.isText() }.ifEmpty { listOf(f) } }
         val pager = androidx.compose.foundation.pager.rememberPagerState(pics.indexOf(f).coerceAtLeast(0)) { pics.size }
         val z = rememberZoom()
@@ -544,28 +552,28 @@ internal fun FileThumb(f: ClaudeFile, size: Int, remove: (() -> Unit)? = null, a
         val scope = rememberCoroutineScope()
         fun rise() { scope.launch { androidx.compose.animation.core.animate(down, 0f) { v, _ -> down = v } } }
         val gone = (down / 1200f).coerceIn(0f, 0.8f)
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 1f - gone)).pointerInput(Unit) {
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 1f - gone)).padding(bars).pointerInput(Unit) {
             detectVerticalDragGestures(onDragEnd = { if (down > 260f) big = false else rise() }, onDragCancel = { rise() }) { _, d -> if (z.zoom <= 1.01f) down = (down + d).coerceAtLeast(0f) }
         }) {
             androidx.compose.foundation.pager.HorizontalPager(pager, Modifier.fillMaxSize().graphicsLayer { translationY = down; scaleX = 1f - gone * 0.3f; scaleY = 1f - gone * 0.3f }, userScrollEnabled = z.zoom <= 1.01f) { p ->
                 val mine = rememberZoom()
                 if (pics[p].isText()) {
                     val lines = remember(pics[p]) { String(pics[p].bytes, Charsets.UTF_8).lines() }
-                    androidx.compose.foundation.text.selection.SelectionContainer(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(top = 66.dp, bottom = 74.dp, start = 16.dp, end = 16.dp)) {
+                    androidx.compose.foundation.text.selection.SelectionContainer(Modifier.fillMaxSize().padding(top = 66.dp, bottom = 74.dp, start = 16.dp, end = 16.dp)) {
                         LazyColumn { items(lines) { l -> Text(l, color = Color(0xFFE6E6E8), fontSize = 13.5.sp, lineHeight = 19.sp) } }
                     }
                 } else ZoomPicture(pics[p].bytes, if (p == pager.settledPage) z else mine, pics[p].name)
             }
             // speaking goes on while a picture is looked at
             LocalMouth.current?.let { (on, tap) ->
-                Row(Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.align(Alignment.BottomEnd).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (on()) { Listening(); Spacer(Modifier.width(10.dp)) }
                     Box(Modifier.size(50.dp).clip(CircleShape).background(if (on()) Color(0xFFE5484D) else Color(0xCC1E1E1E)).clickable(onClick = tap), contentAlignment = Alignment.Center) { Icon(if (on()) Icons.Outlined.Stop else Icons.Outlined.Mic, L("Speak"), tint = Color.White) }
                 }
             }
-            if (pics.size > 1) Text("${pager.currentPage + 1} / ${pics.size}", Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp), color = Color.White, fontSize = 14.sp)
-            Box(Modifier.align(Alignment.TopStart).statusBarsPadding().padding(12.dp).size(46.dp).clip(CircleShape).background(Color(0xCC1E1E1E)).clickable { big = false }, contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Close, L("Close"), tint = Color.White) }
-            Box(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(12.dp).size(46.dp).clip(CircleShape).background(Color(0xCC1E1E1E)).clickable { keepBytes(ctx, now.name, now.bytes) }, contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Download, L("Save"), tint = Color.White) }
+            if (pics.size > 1) Text("${pager.currentPage + 1} / ${pics.size}", Modifier.align(Alignment.BottomCenter).padding(16.dp), color = Color.White, fontSize = 14.sp)
+            Box(Modifier.align(Alignment.TopStart).padding(12.dp).size(46.dp).clip(CircleShape).background(Color(0xCC1E1E1E)).clickable { big = false }, contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Close, L("Close"), tint = Color.White) }
+            Box(Modifier.align(Alignment.TopEnd).padding(12.dp).size(46.dp).clip(CircleShape).background(Color(0xCC1E1E1E)).clickable { keepBytes(ctx, now.name, now.bytes) }, contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Download, L("Save"), tint = Color.White) }
         }
     }
 }
@@ -1087,7 +1095,7 @@ private fun ItemView(t: ClaudeTalk, x: ClaudeItem, app: ClaudeApp, back: (Claude
     when (x) {
         is ClaudeItem.Said -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
             val look = aiLook(true)
-            AiHold(x.text, app.accId + "|ai", quote, Modifier.widthIn(max = 320.dp).clip(look.shape).background(look.back).aiEdge(look).graphicsLayer { alpha = if (x.waiting) 0.6f else 1f }.padding(horizontal = 16.dp, vertical = 11.dp)) {
+            AiHold(x.text, app.accId + "|ai", quote, Modifier.widthIn(max = 320.dp).clip(look.shape).background(look.back).aiEdge(look).graphicsLayer { alpha = if (x.waiting) 0.6f else 1f }.padding(horizontal = 16.dp, vertical = 11.dp), mine = true) {
                 if (x.data.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { x.data.forEach { f -> FileThumb(f, 108, all = x.data) } }
                 x.files.filter { n -> x.data.none { it.name == n } }.forEach { f -> Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Outlined.Description, null, Modifier.size(15.dp), tint = Dim); Spacer(Modifier.width(6.dp)); Text(f, color = Dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) } }
                 var all by remember(x.id) { mutableStateOf(false) }; var cut by remember(x.id) { mutableStateOf(false) }

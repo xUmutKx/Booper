@@ -97,11 +97,16 @@ internal object RedditWeb {
         if (stands(w)) w else { if (web === w) { web = null; w.destroy() }; null }
     }
 
+    /** Lets go of the page: its connections may be those of a network that is gone. */
+    fun drop() { scope.launch { web?.destroy(); web = null; lost = "" } }
+
     suspend fun get(path: String): String? {
         val ask = page(path) ?: return null
         return withContext(Dispatchers.Main) {
             idle?.cancel()
-            try { if (ask.what == "find") find(ask.url) else read(ask) } finally {
+            try {
+                (if (ask.what == "find") find(ask.url) else read(ask)).also { if (it == null && ask.what != "find") { web?.destroy(); web = null } }
+            } finally {
                 idle?.cancel(); idle = scope.launch { delay(180_000); web?.destroy(); web = null }
             }
         }?.let(::mark)?.also { readAt = System.currentTimeMillis() }
