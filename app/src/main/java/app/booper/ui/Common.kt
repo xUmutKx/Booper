@@ -458,8 +458,8 @@ fun androidx.compose.ui.Modifier.bgAnimation(kind: Int): androidx.compose.ui.Mod
     val light = app.booper.data.Prefs.s.collectAsState().value.bgLight.coerceIn(0.2f, 1f)
     val look = app.booper.data.Prefs.s.collectAsState().value
     if (kind == 2 || kind == 7) return blackHole(speed, light, look.holeTint, look.holeSize.coerceIn(0.4f, 1.2f))
-    // a few pictures a second, none while the app is away or the phone is hot: every frame at the screen's own rate warmed the phone
-    val dur = (if (kind == 12) 72000 else if (kind == 5 || kind >= 9) 18000 else 12000) / speed
+    // thirty pictures a second, half while the phone is warm or saving, none while the app is away: the screen's own rate warmed the phone
+    val dur = (if (kind == 12) 72000 else if (kind == 5 || kind >= 9) 18000 else 12000) / (speed * 1.3f)
     val ph = remember { mutableFloatStateOf(0f) }
     val life = androidx.compose.ui.platform.LocalLifecycleOwner.current
     val ctx = androidx.compose.ui.platform.LocalContext.current
@@ -467,7 +467,7 @@ fun androidx.compose.ui.Modifier.bgAnimation(kind: Int): androidx.compose.ui.Mod
         life.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
             var last = System.nanoTime()
             while (true) {
-                kotlinx.coroutines.delay(if (kind == 5) 90L else 45L)
+                kotlinx.coroutines.delay(if (sparing(ctx)) 66L else 33L)
                 val now = System.nanoTime()
                 if (!tooWarm(ctx)) ph.floatValue = (ph.floatValue + (now - last) / 1_000_000f / dur) % 1f
                 last = now
@@ -531,8 +531,10 @@ fun androidx.compose.ui.Modifier.bgAnimation(kind: Int): androidx.compose.ui.Mod
         }.graphicsLayer {}
 }
 
-/** Saving power, or already warm: then the sky stands still. */
-internal fun tooWarm(c: android.content.Context): Boolean {
+/** Really hot: then the sky stands still. Warm or saving power only draws it less often. */
+internal fun tooWarm(c: android.content.Context): Boolean =
+    android.os.Build.VERSION.SDK_INT >= 29 && (c.getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager).currentThermalStatus >= android.os.PowerManager.THERMAL_STATUS_SEVERE
+internal fun sparing(c: android.content.Context): Boolean {
     val p = c.getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager
     return p.isPowerSaveMode || android.os.Build.VERSION.SDK_INT >= 29 && p.currentThermalStatus >= android.os.PowerManager.THERMAL_STATUS_MODERATE
 }
