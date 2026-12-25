@@ -153,6 +153,7 @@ internal object AiInbox {
         set(v) { pinned = v; aiPrefs().edit().putStringSet("kept", v).apply() }
     private fun path(kind: String, id: String) = if (kind == "code") "/code/session_" + id.removePrefix("cse_").removePrefix("session_") else "/chat/$id"
     fun inInbox(acc: String, kind: String, id: String) = "$acc|${path(kind, id)}" in kept
+    fun listed(acc: String, id: String) = show || inInbox(acc, "code", id) || ClaudeJoin.of(acc, "code", id)?.let { inInbox(it.acc, "code", it.id) } == true
     fun flip(acc: String, kind: String, id: String, title: String) {
         val key = "$acc|${path(kind, id)}"
         if (key in kept) { kept = kept - key; return }

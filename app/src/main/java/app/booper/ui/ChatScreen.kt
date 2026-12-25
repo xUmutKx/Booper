@@ -435,6 +435,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     var emojis by remember { mutableStateOf(false) }
     var schedule by remember { mutableStateOf(false) }
     var holdSend by remember { mutableStateOf(false) }
+    var splitting by remember { mutableStateOf(false) }
     var quotes by remember(key) { mutableStateOf(listOf<Message>()) }
     var replyIfSilent by remember { mutableStateOf(false) }
     var ask by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
@@ -1232,10 +1233,15 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     }
     ask?.let { (t, draft) -> AskDialog(t, draft, use = { out -> text = out }) { ask = null } }
     issueFrom?.let { t -> IssueFromText(t) { issueFrom = null } }
+    if (splitting) SplitDialog(text.trim(), acc?.network?.textLimit ?: 20000, { splitting = false }) { l ->
+        text = ""; Ui.setDraft(key, "")
+        scope.launch { l.forEachIndexed { i, p -> if (i > 0) kotlinx.coroutines.delay(700); Engine.send(key, p) } }
+    }
     if (holdSend) AlertDialog(onDismissRequest = { holdSend = false }, confirmButton = {}, title = { Text(L("Send")) }, text = {
         Column {
             @Composable fun row(t: String, go: () -> Unit) = Text(t, Modifier.fillMaxWidth().clickable { holdSend = false; go() }.padding(vertical = 11.dp), fontSize = 16.sp)
             row(L("Send later")) { schedule = true }
+            if (text.length > 200 && editing == null) row(L("Split into several messages…")) { splitting = true }
             if (text.isNotBlank()) row(L("Improve with AI")) { ask = text to true }
             if (text.trim().split(Regex("\\n\\s*\\n")).size > 1) row(L("Send each paragraph on its own")) {
                 val parts = text.trim().split(Regex("\\n\\s*\\n")).map { it.trim() }.filter { it.isNotEmpty() }

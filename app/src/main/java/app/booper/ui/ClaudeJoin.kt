@@ -63,7 +63,7 @@ internal object ClaudeJoin {
     class Ref(val acc: String, val id: String, val org: String)
     private fun sp() = Engine.appContext().getSharedPreferences("booper_cljoin", 0)
     // one session is named "cse_…" or "session_…" depending on where it is opened from
-    private fun bare(id: String) = id.removePrefix("cse_").removePrefix("session_")
+    fun bare(id: String) = id.removePrefix("cse_").removePrefix("session_")
     private fun key(acc: String, kind: String, id: String) = "$acc|$kind|${bare(id)}"
     private fun keys(acc: String, kind: String, id: String) = listOf(key(acc, kind, id), "$acc|$kind|cse_${bare(id)}", "$acc|$kind|session_${bare(id)}")
 

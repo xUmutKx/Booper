@@ -1,5 +1,6 @@
 package app.booper.engine
 
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.isActive
 import org.json.JSONTokener
@@ -166,9 +167,31 @@ class ClaudeApp private constructor(val accId: String) {
         private set
     private var unwanted = false
     /** [drop]: what is still on its way is no longer wanted, the message has gone. */
-    fun stopHearing(drop: Boolean = false) { byHand = true; enough = true; if (drop) { unwanted = true; mic?.cancel(); mic = null }; hearing = false }
+    fun stopHearing(drop: Boolean = false) { wanted = false; if (drop) { saidAt = ""; said = "" }; byHand = true; enough = true; if (drop) { unwanted = true; mic?.cancel(); mic = null }; hearing = false }
     @Volatile private var enough = false
     private var round = 0
+
+    /** What has been spoken into the box of [saidAt], with what stood there before; the box follows it, also after something covered the screen. */
+    var said by mutableStateOf("")
+        private set
+    var saidAt by mutableStateOf("")
+        private set
+    /** What stands in that box now: speaking on after a pause continues from there. */
+    @Volatile var typed = ""
+    private var wanted = false
+    /** Speaks into the box until it is stopped by hand or the message goes: when Claude's side ends the listening after a pause, it begins again. */
+    fun dictate(place: String, lang: String, before: String, keep: (String) -> Unit, failed: () -> Unit) {
+        if (hearing) return
+        wanted = true; saidAt = place; typed = before; val t0 = android.os.SystemClock.elapsedRealtime()
+        hear(lang, { x -> if (saidAt == place) { said = if (before.isEmpty()) x else "$before $x"; keep(said) } }) { ok ->
+            val long = android.os.SystemClock.elapsedRealtime() - t0
+            // nothing at all said for as long as the microphone may be open: it was forgotten
+            if (wanted && (ok || long in 5_000..1_100_000)) scope.launch {
+                Engine.front.first { it > 0 } // out of sight Android gives no sound
+                if (wanted && !hearing && saidAt == place) dictate(place, lang, typed.trimEnd(), keep, failed)
+            } else { val asked = wanted; wanted = false; if (saidAt == place) { saidAt = ""; said = "" }; if (asked && !ok) failed() }
+        }
+    }
 
     /**
      * Listens and writes down what is said with Claude's own speech typing: [heard] gets everything said so far,

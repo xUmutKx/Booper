@@ -48,10 +48,15 @@ private val looks = listOf("old.reddit.com" to "https://old.reddit.com", "reddit
 
 /** A web page of Reddit, or of a free viewer of it. It is let go of when left, so that it holds no memory. */
 @Composable
-fun LookScreen(path: String) {
+fun LookScreen(path: String) = LookPane(path, Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding().imePadding()) { Nav.pop() }
+
+/** [back] is null where the page stands inside another screen. */
+@Composable
+internal fun LookPane(path: String, mod: Modifier, back: (() -> Unit)?) {
     val ctx = LocalContext.current
     val at = Extra.text("redditLook", looks[0].second)
     var subs by remember { mutableStateOf(false) }
+    var deep by remember { mutableStateOf(false) }
     val web = remember {
         WebView(ctx).apply {
             // with the sign-in of the Reddit account in use: signed out, Reddit shows next to nothing
@@ -60,15 +65,15 @@ fun LookScreen(path: String) {
             holdLinks()
             settings.javaScriptEnabled = true; settings.domStorageEnabled = true
             settings.useWideViewPort = true; settings.loadWithOverviewMode = true; settings.builtInZoomControls = true; settings.displayZoomControls = false
-            webViewClient = WebViewClient()
+            webViewClient = object : WebViewClient() { override fun doUpdateVisitedHistory(v: WebView, u: String?, again: Boolean) { deep = v.canGoBack() } }
         }
     }
     DisposableEffect(at) { web.loadUrl(at + "/" + path); onDispose { } }
     DisposableEffect(Unit) { onDispose { web.destroy() } }
-    BackHandler { if (web.canGoBack()) web.goBack() else Nav.pop() }
-    Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding().imePadding()) {
+    BackHandler(back != null || deep) { if (web.canGoBack()) web.goBack() else back?.invoke() }
+    Column(mod) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, L("Back"), tint = Color.White) }
+            if (back != null) IconButton(back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, L("Back"), tint = Color.White) }
             IconButton({ copyLink(ctx, web.url ?: "$at/$path") }) { Icon(Icons.Outlined.ContentCopy, L("Copy link"), tint = Color.White) }
             IconButton({ shareLink(ctx, web.url ?: "$at/$path") }) { Icon(Icons.Outlined.Share, L("Share"), tint = Color.White) }
             FilterChip(false, { subs = true }, { Text(L("My subreddits")) })

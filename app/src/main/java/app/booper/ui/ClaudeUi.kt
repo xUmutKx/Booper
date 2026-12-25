@@ -252,7 +252,18 @@ fun ClaudeHome(accId: String) {
                 Icon(Icons.Outlined.ExpandMore, L("Accounts"), Modifier.padding(start = 8.dp).size(24.dp), tint = Dim)
             }
         if (app.problem.isNotBlank()) Problem(app.problem, { load() }) { Nav.push(Screen.Login(accId)) }
-        val all = when (tab) { "chat" -> app.chats; "code" -> app.sessions; "duet" -> app.spaces; else -> emptyList() }
+        // a merged conversation tells what happened last in either account
+        fun fresh(l: List<ClaudeRow>) = if (others.isEmpty()) l else l.map { r ->
+            val j = ClaudeJoin.of(accId, r.kind, r.id); val o = j?.let { ClaudeApp.of(it.acc) }
+            val m = (if (r.kind == "code") o?.sessions else o?.chats)?.firstOrNull { ClaudeJoin.bare(it.id) == ClaudeJoin.bare(j!!.id) }
+            when {
+                m == null -> r
+                m.at > r.at -> r.copy(sub = m.sub.ifBlank { r.sub }, at = m.at, state = m.state, unread = m.unread)
+                m.state == "working" -> r.copy(state = m.state)
+                else -> r
+            }
+        }.sortedByDescending { it.at }
+        val all = when (tab) { "chat" -> fresh(app.chats); "code" -> fresh(app.sessions); "duet" -> app.spaces; else -> emptyList() }
         // each tab has its own archive: Code's is the one of the account, the others are kept on this phone
         val putAway = if (tab == "code") app.shelved else all.filter { it.id in app.away }
         val rows = (if (shelf) putAway else if (tab == "code") all else all.filter { it.id !in app.away }).filter { r -> find.isNullOrBlank() || r.title.contains(find!!, true) || r.sub.contains(find!!, true) }
@@ -288,9 +299,9 @@ fun ClaudeHome(accId: String) {
             if (!shelf && (tab == "chat" || tab == "code")) others.forEach { a ->
                 val o = ClaudeApp.of(a.id)
                 // one that is merged with a conversation listed above is already there
-                val mine = (if (tab == "chat") app.chats else app.sessions).mapTo(HashSet()) { it.id }
+                val mine = (if (tab == "chat") app.chats else app.sessions).mapTo(HashSet()) { ClaudeJoin.bare(it.id) }
                 val theirs = (if (tab == "chat") o.chats.filter { it.id !in o.away } else o.sessions).filter { r -> (find.isNullOrBlank() || r.title.contains(find!!, true) || r.sub.contains(find!!, true)) &&
-                    ClaudeJoin.of(a.id, r.kind, r.id).let { j -> j == null || j.acc != accId || j.id !in mine } }
+                    ClaudeJoin.of(a.id, r.kind, r.id).let { j -> j == null || j.acc != accId || ClaudeJoin.bare(j.id) !in mine } }
                 if (theirs.isNotEmpty()) item(key = "who" + a.id) { Row(Modifier.padding(start = 12.dp, top = 18.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) { AccountFace(a.id, 22); Spacer(Modifier.width(8.dp)); Text(ClaudeJoin.name(a.id), color = Dim, fontSize = 13.5.sp) } }
                 items(theirs, key = { a.id + it.id }) { r -> Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).clickable { Nav.push(Screen.ClaudeTalk(a.id, r.kind, r.id, r.org)) }.padding(horizontal = 14.dp, vertical = 11.dp)) {
                     Text(r.title.ifBlank { "Claude" }, color = Color.White, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -479,7 +490,7 @@ internal fun readFiles(ctx: Context, u: Uri): List<ClaudeFile> {
         var name = "file"; var size = 0L
         cr.query(u, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { if (it.moveToFirst()) { name = it.getString(0) ?: name; size = it.getLong(1) } }
         // all of it is in memory until it is sent
-        if (size <= PART || size > 4L * PART) return emptyList()
+        if (size <= PART || size > 8L * PART) return emptyList()
         val all = cr.openInputStream(u)!!.use { it.readBytes() }
         val n = (all.size + PART - 1) / PART
         (0 until n).map { i -> ClaudeFile("$name.part${i + 1}of$n", "application/octet-stream", all.copyOfRange(i * PART, minOf(all.size, (i + 1) * PART))) }
@@ -650,7 +661,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
     val fresh = t.id.isEmpty()
     LaunchedEffect(kind, fresh) { if (kind == "code" && fresh) app.run { app.loadPlaces() } }
     LaunchedEffect(app.environments) { if (env.isEmpty()) env = app.environments.firstOrNull()?.id.orEmpty() }
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { l -> scope.launch(Dispatchers.IO) { l.take(10).forEach { u -> val f = readFiles(ctx, u); withContext(Dispatchers.Main) { if (f.isNotEmpty()) files.addAll(f) else Toast.makeText(ctx, L("This file is too big"), Toast.LENGTH_SHORT).show() } } } }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { l -> scope.launch(Dispatchers.IO) { l.forEach { u -> val f = readFiles(ctx, u); withContext(Dispatchers.Main) { if (f.isNotEmpty()) files.addAll(f) else Toast.makeText(ctx, L("This file is too big"), Toast.LENGTH_SHORT).show() } } } }
     // the phone's own speech typing, when Claude's can not be had
     val speak = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         val heard = r.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()
@@ -662,13 +673,17 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
         if (sim == "tr") "tr" else java.util.Locale.getDefault().language
     }
     var tongue by remember { mutableStateOf(false) }
+    var splitting by remember { mutableStateOf(false) }
     var spokenFrom by remember { mutableStateOf(0) }
+    val place = "$accId|$kind|" + id.removePrefix("cse_").removePrefix("session_")
+    LaunchedEffect(app.said, app.saidAt) { if (app.saidAt == place && app.said.isNotEmpty()) text = app.said }
+    androidx.compose.runtime.SideEffect { if (app.saidAt == place) app.typed = text }
     fun listen() {
         val before = text.trimEnd()
         spokenFrom = before.length
-        app.hear(spoken(), { said -> text = if (before.isEmpty()) said else "$before $said"; if (draft.isNotEmpty()) AiDrafts.setText(draft, text) }) { ok ->
-            if (!ok && app.deaf) micBlocked(ctx)
-            else if (!ok) {
+        app.dictate(place, spoken(), before, { x -> if (draft.isNotEmpty()) AiDrafts.setText(draft, x) }) {
+            if (app.deaf) micBlocked(ctx)
+            else {
                 Toast.makeText(ctx, L("Claude's speech typing did not answer, using the phone's"), Toast.LENGTH_SHORT).show()
                 runCatching { speak.launch(android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                     .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -677,7 +692,8 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
         }
     }
     val allow = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) listen() else micBlocked(ctx) }
-    DisposableEffect(app) { onDispose { app.stopHearing() } }
+    // something opened on top of the conversation does not end the speaking, leaving it does
+    DisposableEffect(app) { onDispose { if (Nav.stack.none { it is Screen.ClaudeTalk && it.accId == accId }) app.stopHearing() } }
     if (tongue) AlertDialog({ tongue = false }, containerColor = Color.Black, confirmButton = {}, title = { Text(L("Language you speak")) }, text = {
         Column { listOf("tr" to "Türkçe", "en" to "English", "de" to "Deutsch", "fr" to "Français", "es" to "Español").forEach { (code, name) ->
             Text((if (code == spoken()) "✓ " else "") + name, Modifier.fillMaxWidth().clickable { Extra.put("claude_voice", code); tongue = false }.padding(vertical = 12.dp), color = Color.White, fontSize = 16.sp) } }
@@ -696,6 +712,15 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
     var joining by remember { mutableStateOf("") }
     val to = if (toMate && mate != null) mate else t
     val shown = ClaudeJoin.merged(t, mate)
+    // the inbox shows the newest words of what stands here
+    LaunchedEffect(shown.size, t.working, mate?.working) {
+        val (who, x) = shown.lastOrNull { (_, x) -> x is ClaudeItem.Said || x is ClaudeItem.Answer } ?: return@LaunchedEffect
+        if (!temp && kind != "duet") when (x) {
+            is ClaudeItem.Said -> ClaudeLast.put(who.app.accId, kind, who.id, x.at, L("You") + ": " + x.text)
+            is ClaudeItem.Answer -> ClaudeLast.put(who.app.accId, kind, who.id, x.at, x.text)
+            else -> {}
+        }
+    }
     // something shared from another app waits in the box until it is sent
     LaunchedEffect(Unit) {
         val sh = Ui.share ?: return@LaunchedEffect
@@ -876,6 +901,8 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
             if (app.hearing) Listening()
             // a small text file can just as well be part of the message
             files.firstOrNull { it.isText() && it.bytes.size <= 4000 }?.let { f -> if (!app.hearing) TextButton({ text = (text.trimEnd() + "\n\n" + String(f.bytes, Charsets.UTF_8).trim()).trim(); files.remove(f) }) { Text(L("Put the text into the message"), color = Color.White) } }
+            if (text.length > 4000 && kind != "duet" && !app.hearing) TextButton({ splitting = true }) { Text(L("Split into several .txt files…"), color = Color.White) }
+            if (splitting) SplitDialog(text.trim(), Int.MAX_VALUE, { splitting = false }) { l -> l.forEachIndexed { i, p -> files.add(ClaudeFile("message-${i + 1}of${l.size}.txt", "text/plain", p.toByteArray())) }; text = "" }
             if (text.length > 4000 && kind != "duet" && !app.hearing) TextButton({ files.add(ClaudeFile("message-${files.size + 1}.txt", "text/plain", text.toByteArray())); text = "" }) { Text(L("Send as a .txt file"), color = Color.White) }
             PasteTarget({ u, _ -> scope.launch(kotlinx.coroutines.Dispatchers.IO) { val f = readFiles(ctx, u); kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { files.addAll(f) } } }, Modifier.weight(1f, fill = false).fillMaxWidth()) {
                 val box = rememberScrollState()
@@ -916,10 +943,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                 val can = (text.isNotBlank() || files.isNotEmpty()) && !(kind == "chat" && to.working) && !(kind == "code" && fresh && (env.isEmpty() || t.loading))
                 if (can || !to.working) Box(Modifier.size(44.dp).clip(CircleShape).background(if (can) Color.White else Color(0xFF1E1E1E)).combinedClickable(onLongClick = { if (kind != "duet") later = true }) {
                     app.stopHearing(true)
-                    // a very long text goes along as a file
-                    val long = text.length > 12_000 && kind != "duet"
-                    val all = files.toList() + if (long) listOf(ClaudeFile("message-${files.size + 1}.txt", "text/plain", text.trim().toByteArray())) else emptyList()
-                    if (can && to.send(if (long) "" else text.trim(), all, env, repo, branch.ifBlank { repo?.branch.orEmpty() })) { text = ""; files.clear(); toEnd(); scope.launch { list.scrollToItem(0) } }
+                    if (can && to.send(text.trim(), files.toList(), env, repo, branch.ifBlank { repo?.branch.orEmpty() })) { text = ""; files.clear(); toEnd(); scope.launch { list.scrollToItem(0) } }
                 }, contentAlignment = Alignment.Center) { Icon(Icons.Outlined.ArrowUpward, L("Send"), tint = if (can) Color.Black else Dim) }
             }
         }

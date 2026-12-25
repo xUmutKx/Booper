@@ -266,6 +266,7 @@ fun filterChats(space: String, all: List<Chat>, meta: Map<String, ChatMeta>, now
                 app.booper.engine.Contacts.name(c.title).contains(q, true) || c.id.contains(q, true) ||
                 (q.count { it.isDigit() } >= 4 && normDigits(q).let { nq -> nq.isNotEmpty() && (normDigits(c.title).contains(nq) || normDigits(c.id.substringBefore('@')).contains(nq)) }))
     }.toList().map { it to (if (it.time.isBlank() && it.order <= 0L) 0L else if (it.order > 1_000_000_000_000L) it.order else timeRank(it.time, it.order)) }
+        .map { p -> if (p.first.id.startsWith("/c")) p.first to maxOf(p.second, ClaudeLast.at(p.first.accountId, p.first.id)) else p }
         // the archive: whatever was archived or wrote last is on top
         .map { p -> if (space == "archive" && q.isBlank()) p.first to maxOf(p.second, m(p.first).archivedAt) else p }
         .sortedWith(compareByDescending<Pair<Chat, Long>> { m(it.first).pinned }.thenByDescending { it.second }.thenBy { it.first.title }).map { it.first }
@@ -705,6 +706,8 @@ private fun PullRow(c: Chat, m: ChatMeta, s: Settings) {
 
 /** The time beside a chat; what only the network's own words say ("Yesterday") is read back into a date first. */
 private fun chatTime(c: Chat): String {
+    val ai = if (c.id.startsWith("/c")) ClaudeLast.at(c.accountId, c.id) else 0L
+    if (ai > maxOf(c.order, 1_000_000_000_000L)) return stamp(ai)
     if (c.time.isBlank()) return ""
     val at = if (c.order > 1_000_000_000_000L) c.order else timeRank(c.time, 0L)
     return if (at > 1_000_000_000_000L) stamp(at) else c.time
@@ -758,7 +761,8 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
                     val allMsgs by Store.messages.collectAsState()
                     // a reaction newer than the last message is what the row tells about
                     val note = (listOf(c.key) + Store.linked(c.key)).distinct().mapNotNull { Store.reactions[it] }.maxByOrNull { it.ts }
-                    val pv = remember(allMsgs, c.key, c.preview, note) {
+                    val ai = if (c.id.startsWith("/c")) ClaudeLast.of(c.accountId, c.id) else null
+                    val pv = ai ?: remember(allMsgs, c.key, c.preview, note) {
                         val last = (listOf(c.key) + Store.linked(c.key)).distinct().flatMap { allMsgs[it].orEmpty() }.maxByOrNull { it.ts }
                         if (note != null && note.ts > (last?.ts ?: 0L)) note.text else if (last == null || last.ts <= 0) c.preview else {
                             val body = if (last.viewOnce) L("View-once message") else last.text.ifBlank { last.media.firstOrNull()?.let { md -> when (md.type) { "video" -> L("Video"); "audio" -> L("Voice message"); "sticker" -> L("Sticker"); "file" -> md.dur.substringBefore('|'); else -> L("Photo") } }.orEmpty() }

@@ -1089,6 +1089,7 @@ fun FeedScreen() {
             if (src == "rd") {
             MenuRow(androidx.compose.ui.graphics.vector.ImageVector.vectorResource(app.booper.R.drawable.ic_net_lemmy), "Lemmy", sub = Lemmy.user.ifBlank { L("Sign in; its posts appear together with Reddit") }) { settings = false; lemmyDlg = true }
             MenuRow(Icons.Outlined.Key, "Reddit API") { settings = false; redditDlg = true }
+            SwitchRow(Icons.Outlined.Public, L("Reddit as a web page"), L("Works without an account; the source is chosen at the top of it"), app.booper.data.Extra.flag("reddit_web")) { app.booper.data.Extra.set("reddit_web", it) }
             MenuRow(Icons.Outlined.Public, L("My subreddits and other viewers")) { settings = false; Nav.push(Screen.Look()) }
             }
         }
@@ -1105,6 +1106,8 @@ fun FeedScreen() {
             androidx.compose.runtime.key(src) { SavedPane(src, { sub -> savedOpen = false; query = sub; typed = sub }, Modifier.weight(1f)) }
             return@Column
         }
+        // the posts as a page: with an account or without, from the source that is chosen there
+        if (src == "rd" && app.booper.data.Extra.flag("reddit_web")) { LookPane(if (query.isBlank()) "" else "r/" + query.removePrefix("/").removePrefix("r/"), Modifier.weight(1f).fillMaxWidth(), null); return@Column }
         if (src == "tt" && tt != null) { AccountChips(Network.TIKTOK); androidx.compose.runtime.key(tt.id) { TikTokPane(tt.id, Modifier.weight(1f)) }; return@Column }
         if (src == "dc" && dc != null) { AccountChips(Network.DISCORD); androidx.compose.runtime.key(dc.id) { DiscordPane(dc.id, Modifier.weight(1f)) }; return@Column }
         if (query.isBlank() && !searching) AccountChips(if (src == "ig") Network.INSTAGRAM else Network.REDDIT)
@@ -1122,6 +1125,7 @@ fun FeedScreen() {
                 Text(if (out) L("You are signed out of Reddit, that is why there are no posts.") else L("If Reddit asks for your age you can choose not now on its page; posts that are not mature are shown here without it."), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (out) androidx.compose.material3.Button({ signIn = true; page = true }) { Text(L("Sign in to Reddit")) }
                 androidx.compose.material3.TextButton({ signIn = false; page = true }) { Text(L("Open Reddit's page")) }
+                androidx.compose.material3.TextButton({ app.booper.data.Extra.set("reddit_web", true) }) { Text(L("Read as a web page, also without an account")) }
             }
             if (page) RedditPage(signIn) { page = false; plainOff = 0L; scope.launch { load(true) } }
         }
