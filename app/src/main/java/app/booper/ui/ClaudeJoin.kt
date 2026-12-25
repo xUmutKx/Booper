@@ -151,6 +151,8 @@ internal fun JoinPicker(other: String, kind: String, title: String, repo: String
     // the same name, then the same repository, come first
     fun like(r: ClaudeRow) = if (title.isNotBlank() && r.title.equals(title, true)) 2 else if (repo.isNotBlank() && r.repo.equals(repo, true)) 1 else 0
     val rows = (if (kind == "code") app.sessions else app.chats).filter { it.kind == kind && (q.isBlank() || it.title.contains(q.trim(), true) || it.sub.contains(q.trim(), true)) }.sortedByDescending { like(it) }
+    // the other account may have nothing of this kind to merge with: then that is said, and what can be done instead
+    val none = q.isBlank() && rows.isEmpty() && !app.busy && app.problem.isBlank()
     val dim = Color(0xFF8E8E93); val card = Color(0xFF111111); val line = Color(0xFF242424); val clay = tone(0xFFD97757)
     ModalBottomSheet(close, containerColor = Color.Black, contentColor = Color.White, sheetState = rememberModalBottomSheetState(true)) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
@@ -175,11 +177,14 @@ internal fun JoinPicker(other: String, kind: String, title: String, repo: String
                 item(key = "new") {
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).border(1.dp, line, RoundedCornerShape(18.dp)).clickable(onClick = fresh).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(42.dp).clip(RoundedCornerShape(13.dp)).background(Color.White), contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Add, null, tint = Color.Black) }
-                        Text(if (kind == "code") L("New session") else L("New chat"), Modifier.padding(start = 12.dp), fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                        Column(Modifier.padding(start = 12.dp)) {
+                            Text(if (kind == "code") L("New session") else L("New chat"), fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                            Text(L("It gets this conversation as a file; you tap send, and the two are merged"), color = dim, fontSize = 13.sp, lineHeight = 17.sp)
+                        }
                     }
                 }
                 if (rows.isEmpty()) item(key = "none") { Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                    if (app.busy) CircularProgressIndicator(Modifier.size(24.dp), color = clay, strokeWidth = 2.dp) else Text(app.problem.ifBlank { L("Nothing here yet") }, color = dim) } }
+                    if (app.busy) CircularProgressIndicator(Modifier.size(24.dp), color = clay, strokeWidth = 2.dp) else Text(app.problem.ifBlank { if (none) L("%s has nothing to merge with yet. Start a new one there above.").format(ClaudeJoin.name(other)) else L("Nothing here yet") }, color = dim, fontSize = 14.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center) } }
                 items(rows.take(80), key = { it.id }) { r ->
                     val best = like(r) > 0
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(card).border(1.dp, if (best) clay else line, RoundedCornerShape(18.dp)).clickable { pick(r) }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {

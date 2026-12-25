@@ -908,7 +908,9 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                     else -> scope.launch {
                         val o = ClaudeApp.of(other)
                         fun same() = (if (kind == "code") o.sessions else o.chats).filter { it.kind == kind && t.title.isNotBlank() && it.title.trim().equals(t.title.trim(), true) }
-                        if (same().isEmpty()) kotlinx.coroutines.withTimeoutOrNull(12_000) { o.run { if (kind == "code") o.loadSessions() else o.loadChats() }.join() }
+                        // looking for one of the same name can take a while: without a word it seems that nothing happens
+                        if (same().isEmpty()) Toast.makeText(ctx, L("Looking in %s…").format(ClaudeJoin.name(other)), Toast.LENGTH_SHORT).show()
+                        if (same().isEmpty()) kotlinx.coroutines.withTimeoutOrNull(6_000) { o.run { if (kind == "code") o.loadSessions() else o.loadChats() }.join() }
                         val one = same().singleOrNull()
                         if (one == null) joining = other
                         else { val with = ClaudeJoin.Ref(other, one.id, one.org); ClaudeJoin.set(accId, kind, t.id, t.org, with); join = with; toMate = true
