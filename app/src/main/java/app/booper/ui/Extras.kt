@@ -5,6 +5,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,6 +28,15 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.DynamicFeed
+import androidx.compose.material.icons.outlined.Mail
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.Inbox
+import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.AccessTime
 import androidx.compose.material.icons.outlined.Schedule
@@ -378,10 +388,23 @@ fun AskDialog(text: String, draft: Boolean, use: (String) -> Unit, close: () -> 
 val barItems = listOf("filter" to "Filters", "inbox" to "Inbox", "archive" to "Archive", "mail" to "Mail", "feed" to "Social", "search" to "Search", "ai" to "All AI chats", "claude" to "Claude", "settings" to "Settings")
 
 fun barOrder(): List<String> {
+    // asked for: Claude stands in a bar that was put together before it was there; taken out again it stays out
+    if (!Extra.flag("barClaude")) {
+        Extra.set("barClaude", true)
+        Extra.text("bar").split(',').filter { it.isNotBlank() }.let { l -> if (l.isNotEmpty() && "claude" !in l) Extra.put("bar", (l - "settings" + "claude" + (if ("settings" in l) listOf("settings") else emptyList())).joinToString(",")) }
+    }
     val v = Extra.text("bar")
     if (v.isEmpty()) return listOf("filter", "inbox", "archive", "claude", "feed", "search", "settings")
     val l = v.split(',').filter { id -> barItems.any { it.first == id } }
     return if ("settings" in l) l else l + "settings"
+}
+
+/** The sign a part of the bar has, so that the list of them shows what is meant. */
+@Composable
+private fun BarIcon(id: String) {
+    if (id == "claude") { NetBadge(app.booper.data.Network.CLAUDE_WEB, size = 24.dp); return }
+    Icon(when (id) { "filter" -> Icons.Outlined.FilterList; "inbox" -> Icons.Outlined.Inbox; "archive" -> Icons.Outlined.Archive; "mail" -> Icons.Outlined.Mail; "feed" -> Icons.Outlined.DynamicFeed
+        "search" -> Icons.Outlined.Search; "ai" -> Icons.Outlined.AutoAwesome; else -> Icons.Outlined.Settings }, null, Modifier.size(24.dp))
 }
 
 @Composable
@@ -390,6 +413,14 @@ fun BarDialog(close: () -> Unit) {
     var on by remember { mutableStateOf(barOrder().toSet()) }
     AlertDialog(onDismissRequest = close, title = { Text(L("Bottom bar")) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
+            order.forEachIndexed { i, id ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(id in on, { v -> if (id != "settings") on = if (v) on + id else on - id })
+                    BarIcon(id)
+                    Text(L(barItems.first { it.first == id }.second), Modifier.weight(1f).padding(start = 12.dp))
+                    Box(Modifier.width(40.dp).clickable { if (i > 0) order = order.toMutableList().apply { add(i - 1, removeAt(i)) } }.padding(6.dp)) { Icon(Icons.Outlined.ArrowUpward, L("Up")) }
+                }
+            }
             // one of them can stand at the top left of the inbox as well
             Text(L("Top left"))
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -403,13 +434,6 @@ fun BarDialog(close: () -> Unit) {
                     ((if (k == "swipeU") listOf("none" to "Off") else listOf("none" to "Off", "step" to "One by one")) + barItems.filter { it.first != "filter" }).forEach { (id, n) ->
                         androidx.compose.material3.FilterChip(barSwipe(k) == id, { Extra.put(k, id) }, { Text(L(n)) })
                     }
-                }
-            }
-            order.forEachIndexed { i, id ->
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(id in on, { v -> if (id != "settings") on = if (v) on + id else on - id })
-                    Text(L(barItems.first { it.first == id }.second), Modifier.weight(1f))
-                    Box(Modifier.width(40.dp).clickable { if (i > 0) order = order.toMutableList().apply { add(i - 1, removeAt(i)) } }.padding(6.dp)) { Icon(Icons.Outlined.ArrowUpward, L("Up")) }
                 }
             }
         }
@@ -430,6 +454,7 @@ fun ExtraRows(part: String) {
     if (part == "customize") {
         SwitchRow(Icons.Outlined.PanTool, L("One-hand mode"), L("Everything starts lower on the screen"), Extra.flag("oneHand")) { Extra.set("oneHand", it) }
         MenuRow(Icons.Outlined.SpaceBar, L("Bottom bar"), sub = barOrder().joinToString(" · ") { id -> L(barItems.first { it.first == id }.second) }) { dlg = "bar" }
+        SwitchRow(Icons.Outlined.Image, L("Load pictures in mails"), L("The sender can tell that the mail was opened"), !Extra.flag("mailPicsAsk")) { Extra.set("mailPicsAsk", !it) }
         val taps = listOf("" to L("Off"), "react" to L("React"), "reply" to L("Reply"), "copy" to L("Copy"))
         MenuRow(Icons.Outlined.TouchApp, L("Double tap on a message"), sub = taps.firstOrNull { it.first == Extra.text("doubleTap") }?.second) {
             Extra.put("doubleTap", taps[(taps.indexOfFirst { it.first == Extra.text("doubleTap") } + 1) % taps.size].first)

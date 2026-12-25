@@ -833,7 +833,7 @@ private fun SelectBar() {
 private fun BottomBar(unreadOnly: Boolean, here: String = "") {
     // from Mail or Social everything that belongs to the inbox goes there first
     fun inbox(f: () -> Unit) { if (here.isNotEmpty()) Nav.home(); f() }
-    fun tab(name: String, s: Screen) { if (here == name) return; if (here.isEmpty()) Nav.push(s) else Nav.replace(s) }
+    fun tab(name: String, s: Screen) { if (here == name) { if (name == "feed") FeedCache.home.intValue++; return }; if (here.isEmpty()) Nav.push(s) else Nav.replace(s) }
     var moved by remember { mutableFloatStateOf(0f) }
     val swipeCtx = androidx.compose.ui.platform.LocalContext.current
     // what a swipe opens comes in the way the finger went
@@ -881,7 +881,7 @@ private fun BottomBar(unreadOnly: Boolean, here: String = "") {
                     aiSites.forEach { n -> DropdownMenuItem(leadingIcon = { NetBadge(n, size = 24.dp) }, text = { Text(aiName(n), fontSize = 17.sp) }, onClick = { ais = false; openAi(n, ctx) }) }
                 }
             }
-            "claude" -> Box(Modifier.clip(RoundedCornerShape(26.dp)).combinedClickable(onLongClick = { choose = true }) { goShortcut("claude", ctx) { Nav.push(it) } }.padding(horizontal = 13.dp, vertical = 12.dp)) { NetBadge(app.booper.data.Network.CLAUDE_WEB, size = 28.dp) }
+            "claude" -> Box(Modifier.clip(RoundedCornerShape(26.dp)).combinedClickable(onLongClick = { choose = true }) { goShortcut("claude", ctx) { Nav.push(it) } }.padding(horizontal = barPad(), vertical = 12.dp)) { NetBadge(app.booper.data.Network.CLAUDE_WEB, size = 28.dp) }
             "settings" -> BarBtn(Icons.Outlined.Settings, false, onLong = { goShortcut("claude", ctx) { Nav.push(it) } }) { Nav.push(Screen.Settings) }
         } }
     }
@@ -910,11 +910,14 @@ internal fun Modifier.turnsPages(here: String): Modifier {
 }
 
 @Composable
-private fun BarBtn(icon: ImageVector, selected: Boolean, dashed: Boolean = false, onLong: (() -> Unit)? = null, onClick: () -> Unit) {
+private fun BarBtn(icon: ImageVector, selected: Boolean, dashed: Boolean = false, onLong: (() -> Unit)? = null, wide: androidx.compose.ui.unit.Dp = barPad(), onClick: () -> Unit) {
     Box(Modifier.clip(RoundedCornerShape(26.dp)).background(if (selected) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
         .let { if (dashed) it.dashedBorder(MaterialTheme.colorScheme.onSurfaceVariant, 26.dp) else it }
-        .combinedClickable(onLongClick = onLong, onClick = onClick).padding(horizontal = 13.dp, vertical = 12.dp)) { Icon(icon, null, Modifier.size(28.dp)) }
+        .combinedClickable(onLongClick = onLong, onClick = onClick).padding(horizontal = wide, vertical = 12.dp)) { Icon(icon, null, Modifier.size(28.dp)) }
 }
+/** The room beside each sign of the bar: less when there are many, so that all of them fit. */
+@Composable
+private fun barPad(): androidx.compose.ui.unit.Dp = ((androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp - 16f) / barOrder().size.coerceAtLeast(1) / 2 - 14).coerceIn(2f, 13f).dp
 
 fun snoozeOptions(): List<Pair<String, Long>> {
     val now = System.currentTimeMillis()

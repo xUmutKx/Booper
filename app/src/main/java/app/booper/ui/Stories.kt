@@ -236,7 +236,8 @@ fun StoryViewer(all: List<StoryGroup>, start: Int, onClose: () -> Unit) {
     val g = groups.getOrNull(gi) ?: run { onClose(); return }
     val m = g.items.getOrNull(ii) ?: run { onClose(); return }
     fun next() { if (ii + 1 < g.items.size) ii++ else (gi + 1 until groups.size).firstOrNull { fresh.getOrElse(it) { -1 } >= 0 }?.let { gi = it; ii = first(it) } ?: onClose() }
-    fun prev() { if (ii > 0) ii-- else if (gi > 0) { gi--; ii = 0 } }
+    // backwards all the way: the person before is met at their last one
+    fun prev() { if (ii > 0) ii-- else if (gi > 0) { gi--; ii = groups[gi].items.lastIndex.coerceAtLeast(0) } }
     LaunchedEffect(m.id) { markStory(m) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val ctx = androidx.compose.ui.platform.LocalContext.current

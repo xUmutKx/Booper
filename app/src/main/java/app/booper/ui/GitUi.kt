@@ -30,6 +30,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -153,15 +154,20 @@ internal fun GitPane(modifier: Modifier) {
     var tick by remember { mutableIntStateOf(0) }
     val me = GitHub.me ?: return
     val scope = rememberCoroutineScope()
-    BackHandler(find.isNotBlank()) { find = ""; typed = "" }
+    var asking by rememberSaveable { mutableStateOf(false) }
+    BackHandler(asking || find.isNotBlank()) { find = ""; typed = ""; asking = false }
     Column(modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(typed, { typed = it; if (it.isBlank()) find = "" }, Modifier.weight(1f), singleLine = true, shape = CircleShape, placeholder = { Text(L("Search GitHub")) },
-                leadingIcon = { Icon(Icons.Outlined.Search, null) }, trailingIcon = if (typed.isNotEmpty()) ({ IconButton({ typed = ""; find = "" }) { Icon(Icons.Outlined.Close, null) } }) else null,
+        if (asking || find.isNotBlank()) {
+            val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+            LaunchedEffect(Unit) { if (find.isBlank()) runCatching { focus.requestFocus() } }
+            OutlinedTextField(typed, { typed = it; if (it.isBlank()) find = "" }, Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp).focusRequester(focus), singleLine = true, shape = CircleShape, placeholder = { Text(L("Search GitHub")) },
+                leadingIcon = { Icon(Icons.Outlined.Search, null) }, trailingIcon = { IconButton({ typed = ""; find = ""; asking = false }) { Icon(Icons.Outlined.Close, L("Close")) } },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { find = typed.trim() }))
-            Box(Modifier.padding(start = 10.dp).clip(CircleShape).clickable { people = true }) { Face(me.pic, 38) }
+        } else Row(Modifier.fillMaxWidth().padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { Chips(listOf("repos" to L("Repositories"), "bell" to L("Notifications"), "mine" to L("Issues & pull requests"), "star" to L("Starred")), tab) { tab = it } }
+            IconButton({ asking = true }, Modifier.size(42.dp)) { Icon(Icons.Outlined.Search, L("Search GitHub")) }
+            Box(Modifier.clip(CircleShape).clickable { people = true }) { Face(me.pic, 32) }
         }
-        if (find.isBlank()) Chips(listOf("repos" to L("Repositories"), "bell" to L("Notifications"), "mine" to L("Issues & pull requests"), "star" to L("Starred")), tab) { tab = it }
         key(me.user) {
             when {
                 find.isNotBlank() -> RepoList("search/repositories?per_page=40&q=" + GitHub.ref(find), tick)

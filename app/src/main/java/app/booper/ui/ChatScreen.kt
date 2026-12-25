@@ -582,7 +582,9 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     var large by remember { mutableStateOf<Triple<Uri, String, Long>?>(null) }
     /** Those of the picked pictures and videos that can be opened only once. */
     var single by remember(key) { mutableStateOf(setOf<Uri>()) }
-    fun swap(old: Uri, new: Uri, mime: String) { pending = pending.map { if (it.first == old) new to mime else it }; if (old in single) single = single - old + new }
+    /** Which picture of the gallery an edited one was made from. */
+    var madeFrom by remember(key) { mutableStateOf(mapOf<Uri, Uri>()) }
+    fun swap(old: Uri, new: Uri, mime: String) { madeFrom = madeFrom + (new to (madeFrom[old] ?: old)); pending = pending.map { if (it.first == old) new to mime else it }; if (old in single) single = single - old + new }
     fun queue(uri: Uri, mime: String? = null) { pending = pending + (uri to mime) }
     large?.let { (uri, mime, size) ->
         val video = mime.removePrefix("doc:").startsWith("video/")
@@ -739,7 +741,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
             val once = single; single = emptySet()
             val to = answered()
             pending.forEachIndexed { i, (u, m) -> sendBytes(u, m, if (i == 0) t else "", u in once, if (i == 0) to else "") }
-            pending = emptyList(); text = ""; reply = null; return
+            pending = emptyList(); text = ""; reply = null; attach = false; return
         }
         if (t.isEmpty()) return
         if (quotes.isNotEmpty()) {
@@ -963,7 +965,9 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
             }
         }
         }
-        if (pending.isNotEmpty()) LazyRow(Modifier.fillMaxWidth().padding(top = 6.dp), contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        val strip = androidx.compose.foundation.lazy.rememberLazyListState()
+        LaunchedEffect(pending.size) { if (pending.size > 1) strip.animateScrollToItem(pending.lastIndex) }
+        if (pending.isNotEmpty()) LazyRow(Modifier.fillMaxWidth().padding(top = 6.dp), state = strip, contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(pending.size) { i ->
                 Box(Modifier.size(74.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFF1C1C1E)).clickable { previewAt = i }) {
                     val pm = pending[i].second ?: ctx.contentResolver.getType(pending[i].first) ?: ""
@@ -1128,7 +1132,10 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
             item { AttachBtn(Icons.Outlined.Folder, L("Files")) { attach = false; pickFile.launch(arrayOf("*/*")) } }
             item { AttachBtn(Icons.Outlined.EmojiEmotions, L("Emojis")) { attach = false; emojis = true } }
         }
-        if (attach && !readOnly) RecentMedia(bigGrid) { picked -> attach = false; picked.forEach { queue(it.first, it.second) } }
+        // the grid stays open: what is chosen stands above the text at once, a tap there opens it for changes
+        if (attach && !readOnly) RecentMedia(bigGrid, pending.map { madeFrom[it.first] ?: it.first }) { add, drop ->
+            pending = pending.filter { (madeFrom[it.first] ?: it.first) !in drop } + add
+        }
         if (stickers && !readOnly) Box(Modifier.navigationBarsPadding()) { StickerPanel(key) { stickers = false } }
         if (emojis && !readOnly) LazyRow(Modifier.navigationBarsPadding().padding(bottom = 10.dp), contentPadding = PaddingValues(horizontal = 12.dp)) {
             items(emojiSet) { e -> Text(e, fontSize = 30.sp, modifier = Modifier.clip(CircleShape).clickable { text += e }.padding(8.dp)) }
@@ -2199,100 +2206,6 @@ fun SendLaterScreen() {
         items(sched.filter { !Store.meta(it.chatKey).hidden }, key = { it.id }) { sc ->
             MenuRow(Icons.Outlined.Update, sc.text, sub = "${Store.chat(sc.chatKey)?.name() ?: "?"} · ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(sc.at))}",
                 trailing = { IconButton({ Store.unschedule(sc.id) }) { Icon(Icons.Outlined.Delete, null) } }) { Nav.openChat(sc.chatKey) }
-        }
-    }
-}
-
-/** Inline grid of the newest photos/videos on the device (like the official apps' attach sheet). */
-@Composable
-private fun RecentMedia(big: Boolean, onPick: (List<Pair<Uri, String>>) -> Unit) {
-    val ctx = LocalContext.current
-    val perms = if (Build.VERSION.SDK_INT >= 33) arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO) else arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
-    fun granted() = perms.any { ContextCompat.checkSelfPermission(ctx, it) == PackageManager.PERMISSION_GRANTED } ||
-        (Build.VERSION.SDK_INT >= 34 && ContextCompat.checkSelfPermission(ctx, "android.permission.READ_MEDIA_VISUAL_USER_SELECTED") == PackageManager.PERMISSION_GRANTED)
-    var ok by remember { mutableStateOf(granted()) }
-    val req = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { ok = granted() }
-    LaunchedEffect(Unit) { if (!ok) req.launch(perms) }
-    var media by remember { mutableStateOf<List<Pair<Uri, String>>>(emptyList()) }
-    LaunchedEffect(ok) {
-        if (!ok) return@LaunchedEffect
-        media = withContext(Dispatchers.IO) {
-            val out = mutableListOf<Pair<Uri, String>>()
-            val uri = MediaStore.Files.getContentUri("external")
-            val proj = arrayOf(MediaStore.Files.FileColumns._ID, MediaStore.Files.FileColumns.MIME_TYPE, MediaStore.Files.FileColumns.MEDIA_TYPE)
-            val sel = "${MediaStore.Files.FileColumns.MEDIA_TYPE}=${MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE} OR ${MediaStore.Files.FileColumns.MEDIA_TYPE}=${MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO}"
-            runCatching {
-                ctx.contentResolver.query(uri, proj, sel, null, "${MediaStore.Files.FileColumns.DATE_ADDED} DESC")?.use { c ->
-                    while (c.moveToNext() && out.size < 1500) {
-                        val id = c.getLong(0); val mime = c.getString(1) ?: "image/*"
-                        val base = if (c.getInt(2) == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-                        out += android.content.ContentUris.withAppendedId(base, id) to mime
-                    }
-                }
-            }
-            out
-        }
-    }
-    if (!ok) {
-        TextButton({ req.launch(perms) }, Modifier.padding(horizontal = 16.dp)) { Text(L("Allow access to photos")) }
-        return
-    }
-    // holding a picture starts choosing; sliding on from there takes every one it passes
-    val grid = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
-    var chosen by remember { mutableStateOf(listOf<Int>()) }
-    var scrolling by remember { mutableStateOf(0f) }
-    LaunchedEffect(scrolling) {
-        while (scrolling != 0f) { grid.scrollBy(scrolling); kotlinx.coroutines.delay(16) }
-    }
-    val hap = LocalHapticFeedback.current
-    val pad = with(androidx.compose.ui.platform.LocalDensity.current) { 6.dp.toPx() }
-    fun under(at: androidx.compose.ui.geometry.Offset): Int? = grid.layoutInfo.visibleItemsInfo.firstOrNull { item ->
-        val x = at.x - pad - item.offset.x; val y = at.y - pad - item.offset.y
-        x >= 0 && y >= 0 && x < item.size.width && y < item.size.height
-    }?.index
-    val tall = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.62f).dp
-    Box(Modifier.fillMaxWidth().navigationBarsPadding()) {
-        androidx.compose.foundation.lazy.grid.LazyVerticalGrid(androidx.compose.foundation.lazy.grid.GridCells.Fixed(3), Modifier.fillMaxWidth().height(if (big) tall else 330.dp)
-            .pointerInput(media) {
-                var first = -1
-                var before = listOf<Int>()
-                detectDragGesturesAfterLongPress(
-                    onDragStart = { at ->
-                        under(at)?.let { i ->
-                            first = i; before = chosen; if (i !in chosen) chosen = chosen + i
-                            hap.performHapticFeedback(HapticFeedbackType.LongPress)
-                        }
-                    },
-                    onDragEnd = { first = -1; scrolling = 0f }, onDragCancel = { first = -1; scrolling = 0f }
-                ) { change, _ ->
-                    if (first >= 0) {
-                        val edge = 56.dp.toPx()
-                        scrolling = if (change.position.y > size.height - edge) 18f else if (change.position.y < edge) -18f else 0f
-                        under(change.position)?.let { i ->
-                            val span = if (i >= first) (first..i).toList() else (first downTo i).toList()
-                            chosen = before + span.filter { it !in before }
-                        }
-                    }
-                }
-            },
-            state = grid, contentPadding = PaddingValues(6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            items(media.size) { i ->
-                val (u, mime) = media[i]
-                val no = chosen.indexOf(i)
-                Box(Modifier.aspectRatio(1f).clip(RoundedCornerShape(10.dp)).background(Color(0xFF111111))
-                    .clickable { if (chosen.isEmpty()) onPick(listOf(media[i])) else chosen = if (i in chosen) chosen - i else chosen + i }) {
-                    AsyncImage(u, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                    if (mime.startsWith("video")) Icon(Icons.Outlined.PlayArrow, null, Modifier.align(Alignment.Center).size(30.dp), tint = Color.White)
-                    if (no >= 0) {
-                        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)).border(3.dp, Color.White, RoundedCornerShape(10.dp)))
-                        Text("${no + 1}", Modifier.align(Alignment.TopEnd).padding(6.dp).clip(CircleShape).background(Color.White).padding(horizontal = 8.dp, vertical = 2.dp), color = Color.Black, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-        }
-        if (chosen.isNotEmpty()) Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp).clip(RoundedCornerShape(24.dp)).background(Color.Black).border(1.dp, Color(0xFF3A3A3C), RoundedCornerShape(24.dp)), verticalAlignment = Alignment.CenterVertically) {
-            Text(L("Cancel"), Modifier.clickable { chosen = emptyList() }.padding(horizontal = 18.dp, vertical = 11.dp), color = Color.White, fontSize = 14.sp)
-            Text(L("Add") + " (${chosen.size})", Modifier.clickable { onPick(chosen.mapNotNull { media.getOrNull(it) }) }.padding(horizontal = 18.dp, vertical = 11.dp), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
         }
     }
 }

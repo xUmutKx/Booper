@@ -1,5 +1,6 @@
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.SpaceBar
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Sell
 import androidx.compose.material.icons.outlined.Backup
@@ -246,6 +247,11 @@ fun SettingsScreen() {
         item { MenuRow(Icons.Outlined.Person, L("Accounts"), sub = "${Store.accounts.value.size}") { Nav.push(Screen.Accounts) } }
         item { MenuRow(Icons.Outlined.Palette, L("Appearance"), sub = L("Theme, AMOLED, accent color, bubbles")) { Nav.push(Screen.Appearance) } }
         item { MenuRow(Icons.Outlined.Tune, L("Customize"), sub = L("Swipe actions, inbox layout, composer")) { Nav.push(Screen.Customize) } }
+        item {
+            var bar by remember { mutableStateOf(false) }
+            if (bar) BarDialog { bar = false }
+            MenuRow(Icons.Outlined.SpaceBar, L("Bottom bar"), sub = barOrder().joinToString(" · ") { id -> L(barItems.first { it.first == id }.second) }) { bar = true }
+        }
         item { MenuRow(Icons.Outlined.Apps, L("App icon")) { Nav.push(Screen.AppIcon) } }
         item { MenuRow(Icons.Outlined.Language, L("Language"), sub = listOf(L("System"), "English", "Türkçe")[s.lang]) { lang = true } }
         item { MenuRow(Icons.Outlined.Notifications, L("Notifications"), sub = L("Keywords, noisy mode, quick reply, DND")) { Nav.push(Screen.Notifications) } }

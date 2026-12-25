@@ -135,7 +135,7 @@ object MailStore {
     /** Mail services used through their own page. */
     var webs: List<String> get() = sp().getString("mailWebs", "").orEmpty().split('\n').filter { it.isNotBlank() }; set(v) { sp().edit().putString("mailWebs", v.distinct().joinToString("\n")).apply() }
     /** Senders whose pictures are always loaded. */
-    fun picsFrom(addr: String) = addr.lowercase() in sp().getStringSet("mailPics", emptySet()).orEmpty()
+    fun picsFrom(addr: String) = !app.booper.data.Extra.flag("mailPicsAsk") || addr.lowercase() in sp().getStringSet("mailPics", emptySet()).orEmpty()
     fun allowPics(addr: String) = sp().edit().putStringSet("mailPics", sp().getStringSet("mailPics", emptySet()).orEmpty() + addr.lowercase()).apply()
 
     /** Google accounts taken out of the app; Google itself still has them signed in as long as another one is used. */

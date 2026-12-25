@@ -19,6 +19,28 @@ window.__booperReddit = window.__booperReddit || (function () {
     c.querySelectorAll('p,li,blockquote,h1,h2,h3,h4,pre').forEach((x) => x.append('\n\n'));
     return c.textContent.replace(/[ \t]*\n[ \t]*/g, '\n').replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
   };
+  // a flair in words and little pictures; its exact name stands in its link
+  const flairOf = (f) => {
+    if (!f) return { link_flair_text: '' };
+    const parts = [];
+    const walk = (e) => e.childNodes.forEach((n) => {
+      if (n.nodeType === 3) { const t = n.textContent.replace(/\s+/g, ' '); if (t.trim()) parts.push({ e: 'text', t: t.trim() }); return; }
+      if (n.nodeType !== 1 || /^(script|style|svg|faceplate-screen-reader-content)$/i.test(n.tagName)) return;
+      const u = /^(img|faceplate-img)$/i.test(n.tagName) ? at(n, 'src') || at(n, 'data-src') || at(n, 'data-lazy-src') : '';
+      if (/^https/.test(u)) parts.push({ e: 'emoji', a: at(n, 'alt'), u }); else walk(n);
+    });
+    walk(f);
+    let name = '';
+    const a = f.querySelector('a[href*="flair_name"]');
+    if (a) { try { name = ((decodeURIComponent(at(a, 'href').replace(/\+/g, ' ')).match(/flair_name:"([^"]*)"/)) || [])[1] || ''; } catch (e) { name = ''; } }
+    const codes = name.match(/:(?=[\w-]*[A-Za-z])[\w-]+:/g) || [], pics = parts.filter((x) => x.e === 'emoji');
+    pics.forEach((x, i) => {
+      if (codes.length === pics.length) x.a = codes[i];
+      else if (!/^:[\w-]*[A-Za-z][\w-]*:$/.test(x.a)) x.a = ':' + (x.u.split('?')[0].split('/').pop().replace(/[^\w-]/g, '') || 'pic') + 'x:';
+    });
+    const tint = [f, ...f.querySelectorAll('*')].map((x) => ((x.getAttribute('style') || '').match(/background(?:-color)?:\s*(#[0-9a-f]{6})/i) || [])[1]).find(Boolean) || '';
+    return { link_flair_background_color: tint, link_flair_text: name.trim() || parts.map((x) => x.t || x.a).join(' '), link_flair_richtext: parts };
+  };
   const post = (p) => {
     const type = at(p, 'post-type'), href = at(p, 'content-href'), link = at(p, 'permalink');
     const d = {
@@ -27,7 +49,7 @@ window.__booperReddit = window.__booperReddit || (function () {
       over_18: p.hasAttribute('nsfw'), spoiler: p.hasAttribute('spoiler'), is_self: type === 'text', selftext: words(p.querySelector('[slot="text-body"] .md, [slot="text-body"]')),
     };
     const flair = p.querySelector('shreddit-post-flair');
-    d.link_flair_text = flair ? flair.textContent.trim().replace(/\s+/g, ' ') : '';
+    Object.assign(d, flairOf(flair));
     const icon = [...p.querySelectorAll('[slot="credit-bar"] img')].map((i) => at(i, 'src')).find((u) => /communityIcon|styles\.redditmedia/.test(u));
     if (icon) d.sr_detail = { community_icon: icon };
     if (type === 'gallery') {

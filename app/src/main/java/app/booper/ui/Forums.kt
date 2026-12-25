@@ -316,6 +316,9 @@ private object ForumPlace {
     val scroll = HashMap<String, androidx.compose.foundation.lazy.grid.LazyGridState>()
 }
 
+/** Back to the list of forums. */
+internal fun forumsHome() { ForumPlace.site = null; ForumPlace.path = emptyList(); ForumPlace.search = ""; ForumPlace.feed = "" }
+
 /** The forums, on black whatever theme the app has. */
 @Composable
 fun ForumPane(modifier: Modifier = Modifier) = Amoled { ForumBody(modifier.background(Color.Black)) }
@@ -791,7 +794,6 @@ private fun ForumSites(modifier: Modifier) {
             ColumnsButton()
             IconButton({ adding = true }) { Icon(Icons.Outlined.Add, L("Add a forum")) }
         }
-        val rest = more.filter { m -> list.none { hostOf(it.second) == hostOf(m.second) } }
         val across = columns()
         LazyVerticalGrid(GridCells.Fixed(across), contentPadding = PaddingValues(bottom = 90.dp)) {
             items(list) { s ->
@@ -801,14 +803,6 @@ private fun ForumSites(modifier: Modifier) {
                         Text(s.first, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                         Text(android.net.Uri.parse(s.second).host.orEmpty(), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                }
-            }
-            if (rest.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { Text(L("Add more"), Modifier.padding(start = 18.dp, top = 16.dp, bottom = 4.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            items(rest) { m ->
-                Row(Modifier.fillMaxWidth().clickable { keepSites(list + m) }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    ForumFace(siteIcon(m.second), m.first, 34, m.second)
-                    Text(m.first, Modifier.weight(1f).padding(start = 14.dp), fontSize = 15.sp)
-                    Icon(Icons.Outlined.Add, L("Add a forum"), Modifier.size(20.dp))
                 }
             }
         }
@@ -839,12 +833,6 @@ private fun ForumSignIn(title: String, close: () -> Unit, page: () -> Unit, ente
     }, confirmButton = { TextButton({ go() }, enabled = !busy && user.isNotBlank() && password.isNotEmpty()) { Text(L("Sign in")) } },
         dismissButton = { TextButton(close, enabled = !busy) { Text(L("Cancel")) } })
 }
-
-/** Forums worth a tap to add. */
-private val more = listOf(
-    "XDA" to "https://xdaforums.com/", "TechPowerUp" to "https://www.techpowerup.com/forums/", "MacRumors" to "https://forums.macrumors.com/",
-    "Home Assistant" to "https://community.home-assistant.io/", "Kadınlar Kulübü" to "https://www.kadinlarkulubu.com/",
-)
 
 @Composable
 private fun ForumAsk(title: String, fields: List<String>, close: () -> Unit, done: (List<String>) -> Unit) {
