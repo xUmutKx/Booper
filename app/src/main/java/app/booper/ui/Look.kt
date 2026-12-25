@@ -65,7 +65,8 @@ internal fun LookPane(path: String, mod: Modifier, back: (() -> Unit)?) {
             holdLinks()
             settings.javaScriptEnabled = true; settings.domStorageEnabled = true
             settings.useWideViewPort = true; settings.loadWithOverviewMode = true; settings.builtInZoomControls = true; settings.displayZoomControls = false
-            webViewClient = object : WebViewClient() { override fun doUpdateVisitedHistory(v: WebView, u: String?, again: Boolean) { deep = v.canGoBack() } }
+            webViewClient = object : WebViewClient() { override fun onReceivedError(v: WebView, r: android.webkit.WebResourceRequest, e: android.webkit.WebResourceError) = v.trouble(r, e)
+                override fun doUpdateVisitedHistory(v: WebView, u: String?, again: Boolean) { deep = v.canGoBack() } }
         }
     }
     DisposableEffect(at) { web.loadUrl(at + "/" + path); onDispose { } }

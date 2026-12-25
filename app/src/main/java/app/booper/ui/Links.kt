@@ -69,6 +69,7 @@ fun LinkScreen(url: String, accId: String) {
             settings.userAgentString = Engine.MOBILE_UA
             settings.useWideViewPort = true; settings.loadWithOverviewMode = true; settings.builtInZoomControls = true; settings.displayZoomControls = false
             webViewClient = object : WebViewClient() {
+                override fun onReceivedError(v: WebView, r: android.webkit.WebResourceRequest, e: android.webkit.WebResourceError) = v.trouble(r, e)
                 // the sites send to their own apps with addresses of their own: the page stays here
                 override fun shouldOverrideUrlLoading(v: WebView, r: android.webkit.WebResourceRequest) = r.url.scheme != "https" && r.url.scheme != "http"
             }

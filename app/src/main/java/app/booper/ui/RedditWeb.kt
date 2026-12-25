@@ -32,6 +32,10 @@ internal object RedditWeb {
     private val script by lazy { Engine.appContext().assets.open("js/redditpage.js").bufferedReader().use { it.readText() } }
 
     @Volatile private var readAt = 0L
+    private var lostAt: WebView? = null
+    /** Why the site could not be reached the last time; empty when it was. */
+    @Volatile var lost = ""
+        private set
     /** The site is what answers at the moment: it is asked for less at once than an API. */
     val inUse get() = System.currentTimeMillis() - readAt < 600_000
 
@@ -75,13 +79,14 @@ internal object RedditWeb {
         settings.javaScriptEnabled = true; settings.domStorageEnabled = true
         settings.userAgentString = Engine.DESKTOP_UA; settings.blockNetworkImage = true; settings.mediaPlaybackRequiresUserGesture = true
         webViewClient = object : WebViewClient() {
+            override fun onReceivedError(v: WebView, r: android.webkit.WebResourceRequest, e: android.webkit.WebResourceError) { if (r.isForMainFrame) { lost = webTrouble(e.errorCode); lostAt = v } }
             override fun onRenderProcessGone(v: WebView, d: android.webkit.RenderProcessGoneDetail): Boolean { if (web === v) web = null; v.destroy(); return true }
         }
     }
     /** Waits until the site itself stands there: it may look at the browser first and then load once more. */
     private suspend fun stands(w: WebView): Boolean = withTimeoutOrNull(20_000) {
-        while (js(w, "location.host=='www.reddit.com'&&!!document.querySelector('shreddit-app,shreddit-post')&&document.readyState!='loading'?1:0") != "1") delay(300)
-        true
+        while (lostAt !== w && js(w, "location.host=='www.reddit.com'&&!!document.querySelector('shreddit-app,shreddit-post')&&document.readyState!='loading'?1:0") != "1") delay(300)
+        if (lostAt === w) { lostAt = null; false } else { lost = ""; true }
     } == true
 
     private suspend fun open(acc: String?): WebView? = gate.withLock {

@@ -300,7 +300,7 @@ private suspend fun webJson(url: String, script: String = PAGE_TEXT): String = w
 /** Reddit refused to answer without a browser until then. */
 @Volatile private var plainOff = 0L
 /** Counts up when the phone's connection becomes another one (Wi-Fi, mobile data, a VPN turned on or off): a refusal from before says nothing about it. */
-private val netTurn: kotlinx.coroutines.flow.StateFlow<Int> by lazy {
+internal val netTurn: kotlinx.coroutines.flow.StateFlow<Int> by lazy {
     val turn = kotlinx.coroutines.flow.MutableStateFlow(0)
     val cm = app.booper.engine.Engine.appContext().getSystemService(android.net.ConnectivityManager::class.java)
     runCatching { cm.registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
@@ -392,7 +392,7 @@ private suspend fun webJsons(paths: List<String>): List<String?> {
     if (paths.any { RedditWeb.only(it) }) return kotlinx.coroutines.coroutineScope { paths.map { p -> async { runCatching { redditGet(p) }.getOrNull() } }.map { it.await() } }
     val got = plain(paths.first()) ?: bearer(paths.first()) ?: return if (paths.all { RedditWeb.knows(it) }) {
         val l = kotlinx.coroutines.coroutineScope { paths.map { p -> async { RedditWeb.get(p) } }.map { it.await() } }
-        if (l.any { it != null }) l else webAll(paths)
+        if (l.any { it != null } || RedditWeb.lost.isNotEmpty()) l else webAll(paths)
     } else webAll(paths)
     val rest = kotlinx.coroutines.coroutineScope { paths.drop(1).map { p -> async { plain(p) ?: bearer(p) } }.map { it.await() } }
     val all = listOf<String?>(got) + rest
@@ -436,7 +436,7 @@ private suspend fun redditGet(path: String): String {
     // the site itself, out of sight: also signed out, and without any key
     if (RedditWeb.knows(path) && (session || rp("redditId").isBlank())) {
         RedditWeb.get(path)?.let { return it }
-        if (!session) error(L("Reddit did not answer"))
+        if (!session || RedditWeb.lost.isNotEmpty()) error(RedditWeb.lost.ifEmpty { L("Reddit did not answer") })
     }
     if (session) runCatching { val t = webJson("https://old.reddit.com/$path"); if (t.startsWith("[") || "\"data\"" in t) return t }
     return withContext(Dispatchers.IO) {
@@ -656,7 +656,7 @@ internal class HomeFeed {
         if (!nsfwOnly && got.all { it == null }) got = ask(now.mapIndexed { i, p ->
             val plain = p.subs.filter { mine[it.lowercase()] != true }.ifEmpty { p.subs }
             paths[i].replace("r/" + p.subs.joinToString("+") + "/", "r/" + plain.joinToString("+") + "/").replace("include_over_18=on", "include_over_18=off") })
-        if (got.all { it == null }) { now.reversed().forEach { queue.addFirst(it) }; error(L("Reddit did not answer")) }
+        if (got.all { it == null }) { now.reversed().forEach { queue.addFirst(it) }; error(RedditWeb.lost.ifEmpty { L("Reddit did not answer") }) }
         val lists = LinkedHashMap<String, MutableList<FeedPost>>()
         now.forEachIndexed { i, p ->
             val (posts, next) = got[i]?.let { t -> runCatching { redditPosts(t) }.getOrNull() } ?: (emptyList<FeedPost>() to "")
@@ -1624,7 +1624,8 @@ private fun RedditPage(signIn: Boolean, done: () -> Unit) = androidx.compose.ui.
             // Reddit and Google turn away a page that says it is inside an app
             w.settings.userAgentString = app.booper.engine.Engine.MOBILE_UA; redditJar().setAcceptThirdPartyCookies(w, true)
             w.holdLinks()
-            w.webViewClient = object : android.webkit.WebViewClient() { override fun shouldOverrideUrlLoading(v: android.webkit.WebView, r: android.webkit.WebResourceRequest) = !r.url.toString().startsWith("http") }
+            w.webViewClient = object : android.webkit.WebViewClient() { override fun onReceivedError(v: android.webkit.WebView, r: android.webkit.WebResourceRequest, e: android.webkit.WebResourceError) = v.trouble(r, e)
+                override fun shouldOverrideUrlLoading(v: android.webkit.WebView, r: android.webkit.WebResourceRequest) = !r.url.toString().startsWith("http") }
             w.loadUrl(if (signIn) "https://www.reddit.com/login/" else "https://www.reddit.com/")
         } }, onRelease = { redditJar().flush(); it.destroy() }, modifier = Modifier.fillMaxSize())
     }

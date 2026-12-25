@@ -1,5 +1,7 @@
 package app.booper.engine
 
+import app.booper.ui.webTrouble
+import app.booper.ui.trouble
 import app.booper.data.Extra
 import app.booper.ui.FeedCache
 import app.booper.ui.MAIL_PROFILE
@@ -333,7 +335,10 @@ object Engine {
         wv.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): android.webkit.WebResourceResponse? = Clean.answer(request)
             override fun onReceivedError(view: WebView, req: WebResourceRequest, err: android.webkit.WebResourceError) {
-                if (req.isForMainFrame && !a.network.native) Store.setStatus(a.id, "Page error ${err.errorCode}: ${err.description}")
+                if (!req.isForMainFrame) return
+                unreached.add(a.id)
+                if (!a.network.native) Store.setStatus(a.id, webTrouble(err.errorCode))
+                if (s.visible) view.trouble(req, err)
             }
             override fun onReceivedHttpError(view: WebView, req: WebResourceRequest, r: android.webkit.WebResourceResponse) {
                 if (req.isForMainFrame && !a.network.native && r.statusCode >= 400) Store.setStatus(a.id, "HTTP ${r.statusCode} (site blocked the embedded browser)")
@@ -528,7 +533,9 @@ object Engine {
         val a = Store.account(accId) ?: return
         main.post { runCatching { ensure(a).also { it.bare = false }.web.loadUrl(a.network.url.toUri().let { it.scheme + "://" + it.host } + path) } }
     }
-    fun reload(accId: String) = main.post { wakeWeb(45_000); sessions[accId]?.bare = false; sessions[accId]?.web?.loadUrl(sessions[accId]!!.account.network.url) }
+    /** Accounts whose page did not come at all the last time. */
+    val unreached: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    fun reload(accId: String) = main.post { unreached.remove(accId); wakeWeb(45_000); sessions[accId]?.bare = false; sessions[accId]?.web?.loadUrl(sessions[accId]!!.account.network.url) }
 
     fun stop(accId: String) = main.post {
         sessions.remove(accId)?.web?.apply { (parent as? ViewGroup)?.removeView(this); destroy() }
