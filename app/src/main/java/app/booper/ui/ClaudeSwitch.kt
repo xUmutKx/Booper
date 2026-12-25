@@ -42,6 +42,6 @@ internal fun micFree(ctx: android.content.Context): Boolean {
 }
 /** Says that the microphone is blocked and opens the page where it is allowed. */
 internal fun micBlocked(ctx: android.content.Context) {
-    android.widget.Toast.makeText(ctx, L("The microphone is blocked. Permissions > Microphone > Allow while using the app."), android.widget.Toast.LENGTH_LONG).show()
+    Toast.makeText(ctx, L("The microphone is blocked. Permissions > Microphone > Allow while using the app."), Toast.LENGTH_LONG).show()
     runCatching { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:" + ctx.packageName)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
 }

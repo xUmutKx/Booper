@@ -7,7 +7,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.webkit.WebView
-import android.widget.Toast
 
 internal fun copyLink(c: Context, url: String) {
     c.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("link", url))

@@ -1,7 +1,6 @@
 package app.booper.ui
 
 import androidx.compose.foundation.horizontalScroll
-import android.widget.Toast
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable

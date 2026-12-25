@@ -262,7 +262,7 @@ internal fun JoinButton(sub: String, joined: Boolean) {
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var busy by remember(sub) { mutableStateOf(false) }
     Text(if (busy) "…" else if (on) L("Joined") else L("Join"), Modifier.padding(end = 8.dp).clip(CircleShape).background(if (on) Color.Black else Color.White).border(1.dp, Color.White.copy(alpha = 0.5f), CircleShape)
-        .clickable(enabled = !busy) { busy = true; scope.launch { if (!redditJoin(sub, !on)) android.widget.Toast.makeText(app.booper.engine.Engine.appContext(), if (Lemmy.mine(sub)) L("Lemmy did not accept this") else L("Reddit did not accept this"), android.widget.Toast.LENGTH_SHORT).show(); busy = false } }
+        .clickable(enabled = !busy) { busy = true; scope.launch { if (!redditJoin(sub, !on)) Toast.makeText(app.booper.engine.Engine.appContext(), if (Lemmy.mine(sub)) L("Lemmy did not accept this") else L("Reddit did not accept this"), Toast.LENGTH_SHORT).show(); busy = false } }
         .padding(horizontal = 14.dp, vertical = 5.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (on) Color.White else Color.Black)
 }
 
@@ -1311,8 +1311,8 @@ internal fun PostCard(p: FeedPost, covered: Boolean, reveal: () -> Unit, openSub
                     away = false
                     feedScope.launch {
                         withContext(Dispatchers.IO) { runCatching { Native.igDelete(own, p.id) } }
-                            .onSuccess { cacheGone(p.id); igForget(p.id); android.widget.Toast.makeText(app.booper.engine.Engine.appContext(), L("Deleted"), android.widget.Toast.LENGTH_SHORT).show() }
-                            .onFailure { android.widget.Toast.makeText(app.booper.engine.Engine.appContext(), it.message, android.widget.Toast.LENGTH_LONG).show() }
+                            .onSuccess { cacheGone(p.id); igForget(p.id); Toast.makeText(app.booper.engine.Engine.appContext(), L("Deleted"), Toast.LENGTH_SHORT).show() }
+                            .onFailure { Toast.makeText(app.booper.engine.Engine.appContext(), it.message, Toast.LENGTH_LONG).show() }
                     }
                 }
                 if (word) RedditWordDialog { word = false }
@@ -1416,7 +1416,7 @@ internal fun PostCard(p: FeedPost, covered: Boolean, reveal: () -> Unit, openSub
                     if (!liked) SeenPosts.done(p.id)
                     likes.launch {
                         withContext(Dispatchers.IO) { runCatching { Native.igLike(acc, p.id, !liked) } }
-                            .onFailure { igLiked[p.id] = liked; android.widget.Toast.makeText(app.booper.engine.Engine.appContext(), it.message, android.widget.Toast.LENGTH_SHORT).show() }
+                            .onFailure { igLiked[p.id] = liked; Toast.makeText(app.booper.engine.Engine.appContext(), it.message, Toast.LENGTH_SHORT).show() }
                     }
                 }) { Icon(if (liked) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder, L("Like"), Modifier.size(22.dp), tint = if (liked) Color(0xFFFF3B5C) else Color.White) }
                 IconButton({ talking = true }) { Icon(Icons.Outlined.ModeComment, L("Comments"), Modifier.size(22.dp)) }
@@ -1426,7 +1426,7 @@ internal fun PostCard(p: FeedPost, covered: Boolean, reveal: () -> Unit, openSub
                 val kept = savedMarks[p.id] == true
                 IconButton({
                     savedMarks[p.id] = !kept
-                    likes.launch { if (!savePost(p, !kept)) { savedMarks[p.id] = kept; android.widget.Toast.makeText(app.booper.engine.Engine.appContext(), L("Could not save"), android.widget.Toast.LENGTH_SHORT).show() } }
+                    likes.launch { if (!savePost(p, !kept)) { savedMarks[p.id] = kept; Toast.makeText(app.booper.engine.Engine.appContext(), L("Could not save"), Toast.LENGTH_SHORT).show() } }
                 }) { Icon(if (kept) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder, L("Bookmarks"), Modifier.size(22.dp)) }
             }
             if (m != null || p.link.isNotBlank()) IconButton({ sharing = GalleryItem(m?.url.orEmpty(), m?.video == true, link = p.link) }) { Icon(Icons.Outlined.Share, L("Share"), Modifier.size(22.dp)) }
@@ -1450,7 +1450,7 @@ internal val igLiked = androidx.compose.runtime.mutableStateMapOf<String, Boolea
 
 private fun pinPost(who: String) {
     togglePinnedPerson(who)
-    android.widget.Toast.makeText(app.booper.engine.Engine.appContext(), if (isPinnedPerson(who)) L("Pinned") else L("Unpinned"), android.widget.Toast.LENGTH_SHORT).show()
+    Toast.makeText(app.booper.engine.Engine.appContext(), if (isPinnedPerson(who)) L("Pinned") else L("Unpinned"), Toast.LENGTH_SHORT).show()
 }
 
 /** The comments of an Instagram post, and a field to write one. */
@@ -1487,7 +1487,7 @@ private fun IgCommentSheet(post: String, close: () -> Unit) {
             typed = ""
             scope.launch {
                 withContext(Dispatchers.IO) { runCatching { Native.igComment(acc, post, t) } }
-                    .onSuccess { round++ }.onFailure { typed = t; android.widget.Toast.makeText(app.booper.engine.Engine.appContext(), it.message, android.widget.Toast.LENGTH_SHORT).show() }
+                    .onSuccess { round++ }.onFailure { typed = t; Toast.makeText(app.booper.engine.Engine.appContext(), it.message, Toast.LENGTH_SHORT).show() }
             }
         }
         Row(Modifier.fillMaxWidth().imePadding().navigationBarsPadding().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1656,7 +1656,7 @@ private fun RedditLogin(done: (Boolean) -> Unit) {
                             val o = redditGrant("grant_type=authorization_code&code=${enc(code)}&redirect_uri=${enc(redirect)}")
                             rsp().edit().putString("redditRefresh", app.booper.engine.Safe.lock(o.getString("refresh_token"))).apply()
                         } }
-                        r.onFailure { android.widget.Toast.makeText(ctx, it.message, android.widget.Toast.LENGTH_LONG).show() }
+                        r.onFailure { Toast.makeText(ctx, it.message, Toast.LENGTH_LONG).show() }
                         done(r.isSuccess)
                     }
                     return true

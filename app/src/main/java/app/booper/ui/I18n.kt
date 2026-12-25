@@ -769,6 +769,7 @@ private val TR: Map<String, String> = hashMapOf(
     "It gets this conversation as a file; you tap send, and the two are merged" to "Bu konuşma ona dosya olarak gider; gönder'e basarsın, ikisi birleşir",
     "%s has nothing to merge with yet. Start a new one there above." to "%s hesabında birleştirilecek bir şey yok. Yukarıdan orada yenisini başlat.",
     "Looking in %s…" to "%s hesabında aranıyor…",
+    "Downloading to Download: %s" to "Download klasörüne indiriliyor: %s",
     "Votes" to "Oylar",
     "Votes are anonymous" to "Oylar gizli",
     "Color by sender" to "Gönderene göre renk",

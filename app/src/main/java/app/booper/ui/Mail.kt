@@ -192,7 +192,7 @@ object MailStore {
         if (accounts().any { it.page >= 0 }) return
         android.os.Handler(android.os.Looper.getMainLooper()).post { runCatching {
             if (webs.isEmpty()) Engine.cookies(MAIL_PROFILE).removeAllCookies(null) else listOf("https://mail.google.com/mail/", "https://accounts.google.com/").forEach { Engine.forgetCookies(MAIL_PROFILE, it) }
-            android.widget.Toast.makeText(Engine.appContext(), L("The app password is used now, the Google sign-in is no longer needed"), android.widget.Toast.LENGTH_LONG).show()
+            Toast.makeText(Engine.appContext(), L("The app password is used now, the Google sign-in is no longer needed"), Toast.LENGTH_LONG).show()
         } }
     }
     fun signOut(name: String) {
@@ -758,7 +758,7 @@ fun MailViewScreen(acc: String, folder: String, uid: Long, from: String, subject
                                     val files = (b.files.ifEmpty { MailBoxes.body(acc, folder, uid).files })
                                     val f = files.firstOrNull { it.name == name } ?: error(L("The file could not be fetched"))
                                     withContext(Dispatchers.IO) { MailBoxes.attachment(name).apply { writeBytes(f.bytes) } }
-                                }.onSuccess { openFile(ctx, it, name) }.onFailure { android.widget.Toast.makeText(ctx, it.message, android.widget.Toast.LENGTH_LONG).show() }
+                                }.onSuccess { openFile(ctx, it, name) }.onFailure { Toast.makeText(ctx, it.message, Toast.LENGTH_LONG).show() }
                                 getting = ""
                             }
                         }.padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -838,7 +838,7 @@ fun MailComposeScreen(to0: String, cc0: String, subject0: String, body0: String,
                 busy = true; err = ""
                 scope.launch {
                     runCatching { withContext(Dispatchers.IO) { (MailStore.account(acc) ?: error(L("Sign in again"))).send(to.trim(), cc0, subject, body, replyId) } }
-                        .onSuccess { android.widget.Toast.makeText(ctx, L("Sent"), android.widget.Toast.LENGTH_SHORT).show(); Nav.pop() }
+                        .onSuccess { Toast.makeText(ctx, L("Sent"), Toast.LENGTH_SHORT).show(); Nav.pop() }
                         .onFailure { err = it.message ?: "Error" }
                     busy = false
                 }

@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.material.icons.outlined.Download
 import android.content.Intent
 import android.webkit.WebView
-import android.widget.Toast
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border

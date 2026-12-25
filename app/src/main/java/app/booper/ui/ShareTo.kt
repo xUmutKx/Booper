@@ -38,7 +38,6 @@ import androidx.compose.ui.platform.LocalContext
 import coil.compose.AsyncImage
 import app.booper.engine.Engine
 import app.booper.engine.Split
-import android.widget.Toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob

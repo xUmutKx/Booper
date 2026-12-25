@@ -15,7 +15,6 @@ import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material3.MaterialTheme
 import app.booper.data.Prefs
 import app.booper.data.Account
-import android.widget.Toast
 import app.booper.engine.AiDrafts
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -547,6 +546,6 @@ internal fun StopTwice(stop: () -> Unit) {
     androidx.compose.runtime.LaunchedEffect(armed) { if (armed) { kotlinx.coroutines.delay(2500); armed = false } }
     val ctx = LocalContext.current
     Box(Modifier.size(44.dp).clip(CircleShape).background(if (armed) Color(0xFFE5484D) else Card).border(1.dp, Line, CircleShape).clickable {
-        if (armed) { armed = false; stop() } else { armed = true; android.widget.Toast.makeText(ctx, L("Tap again to stop"), android.widget.Toast.LENGTH_SHORT).show() }
+        if (armed) { armed = false; stop() } else { armed = true; Toast.makeText(ctx, L("Tap again to stop"), Toast.LENGTH_SHORT).show() }
     }, contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Stop, L("Stop"), tint = Color.White) }
 }

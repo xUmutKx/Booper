@@ -36,7 +36,6 @@ import android.os.PowerManager
 import android.view.Surface
 import android.view.TextureView
 import android.view.WindowManager
-import android.widget.Toast
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts

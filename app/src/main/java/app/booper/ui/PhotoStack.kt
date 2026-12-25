@@ -3,7 +3,6 @@ package app.booper.ui
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.clickable
-import android.widget.Toast
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -119,6 +118,22 @@ fun PhotoStack(messages: List<Message>, out: Boolean, indent: Boolean, sender: S
                 if (newest != null) ReceiptMenu(newest, chatKey, info) { info = false }
             }
         } else if (time.isNotBlank()) Text(time, Modifier.padding(horizontal = 22.dp), fontSize = 11.sp, color = Color.Gray)
+    }
+}
+
+/** The held pile, over the menu: the top cards and how many there are. */
+@Composable
+internal fun HeldPile(m: Message, open: () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text("${m.media.size} " + L(if (m.media.any { it.type == "video" }) "items" else "Photos"), color = Color.White, fontSize = 14.sp)
+        Box(Modifier.padding(horizontal = 18.dp, vertical = 12.dp).size(200.dp, 236.dp).clickable(onClick = open), contentAlignment = Alignment.Center) {
+            m.media.take(3).withIndex().reversed().forEach { (i, md) ->
+                Box(Modifier.fillMaxSize().graphicsLayer { rotationZ = when (i) { 1 -> -6f; 2 -> 6f; else -> 0f } }
+                    .clip(RoundedCornerShape(20.dp)).background(Color.Black).border(1.dp, Color.White.copy(alpha = 0.3f), RoundedCornerShape(20.dp))) {
+                    AsyncImage(model(md.src), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                }
+            }
+        }
     }
 }
 

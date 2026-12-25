@@ -44,6 +44,12 @@
       if (c.b) x = '**' + x + '**';
       return m[1] + x + m[3];
     };
+    // addresses that stand in a quote or a code box as bare words or behind "here": each gets a row of its own to tap
+    const linked = (n, t) => {
+      const l = all('a[href]', n).map(a => whole(a.getAttribute('href'))).concat((t || '').match(/https?:\/\/[^\s"'<>\])]+/g) || []);
+      l.filter((u, i) => u && /^https?:/.test(u) && l.indexOf(u) === i && u.split('#')[0] !== location.href.split('#')[0]).slice(0, 30)
+        .forEach(u => out.push({ k: 'l', v: u, u: u }));
+    };
     const inside = (n, c) => [].forEach.call(n.childNodes, x => walk(x, c));
     function walk(n, c) {
       if (n.nodeType === 3) { const t = n.nodeValue.replace(/\s+/g, ' '); if (t) line += mark(t, c); return; }
@@ -89,9 +95,10 @@
         all('p,div,li', q).forEach(e => e.append('\n'));
         const t = (q.textContent || '').split('\n').map(tidy).filter(Boolean).join('\n').slice(0, 1200);
         if (t || who) put({ k: 'q', by: who, v: t });
+        linked(q, t);
         return;
       }
-      if (tag === 'PRE' || n.matches('.bbCodeBlock--code')) { const p = one('code, pre', n) || n; return put({ k: 'c', v: (p.textContent || '').replace(/\s+$/, '').slice(0, 6000) }); }
+      if (tag === 'PRE' || n.matches('.bbCodeBlock--code')) { const p = one('code, pre', n) || n, t = (p.textContent || '').replace(/\s+$/, '').slice(0, 6000); put({ k: 'c', v: t }); linked(p, t); return; }
       if (n.matches('.bbCodeSpoiler, .spoiler, details') && (deep || 0) < 3) {
         const c2 = one('.bbCodeSpoiler-content, .spoiler-content', n) || n;
         const b = blocks(c2, (deep || 0) + 1);

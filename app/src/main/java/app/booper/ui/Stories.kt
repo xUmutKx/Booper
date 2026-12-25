@@ -315,12 +315,12 @@ fun StoryViewer(all: List<StoryGroup>, start: Int, onClose: () -> Unit) {
                                 storyLikes[extra.media] = !liked
                                 scope.launch {
                                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { app.booper.engine.Native.igStoryLike(extra.acc, extra.media, !liked) } }
-                                        .onFailure { storyLikes[extra.media] = liked; android.widget.Toast.makeText(ctx, it.message, android.widget.Toast.LENGTH_SHORT).show() }
+                                        .onFailure { storyLikes[extra.media] = liked; Toast.makeText(ctx, it.message, Toast.LENGTH_SHORT).show() }
                                 }
                             }) { Icon(if (liked) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder, L("Like"), tint = if (liked) Color(0xFFFF3B5C) else Color.White) }
                         }
                         if (md != null) IconButton({
-                            scope.launch { android.widget.Toast.makeText(ctx, if (saveItem(ctx, GalleryItem(md.src, isVideo))) L("Saved to gallery") else L("Could not save"), android.widget.Toast.LENGTH_SHORT).show() }
+                            scope.launch { Toast.makeText(ctx, if (saveItem(ctx, GalleryItem(md.src, isVideo))) L("Saved to gallery") else L("Could not save"), Toast.LENGTH_SHORT).show() }
                         }) { Icon(Icons.Outlined.Download, L("Save"), tint = Color.White) }
                         if (own) IconButton({ away = true }) { Icon(Icons.Outlined.Delete, L("Delete"), tint = Color.White) }
                         if (md != null) IconButton({ sharing = true }) { Icon(Icons.Outlined.Share, L("Share"), tint = Color.White) }
@@ -334,7 +334,7 @@ fun StoryViewer(all: List<StoryGroup>, start: Int, onClose: () -> Unit) {
                         scope.launch {
                             val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { app.booper.engine.Native.igStoryReply(extra.acc, extra.media, t) } }
                             r.onFailure { reply = t }
-                            android.widget.Toast.makeText(ctx, r.exceptionOrNull()?.message ?: L("Sent"), android.widget.Toast.LENGTH_SHORT).show()
+                            Toast.makeText(ctx, r.exceptionOrNull()?.message ?: L("Sent"), Toast.LENGTH_SHORT).show()
                         }
                     }
                     androidx.compose.material3.OutlinedTextField(reply, { reply = it }, Modifier.weight(1f).onFocusChanged { typing = it.isFocused }, singleLine = true, shape = RoundedCornerShape(28.dp),
@@ -352,7 +352,7 @@ fun StoryViewer(all: List<StoryGroup>, start: Int, onClose: () -> Unit) {
         }
         if (away) DeleteAsk(L("Delete this story?"), { away = false }) {
             away = false
-            fun tell(t: String?) = android.widget.Toast.makeText(ctx, t, android.widget.Toast.LENGTH_SHORT).show()
+            fun tell(t: String?) = Toast.makeText(ctx, t, Toast.LENGTH_SHORT).show()
             if (extra == null) {
                 Store.messages.value.entries.firstOrNull { (k, l) -> isStoryChat(k.substringAfter('|')) && l.any { it.id == m.id } }?.let { app.booper.engine.Native.deleteMsg(it.key, m.id, true); storyGone.add(m.id) }
             } else scope.launch {

@@ -72,7 +72,7 @@ class WebCallActivity : ComponentActivity() {
             override fun handleOnBackPressed() { if (pages.size > 1) drop(pages.last()) else if (pages.firstOrNull()?.canGoBack() == true && !pressed) pages.first().goBack() else finish() }
         })
         // the core keeps Telegram's sign-in for itself, the site needs one of its own
-        if (tg && !app.booper.data.Extra.flag("tgweb_${acc.id}")) android.widget.Toast.makeText(this, L("Sign in here once, then calls start from Booper"), android.widget.Toast.LENGTH_LONG).show()
+        if (tg && !app.booper.data.Extra.flag("tgweb_${acc.id}")) Toast.makeText(this, L("Sign in here once, then calls start from Booper"), Toast.LENGTH_LONG).show()
         val w = page(acc.id, tg)
         w.loadUrl(url)
         val need = listOfNotNull(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA.takeIf { video }).filter { !has(it) }

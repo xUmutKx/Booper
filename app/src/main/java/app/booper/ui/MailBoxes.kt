@@ -148,7 +148,7 @@ internal object MailBoxes {
     /** Does something on the server without anybody waiting; when it fails the list is read again. */
     fun act(acc: String, folder: String, uid: Long, f: (app.booper.engine.MailBox) -> Unit) { scope.launch {
         try { MailStore.run(acc, f) } catch (e: CancellationException) { throw e } catch (e: Exception) {
-            android.widget.Toast.makeText(Engine.appContext(), e.message ?: "Error", android.widget.Toast.LENGTH_LONG).show()
+            Toast.makeText(Engine.appContext(), e.message ?: "Error", Toast.LENGTH_LONG).show()
             of(acc, folder).let { it.gone.remove(uid); refresh(it, true) }
         }
     } }

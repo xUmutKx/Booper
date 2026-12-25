@@ -951,7 +951,7 @@ fun TimePickDialog(title: String, onDismiss: () -> Unit, extra: @Composable () -
             }
             extra()
             Box(Modifier.fillMaxWidth().padding(top = 10.dp).clip(CircleShape).background(Color.White).clickable {
-                if (at > System.currentTimeMillis()) pick(at) else android.widget.Toast.makeText(ctx, L("Pick a time in the future"), android.widget.Toast.LENGTH_SHORT).show()
+                if (at > System.currentTimeMillis()) pick(at) else Toast.makeText(ctx, L("Pick a time in the future"), Toast.LENGTH_SHORT).show()
             }.padding(vertical = 14.dp), contentAlignment = Alignment.Center) { Text(L("OK"), color = Color.Black, fontSize = 16.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold) }
         }
     }
@@ -996,7 +996,7 @@ fun DateTimeDialog(onDismiss: () -> Unit, onPick: (Long) -> Unit) {
     else AlertDialog(onDismissRequest = onDismiss, containerColor = Color.Black, titleContentColor = Color.White, textContentColor = Color.White, modifier = Modifier.border(1.dp, Color(0xFF242424), RoundedCornerShape(28.dp)), confirmButton = { TextButton({
         val d = utc().apply { timeInMillis = day.selectedDateMillis ?: today }
         val t = Calendar.getInstance().apply { set(d.get(Calendar.YEAR), d.get(Calendar.MONTH), d.get(Calendar.DAY_OF_MONTH), time.hour, time.minute, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
-        if (t > System.currentTimeMillis()) onPick(t) else android.widget.Toast.makeText(ctx, L("Pick a time in the future"), android.widget.Toast.LENGTH_SHORT).show()
+        if (t > System.currentTimeMillis()) onPick(t) else Toast.makeText(ctx, L("Pick a time in the future"), Toast.LENGTH_SHORT).show()
     }) { Text(L("OK")) } }, dismissButton = { TextButton({ second = false }) { Text(L("Back")) } }, text = { androidx.compose.material3.TimePicker(time, colors = androidx.compose.material3.TimePickerDefaults.colors(clockDialColor = Color(0xFF101010), clockDialUnselectedContentColor = Color.White, clockDialSelectedContentColor = Color.Black,
         selectorColor = Color.White, containerColor = Color.Black, timeSelectorSelectedContainerColor = Color.White, timeSelectorUnselectedContainerColor = Color(0xFF161616), timeSelectorSelectedContentColor = Color.Black, timeSelectorUnselectedContentColor = Color.White)) })
 }
@@ -1412,7 +1412,7 @@ fun NewChatScreen() {
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { sg.flatMap { a -> app.booper.engine.Native.signalPeople(a).let { l -> (0 until l.length()).map { a to l.getJSONObject(it) } } } }
     }
     val sgCtx = androidx.compose.ui.platform.LocalContext.current
-    fun sgOpen(acc: String, who: String) { app.booper.engine.Native.signalOpen(acc, who) { e, key -> if (e != null) android.widget.Toast.makeText(sgCtx, L(e), android.widget.Toast.LENGTH_LONG).show() else { Nav.pop(); Nav.openChat(key) } } }
+    fun sgOpen(acc: String, who: String) { app.booper.engine.Native.signalOpen(acc, who) { e, key -> if (e != null) Toast.makeText(sgCtx, L(e), Toast.LENGTH_LONG).show() else { Nav.pop(); Nav.openChat(key) } } }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().navigationBarsPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null) }
@@ -1564,7 +1564,7 @@ fun BlastScreen() {
                     // each one is greeted by their own first name
                     val c = Store.chat(k); val who = c?.name()?.let { n -> app.booper.engine.Contacts.name(n).trim().split(' ').firstOrNull { w -> w.any { it.isLetter() } } }.orEmpty()
                     app.booper.engine.Engine.send(k, t.replace(nameMark, who).replace("  ", " ")); kotlinx.coroutines.delay(700) } }
-                android.widget.Toast.makeText(ctx, L("Sent to %d chats").format(to.size), android.widget.Toast.LENGTH_SHORT).show()
+                Toast.makeText(ctx, L("Sent to %d chats").format(to.size), Toast.LENGTH_SHORT).show()
                 Nav.pop()
             }, enabled = text.isNotBlank() && sel.isNotEmpty()) { Icon(Icons.AutoMirrored.Outlined.Send, null) }
         }

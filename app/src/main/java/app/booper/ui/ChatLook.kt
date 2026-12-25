@@ -145,7 +145,7 @@ fun PhotosSheet(key: String, groupIcon: (() -> Unit)? = null, face: (() -> Unit)
         scope.launch(Dispatchers.IO) { l.forEach { u ->
             val size = runCatching { ctx.contentResolver.openAssetFileDescriptor(u, "r")?.use { it.length } }.getOrNull() ?: 0L
             // it plays over and over: a long film is no profile picture
-            if (size > 40_000_000L) withContext(Dispatchers.Main) { android.widget.Toast.makeText(ctx, L("This file is too big"), android.widget.Toast.LENGTH_SHORT).show() }
+            if (size > 40_000_000L) withContext(Dispatchers.Main) { Toast.makeText(ctx, L("This file is too big"), Toast.LENGTH_SHORT).show() }
             else runCatching { ctx.contentResolver.openInputStream(u)?.use { it.readBytes() } }.getOrNull()?.let { Engine.addPhoto(key, it) } } }
     }
     val chosen = pick.takeIf { it in mine } ?: mine.firstOrNull().orEmpty()
@@ -192,7 +192,7 @@ private fun GroupPhotoForAll(key: String) {
                         if (Engine.avatarOverride(key) != null) { Engine.addPhoto(key, f.readBytes()); Engine.photos(key).lastOrNull()?.let { Engine.usePhoto(key, it) } }
                     } }
                     busy = false; ready = null
-                    android.widget.Toast.makeText(ctx, done.fold({ L("Group photo changed") }, { L("Failed") + ": " + (it.message ?: "") }), android.widget.Toast.LENGTH_LONG).show()
+                    Toast.makeText(ctx, done.fold({ L("Group photo changed") }, { L("Failed") + ": " + (it.message ?: "") }), Toast.LENGTH_LONG).show()
                 }
             }, enabled = !busy) { Text(if (busy) L("Sending…") else L("Change")) } },
             dismissButton = { androidx.compose.material3.TextButton({ ready = null }, enabled = !busy) { Text(L("Cancel")) } })

@@ -21,7 +21,6 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings as SysSettings
 import android.widget.FrameLayout
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -320,7 +319,7 @@ fun AccountsScreen() {
                 if (a != null && n.isNotEmpty()) {
                     Store.updateAccount(a.copy(name = n, custom = true))
                     if (there) app.booper.engine.Native.setMyName(a.id, n.take(25)) { e ->
-                        android.widget.Toast.makeText(ctx, if (e == null) L("Name changed on WhatsApp") else L("WhatsApp did not take the name") + ": " + e, android.widget.Toast.LENGTH_LONG).show()
+                        Toast.makeText(ctx, if (e == null) L("Name changed on WhatsApp") else L("WhatsApp did not take the name") + ": " + e, Toast.LENGTH_LONG).show()
                     }
                 }
                 rename = null
@@ -1635,7 +1634,7 @@ fun IgWebLogin(accId: String, onClose: () -> Unit) {
             Button({
                 val c = Engine.cookies(accId).getCookie("https://www.instagram.com") ?: ""
                 val sid = c.split(";").map { it.trim() }.firstOrNull { it.startsWith("sessionid=") }?.removePrefix("sessionid=")
-                if (sid.isNullOrBlank()) android.widget.Toast.makeText(wv?.context, L("Not logged in yet"), android.widget.Toast.LENGTH_SHORT).show()
+                if (sid.isNullOrBlank()) Toast.makeText(wv?.context, L("Not logged in yet"), Toast.LENGTH_SHORT).show()
                 else { Native.instagramSession(accId, sid); onClose() }
             }) { Text(L("Done")) }
         }

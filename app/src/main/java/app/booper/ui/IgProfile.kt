@@ -200,7 +200,7 @@ fun IgProfileScreen(accId: String, user: String) {
                                 scope.launch {
                                     withContext(Dispatchers.IO) { runCatching { JSONObject(Native.igHighlight(accId, id)).put("user", user).put("pic", cover) } }
                                         .mapCatching { igStoryGroup(accId, it, id) ?: error(L("Nothing here")) }
-                                        .onSuccess { opened = it }.onFailure { android.widget.Toast.makeText(app.booper.engine.Engine.appContext(), it.message, android.widget.Toast.LENGTH_SHORT).show() }
+                                        .onSuccess { opened = it }.onFailure { Toast.makeText(app.booper.engine.Engine.appContext(), it.message, Toast.LENGTH_SHORT).show() }
                                 }
                             }, horizontalAlignment = Alignment.CenterHorizontally) {
                                 AsyncImage(cover, null, Modifier.size(58.dp).clip(CircleShape).background(Color.Black).border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape).padding(3.dp).clip(CircleShape), contentScale = ContentScale.Crop)

@@ -46,7 +46,6 @@ import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import android.provider.Settings as SysSettings
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -441,6 +440,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     var ask by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
     var issueFrom by remember { mutableStateOf<String?>(null) }
     var selected by remember { mutableStateOf<Message?>(null) }
+    var heldPile by remember { mutableStateOf<List<Message>>(emptyList()) }
     val ticked = remember(key) { androidx.compose.runtime.mutableStateMapOf<String, Message>() }
     androidx.activity.compose.BackHandler(ticked.isNotEmpty()) { ticked.clear() }
     var reply by remember { mutableStateOf<Message?>(null) }
@@ -911,7 +911,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                     // while ticking, a tap anywhere on the message ticks it and does nothing else
                     if (ticked.isNotEmpty()) Box(Modifier.matchParentSize().zIndex(1f).background(if (msg.id in ticked) Color.White.copy(alpha = 0.18f) else Color.Transparent, RoundedCornerShape(16.dp))
                         .clickable { val all = stack ?: listOf(msg); if (msg.id in ticked) all.forEach { ticked.remove(it.id) } else all.forEach { ticked[it.id] = it } })
-                    if (stack != null) PhotoStack(stack, msg.out, chat?.group == true && !msg.out, msg.sender.takeIf { chat?.group == true && !msg.out && !app.booper.engine.Contacts.isLid(it) }.orEmpty(), mv, s.obscureAll || m.obscure, key, msg.time, { selected = msg }) { reply = msg }
+                    if (stack != null) PhotoStack(stack, msg.out, chat?.group == true && !msg.out, msg.sender.takeIf { chat?.group == true && !msg.out && !app.booper.engine.Contacts.isLid(it) }.orEmpty(), mv, s.obscureAll || m.obscure, key, msg.time, { heldPile = stack; selected = msg }) { reply = msg }
                     else Bubble(if (msg.quoted.isBlank() && msg.replyId.isNotEmpty()) msg.copy(quoted = byId[msg.replyId]?.let { o -> if (o.viewOnce) L("View-once message") else o.text.ifBlank { when (o.media.firstOrNull()?.type) { "image" -> L("Photo"); "video" -> L("Video"); "audio" -> L("Voice message"); "file" -> L("File"); "sticker" -> L("Sticker"); else -> "" } } }.orEmpty().ifBlank { L("Message") }) else msg, m, s, grouped, rows.getOrNull(i - 1).let { nw -> nw == null || nw.out != msg.out || nw.sender != msg.sender || (nw.ts - msg.ts) >= 5 * 60_000 }, chat?.group == true, msg.id in m.bookmarks, quick, mv, onLong = { selected = msg }, onReply = { reply = msg }, net = Store.account(sk(msg).substringBefore('|'))?.network, chatKey = sk(msg), onQuote = { seek = msg }) }
                 if (msg.id == newDividerAt || stacks[msg.id]?.any { it.id == newDividerAt } == true) NewDivider()
                 if (s.timeSeparators && msg.date.isNotBlank() && (older == null || older.date != msg.date)) DateHeader(dateLabel(msg.date))
@@ -1130,6 +1130,9 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
         var delMenu by remember(msg.id) { mutableStateOf(false) }
         var morePick by remember(msg.id) { mutableStateOf(false) }
         val close = { selected = null }
+        // held as a pile, everything done here is done with all of it
+        val pile = heldPile.takeIf { p -> p.size > 1 && p.any { it.id == msg.id } }
+        val whole = if (pile != null) msg.copy(media = pile.flatMap { it.media }) else msg
         androidx.compose.ui.window.Dialog(close, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
             // Beeper-style: blurred backdrop, the message, a compact reaction pill and a narrow menu on the message's side
             val dv = androidx.compose.ui.platform.LocalView.current
@@ -1143,7 +1146,8 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f)).clickable(indication = null, interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }) { close() }, contentAlignment = Alignment.Center) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp), horizontalAlignment = side) {
                     val pm = msg.media.firstOrNull { it.type == "image" || it.type == "video" || it.type == "sticker" }
-                    if (pm != null) Box(Modifier.widthIn(max = 330.dp).clip(RoundedCornerShape(22.dp)).border(1.dp, Color(0xFF3A3A3C), RoundedCornerShape(22.dp))
+                    if (pm != null && whole.media.size > 1) HeldPile(whole) { close(); Nav.push(Screen.PhotoStack(stackItems(pile ?: listOf(msg)))) }
+                    else if (pm != null) Box(Modifier.widthIn(max = 330.dp).clip(RoundedCornerShape(22.dp)).border(1.dp, Color(0xFF3A3A3C), RoundedCornerShape(22.dp))
                         .clickable { close(); openChatMedia(key, pm.src) }) {
                         val model = mediaModel(pm.src)
                         if (model != null) AsyncImage(model, null, Modifier.widthIn(max = 330.dp).heightIn(max = 380.dp), contentScale = ContentScale.Fit)
@@ -1185,15 +1189,15 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                         val native = acc?.network?.kind == Kind.NATIVE
                         val canDelAll = native && msg.out && acc?.network != Network.INSTAGRAM
                         if (delMenu) {
-                            if (canDelAll) PopRow(Icons.Outlined.Delete, L("Delete for everyone"), danger = true) { Native.deleteMsg(sk(msg), msg.id, true); close() }
-                            PopRow(Icons.Outlined.DeleteOutline, L("Delete for me"), danger = true) { Native.deleteMsg(sk(msg), msg.id, false); close() }
+                            if (canDelAll) PopRow(Icons.Outlined.Delete, L("Delete for everyone"), danger = true) { (pile ?: listOf(msg)).forEach { Native.deleteMsg(sk(it), it.id, true) }; close() }
+                            PopRow(Icons.Outlined.DeleteOutline, L("Delete for me") + if (pile != null) " (${pile.size})" else "", danger = true) { (pile ?: listOf(msg)).forEach { Native.deleteMsg(sk(it), it.id, false) }; close() }
                             PopRow(Icons.Outlined.Close, L("Cancel")) { delMenu = false }
                         } else {
-                            row("select", Icons.Outlined.CheckCircle, L("Select")) { ticked[msg.id] = msg; close() }
+                            row("select", Icons.Outlined.CheckCircle, L("Select")) { (pile ?: listOf(msg)).forEach { ticked[it.id] = it }; close() }
                             // replying is a swipe; the row is only there for those who turned the swipe off
                             if (!s.swipeReply) PopRow(Icons.AutoMirrored.Outlined.Reply, L("Reply")) { reply = msg; close() }
                             if (msg.out && native && acc?.network != Network.INSTAGRAM && msg.text.isNotBlank() && pollOf(msg.text) == null && placeOf(msg.text) == null) row("edit", Icons.Outlined.Edit, L("Edit")) { editing = msg; text = msg.text; close() }
-                            if (msg.media.isNotEmpty()) row("download", Icons.Outlined.Download, L("Download")) { val k = sk(msg); close(); scope.launch { saveMessageMedia(ctx, k, msg) } }
+                            if (msg.media.isNotEmpty()) row("download", Icons.Outlined.Download, L("Download")) { val k = sk(msg); close(); scope.launch { saveMessageMedia(ctx, k, whole) } }
                             if (msg.text.isNotBlank()) row("copy", Icons.Outlined.ContentCopy, L("Copy")) {
                                 val plain = app.booper.engine.Clean.text(msg.text)
                                 val by = if (msg.out) L("You") else msg.sender.ifBlank { Store.chat(key)?.name().orEmpty() }
@@ -1210,7 +1214,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                                 if (msg.id in MsgTranslate.shown) row("translate", Icons.Outlined.Translate, L("Hide translation")) { MsgTranslate.shown.remove(msg.id); close() }
                                 else row("translate", Icons.Outlined.Translate, L("Translate")) { MsgTranslate.run(msg.id, msg.text); close() }
                             }
-                            if (!msg.viewOnce && !msg.deleted) row("forward", Icons.AutoMirrored.Outlined.Forward, L("Forward")) { forward = msg; close() }
+                            if (!msg.viewOnce && !msg.deleted) row("forward", Icons.AutoMirrored.Outlined.Forward, L("Forward")) { forward = whole; close() }
                             if (choosing) PopRow(Icons.Outlined.Check, L("Done")) { choosing = false }
                             else PopRow(Icons.Outlined.Delete, L("Delete"), danger = true, onLong = { choosing = true }) { delMenu = true }
                             row("unread", Icons.Outlined.MarkChatUnread, L("Mark as Unread")) { Store.editMeta(key) { it.copy(markedUnread = true) }; close(); onClose() }
@@ -1224,7 +1228,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                             row("star", if (starred) Icons.Outlined.Star else Icons.Outlined.StarBorder, if (starred) L("Unstar") else L("Star")) {
                                 Store.star(key, msg); close()
                             }
-                            if (msg.media.isNotEmpty() && !msg.viewOnce) row("share", Icons.Outlined.Share, L("Share")) { val k = sk(msg); close(); scope.launch { shareMessageMedia(ctx, k, msg) } }
+                            if (msg.media.isNotEmpty() && !msg.viewOnce) row("share", Icons.Outlined.Share, L("Share")) { val k = sk(msg); close(); scope.launch { shareMessageMedia(ctx, k, whole) } }
                         }
                     }
                 }

@@ -44,6 +44,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.Login
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Language
@@ -153,7 +154,9 @@ private object ForumReader {
     private val reader by lazy { Engine.asset("js/forum.js") }
 
     @SuppressLint("SetJavaScriptEnabled")
-    fun page(): WebView = web ?: WebView(Engine.appContext()).also { w ->
+    fun page(): WebView = web ?: WebView(app.booper.engine.SafeContext(Engine.appContext())).also { w ->
+        // the phone's password service offers the saved address and password on a sign-in form
+        w.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
         w.settings.apply { javaScriptEnabled = true; domStorageEnabled = true; userAgentString = Engine.MOBILE_UA; useWideViewPort = true; loadWithOverviewMode = true }
         w.webViewClient = object : WebViewClient() {
             override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
@@ -162,9 +165,26 @@ private object ForumReader {
             }
         }
         w.webChromeClient = WebChromeClient()
+        // a file the page hands over is fetched by the phone, signed in as the page is
+        w.setDownloadListener { url, agent, disposition, mime, _ -> fetch(url, agent, disposition, mime) }
         val x = View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY); val y = View.MeasureSpec.makeMeasureSpec(2200, View.MeasureSpec.EXACTLY)
         w.measure(x, y); w.layout(0, 0, 1080, 2200); w.onResume()
         web = w
+    }
+
+    private fun fetch(url: String, agent: String?, disposition: String?, mime: String?) {
+        val ctx = Engine.appContext()
+        val ok = url.startsWith("http") && runCatching {
+            val name = android.webkit.URLUtil.guessFileName(url, disposition, mime)
+            val r = android.app.DownloadManager.Request(android.net.Uri.parse(url)).setTitle(name).setMimeType(mime)
+                .setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                .setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_DOWNLOADS, name)
+            android.webkit.CookieManager.getInstance().getCookie(url)?.let { r.addRequestHeader("Cookie", it) }
+            agent?.let { r.addRequestHeader("User-Agent", it) }
+            ctx.getSystemService(android.app.DownloadManager::class.java).enqueue(r)
+            Toast.makeText(ctx, L("Downloading to Download: %s").format(name), Toast.LENGTH_LONG).show()
+        }.isSuccess
+        if (!ok) Toast.makeText(ctx, L("Download failed"), Toast.LENGTH_SHORT).show()
     }
 
     private suspend fun js(code: String): String {
@@ -308,7 +328,8 @@ private fun ForumBody(modifier: Modifier) {
     fun follow(u: String) {
         val to = android.net.Uri.parse(u); val here = android.net.Uri.parse(site.second)
         val file = Regex("""/(download|attachments?|eklenti)(/|$)|\.(zip|rar|apk|7z|exe|pdf)$""", RegexOption.IGNORE_CASE).containsMatchIn(to.path.orEmpty())
-        if (to.host == here.host && !file) go(u) else outside(u)
+        // a file is asked for by the page itself: what it hands over lands in Download, a page in between stands open
+        if (file) { ForumReader.page().loadUrl(u); show = true } else if (to.host == here.host) go(u) else outside(u)
     }
     LaunchedEffect(at, again, show) {
         // a first page is only good for a few minutes; the others stay as they were left
@@ -353,11 +374,18 @@ private fun ForumBody(modifier: Modifier) {
                 Icon(if (folded.size >= many - 1) Icons.Outlined.UnfoldMore else Icons.Outlined.UnfoldLess, L("Fold all")) }
             IconButton({ asking = true }, Modifier.size(42.dp)) { Icon(Icons.Outlined.Search, L("Search")) }
             IconButton({ again++ }, Modifier.size(42.dp)) { Icon(Icons.Outlined.Refresh, L("Try again")) }
+            IconButton({
+                val base = site.second.trimEnd('/') + "/"
+                ForumReader.page().loadUrl(when (kindOf(site.second)) { "phpbb" -> base + "ucp.php?mode=login"; "xf" -> base + "login/"; "vb" -> base + "login.php"; else -> site.second })
+                show = true
+            }, Modifier.size(42.dp)) { Icon(Icons.AutoMirrored.Outlined.Login, L("Sign in")) }
             // signing in, writing and browser checks happen on the page itself
             IconButton({ if (show) { show = false; again++ } else show = true }, Modifier.size(42.dp)) { Icon(if (show) Icons.Outlined.Close else Icons.Outlined.Language, L("Open page")) }
         }
         if (show) {
-            AndroidView({ ForumReader.page().also { w -> (w.parent as? ViewGroup)?.removeView(w) } }, Modifier.weight(1f).fillMaxWidth())
+            // on the screen the page borrows the screen's context: autofill and its lists need a window
+            AndroidView({ c -> ForumReader.page().also { w -> (w.parent as? ViewGroup)?.removeView(w); (w.context as? android.content.MutableContextWrapper)?.baseContext = c } }, Modifier.weight(1f).fillMaxWidth(),
+                onRelease = { w -> (w.context as? android.content.MutableContextWrapper)?.baseContext = Engine.appContext(); android.webkit.CookieManager.getInstance().flush() })
             return@Column
         }
         // every forum has its search on top of its first page

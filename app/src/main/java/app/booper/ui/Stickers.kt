@@ -229,15 +229,15 @@ fun StickerPanel(chatKey: String, onSent: () -> Unit) {
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { u ->
         if (u != null) scope.launch {
             val b = withContext(Dispatchers.IO) { StickerMaker.make(ctx, u, border, mode)?.also { StickerMaker.save(it) } }
-            if (b == null) android.widget.Toast.makeText(ctx, L("Could not make sticker"), android.widget.Toast.LENGTH_SHORT).show()
+            if (b == null) Toast.makeText(ctx, L("Could not make sticker"), Toast.LENGTH_SHORT).show()
             ver++
         }
     }
     val pickAnim = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { u ->
         if (u != null) scope.launch {
-            android.widget.Toast.makeText(ctx, L("Making animated sticker…"), android.widget.Toast.LENGTH_SHORT).show()
+            Toast.makeText(ctx, L("Making animated sticker…"), Toast.LENGTH_SHORT).show()
             val b = withContext(Dispatchers.IO) { StickerMaker.makeAnimated(ctx, u)?.also { StickerMaker.save(it) } }
-            if (b == null) android.widget.Toast.makeText(ctx, L("Could not make sticker"), android.widget.Toast.LENGTH_SHORT).show()
+            if (b == null) Toast.makeText(ctx, L("Could not make sticker"), Toast.LENGTH_SHORT).show()
             ver++
         }
     }
