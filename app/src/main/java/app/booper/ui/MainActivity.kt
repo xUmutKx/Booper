@@ -86,6 +86,7 @@ object Nav {
     /** How the last screen came: 0 as always, 1 / -1 the next or the one before from the side, 2 / -2 from below or above. */
     var turn = 0
         private set
+    fun pushFrom(s: Screen, way: Int) { push(s); turn = way }
     fun turnTo(s: Screen, way: Int) { replace(s); turn = way }
     fun home() { while (stack.size > 1) stack.removeAt(stack.lastIndex) }
     var activity: MainActivity? = null

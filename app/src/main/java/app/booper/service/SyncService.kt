@@ -111,9 +111,9 @@ class SyncService : Service() {
     companion object {
         private fun wakeIntent(c: Context) = PendingIntent.getBroadcast(c, 4242, Intent(c, BootReceiver::class.java).setAction("app.booper.KEEPALIVE"),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        /** Every 15 minutes, also while the phone dozes: starts the service again if the system killed it. */
+        /** Every 9 minutes (Android allows no less while it dozes), also while the phone dozes: starts the service again if the system killed it. */
         fun scheduleWake(c: Context) = runCatching {
-            c.getSystemService(AlarmManager::class.java).setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + 15 * 60_000L, wakeIntent(c))
+            c.getSystemService(AlarmManager::class.java).setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + 9 * 60_000L, wakeIntent(c))
         }
         fun start(c: Context) {
             // a live location runs in the service also when background sync is off

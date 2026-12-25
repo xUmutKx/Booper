@@ -642,7 +642,7 @@ object Native : Listener {
     fun cancelUpload(key: String, pid: String) {
         cancelled.add(pid)
         runCatching { Mobile.cancelUpload(pid) }
-        Outbox.cancel(pid)
+        Outbox.cancel(pid); MediaOut.gone(pid)
         Store.removeMessage(key, pid)
     }
     fun sendMedia(key: String, mime0: String, name0: String, raw0: ByteArray, caption0: String, wave: String = "", once: Boolean = false, replyTo: String = "") = io.launch {
@@ -666,16 +666,27 @@ object Native : Listener {
         val sz = if (data.size > 1 shl 20) "%.1f MB".format(data.size / 1048576f) else "${data.size / 1024} KB"
         Store.mergeMessages(key, listOf(app.booper.data.Message(pid, true, caption,
             media = listOf(app.booper.data.Media(type, "bm:$pid.$ext", dur = "$name|$sz")), ts = System.currentTimeMillis(), replyId = replyTo)))
-        if (replyTo.isNotBlank()) messageOf(key, replyTo).let { m -> Mobile.replyWith(pid, replyTo, m?.let { quoted(it) }.orEmpty(), m?.sender.orEmpty(), m?.out == true) }
+        val item = MediaOut.Item(pid, key, mime, name, caption, after, wave, vo, replyTo, "$pid.$ext")
+        MediaOut.add(item)
+        upload(item, data)
+    }
+    /** Sends [i]; what only the connection stopped is tried again later. */
+    suspend fun upload(i: MediaOut.Item, data: ByteArray) {
+        val key = i.key; val pid = i.pid
+        if (i.reply.isNotBlank()) messageOf(key, i.reply).let { m -> runCatching { Mobile.replyWith(pid, i.reply, m?.let { quoted(it) }.orEmpty(), m?.sender.orEmpty(), m?.out == true) } }
         sending.incrementAndGet()
-        runCatching { try { Mobile.sendMediaC(pid, key.substringBefore('|'), net(key), chatId(key), mime, name, data, wave.ifBlank { caption }, vo) } finally { sending.decrementAndGet() } }
-            .onSuccess { Store.removeMessage(key, pid); if (after.isNotEmpty()) sendParts(key, after, "") }
+        runCatching { try { Mobile.sendMediaC(pid, key.substringBefore('|'), net(key), chatId(key), i.mime, i.name, data, i.wave.ifBlank { i.caption }, i.once) } finally { sending.decrementAndGet() } }
+            .onSuccess { MediaOut.gone(pid); Store.removeMessage(key, pid); if (i.after.isNotEmpty()) sendParts(key, i.after, "") }
             .onFailure {
-                if (pid in cancelled) { cancelled.remove(pid); Store.removeMessage(key, pid); return@onFailure }
-                Store.editMessage(key, pid) { m -> m.copy(text = "⚠ " + sendErr(key, it)) }
-                Store.setStatus(key.substringBefore('|'), sendErr(key, it))
+                if (pid in cancelled) { cancelled.remove(pid); MediaOut.gone(pid); Store.removeMessage(key, pid); return@onFailure }
+                val why = sendErr(key, it)
+                if (lostLine.containsMatchIn(it.message.orEmpty()) && MediaOut.later(i)) { Store.setStatus(key.substringBefore('|'), why); return@onFailure }
+                MediaOut.gone(pid)
+                Store.editMessage(key, pid) { m -> m.copy(text = "⚠ $why") }
+                Store.setStatus(key.substringBefore('|'), why)
             }
     }
+    private val lostLine = Regex("not connected|disconnect|offline|EOF|timeout|timed out|deadline exceeded|no such host|unreachable|connection|broken pipe|i/o|TLS handshake|websocket", RegexOption.IGNORE_CASE)
     /** The network passes the message on itself; false: nothing was sent, the file has to go the long way. */
     suspend fun passOn(from: String, msg: app.booper.data.Message, to: String): Boolean = kotlinx.coroutines.withContext(Dispatchers.IO) {
         AutoArchive.onOutgoing(to)

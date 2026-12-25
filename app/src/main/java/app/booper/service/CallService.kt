@@ -28,11 +28,13 @@ class CallService : Service() {
         val end = PendingIntent.getBroadcast(this, 43, Intent(this, ActionReceiver::class.java).setAction(ActionReceiver.HANGUP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val who = l?.name?.ifBlank { null } ?: "Booper"
         val face = l?.let { runCatching { Notifier.face(if (it.avatar == null) "" else it.key, it.avatar, who) }.getOrNull() }
+        // a picture from the net cannot be read here: it comes a moment later
+        if (l?.avatar?.startsWith("http") == true && looked != l.avatar) { looked = l.avatar; Thread { runCatching { Notifier.face(l.key, l.avatar, who) }; if (Voip.now.value?.key == l.key && Voip.busy()) show(applicationContext) }.start() }
         val live = l?.step == Voip.Step.ACTIVE && l.since > 0
         // the bar at the top and the notification count along; tapping leads back into the call
         val n = NotificationCompat.Builder(this, Notifier.CH_TALK).setSmallIcon(R.drawable.ic_net_whatsapp).setContentTitle(who)
             .setContentText(l?.let { Voip.words(it) } ?: L("In a call")).setLargeIcon(face)
-            .setCategory(NotificationCompat.CATEGORY_CALL).setOngoing(true).setSilent(true).setContentIntent(open).setColor(0xFF25A556.toInt()).setColorized(true)
+            .setCategory(NotificationCompat.CATEGORY_CALL).setOngoing(true).setSilent(true).setContentIntent(open)
             .setWhen(if (live) l!!.since else System.currentTimeMillis()).setShowWhen(live).setUsesChronometer(live)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .addExtras(Bundle().apply { putBoolean("android.requestPromotedOngoing", true) }) // the live chip of Android 16
@@ -48,6 +50,7 @@ class CallService : Service() {
         return START_NOT_STICKY
     }
     companion object {
+        @Volatile private var looked: String? = null
         fun show(c: Context) { runCatching { androidx.core.content.ContextCompat.startForegroundService(c, Intent(c, CallService::class.java)) }.onFailure { android.util.Log.w("Booper", "call service", it) } }
     }
 }

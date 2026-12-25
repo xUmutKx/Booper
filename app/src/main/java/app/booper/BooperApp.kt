@@ -42,6 +42,7 @@ class BooperApp : Application(), coil.ImageLoaderFactory {
             app.booper.data.Extra.set("bg_back", true)
             app.booper.data.Extra.set("rest_all", false)
             (app.booper.data.Network.entries.filter { it.native }.map { it.id } + app.booper.engine.Rest.MAIL + app.booper.engine.Rest.GIT + app.booper.engine.Rest.CLAUDE).forEach { app.booper.data.Extra.put("bg_$it", "") }
+            app.booper.service.QuietKeep.fit(this)
         }
         Engine.startAll()
         app.booper.service.MailJob.plan(this)

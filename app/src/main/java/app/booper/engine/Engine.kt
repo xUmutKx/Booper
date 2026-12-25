@@ -286,7 +286,7 @@ object Engine {
     private val io = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
 
     fun startAll() {
-        Outbox.start(); ClaudeWatch.start()
+        Outbox.start(); MediaOut.start(); ClaudeWatch.start()
         main.post { begun = true; openChats(); Store.accounts.value.filter { it.enabled && it.network in helpers && !it.loggedIn && Rest.may(it.network.id) }.forEach { ensure(it) }; main.removeCallbacks(tidy); main.postDelayed(tidy, 60_000) }
         Native.connectAll()
     }

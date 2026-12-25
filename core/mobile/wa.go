@@ -58,6 +58,8 @@ type waAccount struct {
 	rows     []waRow
 	rowTimer *time.Timer
 	crowds   map[string]waCrowd // group -> its members
+	probing  bool
+	probed   time.Time
 }
 
 func waEnsure(acc string) *waAccount {
@@ -69,6 +71,32 @@ func waEnsure(acc string) *waAccount {
 	a := &waAccount{id: acc, senders: map[string]types.JID{}, last: map[string][2]string{}, avatars: map[string]bool{}, lidPN: map[string]types.JID{}, lidName: map[string]string{}, aliased: map[string]bool{}, learned: map[string]bool{}, oldest: map[string]types.MessageInfo{}}
 	wa[acc] = a
 	return a
+}
+
+// probe asks a connection that looks alive for an answer. While the phone slept it may have died without a word, and
+// then neither messages nor calls arrive until somebody notices.
+func (a *waAccount) probe() {
+	a.mu.Lock()
+	if a.probing || time.Since(a.probed) < 20*time.Second {
+		a.mu.Unlock()
+		return
+	}
+	a.probing = true
+	a.mu.Unlock()
+	defer func() {
+		a.mu.Lock()
+		a.probing, a.probed = false, time.Now()
+		a.mu.Unlock()
+	}()
+	for i := 0; i < 2; i++ {
+		ctx, stop := context.WithTimeout(context.Background(), 15*time.Second)
+		ok, _ := a.client.DangerousInternals().SendKeepAlive(ctx)
+		stop()
+		if ok || !a.client.IsConnected() {
+			return
+		}
+	}
+	a.client.ResetConnection()
 }
 
 func (a *waAccount) dbPath() string { return filepath.Join(dataDir, "wa_"+safe(a.id)+".db") }
@@ -115,6 +143,7 @@ func (a *waAccount) connect() error {
 		return nil
 	}
 	if a.client.IsConnected() {
+		a.probe()
 		return nil
 	}
 	state(a.id, true, "Connecting…", "")

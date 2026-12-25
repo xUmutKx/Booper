@@ -467,63 +467,23 @@ private suspend fun redditSubs(): Map<String, Boolean> {
     return subs
 }
 
-/** One page of the home feed, of a subreddit ("r/name") or of a search, in the chosen order. */
+/**
+ * One page of the home feed, of a subreddit ("r/name") or of a search, in the chosen order. When the joined subreddits bring
+ * nothing or are used up, Reddit's popular posts go on, so the feed has no end.
+ */
 private suspend fun redditPage(after: String, sort: String, query: String, nsfwOnly: Boolean = false, from: HomeFeed? = null): Pair<List<FeedPost>, String> {
-    val word = query.trim().removePrefix("/")
-    // Reddit's open news feed stands in when the usual ways bring nothing: a plain list or one subreddit, never a mature one
-    val name = if (word.startsWith("r/", true) && ' ' !in word) word.substring(2).trim('/') else ""
-    val open = !nsfwOnly && (word.isEmpty() || name.isNotEmpty() && mySubs?.second?.get(name.lowercase()) != true)
-    if (after.startsWith("rss:")) return if (open) redditRss(name, sort, after.removePrefix("rss:")) else emptyList<FeedPost>() to ""
+    suspend fun popular(at: String) = redditListed(at, if (sort == "best") "hot" else sort, "r/popular", false, null).let { (l, n) -> l to if (n.isBlank()) "" else "pop:$n" }
+    if (after.startsWith("pop:")) return popular(after.removePrefix("pop:"))
+    val home = !nsfwOnly && query.isBlank()
     var why: Exception? = null
     val got = try { redditListed(after, sort, query, nsfwOnly, from) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { why = e; null }
-    if (got != null && got.first.isNotEmpty()) return got
-    if (open && after.isEmpty()) {
-        val spare = try { redditRss(name, sort, "") } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
+    if (got != null && got.first.isNotEmpty()) return if (home && got.second.isEmpty()) got.first to "pop:" else got
+    if (home) {
+        val spare = try { popular("") } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
         if (spare != null && spare.first.isNotEmpty()) return spare
     }
     why?.let { throw it }
     return got!!
-}
-
-/** A page of the Atom feed Reddit offers to anyone: titles, text and pictures, without votes. */
-private suspend fun redditRss(name: String, sort: String, after: String): Pair<List<FeedPost>, String> = withContext(Dispatchers.IO) {
-    val mine = (mySubs?.second ?: keptSubs()).filterValues { !it }.keys.take(40)
-    val where = name.ifEmpty { mine.joinToString("+").ifEmpty { "popular" } }
-    val order = if (sort in setOf("new", "top", "hot", "rising")) "$sort/" else ""
-    val cn = java.net.URL("https://www.reddit.com/r/$where/$order.rss?limit=25" + if (after.isEmpty()) "" else "&after=$after").openConnection() as java.net.HttpURLConnection
-    try {
-        cn.connectTimeout = 8000; cn.readTimeout = 15000
-        cn.setRequestProperty("User-Agent", "android:app.booper:1.0")
-        if (cn.responseCode != 200) error("Reddit " + cn.responseCode)
-        val x = android.util.Xml.newPullParser().apply { setInput(cn.inputStream, "UTF-8") }
-        val out = ArrayList<FeedPost>()
-        var f: HashMap<String, String>? = null
-        while (x.next() != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
-            if (x.eventType == org.xmlpull.v1.XmlPullParser.END_TAG && x.name == "entry") { f?.let { rssPost(it) }?.let { out.add(it) }; f = null; continue }
-            if (x.eventType != org.xmlpull.v1.XmlPullParser.START_TAG) continue
-            if (x.name == "entry") { f = HashMap(); continue }
-            val e = f ?: continue
-            when (x.name) {
-                "id", "title", "name", "content", "published", "updated" -> { val k = x.name; e[k] = x.nextText() }
-                "category" -> e["sub"] = x.getAttributeValue(null, "term").orEmpty()
-                "link" -> e["link"] = x.getAttributeValue(null, "href").orEmpty()
-                "media:thumbnail", "thumbnail" -> e["thumb"] = x.getAttributeValue(null, "url").orEmpty()
-            }
-        }
-        out to (out.lastOrNull()?.let { "rss:" + it.id } ?: "")
-    } finally { cn.disconnect() }
-}
-
-private fun rssPost(e: Map<String, String>): FeedPost? {
-    val id = e["id"].orEmpty().substringAfterLast('/')
-    if (!id.startsWith("t3_")) return null
-    val html = e["content"].orEmpty()
-    val to = Regex("<a href=\"([^\"]+)\">\\[link\\]</a>").find(html)?.groupValues?.get(1)?.let { unesc(it) }.orEmpty()
-    val pic = to.takeIf { Regex("""\.(jpe?g|png|webp|gif)(\?.*)?$""", RegexOption.IGNORE_CASE).containsMatchIn(it) } ?: unesc(e["thumb"].orEmpty())
-    val body = if ("<!-- SC_OFF -->" in html) android.text.Html.fromHtml(html.substringAfter("<!-- SC_OFF -->").substringBefore("<!-- SC_ON -->"), android.text.Html.FROM_HTML_MODE_COMPACT).toString().trim() else ""
-    val ts = runCatching { java.time.OffsetDateTime.parse(e["published"] ?: e["updated"]).toInstant().toEpochMilli() }.getOrDefault(0L)
-    return FeedPost(id, "r/" + e["sub"].orEmpty(), "", e["title"].orEmpty() + if (body.isNotBlank()) "\n\n$body" else "", 0L, ts,
-        if (pic.startsWith("http")) listOf(FeedMedia(pic, false)) else emptyList(), Network.REDDIT, "u/" + e["name"].orEmpty().substringAfterLast('/'), e["link"].orEmpty(), false, "", false, site = to.lowercase())
 }
 
 private suspend fun redditListed(after: String, sort: String, query: String, nsfwOnly: Boolean, from: HomeFeed?): Pair<List<FeedPost>, String> {

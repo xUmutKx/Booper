@@ -46,7 +46,7 @@ object Notifier {
     const val CH_SYNC = "sync"
     /** Calls ring by themselves only when WhatsApp, which would ring anyway, is not on this phone. */
     const val CH_RING = "call_ring"
-    const val CH_CALL = "call_quiet"
+    const val CH_CALL = "call_shake"
     const val CH_TALK = "call_now"
     const val CH_MAIL = "mail"
     const val CH_GIT = "github"
@@ -92,7 +92,7 @@ object Notifier {
                 android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION_RINGTONE).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
             enableVibration(true); vibrationPattern = longArrayOf(0, 800, 700, 800)
         })
-        nm.createNotificationChannel(NotificationChannel(CH_CALL, L("Incoming calls (WhatsApp rings itself)"), NotificationManager.IMPORTANCE_HIGH).apply { setSound(null, null) })
+        nm.createNotificationChannel(NotificationChannel(CH_CALL, L("Incoming calls (WhatsApp rings itself)"), NotificationManager.IMPORTANCE_HIGH).apply { setSound(null, null); enableVibration(true); vibrationPattern = longArrayOf(0, 800, 700, 800, 700, 800) })
         nm.createNotificationChannel(NotificationChannel(CH_TALK, L("Running call"), NotificationManager.IMPORTANCE_LOW))
         nm.createNotificationChannel(NotificationChannel(CH_SYNC, L("Background connection"), NotificationManager.IMPORTANCE_MIN))
     }
@@ -193,7 +193,7 @@ object Notifier {
             else if (wa != null) b.addAction(0, L("Open WhatsApp"), open)
             val n = b.build()
             // a ringtone goes on until the call ends
-            if (wa == null) n.flags = n.flags or android.app.Notification.FLAG_INSISTENT
+            n.flags = n.flags or android.app.Notification.FLAG_INSISTENT
             NotificationManagerCompat.from(app).notify(callId(id), n)
         } }
     }

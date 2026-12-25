@@ -832,10 +832,20 @@ private fun BottomBar(unreadOnly: Boolean, here: String = "") {
     fun tab(name: String, s: Screen) { if (here == name) return; if (here.isEmpty()) Nav.push(s) else Nav.replace(s) }
     var moved by remember { mutableFloatStateOf(0f) }
     val swipeCtx = androidx.compose.ui.platform.LocalContext.current
+    // what a swipe opens comes in the way the finger went
+    fun go(id: String, way: Int) = when (id) {
+        "inbox", "archive" -> inbox { Ui.searching = false; Ui.query = ""; Ui.selected.clear(); Ui.space = id }
+        "search" -> inbox { Ui.searching = true }
+        "settings" -> Nav.pushFrom(Screen.Settings, way)
+        else -> goShortcut(id, swipeCtx) { Nav.pushFrom(it, way) }
+    }
     Row(Modifier.fillMaxWidth().navigationBarsPadding().pointerInput(here) {
         sideways(onStart = { moved = 0f }, onEnd = {
-            if (kotlin.math.abs(moved) > 48.dp.toPx()) goShortcut(barSwipe(if (moved < 0) "swipeL" else "swipeR"), swipeCtx) { Nav.push(it) }
+            if (kotlin.math.abs(moved) > 48.dp.toPx()) go(barSwipe(if (moved < 0) "swipeL" else "swipeR"), if (moved < 0) 1 else -1)
         }) { _, d -> moved += d }
+    }.pointerInput(here) {
+        var up = 0f
+        detectVerticalDragGestures(onDragStart = { up = 0f }, onDragEnd = { if (up < -36.dp.toPx()) go(barSwipe("swipeU"), 2) }) { _, d -> up += d }
     }.padding(horizontal = 8.dp, vertical = 10.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         var fm by remember { mutableStateOf(false) }
         var social by remember { mutableStateOf(false) }
@@ -1556,4 +1566,9 @@ fun BlastScreen() {
     }
 }
 
-private fun searched(c: Chat, x: ChatMeta) = app.booper.data.Extra.flag("search_all") || (!x.lowPriority && (c.key in AiInbox.kept || !AiInbox.away(c.accountId)))
+/** Whether a search shows [c]. A conversation with an assistant only when it was pinned or put into the inbox. */
+private fun searched(c: Chat, x: ChatMeta): Boolean {
+    val ai = Store.account(c.accountId)?.network?.let { it.kind == app.booper.data.Kind.AI || it in aiSites } == true
+    if (ai && c.key !in AiInbox.kept && !x.pinned && !app.booper.data.Extra.flag("search_ai")) return false
+    return app.booper.data.Extra.flag("search_all") || !x.lowPriority
+}

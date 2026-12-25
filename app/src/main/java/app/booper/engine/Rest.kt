@@ -64,7 +64,7 @@ object Rest {
         if (Engine.front.value > 0) return
         val now = SystemClock.uptimeMillis()
         val must = Voip.now.value != null || Native.sharing.isNotEmpty() || AiQueue.busy
-        val soon = now - leftAt < FINISH && (Outbox.waiting || Native.sending.get() > 0 || writing > now)
+        val soon = now - leftAt < FINISH && (Outbox.waiting || MediaOut.waiting || Native.sending.get() > 0 || writing > now)
         if (must || soon) awakeUntil = maxOf(awakeUntil, now + 15_000)
         if (now < awakeUntil) { main.postDelayed(check, awakeUntil - now + 500); return }
         Store.accounts.value.filter { it.enabled && it.network.native && off(it.network.id) }.forEach { paused += it.id; Native.pause(it.id) }

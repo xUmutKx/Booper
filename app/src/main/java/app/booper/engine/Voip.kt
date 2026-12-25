@@ -116,7 +116,7 @@ object Voip {
     @Volatile private var count = 0
     private val gone = java.util.Collections.synchronizedSet(HashSet<String>())
 
-    private fun busy() = now.value.let { it != null && it.step != Step.ENDED }
+    fun busy() = now.value.let { it != null && it.step != Step.ENDED }
     private fun edit(id: String, f: (Live) -> Live) = now.update { l -> if (l != null && l.id == id && l.step != Step.ENDED) f(l) else l }
 
     /** The WhatsApp chat of the person behind [key] that can be called, null when there is none. */

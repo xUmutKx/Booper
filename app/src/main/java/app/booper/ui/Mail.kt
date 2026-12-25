@@ -181,9 +181,19 @@ object MailStore {
     private fun use(a: Account?) { user = a?.user.orEmpty(); pass = a?.pass.orEmpty(); if (a != null) { imap = a.imap; smtp = a.smtp } }
     fun select(name: String) { val a = account(name) ?: return; if (!a.user.equals(user, true)) { keep(accounts()); use(a) } }
     fun add(a: Account) {
+        val was = account(a.user)?.let { it.page >= 0 } == true
         // the same address over another way: the mails have other numbers there
         if (account(a.user)?.let { (it.page >= 0) != (a.page >= 0) } == true) { slots.remove(a.user.lowercase())?.let { s -> MailBoxes.scope.launch { s.lock.withLock { s.box?.close(); s.box = null } } }; MailBoxes.drop(a.user); MailBoxes.folder = "INBOX"; bar = listOf("INBOX") }
         keep(accounts().filterNot { it.user.equals(a.user, true) } + a); web = ""; keepWeb = false; use(a)
+        if (was && a.page < 0) endGoogle()
+    }
+    /** The Google session is shared by its accounts and goes when none of them needs it. */
+    private fun endGoogle() {
+        if (accounts().any { it.page >= 0 }) return
+        android.os.Handler(android.os.Looper.getMainLooper()).post { runCatching {
+            if (webs.isEmpty()) Engine.cookies(MAIL_PROFILE).removeAllCookies(null) else listOf("https://mail.google.com/mail/", "https://accounts.google.com/").forEach { Engine.forgetCookies(MAIL_PROFILE, it) }
+            android.widget.Toast.makeText(Engine.appContext(), L("The app password is used now, the Google sign-in is no longer needed"), android.widget.Toast.LENGTH_LONG).show()
+        } }
     }
     fun signOut(name: String) {
         val a = account(name) ?: return

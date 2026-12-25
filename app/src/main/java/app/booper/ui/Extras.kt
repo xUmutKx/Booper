@@ -398,10 +398,10 @@ fun BarDialog(close: () -> Unit) {
                     androidx.compose.material3.FilterChip(Extra.text("corner") == id, { Extra.put("corner", id) }, { Text(L(n)) })
                 }
             }
-            listOf("swipeL" to "Swipe the bar left", "swipeR" to "Swipe the bar right").forEach { (k, title) ->
+            listOf("swipeL" to "Swipe the bar left", "swipeR" to "Swipe the bar right", "swipeU" to "Swipe the bar up").forEach { (k, title) ->
                 Text(L(title))
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    (listOf("none" to "Off") + barItems.filter { it.first in setOf("claude", "mail", "feed", "ai") }).forEach { (id, n) ->
+                    (listOf("none" to "Off") + barItems.filter { it.first != "filter" }).forEach { (id, n) ->
                         androidx.compose.material3.FilterChip(barSwipe(k) == id, { Extra.put(k, id) }, { Text(L(n)) })
                     }
                 }
@@ -453,4 +453,4 @@ internal fun goShortcut(id: String, ctx: android.content.Context, open: (Screen)
 }
 
 /** Where a sideways swipe on the bottom bar leads: Claude, on the tab seen last, unless chosen otherwise. */
-internal fun barSwipe(k: String) = Extra.text(k).ifEmpty { "claude" }
+internal fun barSwipe(k: String) = Extra.text(k).ifEmpty { if (k == "swipeU") "search" else "claude" }

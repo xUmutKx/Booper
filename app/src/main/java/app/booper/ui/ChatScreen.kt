@@ -177,6 +177,7 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -462,7 +463,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     val opened = remember(key) { System.currentTimeMillis() - 5000 }
     var replied by remember(key) { mutableStateOf(false) }
     val camFile = remember { File(Engine.mediaDir(), "camera_${System.currentTimeMillis()}.jpg") }
-    val recFile = remember { File(Engine.mediaDir(), "voice_${System.currentTimeMillis()}.ogg") }
+    var recFile by remember { mutableStateOf(File(Engine.mediaDir(), "voice_${System.currentTimeMillis()}.ogg")) }
     val recWave = remember { androidx.compose.runtime.mutableStateListOf<Float>() }
     var recStart by remember { mutableStateOf(0L) }
     var recAac by remember { mutableStateOf(false) }
@@ -471,6 +472,38 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     // the part of the recording that is sent, and the file it was already cut into
     var voicePart by remember { mutableStateOf(0f to 1f) }
     var voiceCut by remember { mutableStateOf<Pair<Pair<Float, Float>, File>?>(null) }
+    /** What was recorded and not sent is written down: leaving the chat, a call or a crash does not lose it. */
+    fun keepVoice(done: Boolean) = app.booper.data.Extra.put("voice_$key", org.json.JSONObject().put("f", recFile.name).put("s", voiceSecs).put("at", recStart).put("aac", recAac).put("done", done).put("w", org.json.JSONArray(recWave.map { (it * 100).toInt() })).toString())
+    fun dropVoice() = app.booper.data.Extra.put("voice_$key", "")
+    fun endRecording() {
+        val r = recording ?: return
+        runCatching { r.stop() }; r.release(); recording = null
+        voiceSecs = ((System.currentTimeMillis() - recStart) / 1000).coerceAtLeast(1)
+        voiceDraft = if (recFile.length() > 1000) recFile else null
+        if (voiceDraft != null) keepVoice(true) else dropVoice()
+    }
+    LaunchedEffect(key) {
+        if (recording != null || voiceDraft != null) return@LaunchedEffect
+        val o = app.booper.data.Extra.text("voice_$key").takeIf { it.isNotEmpty() }?.let { runCatching { org.json.JSONObject(it) }.getOrNull() } ?: return@LaunchedEffect
+        val f = File(Engine.mediaDir(), o.optString("f")); recAac = o.optBoolean("aac")
+        // cut off by a crash: an OGG file can be played up to there, an M4A one has no end and cannot
+        if (f.length() <= 1000 || (!o.optBoolean("done") && recAac)) { dropVoice(); return@LaunchedEffect }
+        recFile = f; recStart = o.optLong("at")
+        voiceSecs = if (o.optBoolean("done")) o.optLong("s", 1) else ((f.lastModified() - recStart) / 1000).coerceAtLeast(1)
+        recWave.clear(); o.optJSONArray("w")?.let { w -> for (i in 0 until w.length()) recWave.add(w.optInt(i) / 100f) }
+        voicePart = 0f to 1f; voiceCut = null; voiceDraft = f
+    }
+    // out of sight Android gives no sound to a recording: it ends there and waits to be sent
+    val recView = androidx.compose.ui.platform.LocalView.current
+    val recLife = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    DisposableEffect(recording != null) {
+        val on = recording != null
+        if (on) recView.keepScreenOn = true
+        val o = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_STOP) endRecording() }
+        if (on) recLife.lifecycle.addObserver(o)
+        onDispose { if (on) { recLife.lifecycle.removeObserver(o); recView.keepScreenOn = false } }
+    }
+    DisposableEffect(key) { onDispose { endRecording() } }
 
     // beside the open list the words of the whole app would change: only the keyboard follows there
     if (!quick && !split && !Nav.wide) DisposableEffect(m.lang) { chatLang = m.lang; onDispose { chatLang = "" } }
@@ -644,12 +677,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     fun toggleRecord() {
         val r = recording
         // stop ends the recording into a preview (play / delete / send); nothing goes out until send
-        if (r != null) {
-            runCatching { r.stop() }; r.release(); recording = null
-            voiceSecs = ((System.currentTimeMillis() - recStart) / 1000).coerceAtLeast(1)
-            voiceDraft = if (recFile.length() > 1000) recFile else null
-            return
-        }
+        if (r != null) { endRecording(); return }
         voiceDraft = null; recWave.clear(); voicePart = 0f to 1f; voiceCut = null; recStart = System.currentTimeMillis()
         if (!micFree(ctx)) { micPerm.launch(Manifest.permission.RECORD_AUDIO); return }
         runCatching {
@@ -660,12 +688,15 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
             if (!recAac) { rec.setOutputFormat(MediaRecorder.OutputFormat.OGG); rec.setAudioEncoder(MediaRecorder.AudioEncoder.OPUS) }
             else { rec.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4); rec.setAudioEncoder(MediaRecorder.AudioEncoder.AAC) }
             rec.setAudioChannels(1); rec.setAudioSamplingRate(48000); rec.setAudioEncodingBitRate(32000)
-            rec.setOutputFile(recFile.absolutePath); rec.prepare(); rec.start(); recording = rec
+            // a file of its own each time: the last one may still be on its way out
+            recFile = File(Engine.mediaDir(), "voice_${System.currentTimeMillis()}.ogg")
+            rec.setOnErrorListener { _, _, _ -> endRecording() }
+            rec.setOutputFile(recFile.absolutePath); rec.prepare(); rec.start(); recording = rec; keepVoice(false)
             scope.launch { while (recording === rec) { recWave.add((runCatching { rec.maxAmplitude }.getOrDefault(0) / 32767f).coerceIn(0f, 1f)); kotlinx.coroutines.delay(80) } }
         }.onFailure { Toast.makeText(ctx, it.message, Toast.LENGTH_SHORT).show() }
     }
     fun cancelVoice() {
-        recording?.let { runCatching { it.stop() }; it.release() }; recording = null
+        recording?.let { runCatching { it.stop() }; it.release() }; recording = null; dropVoice()
         Voice.stop(); voiceDraft = null; recWave.clear(); Ui.viewOnce = false
     }
     /** Hands over the part between the two handles; the recording itself stays, so they can be moved back. */
@@ -694,7 +725,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                 Engine.sendFile(key, "voice.m4a", "audio/mp4", f.readBytes(), "", levels.toString(), replyTo = answered())
             } else Engine.sendFile(key, "voice.ogg", "audio/ogg; codecs=opus", f.readBytes(), "", if (acc?.network == Network.WHATSAPP && w.isNotEmpty()) levels.toString() else "", once = Ui.viewOnce, replyTo = answered())
             Ui.viewOnce = false; reply = null
-            voiceDraft = null; recWave.clear()
+            voiceDraft = null; recWave.clear(); dropVoice()
         }
     }
 
@@ -2547,13 +2578,13 @@ private fun CallDialog(key: String, onDismiss: () -> Unit) {
     val acc = Store.account(key.substringBefore('|'))
     val phone = if (acc?.network == Network.WHATSAPP && !Store.isCrowd(key)) app.booper.engine.Calls.number(key) else null
     val here = if (acc?.network == Network.WHATSAPP) app.booper.engine.Voip.target(key) else null
-    AlertDialog(onDismissRequest = onDismiss, confirmButton = {}, title = { Text(L("Call")) }, text = {
+    CornerMenu(onDismiss) {
         Column {
             if (acc?.network == Network.WHATSAPP && Store.chat(key)?.group == true) {
                 val scope = rememberCoroutineScope()
                 val pkg = app.booper.engine.Calls.whatsApp(ctx)
                 if (pkg == null) Text(L("Group calls need the WhatsApp app"))
-                else MenuRow(Icons.Outlined.Call, L("Group call in the WhatsApp app"), sub = L("Opens the group there; press call")) {
+                else CallRow(Icons.Outlined.Call, L("WhatsApp group call")) {
                     scope.launch {
                         val link = withContext(Dispatchers.IO) { runCatching { Native.groupAction(key, "invite") } }
                         onDismiss()
@@ -2562,29 +2593,61 @@ private fun CallDialog(key: String, onDismiss: () -> Unit) {
                     }
                 }
             } else if (here != null) {
-                MenuRow(Icons.Outlined.Call, L("WhatsApp voice call"), sub = L("In Booper, the WhatsApp app is not needed")) { onDismiss(); app.booper.engine.Calls.start(ctx, key, false) }
-                MenuRow(Icons.Outlined.Videocam, L("WhatsApp video call"), sub = L("New, may not work with every phone yet")) { onDismiss(); app.booper.engine.Calls.start(ctx, key, true) }
+                CallRow(Icons.Outlined.Call, L("Voice call")) { onDismiss(); app.booper.engine.Calls.start(ctx, key, false) }
+                CallRow(Icons.Outlined.Videocam, L("Video call")) { onDismiss(); app.booper.engine.Calls.start(ctx, key, true) }
                 if (phone != null && app.booper.engine.Calls.whatsApp(ctx) != null) {
-                    MenuRow(Icons.Outlined.Chat, L("Voice call in the WhatsApp app")) { onDismiss(); app.booper.engine.Calls.official(ctx, key, false) }
-                    MenuRow(Icons.Outlined.Chat, L("Video call in the WhatsApp app")) { onDismiss(); app.booper.engine.Calls.official(ctx, key, true) }
+                    CallRow(Icons.Outlined.Chat, L("Voice in WhatsApp")) { onDismiss(); app.booper.engine.Calls.official(ctx, key, false) }
+                    CallRow(Icons.Outlined.Chat, L("Video in WhatsApp")) { onDismiss(); app.booper.engine.Calls.official(ctx, key, true) }
                 }
-                if (phone != null) MenuRow(Icons.Outlined.Call, L("Phone call"), sub = "+$phone") {
+                if (phone != null) CallRow(Icons.Outlined.Call, L("Phone call")) {
                     onDismiss(); runCatching { ctx.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:+$phone")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                 }
             } else if (phone != null) {
-                MenuRow(Icons.Outlined.Chat, L("WhatsApp voice call"), sub = L("Rings at once when the number is in your contacts")) { onDismiss(); app.booper.engine.Calls.start(ctx, key, false) }
-                MenuRow(Icons.Outlined.Videocam, L("WhatsApp video call")) { onDismiss(); app.booper.engine.Calls.start(ctx, key, true) }
-                MenuRow(Icons.Outlined.Call, L("Phone call"), sub = "+$phone") {
+                CallRow(Icons.Outlined.Chat, L("Voice call")) { onDismiss(); app.booper.engine.Calls.start(ctx, key, false) }
+                CallRow(Icons.Outlined.Videocam, L("Video call")) { onDismiss(); app.booper.engine.Calls.start(ctx, key, true) }
+                CallRow(Icons.Outlined.Call, L("Phone call")) {
                     onDismiss(); runCatching { ctx.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:+$phone")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                 }
             } else if (acc?.network == Network.TELEGRAM && !Store.isCrowd(key)) {
-                MenuRow(Icons.Outlined.Call, L("Telegram voice call"), sub = L("Rings at once when the number is in your contacts")) { onDismiss(); app.booper.engine.Calls.start(ctx, key, false) }
-                MenuRow(Icons.Outlined.Videocam, L("Telegram video call")) { onDismiss(); app.booper.engine.Calls.start(ctx, key, true) }
+                CallRow(Icons.Outlined.Call, L("Voice call")) { onDismiss(); app.booper.engine.Calls.start(ctx, key, false) }
+                CallRow(Icons.Outlined.Videocam, L("Video call")) { onDismiss(); app.booper.engine.Calls.start(ctx, key, true) }
             } else if (acc?.network?.kind == Kind.WEB) {
-                MenuRow(Icons.Outlined.Call, L("Call"), sub = acc.network.title) { onDismiss(); Engine.call(key) }
-            } else Text(L("Calls open in the official app"))
+                CallRow(Icons.Outlined.Call, L("Call")) { onDismiss(); Engine.call(key) }
+            } else if (acc?.network == Network.INSTAGRAM && !Store.isCrowd(key)) {
+                CallRow(Icons.Outlined.Call, L("Call in Instagram")) {
+                    onDismiss()
+                    val to = Uri.parse("https://www.instagram.com/direct/t/" + key.substringAfter('|') + "/")
+                    runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, to).setPackage("com.instagram.android").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                        .onFailure { Toast.makeText(ctx, L("Instagram is not installed"), Toast.LENGTH_SHORT).show() }
+                }
+            } else Text(L("Calls open in the official app"), Modifier.padding(horizontal = 18.dp, vertical = 13.dp), color = Color.White, fontSize = 15.sp)
         }
-    })
+    }
+}
+
+@Composable
+private fun CallRow(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String, onClick: () -> Unit) =
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 18.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, Modifier.size(21.dp), tint = Color.White); Spacer(Modifier.width(14.dp))
+        Text(text, fontSize = 16.sp, color = Color.White, maxLines = 1, softWrap = false)
+    }
+
+/** A small menu that grows out of the top right corner, below the bar of the chat. */
+@Composable
+private fun CornerMenu(onDismiss: () -> Unit, content: @Composable () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { open = true }
+    val p by animateFloatAsState(if (open) 1f else 0f, spring(dampingRatio = 0.78f, stiffness = 520f), label = "corner")
+    val edge = with(androidx.compose.ui.platform.LocalDensity.current) { 10.dp.roundToPx() to 60.dp.roundToPx() }
+    val bar = androidx.compose.foundation.layout.WindowInsets.statusBars.getTop(androidx.compose.ui.platform.LocalDensity.current)
+    val place = remember(edge, bar) { object : androidx.compose.ui.window.PopupPositionProvider {
+        override fun calculatePosition(anchorBounds: androidx.compose.ui.unit.IntRect, windowSize: androidx.compose.ui.unit.IntSize, layoutDirection: androidx.compose.ui.unit.LayoutDirection, popupContentSize: androidx.compose.ui.unit.IntSize) =
+            androidx.compose.ui.unit.IntOffset(windowSize.width - popupContentSize.width - edge.first, bar + edge.second)
+    } }
+    androidx.compose.ui.window.Popup(place, onDismissRequest = onDismiss, properties = androidx.compose.ui.window.PopupProperties(focusable = true)) {
+        Box(Modifier.graphicsLayer { transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, 0f); scaleX = 0.55f + 0.45f * p; scaleY = 0.55f + 0.45f * p; alpha = p.coerceIn(0f, 1f) }
+            .width(androidx.compose.foundation.layout.IntrinsicSize.Max).clip(RoundedCornerShape(22.dp)).background(Color(0xFF161618)).border(1.dp, Color(0xFF2C2C2E), RoundedCornerShape(22.dp)).padding(vertical = 6.dp)) { content() }
+    }
 }
 
 private fun pinShortcut(ctx: android.content.Context, key: String) {
