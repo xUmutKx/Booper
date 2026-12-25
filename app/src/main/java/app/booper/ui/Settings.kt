@@ -1634,7 +1634,7 @@ fun IgWebLogin(accId: String, onClose: () -> Unit) {
             Button({
                 val c = Engine.cookies(accId).getCookie("https://www.instagram.com") ?: ""
                 val sid = c.split(";").map { it.trim() }.firstOrNull { it.startsWith("sessionid=") }?.removePrefix("sessionid=")
-                if (sid.isNullOrBlank()) Toast.makeText(wv?.context, L("Not logged in yet"), Toast.LENGTH_SHORT).show()
+                if (sid.isNullOrBlank()) Toast.makeText(wv?.context ?: Engine.appContext(), L("Not logged in yet"), Toast.LENGTH_SHORT).show()
                 else { Native.instagramSession(accId, sid); onClose() }
             }) { Text(L("Done")) }
         }
