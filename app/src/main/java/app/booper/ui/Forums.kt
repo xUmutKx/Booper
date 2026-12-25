@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.material.icons.outlined.ViewColumn
+import androidx.compose.material.icons.outlined.ViewAgenda
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Link
@@ -311,7 +313,7 @@ private object ForumPlace {
     var feed by mutableStateOf("")
     val pages = HashMap<String, ForumPage>()
     /** Where each page was scrolled to: back leads to the same place. */
-    val scroll = HashMap<String, androidx.compose.foundation.lazy.LazyListState>()
+    val scroll = HashMap<String, androidx.compose.foundation.lazy.grid.LazyGridState>()
 }
 
 /** The forums, on black whatever theme the app has. */
@@ -412,6 +414,7 @@ private fun ForumBody(modifier: Modifier) {
             val many = page?.posts?.size ?: 0
             if (many > 1 && !show) IconButton({ if (folded.size >= many - 1) folded.clear() else { folded.clear(); folded.addAll(0 until many) } }, Modifier.size(42.dp)) {
                 Icon(if (folded.size >= many - 1) Icons.Outlined.UnfoldMore else Icons.Outlined.UnfoldLess, L("Fold all")) }
+            if (page?.posts.isNullOrEmpty()) ColumnsButton()
             IconButton({ asking = true }, Modifier.size(42.dp)) { Icon(Icons.Outlined.Search, L("Search")) }
             IconButton({ again++ }, Modifier.size(42.dp)) { Icon(Icons.Outlined.Refresh, L("Try again")) }
             IconButton({ signing = true }, Modifier.size(42.dp)) { Icon(Icons.AutoMirrored.Outlined.Login, L("Sign in")) }
@@ -454,36 +457,38 @@ private fun ForumBody(modifier: Modifier) {
         val threads = p.threads.filter { !it.pinned }
         // what a moderator pinned years ago does not stand in front of today
         val pinned = p.threads.filter { it.pinned }
-        val place = remember(at) { ForumPlace.scroll.getOrPut(at) { androidx.compose.foundation.lazy.LazyListState() } }
+        val place = remember(at) { ForumPlace.scroll.getOrPut(at) { androidx.compose.foundation.lazy.grid.LazyGridState() } }
         androidx.compose.runtime.key(at) {
             androidx.compose.material3.pulltorefresh.PullToRefreshBox(pulled && busy, { pulled = true; again++ }, Modifier.weight(1f).fillMaxWidth()) {
-            LazyColumn(Modifier.fillMaxSize(), state = place, contentPadding = PaddingValues(bottom = 90.dp)) {
+            val across = columns()
+            val whole: androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
+            LazyVerticalGrid(GridCells.Fixed(across), Modifier.fillMaxSize(), state = place, contentPadding = PaddingValues(bottom = 90.dp)) {
                 cats.groupBy { it.group }.forEach { (group, list) ->
                     val closed = group.isNotBlank() && shutNow(group)
-                    if (group.isNotBlank()) item(contentType = "group") { if (tree) TreeGroup(group, list.size, closed, color) { fold(group) } else ForumGroup(group, list.size, closed, color) { fold(group) } }
-                    if (!closed) items(list, contentType = { "board" }) { l -> if (tree) TreeBoard(l, l === list.last(), color) { go(it) } else BoardRow(l, { go(l.url) }) { go(it) } }
+                    if (group.isNotBlank()) item(span = whole, contentType = "group") { if (tree) TreeGroup(group, list.size, closed, color) { fold(group) } else ForumGroup(group, list.size, closed, color) { fold(group) } }
+                    if (!closed) items(list, span = { GridItemSpan(if (tree) maxLineSpan else 1) }, contentType = { "board" }) { l -> if (tree) TreeBoard(l, l === list.last(), color) { go(it) } else BoardRow(l, { go(l.url) }) { go(it) } }
                 }
                 val style = styleOf(site.second)
                 if (pinned.isNotEmpty()) {
-                    item(contentType = "group") { ForumGroup(L("Pinned"), pinned.size, !pins, color) { pins = !pins } }
+                    item(span = whole, contentType = "group") { ForumGroup(L("Pinned"), pinned.size, !pins, color) { pins = !pins } }
                     if (pins) items(pinned, contentType = { "topic" }) { l -> TopicRow(l, style, color) { go(l.url) } }
                 }
                 val topics = L("Topics")
                 val closed = cats.isNotEmpty() && topics in shut
-                if ((cats.isNotEmpty() || pinned.isNotEmpty()) && threads.isNotEmpty()) item(contentType = "group") { ForumGroup(topics, threads.size, closed, color) { fold(topics) } }
+                if ((cats.isNotEmpty() || pinned.isNotEmpty()) && threads.isNotEmpty()) item(span = whole, contentType = "group") { ForumGroup(topics, threads.size, closed, color) { fold(topics) } }
                 if (!closed) items(threads, contentType = { "topic" }) { l -> TopicRow(l, style, color) { go(l.url) } }
-                if (p.buttons.isNotEmpty()) item {
+                if (p.buttons.isNotEmpty()) item(span = whole) {
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         p.buttons.forEach { (t, u) -> OutlinedButton({ follow(u) }) { Text(t, color = Color.White) } }
                     }
                 }
-                if (p.facts.isNotEmpty()) item {
+                if (p.facts.isNotEmpty()) item(span = whole) {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp).border(1.dp, Line, RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 8.dp)) {
                         p.facts.forEach { (k, v) -> Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) { Text(k, Modifier.weight(1f), fontSize = 13.sp, color = grey); Text(v, fontSize = 13.sp) } }
                     }
                 }
-                items(p.posts.size, contentType = { "post" }) { i -> ForumCard(p.posts[i], url, i in folded, { if (!folded.remove(i)) folded.add(i) }) { follow(it) } }
-                if (p.prev.isNotEmpty() || p.next.isNotEmpty()) item {
+                items(p.posts.size, span = { GridItemSpan(maxLineSpan) }, contentType = { "post" }) { i -> ForumCard(p.posts[i], url, i in folded, { if (!folded.remove(i)) folded.add(i) }) { follow(it) } }
+                if (p.prev.isNotEmpty() || p.next.isNotEmpty()) item(span = whole) {
                     Row(Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                         // the pages of one topic take each other's place, so that back leaves the topic
                         fun turn(u: String) { ForumPlace.search = ""; ForumPlace.path = (if (ForumPlace.path.isEmpty()) emptyList() else ForumPlace.path.dropLast(1)) + u }
@@ -755,6 +760,16 @@ private fun ForumBlocks(blocks: List<ForumBlock>, from: String, follow: (String)
     }
 }
 
+/** Held sideways the lists stand in two columns, or three; upright in one. */
+@Composable
+private fun columns(): Int = androidx.compose.ui.platform.LocalConfiguration.current.let { if (it.screenWidthDp <= it.screenHeightDp) 1 else { if (Extra.flag("forum_three")) 3 else 2 } }
+
+@Composable
+private fun ColumnsButton() {
+    val n = columns()
+    if (n > 1) IconButton({ Extra.set("forum_three", n == 2) }, Modifier.size(42.dp)) { Icon(if (n == 2) Icons.Outlined.ViewColumn else Icons.Outlined.ViewAgenda, L("Columns")) }
+}
+
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun ForumSites(modifier: Modifier) {
@@ -773,10 +788,11 @@ private fun ForumSites(modifier: Modifier) {
     Column(modifier.fillMaxSize()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(L("Forums"), Modifier.weight(1f).padding(start = 18.dp), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            ColumnsButton()
             IconButton({ adding = true }) { Icon(Icons.Outlined.Add, L("Add a forum")) }
         }
         val rest = more.filter { m -> list.none { hostOf(it.second) == hostOf(m.second) } }
-        val across = androidx.compose.ui.platform.LocalConfiguration.current.let { if (it.screenWidthDp > it.screenHeightDp) 2 else 1 }
+        val across = columns()
         LazyVerticalGrid(GridCells.Fixed(across), contentPadding = PaddingValues(bottom = 90.dp)) {
             items(list) { s ->
                 Row(Modifier.fillMaxWidth().combinedClickable(onLongClick = { remove = s }) { ForumPlace.path = emptyList(); ForumPlace.search = ""; ForumPlace.feed = ""; ForumPlace.site = s }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {

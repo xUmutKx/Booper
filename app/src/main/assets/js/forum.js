@@ -320,6 +320,26 @@
     out.cats = list('a[href*="forumdisplay"], a[href*="viewforum"], a[href*="/forums/"], a[href*="/forum/"], a[href*="/c/"], a[href*="/bolum/"]').slice(0, 200);
     out.threads = list('a[href*="showthread"], a[href*="viewtopic"], a[href*="/threads/"], a[href*="/topic/"], a[href*="/konu/"], a[href*="/t/"]').slice(0, 100);
   }
+  // software nobody here knows, however big the page: first its list of titles, then the blocks that repeat
+  if (none()) {
+    const aside = menu + ', aside, [class*=sidebar], [class*=footer], [class*=menu], [class*=nav]';
+    if (!single) {
+      const titles = all('a[href]').filter(a => !a.closest(aside) && a.hostname === location.hostname && a.pathname.length > 1 && clean(a).length >= 18).slice(0, 300);
+      if (titles.length >= 8) out.threads = titles.map(a => { const r = a.closest('li, tr, article') || a.parentNode, w = one('time', r);
+        return link(a, { s: clean(w), p: picture(one('img', r)), n: '' }); }).filter(Boolean).slice(0, 120);
+    }
+    if (!out.threads.length) {
+      // blocks of one kind with words in them, one after another: the messages
+      const kinds = {};
+      all('article, [class*=post], [class*=comment], [class*=message], [class*=reply], [class*=entry]').forEach(e => {
+        const k = e.tagName + '.' + (typeof e.className === 'string' ? e.className.trim().split(/\s+/)[0] : '');
+        if (!e.closest(aside) && clean(e).length > 40) (kinds[k] = kinds[k] || []).push(e);
+      });
+      const weigh = l => l.reduce((n, e) => n + clean(e).length, 0);
+      const best = Object.keys(kinds).map(k => outer(kinds[k])).filter(l => l.length > 1).sort((x, y) => weigh(y) - weigh(x))[0];
+      if (best) out.posts = best.slice(0, 80).map(e => post({ by: clean(one('[class*=author], [class*=username], [rel=author]', e)).slice(0, 60), at: clean(one('time, [class*=date]', e)).slice(0, 40), pic: picture(one('[class*=avatar] img, img[class*=avatar]', e)) }, one('[class*=content], [class*=body], [class*=text]', e) || e)).filter(Boolean);
+    }
+  }
   // a page of another kind (an article, rules, a profile): its own words and pictures
   if (none() || (!out.posts.length && out.cats.length + out.threads.length < 4)) {
     const body = one('.p-body-pageContent, main article, article, main, #content, .content');

@@ -774,6 +774,7 @@ private val TR: Map<String, String> = hashMapOf(
     "Finish signing in on the page" to "Girişi sayfada tamamla",
     "Open the sign-in page instead" to "Bunun yerine giriş sayfasını aç",
     "Add more" to "Daha fazlasını ekle",
+    "Columns" to "Sütunlar",
     "Votes" to "Oylar",
     "Votes are anonymous" to "Oylar gizli",
     "Color by sender" to "Gönderene göre renk",
