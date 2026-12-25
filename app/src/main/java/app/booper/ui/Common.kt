@@ -1,5 +1,7 @@
 package app.booper.ui
 
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.luminance
 import android.os.Build
@@ -82,6 +84,10 @@ sealed class Screen {
     data class ChatInfo(val key: String, val from: Person? = null) : Screen()
     data class MediaView(val src: String) : Screen()
     data class Web(val accId: String, val title: String = "") : Screen()
+    /** Reddit's own page, looked at without an account. */
+    data class Look(val path: String = "") : Screen()
+    data object PrivateAsk : Screen()
+    data class Link(val url: String, val accId: String) : Screen()
     data class Login(val accId: String, val fresh: Boolean = false) : Screen()
     data object Settings : Screen()
     data object Accounts : Screen()
@@ -452,11 +458,25 @@ fun androidx.compose.ui.Modifier.bgAnimation(kind: Int): androidx.compose.ui.Mod
     val light = app.booper.data.Prefs.s.collectAsState().value.bgLight.coerceIn(0.2f, 1f)
     val look = app.booper.data.Prefs.s.collectAsState().value
     if (kind == 2 || kind == 7) return blackHole(speed, light, look.holeTint, look.holeSize.coerceIn(0.4f, 1.2f))
-    val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "bga")
-    val ph = t.animateFloat(0f, 1f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(((if (kind == 12) 72000 else if (kind == 5 || kind >= 9) 18000 else 12000) / speed).toInt(), easing = androidx.compose.animation.core.LinearEasing)), label = "ph")
+    // thirty pictures a second, half while the phone is warm or saving, none while the app is away: the screen's own rate warmed the phone
+    val dur = (if (kind == 12) 72000 else if (kind == 5 || kind >= 9) 18000 else 12000) / (speed * 1.3f)
+    val ph = remember { mutableFloatStateOf(0f) }
+    val life = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    androidx.compose.runtime.LaunchedEffect(kind, speed, life) {
+        life.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+            var last = System.nanoTime()
+            while (true) {
+                kotlinx.coroutines.delay(if (sparing(ctx)) 66L else 33L)
+                val now = System.nanoTime()
+                if (!tooWarm(ctx)) ph.floatValue = (ph.floatValue + (now - last) / 1_000_000f / dur) % 1f
+                last = now
+            }
+        }
+    }
     val seeds = androidx.compose.runtime.remember { List(34) { i -> floatArrayOf(((i * 37) % 100) / 100f, ((i * 53) % 100) / 100f, 0.5f + ((i * 29) % 50) / 100f, ((i * 71) % 100) / 100f) } }
     return this.drawBehind {
-        val phase = ph.value
+        val phase = ph.floatValue
         if (kind == 9) { shootingStars(phase); return@drawBehind }
         if (kind == 12) { supernova(phase); return@drawBehind }
         if (kind == 10) { aurora(phase); return@drawBehind }
@@ -508,7 +528,15 @@ fun androidx.compose.ui.Modifier.bgAnimation(kind: Int): androidx.compose.ui.Mod
                     Offset(((x0 + kotlin.math.sin(p * 6.28f) * 0.03f).mod(1f)) * size.width, p * size.height))
             }
         }
-    }
+        }.graphicsLayer {}
+}
+
+/** Really hot: then the sky stands still. Warm or saving power only draws it less often. */
+internal fun tooWarm(c: android.content.Context): Boolean =
+    android.os.Build.VERSION.SDK_INT >= 29 && (c.getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager).currentThermalStatus >= android.os.PowerManager.THERMAL_STATUS_SEVERE
+internal fun sparing(c: android.content.Context): Boolean {
+    val p = c.getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager
+    return p.isPowerSaveMode || android.os.Build.VERSION.SDK_INT >= 29 && p.currentThermalStatus >= android.os.PowerManager.THERMAL_STATUS_MODERATE
 }
 
 private val bursting = listOf("❤️‍🔥", "❤️", "❤", "💖", "💗", "💓", "💕", "💞", "💘", "💙", "💚", "💛", "🧡", "💜", "🖤", "🤍", "😍", "🥰", "😘", "🔥", "🎉", "🥳", "😂", "🤣", "👏", "✨", "🎂", "🌹")

@@ -1,0 +1,90 @@
+package app.booper.ui
+
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.ContentCopy
+import android.net.Uri
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import app.booper.data.Network
+import app.booper.data.Store
+import app.booper.engine.Engine
+
+/** A link of one of the networks, from anywhere on the phone: shown in Booper. */
+internal fun openLink(link: String): Boolean {
+    val u = Uri.parse(link)
+    val host = u.host.orEmpty().removePrefix("www.").removePrefix("m.")
+    fun on(vararg h: String) = h.any { host == it || host.endsWith(".$it") }
+    // whatsapp://chat?code=… is the same invite as the web address
+    if (u.scheme == "whatsapp") {
+        u.getQueryParameter("code")?.let { Nav.home(); Ui.joinLink = "https://chat.whatsapp.com/$it"; return true }
+    }
+    if (u.scheme == "whatsapp" || host == "wa.me" || host == "api.whatsapp.com") {
+        val number = (u.getQueryParameter("phone") ?: u.pathSegments.firstOrNull().orEmpty()).filter { it.isDigit() }
+        val acc = Store.accounts.value.firstOrNull { it.network == Network.WHATSAPP && it.enabled && it.loggedIn }
+        if (acc == null || number.length < 7) return false
+        val key = "${acc.id}|$number@s.whatsapp.net"
+        u.getQueryParameter("text")?.let { if (Ui.drafts[key].isNullOrBlank()) Ui.setDraft(key, it) }
+        Nav.home(); Nav.openChat(key); return true
+    }
+    if (inviteNetwork(link) != null) { Nav.home(); Ui.joinLink = link; return true }
+    if (on("reddit.com", "redd.it")) { Nav.home(); Nav.push(Screen.Look((u.encodedPath.orEmpty()).trimStart('/'))); return true }
+    val net = when { on("instagram.com") -> Network.INSTAGRAM; on("tiktok.com") -> Network.TIKTOK; on("discord.com", "discordapp.com") -> Network.DISCORD; else -> return false }
+    Nav.home(); Nav.push(Screen.Link(link, Store.accounts.value.firstOrNull { it.network == net && it.enabled }?.id.orEmpty()))
+    return true
+}
+
+/** One page of a link, with the sign-in of that network's account where its page has one. */
+@android.annotation.SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun LinkScreen(url: String, accId: String) {
+    val ctx = LocalContext.current
+    val web = remember(url) {
+        WebView(ctx).apply {
+            if (accId.isNotEmpty()) Engine.useProfile(this, accId)
+            settings.javaScriptEnabled = true; settings.domStorageEnabled = true
+            settings.userAgentString = Engine.MOBILE_UA
+            settings.useWideViewPort = true; settings.loadWithOverviewMode = true; settings.builtInZoomControls = true; settings.displayZoomControls = false
+            webViewClient = object : WebViewClient() {
+                // the sites send to their own apps with addresses of their own: the page stays here
+                override fun shouldOverrideUrlLoading(v: WebView, r: android.webkit.WebResourceRequest) = r.url.scheme != "https" && r.url.scheme != "http"
+            }
+            holdLinks()
+            loadUrl(url)
+        }
+    }
+    DisposableEffect(web) { onDispose { web.destroy() } }
+    BackHandler { if (web.canGoBack()) web.goBack() else Nav.pop() }
+    Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding().imePadding()) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, L("Back"), tint = Color.White) }
+            Text(url.substringAfter("://"), Modifier.weight(1f), color = Color.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            IconButton({ copyLink(ctx, web.url ?: url) }) { Icon(Icons.Outlined.ContentCopy, L("Copy link"), tint = Color.White) }
+            IconButton({ shareLink(ctx, web.url ?: url) }) { Icon(Icons.Outlined.Share, L("Share"), tint = Color.White) }
+        }
+        AndroidView({ web }, Modifier.weight(1f).fillMaxWidth())
+    }
+}

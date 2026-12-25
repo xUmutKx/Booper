@@ -1,5 +1,13 @@
 package app.booper.ui
 
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Schedule
 import app.booper.data.Extra
@@ -157,13 +165,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private val Card = Color.Black
+/** The Claude screens are white and black; their colours come back with a switch in Usage. */
+internal fun tone(c: Long): Color = if (app.booper.data.Extra.flag("claude_colors")) Color(c) else Color.White
 private val Line = Color(0xFF232323)
 private val Dim = Color(0xFF9A9A9E)
-private val Clay = Color(0xFFD97757)
-private val Plus = Color(0xFF3FCB6B)
-private val Minus = Color(0xFFFF5C6E)
-private val Warn = Color(0xFFFFB31A)
-private val Blue = Color(0xFF2F86EA)
+private val Clay get() = tone(0xFFD97757)
+private val Plus get() = tone(0xFF3FCB6B)
+private val Minus get() = tone(0xFFFF5C6E)
+private val Warn get() = tone(0xFFFFB31A)
+private val Blue get() = tone(0xFF2F86EA)
 
 internal fun claudePath(id: String): Pair<String, String>? = when {
     id.startsWith("/chat/") -> "chat" to id.removePrefix("/chat/").substringBefore('/').substringBefore('?')
@@ -200,13 +210,16 @@ private var tabAfterSwitch = ""
 @Composable
 fun ClaudeHome(accId: String) {
     val app = remember(accId) { ClaudeApp.of(accId) }
-    var tab by rememberSaveable { mutableStateOf(tabAfterSwitch.ifEmpty { "chat" }) }
+    var tab by rememberSaveable { mutableStateOf(tabAfterSwitch.ifEmpty { Extra.text("claude_tab", "code") }) }
     LaunchedEffect(Unit) { tabAfterSwitch = "" }
+    LaunchedEffect(tab) { Extra.put("claude_tab", tab) }
     var peek by remember { mutableStateOf<String?>(null) }
     var shelf by rememberSaveable(tab) { mutableStateOf(false) }
     var find by rememberSaveable { mutableStateOf<String?>(null) }
     var usage by remember { mutableStateOf(false) }
     var switch by remember { mutableStateOf(false) }
+    var naming by remember { mutableStateOf<String?>(null) }
+    AccountEditor(naming) { naming = null }
     var menu by remember { mutableStateOf<ClaudeRow?>(null) }
     var acting by remember { mutableStateOf<Pair<ClaudeRow, String>?>(null) }
     val others = ClaudeJoin.others(accId)
@@ -219,15 +232,18 @@ fun ClaudeHome(accId: String) {
     BackHandler(shelf) { shelf = false }
     LaunchedEffect(app.showProjects) { if (!app.showProjects && tab == "projects") tab = "chat" }
     Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding().imePadding()) {
+        OfflineLine()
         Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Round(Icons.AutoMirrored.Outlined.ArrowBack, L("Back")) { Nav.pop() }
             Spacer(Modifier.weight(1f))
             // one tap on a face brings that account to the front
             if (others.isNotEmpty()) (ClaudeJoin.others("").map { it.id }).forEach { a ->
-                Box(Modifier.clip(CircleShape).border(2.dp, if (a == accId) Color.White else Color.Transparent, CircleShape).clickable { if (a != accId) Nav.replace(Screen.Claude(a)) }.padding(4.dp)) { AccountFace(a, 30) }
+                // a tap on the one already chosen, or a long press on any: its name and picture
+                Box(Modifier.clip(CircleShape).border(2.dp, if (a == accId) Color.White else Color.Transparent, CircleShape).combinedClickable(onLongClick = { naming = a }) { if (a != accId) Nav.replace(Screen.Claude(a)) else naming = a }.padding(4.dp)) { AccountFace(a, 30) }
             }
             Round(Icons.Outlined.Search, L("Search"), find != null) { find = if (find == null) "" else null }
-            Round(Icons.Outlined.DataUsage, L("Usage")) { usage = true }
+            LaunchedEffect(accId) { runCatching { app.loadUsage() }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it } }
+            UsageRing(app.limits.firstOrNull()?.percent) { usage = true }
             Round(Icons.Outlined.Forum, L("All AI chats")) { Nav.push(Screen.AiAll) }
         }
         find?.let { f -> OutlinedTextField(f, { find = it }, Modifier.fillMaxWidth().padding(horizontal = 14.dp), singleLine = true, placeholder = { Text(L("Search")) }, shape = RoundedCornerShape(24.dp)) }
@@ -236,7 +252,18 @@ fun ClaudeHome(accId: String) {
                 Icon(Icons.Outlined.ExpandMore, L("Accounts"), Modifier.padding(start = 8.dp).size(24.dp), tint = Dim)
             }
         if (app.problem.isNotBlank()) Problem(app.problem, { load() }) { Nav.push(Screen.Login(accId)) }
-        val all = when (tab) { "chat" -> app.chats; "code" -> app.sessions; "duet" -> app.spaces; else -> emptyList() }
+        // a merged conversation tells what happened last in either account
+        fun fresh(l: List<ClaudeRow>) = if (others.isEmpty()) l else l.map { r ->
+            val j = ClaudeJoin.of(accId, r.kind, r.id); val o = j?.let { ClaudeApp.of(it.acc) }
+            val m = (if (r.kind == "code") o?.sessions else o?.chats)?.firstOrNull { ClaudeJoin.bare(it.id) == ClaudeJoin.bare(j!!.id) }
+            when {
+                m == null -> r
+                m.at > r.at -> r.copy(sub = m.sub.ifBlank { r.sub }, at = m.at, state = m.state, unread = m.unread)
+                m.state == "working" -> r.copy(state = m.state)
+                else -> r
+            }
+        }.sortedByDescending { it.at }
+        val all = when (tab) { "chat" -> fresh(app.chats); "code" -> fresh(app.sessions); "duet" -> app.spaces; else -> emptyList() }
         // each tab has its own archive: Code's is the one of the account, the others are kept on this phone
         val putAway = if (tab == "code") app.shelved else all.filter { it.id in app.away }
         val rows = (if (shelf) putAway else if (tab == "code") all else all.filter { it.id !in app.away }).filter { r -> find.isNullOrBlank() || r.title.contains(find!!, true) || r.sub.contains(find!!, true) }
@@ -254,9 +281,8 @@ fun ClaudeHome(accId: String) {
             fun shelve(r: ClaudeRow) { if (tab == "code") app.run { if (shelf) app.unarchive(r) else app.archive(r) } else app.putAway(r.id, !shelf) }
             @Composable fun Entry(r: ClaudeRow) = SwipeAway(r.id, if (shelf) Icons.Outlined.Unarchive else Icons.Outlined.Archive, menu == null, { shelve(r) }) { LiftRow(menu?.id == r.id, menu != null && menu?.id != r.id, { menu = null }, {
                 LiftAction(Icons.Outlined.Edit, L("Rename")) { acting = r to "rename"; menu = null }
-                val inKey = AiInbox.claudeKey(accId, r.kind, r.id)
-                LiftAction(Icons.Outlined.Inbox, L(if (inKey in AiInbox.put) "Take out of the inbox" else "Show in the inbox")) { AiInbox.toggle(inKey, r.title); menu = null }
                 LiftAction(if (shelf) Icons.Outlined.Unarchive else Icons.Outlined.Archive, L(if (shelf) "Unarchive" else "Archive")) { shelve(r); menu = null }
+                if (r.kind == "chat" || r.kind == "code") LiftAction(Icons.Outlined.Inbox, L(if (AiInbox.inInbox(accId, r.kind, r.id)) "Remove from inbox" else "Show in inbox")) { AiInbox.flip(accId, r.kind, r.id, r.title); menu = null }
                 LiftAction(Icons.Outlined.Delete, L("Delete"), Color(0xFFFF6B6B)) { acting = r to "delete"; menu = null }
             }) { Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).combinedClickable(onLongClick = { if (r.kind != "duet") menu = r }) { if (menu != null) menu = null else Nav.push(Screen.ClaudeTalk(accId, r.kind, r.id, r.org)) }.padding(horizontal = 12.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -272,7 +298,10 @@ fun ClaudeHome(accId: String) {
             // the other accounts' below, so that both are in one list with the chosen one first
             if (!shelf && (tab == "chat" || tab == "code")) others.forEach { a ->
                 val o = ClaudeApp.of(a.id)
-                val theirs = (if (tab == "chat") o.chats.filter { it.id !in o.away } else o.sessions).filter { r -> find.isNullOrBlank() || r.title.contains(find!!, true) || r.sub.contains(find!!, true) }
+                // one that is merged with a conversation listed above is already there
+                val mine = (if (tab == "chat") app.chats else app.sessions).mapTo(HashSet()) { ClaudeJoin.bare(it.id) }
+                val theirs = (if (tab == "chat") o.chats.filter { it.id !in o.away } else o.sessions).filter { r -> (find.isNullOrBlank() || r.title.contains(find!!, true) || r.sub.contains(find!!, true)) &&
+                    ClaudeJoin.of(a.id, r.kind, r.id).let { j -> j == null || j.acc != accId || ClaudeJoin.bare(j.id) !in mine } }
                 if (theirs.isNotEmpty()) item(key = "who" + a.id) { Row(Modifier.padding(start = 12.dp, top = 18.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) { AccountFace(a.id, 22); Spacer(Modifier.width(8.dp)); Text(ClaudeJoin.name(a.id), color = Dim, fontSize = 13.5.sp) } }
                 items(theirs, key = { a.id + it.id }) { r -> Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).clickable { Nav.push(Screen.ClaudeTalk(a.id, r.kind, r.id, r.org)) }.padding(horizontal = 14.dp, vertical = 11.dp)) {
                     Text(r.title.ifBlank { "Claude" }, color = Color.White, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -323,7 +352,7 @@ private fun Problem(t: String, retry: () -> Unit, web: () -> Unit) = Row(Modifie
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Sheet(onDismiss: () -> Unit, content: @Composable () -> Unit) = ModalBottomSheet(onDismiss, containerColor = Color.Black, contentColor = Color.White, sheetState = rememberModalBottomSheetState(true)) {
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 28.dp)) { content() }
+    Column(Modifier.fillMaxWidth().heightIn(max = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.86f).dp).verticalScroll(rememberScrollState()).padding(bottom = 28.dp)) { content() }
 }
 
 @Composable
@@ -352,10 +381,17 @@ private fun UsageSheet(app: ClaudeApp, talk: ClaudeTalk?, done: () -> Unit) {
     Sheet(done) {
         if (ClaudeJoin.others(app.accId).isNotEmpty()) Row(Modifier.padding(start = 24.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) { AccountFace(app.accId, 28); Spacer(Modifier.width(10.dp)); Text(ClaudeJoin.name(app.accId), color = Color.White, fontSize = 16.sp) }
         UsageBody(app, talk)
+        var more by rememberSaveable { mutableStateOf(false) }
+        MenuRow(if (more) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, L("Settings")) { more = !more }
+        if (more) {
         SwitchRow(Icons.Outlined.Group, L("Show who wrote each message"), L("Under every message, yours too"), Extra.flag("claude_who")) { v -> Extra.set("claude_who", v) }
+        if (ClaudeJoin.others(app.accId).isNotEmpty()) SwitchRow(Icons.Outlined.Group, L("Forget the chosen account"), L("A merged conversation starts with its own account again each time"), Extra.flag("claude_forget")) { v -> Extra.set("claude_forget", v) }
+        SwitchRow(Icons.Outlined.Palette, L("Colours on the Claude screens"), L("Off: everything is white"), Extra.flag("claude_colors")) { v -> Extra.set("claude_colors", v) }
+        SwitchRow(Icons.Outlined.AutoAwesome, L("Background animation behind AI chats"), L("The one chosen in Appearance"), Extra.flag("ai_bg")) { v -> Extra.set("ai_bg", v) }
         var left by remember { mutableStateOf(Extra.flag("claude_left")) }
         SwitchRow(Icons.Outlined.DataUsage, L("The ring shows what is left"), L("Off: it shows what is used up"), left) { v -> left = v; Extra.set("claude_left", v) }
         if (ClaudeJoin.others(app.accId).isNotEmpty()) SwitchRow(Icons.Outlined.Sync, L("Change account when the limit is used up"), L("Goes on in the other account; you only tap send"), !stay) { v -> stay = !v; Extra.set("claude_stay", stay) }
+        }
     }
 }
 @Composable
@@ -374,14 +410,14 @@ private fun ResetRow(app: ClaudeApp) {
     var sure by remember { mutableStateOf(false) }
     val ctx = LocalContext.current.applicationContext
     LaunchedEffect(Unit) { app.scope.launch { app.lookReset() } }
+    var brief by remember { mutableStateOf(true) }
+    LaunchedEffect(Unit) { delay(5000); brief = false }
     when (app.reset) {
         "yes" -> MenuRow(Icons.Outlined.Refresh, L("Reset the limit"), L("A saved reset is waiting; it can be used once")) { sure = true }
-        "looking", "using" -> Row(Modifier.padding(horizontal = 24.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        "using", "looking" -> if (app.reset == "using" || brief) Row(Modifier.padding(horizontal = 24.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             CircularProgressIndicator(Modifier.size(16.dp), color = Clay, strokeWidth = 2.dp); Spacer(Modifier.width(12.dp))
             Text(if (app.reset == "using") L("Resetting…") else L("Looking for a saved reset…"), color = Dim, fontSize = 13.sp)
         }
-        "no" -> Text(L("No saved limit reset right now"), Modifier.padding(horizontal = 24.dp, vertical = 10.dp), color = Dim, fontSize = 13.sp)
-        "unknown" -> Text(L("Could not check for a saved reset. Tap to try again."), Modifier.fillMaxWidth().clickable { app.scope.launch { app.lookReset(true) } }.padding(horizontal = 24.dp, vertical = 10.dp), color = Dim, fontSize = 13.sp)
     }
     if (sure) AlertDialog({ sure = false }, containerColor = Color.Black, title = { Text(L("Reset the limit")) },
         text = { Text(L("The saved reset is used up by this.")) },
@@ -399,7 +435,7 @@ private fun ResetRow(app: ClaudeApp) {
 @Composable
 private fun ModelSheet(app: ClaudeApp, t: ClaudeTalk, done: () -> Unit) {
     LaunchedEffect(Unit) { app.run { } }
-    Sheet(done) { ModelBody(app, t) }
+    Sheet(done) { ModelBody(app, t, done) }
 }
 @Composable
 private fun Choice(name: String, sub: String, on: Boolean, enabled: Boolean = true, onClick: () -> Unit) = Row(Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick).padding(horizontal = 24.dp, vertical = 11.dp).graphicsLayer { alpha = if (enabled) 1f else 0.4f }, verticalAlignment = Alignment.CenterVertically) {
@@ -413,16 +449,16 @@ private fun Chips(l: List<ClaudeOption>, on: String, pick: (String) -> Unit) = R
 private fun permissions() = listOf(ClaudeOption("default", L("Ask first"), L("Asks before commands and changes")), ClaudeOption("acceptEdits", L("Accept edits"), L("Changes files without asking, asks before commands")), ClaudeOption("plan", L("Plan"), L("Reads and plans, changes nothing")), ClaudeOption("auto", L("Auto"), L("Decides by itself what needs a question")))
 
 @Composable
-private fun ModelBody(app: ClaudeApp, t: ClaudeTalk) {
+private fun ModelBody(app: ClaudeApp, t: ClaudeTalk, picked: () -> Unit = {}) {
     val s = if (t.kind == "chat") "chat" else "code"
     val all = app.models[s].orEmpty(); val now = t.model.ifEmpty { app.model[s].orEmpty() }
     var more by remember { mutableStateOf(false) }
     Small("   " + L("Model"))
     if (all.isEmpty()) Text(if (app.busy) L("Loading…") else app.problem.ifBlank { L("Nothing here yet") }, Modifier.padding(horizontal = 24.dp, vertical = 10.dp), color = Dim)
-    all.filter { !it.more || more || it.id == now }.forEach { m: ClaudeModel -> Choice(m.name, m.about, m.id == now, !m.off) { t.useModel(m.id) } }
+    all.filter { !it.more || more || it.id == now }.forEach { m: ClaudeModel -> Choice(m.name, m.about, m.id == now, !m.off) { t.useModel(m.id); picked() } }
     if (!more && all.any { it.more && it.id != now }) Choice(L("More models"), "", false) { more = true }
     val m = all.firstOrNull { it.id == now }
-    if (m != null && m.efforts.isNotEmpty()) { Small("   " + L("Thinking effort")); val e = (if (t.kind == "chat") app.effort["chat"] else t.effort.ifEmpty { app.effort["code"] }).orEmpty().ifEmpty { m.efforts.firstOrNull { it.best }?.id.orEmpty() }; Chips(m.efforts, e) { t.useEffort(it) }
+    if (m != null && m.efforts.isNotEmpty()) { Small("   " + L("Thinking effort")); val e = (if (t.kind == "chat") app.effort["chat"] else t.effort.ifEmpty { app.effort["code"] }).orEmpty().ifEmpty { m.efforts.firstOrNull { it.best }?.id.orEmpty() }; Chips(m.efforts, e) { t.useEffort(it); picked() }
         m.efforts.firstOrNull { it.id == e }?.about?.takeIf { it.isNotBlank() }?.let { Text(it, Modifier.padding(horizontal = 24.dp), color = Dim, fontSize = 13.sp) } }
     if (s == "chat" && m != null && m.modes.isNotEmpty()) { Small("   " + L("Thinking")); Chips(m.modes, app.mode) { app.pickMode(it) } }
     if (t.kind == "code") { Small("   " + L("What it may do")); val p = t.permission.ifEmpty { app.permission.ifEmpty { "default" } }; permissions().forEach { o -> Choice(o.name, o.about, o.id == p) { t.usePermission(o.id) } } }
@@ -453,7 +489,7 @@ internal fun readFiles(ctx: Context, u: Uri): List<ClaudeFile> {
         var name = "file"; var size = 0L
         cr.query(u, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { if (it.moveToFirst()) { name = it.getString(0) ?: name; size = it.getLong(1) } }
         // all of it is in memory until it is sent
-        if (size <= PART || size > 4L * PART) return emptyList()
+        if (size <= PART || size > 8L * PART) return emptyList()
         val all = cr.openInputStream(u)!!.use { it.readBytes() }
         val n = (all.size + PART - 1) / PART
         (0 until n).map { i -> ClaudeFile("$name.part${i + 1}of$n", "application/octet-stream", all.copyOfRange(i * PART, minOf(all.size, (i + 1) * PART))) }
@@ -461,31 +497,75 @@ internal fun readFiles(ctx: Context, u: Uri): List<ClaudeFile> {
 }
 
 /** An attached file as a small picture of itself; a tap opens it. */
+private val textEnds = setOf("txt", "md", "csv", "json", "xml", "html", "css", "js", "ts", "kt", "java", "py", "go", "log", "yml", "yaml", "sh", "srt", "ini", "toml", "sql", "c", "cpp", "h", "tex")
+/** Shown as text here; very large ones are left to other apps. */
+private fun ClaudeFile.isText() = bytes.size < 2_000_000 && !mime.startsWith("image/") && (mime.startsWith("text/") || name.substringAfterLast('.', "").lowercase() in textEnds)
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun FileThumb(f: ClaudeFile, size: Int, remove: (() -> Unit)? = null) {
+internal fun FileThumb(f: ClaudeFile, size: Int, remove: (() -> Unit)? = null, all: List<ClaudeFile> = emptyList()) {
     val ctx = LocalContext.current
     var big by remember { mutableStateOf(false) }
-    val picture = f.mime.startsWith("image/")
+    var called by remember { mutableStateOf(false) }
+    val picture = f.mime.startsWith("image/"); val words = f.isText()
+    val weight = if (f.bytes.size >= 1_000_000) "%.1f MB".format(f.bytes.size / 1_000_000f) else "${f.bytes.size / 1000} KB"
+    if (called) AlertDialog({ called = false }, containerColor = Color.Black, title = { Text(weight) }, text = { androidx.compose.foundation.text.selection.SelectionContainer { Text(f.name, color = Color.White) } },
+        confirmButton = { TextButton({ called = false }) { Text(L("Close")) } })
     Box {
-        Box(Modifier.size(size.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFF161616)).clickable {
-            if (picture) big = true else runCatching {
+        Box(Modifier.size(size.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFF161616)).combinedClickable(onLongClick = { called = true }) {
+            if (picture || words) big = true else runCatching {
                 val out = java.io.File(java.io.File(ctx.cacheDir, "media/claude").apply { mkdirs() }, f.name.substringAfterLast('/')); out.writeBytes(f.bytes); openFile(ctx, out, out.name)
             }.onFailure { Toast.makeText(ctx, L("Did not work"), Toast.LENGTH_SHORT).show() }
         }, contentAlignment = Alignment.Center) {
             if (picture) coil.compose.AsyncImage(f.bytes, f.name, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+            else if (words) {
+                // the first lines, as they stand in it
+                val top = remember(f) { String(f.bytes, 0, minOf(f.bytes.size, 700), Charsets.UTF_8) }
+                Text(top, Modifier.fillMaxSize().padding(6.dp), color = Color(0xFFBDBDC2), fontSize = 6.sp, lineHeight = 7.5.sp, overflow = TextOverflow.Clip)
+                Text(f.name, Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color(0xCC000000)).padding(horizontal = 5.dp, vertical = 1.dp), color = Color.White, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
             else Column(Modifier.padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Icon(Icons.Outlined.Description, null, Modifier.size(22.dp), tint = Dim)
-                Text(f.name, color = Color.White, fontSize = 10.sp, lineHeight = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                // the end of a long name tells two files apart better than its beginning
+                Text(if (f.name.length > 24) f.name.take(10) + "…" + f.name.takeLast(13) else f.name, color = Color.White, fontSize = 10.sp, lineHeight = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(weight, color = Dim, fontSize = 9.sp, maxLines = 1)
             }
         }
         if (remove != null && picture) Text(f.name, Modifier.align(Alignment.BottomCenter).width(size.dp).background(Color(0xB3000000)).padding(horizontal = 6.dp, vertical = 1.dp), color = Color.White, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (remove != null) Box(Modifier.align(Alignment.TopEnd).padding(3.dp).size(22.dp).clip(CircleShape).background(Color(0xCC000000)).clickable(onClick = remove), contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Close, L("Remove"), Modifier.size(14.dp), tint = Color.White) }
     }
     if (big) androidx.compose.ui.window.Dialog({ big = false }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
-        Box(Modifier.fillMaxSize().background(Color.Black).clickable { big = false }) {
-            coil.compose.AsyncImage(f.bytes, f.name, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Fit)
+        val pics = remember(all, f) { all.filter { it.mime.startsWith("image/") || it.isText() }.ifEmpty { listOf(f) } }
+        val pager = androidx.compose.foundation.pager.rememberPagerState(pics.indexOf(f).coerceAtLeast(0)) { pics.size }
+        val z = rememberZoom()
+        LaunchedEffect(pager.settledPage) { z.reset() }
+        val now = pics[pager.currentPage.coerceIn(0, pics.lastIndex)]
+        var down by remember { mutableFloatStateOf(0f) }
+        val scope = rememberCoroutineScope()
+        fun rise() { scope.launch { androidx.compose.animation.core.animate(down, 0f) { v, _ -> down = v } } }
+        val gone = (down / 1200f).coerceIn(0f, 0.8f)
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 1f - gone)).pointerInput(Unit) {
+            detectVerticalDragGestures(onDragEnd = { if (down > 260f) big = false else rise() }, onDragCancel = { rise() }) { _, d -> if (z.zoom <= 1.01f) down = (down + d).coerceAtLeast(0f) }
+        }) {
+            androidx.compose.foundation.pager.HorizontalPager(pager, Modifier.fillMaxSize().graphicsLayer { translationY = down; scaleX = 1f - gone * 0.3f; scaleY = 1f - gone * 0.3f }, userScrollEnabled = z.zoom <= 1.01f) { p ->
+                val mine = rememberZoom()
+                if (pics[p].isText()) {
+                    val lines = remember(pics[p]) { String(pics[p].bytes, Charsets.UTF_8).lines() }
+                    androidx.compose.foundation.text.selection.SelectionContainer(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(top = 66.dp, bottom = 74.dp, start = 16.dp, end = 16.dp)) {
+                        LazyColumn { items(lines) { l -> Text(l, color = Color(0xFFE6E6E8), fontSize = 13.5.sp, lineHeight = 19.sp) } }
+                    }
+                } else ZoomPicture(pics[p].bytes, if (p == pager.settledPage) z else mine, pics[p].name)
+            }
+            // speaking goes on while a picture is looked at
+            LocalMouth.current?.let { (on, tap) ->
+                Row(Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (on()) { Listening(); Spacer(Modifier.width(10.dp)) }
+                    Box(Modifier.size(50.dp).clip(CircleShape).background(if (on()) Color(0xFFE5484D) else Color(0xCC1E1E1E)).clickable(onClick = tap), contentAlignment = Alignment.Center) { Icon(if (on()) Icons.Outlined.Stop else Icons.Outlined.Mic, L("Speak"), tint = Color.White) }
+                }
+            }
+            if (pics.size > 1) Text("${pager.currentPage + 1} / ${pics.size}", Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp), color = Color.White, fontSize = 14.sp)
             Box(Modifier.align(Alignment.TopStart).statusBarsPadding().padding(12.dp).size(46.dp).clip(CircleShape).background(Color(0xCC1E1E1E)).clickable { big = false }, contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Close, L("Close"), tint = Color.White) }
-            Box(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(12.dp).size(46.dp).clip(CircleShape).background(Color(0xCC1E1E1E)).clickable { keepBytes(ctx, f.name, f.bytes) }, contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Download, L("Save"), tint = Color.White) }
+            Box(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(12.dp).size(46.dp).clip(CircleShape).background(Color(0xCC1E1E1E)).clickable { keepBytes(ctx, now.name, now.bytes) }, contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Download, L("Save"), tint = Color.White) }
         }
     }
 }
@@ -534,6 +614,9 @@ internal fun stickToEnd(list: androidx.compose.foundation.lazy.LazyListState, no
 }
 
 /** Bars that move while the microphone is on. */
+/** The microphone of the conversation, for what covers it: is it on, and the tap on it. */
+private val LocalMouth = androidx.compose.runtime.compositionLocalOf<Pair<() -> Boolean, () -> Unit>?> { null }
+
 @Composable
 private fun Listening() {
     val turn = androidx.compose.animation.core.rememberInfiniteTransition(label = "mic")
@@ -549,7 +632,12 @@ private fun Listening() {
 }
 
 /** What goes along when a conversation is carried on in another account. */
-internal object ClaudeCarry { var repo = ""; var branch = "" }
+internal object ClaudeCarry {
+    var repo = ""; var branch = ""
+    /** The conversation that is gone on with, and the "account|kind" it goes to: the new one is merged with it once it exists. */
+    var from: ClaudeJoin.Ref? = null; var to = ""
+    fun take(place: String): ClaudeJoin.Ref? = from.takeIf { to == place }.also { from = null; to = "" }
+}
 
 /** One conversation with Claude, a Code session or Duet. */
 @OptIn(ExperimentalFoundationApi::class)
@@ -558,6 +646,8 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
     val app = remember(accId) { ClaudeApp.of(accId) }
     val t = remember(accId, kind, id, temp, no) { app.talk(id, kind, org, temp, no) }
     val ctx = LocalContext.current; val scope = rememberCoroutineScope()
+    val keys = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(Unit) { if (id.isEmpty() && kind != "duet") { delay(350); runCatching { keys.requestFocus() } } }
     DisposableEffect(t) { t.open(); if (chatKey.isNotEmpty()) Engine.seen(chatKey); onDispose { t.close(); app.keep(t) } }
     // what is not sent yet stays: also after leaving the chat or closing the app
     val draft = if (temp) "" else "cl|$accId|$kind|" + id.removePrefix("cse_").removePrefix("session_").ifEmpty { "new" }
@@ -570,7 +660,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
     val fresh = t.id.isEmpty()
     LaunchedEffect(kind, fresh) { if (kind == "code" && fresh) app.run { app.loadPlaces() } }
     LaunchedEffect(app.environments) { if (env.isEmpty()) env = app.environments.firstOrNull()?.id.orEmpty() }
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { l -> scope.launch(Dispatchers.IO) { l.take(10).forEach { u -> val f = readFiles(ctx, u); withContext(Dispatchers.Main) { if (f.isNotEmpty()) files.addAll(f) else Toast.makeText(ctx, L("This file is too big"), Toast.LENGTH_SHORT).show() } } } }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { l -> scope.launch(Dispatchers.IO) { l.forEach { u -> val f = readFiles(ctx, u); withContext(Dispatchers.Main) { if (f.isNotEmpty()) files.addAll(f) else Toast.makeText(ctx, L("This file is too big"), Toast.LENGTH_SHORT).show() } } } }
     // the phone's own speech typing, when Claude's can not be had
     val speak = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         val heard = r.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()
@@ -582,12 +672,17 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
         if (sim == "tr") "tr" else java.util.Locale.getDefault().language
     }
     var tongue by remember { mutableStateOf(false) }
+    var splitting by remember { mutableStateOf(false) }
     var spokenFrom by remember { mutableStateOf(0) }
+    val place = "$accId|$kind|" + id.removePrefix("cse_").removePrefix("session_")
+    LaunchedEffect(app.said, app.saidAt) { if (app.saidAt == place && app.said.isNotEmpty()) text = app.said }
+    androidx.compose.runtime.SideEffect { if (app.saidAt == place) app.typed = text }
     fun listen() {
         val before = text.trimEnd()
         spokenFrom = before.length
-        app.hear(spoken(), { said -> text = if (before.isEmpty()) said else "$before $said"; if (draft.isNotEmpty()) AiDrafts.setText(draft, text) }) { ok ->
-            if (!ok) {
+        app.dictate(place, spoken(), before, { x -> if (draft.isNotEmpty()) AiDrafts.setText(draft, x) }) {
+            if (app.deaf) micBlocked(ctx)
+            else {
                 Toast.makeText(ctx, L("Claude's speech typing did not answer, using the phone's"), Toast.LENGTH_SHORT).show()
                 runCatching { speak.launch(android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                     .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -595,8 +690,9 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
             }
         }
     }
-    val allow = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) listen() }
-    DisposableEffect(app) { onDispose { app.stopHearing() } }
+    val allow = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) listen() else micBlocked(ctx) }
+    // something opened on top of the conversation does not end the speaking, leaving it does
+    DisposableEffect(app) { onDispose { if (Nav.stack.none { it is Screen.ClaudeTalk && it.accId == accId }) app.stopHearing() } }
     if (tongue) AlertDialog({ tongue = false }, containerColor = Color.Black, confirmButton = {}, title = { Text(L("Language you speak")) }, text = {
         Column { listOf("tr" to "Türkçe", "en" to "English", "de" to "Deutsch", "fr" to "Français", "es" to "Español").forEach { (code, name) ->
             Text((if (code == spoken()) "✓ " else "") + name, Modifier.fillMaxWidth().clickable { Extra.put("claude_voice", code); tongue = false }.padding(vertical = 12.dp), color = Color.White, fontSize = 16.sp) } }
@@ -608,15 +704,28 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
     var join by remember(accId, kind, t.id) { mutableStateOf(ClaudeJoin.of(accId, kind, t.id)) }
     val mate = remember(join?.acc, join?.id) { join?.let { ClaudeApp.of(it.acc).talk(it.id, kind, it.org) } }
     DisposableEffect(mate) { mate?.open(); onDispose { mate?.let { it.close(); it.app.keep(it) } } }
-    var toMate by rememberSaveable(id) { mutableStateOf(false) }
+    // the account written with stays chosen, from whichever side the merged conversation is opened
+    val pair = join?.let { j -> listOf(t.id, j.id).sorted().joinToString("+") }
+    var toMate by remember(accId, t.id) { mutableStateOf(join != null && !Extra.flag("claude_forget") && Extra.text("claude_to_$pair") == join?.acc) }
+    LaunchedEffect(toMate, pair) { if (pair != null) Extra.put("claude_to_$pair", if (toMate) join?.acc.orEmpty() else accId) }
     var joining by remember { mutableStateOf("") }
     val to = if (toMate && mate != null) mate else t
     val shown = ClaudeJoin.merged(t, mate)
-    // merged: the next message goes where the last one of mine went, unless another account is tapped
+    // the inbox shows the newest words of what stands here
+    LaunchedEffect(shown.size, t.working, mate?.working) {
+        val (who, x) = shown.lastOrNull { (_, x) -> x is ClaudeItem.Said || x is ClaudeItem.Answer } ?: return@LaunchedEffect
+        if (!temp && kind != "duet") when (x) {
+            is ClaudeItem.Said -> ClaudeLast.put(who.app.accId, kind, who.id, x.at, L("You") + ": " + x.text)
+            is ClaudeItem.Answer -> ClaudeLast.put(who.app.accId, kind, who.id, x.at, x.text)
+            else -> {}
+        }
+    }
+    // nothing chosen yet: the next message goes where the last one of mine went
+    val chosen = remember(pair) { pair != null && Extra.text("claude_to_$pair").isNotEmpty() }
     var picked by rememberSaveable(id) { mutableStateOf(false) }
     LaunchedEffect(join?.id, shown.size) {
         val other = mate ?: return@LaunchedEffect
-        if (picked) return@LaunchedEffect
+        if (picked || chosen) return@LaunchedEffect
         fun last(x: ClaudeTalk) = x.items.maxOfOrNull { (it as? ClaudeItem.Said)?.at ?: 0L } ?: 0L
         toMate = last(other) > last(t)
     }
@@ -629,6 +738,12 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
     }
     val toEnd = stickToEnd(list, listOf(shown.size, shown.lastOrNull()?.second, to.working))
     val row = ClaudeRow(t.id, kind, t.title, "", 0, org = t.org)
+    // opened from a notification the conversation may not know its own name yet: the list and the inbox do
+    LaunchedEffect(kind) { Extra.put("claude_tab", kind) }
+    fun bare(v: String) = v.removePrefix("cse_").removePrefix("session_")
+    val named = (app.sessions + app.chats).firstOrNull { t.id.isNotEmpty() && bare(it.id) == bare(t.id) }?.title.orEmpty()
+        .ifBlank { Store.chat("$accId|" + if (kind == "code") "/code/session_" + bare(t.id) else "/chat/" + t.id)?.title.orEmpty().takeIf { it != "Claude Code" && it != "Claude" }.orEmpty() }
+    LaunchedEffect(t.id, t.title.isBlank()) { if (kind == "code" && t.id.isNotEmpty() && t.title.isBlank() && named.isBlank()) app.run { app.loadSessions() } }
     // the same work in another account: a new conversation there that gets this one as a file, with its repository
     fun carry(other: String) {
         val past = t.items.mapNotNull { x -> when (x) { is ClaudeItem.Said -> "Me: " + x.text; is ClaudeItem.Answer -> "Claude: " + x.text; else -> null } }.joinToString("\n\n")
@@ -636,18 +751,46 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
         AiDrafts.setText(next, text.ifBlank { L("Continue from where the attached conversation stopped.") })
         AiDrafts.setFiles(next, (if (past.isBlank()) emptyList() else listOf(ClaudeFile("previous-chat.txt", "text/plain", past.takeLast(150_000).toByteArray()))) + files.toList())
         ClaudeCarry.repo = t.repo; ClaudeCarry.branch = t.branch
+        if (join == null && t.id.isNotEmpty()) { ClaudeCarry.from = ClaudeJoin.Ref(accId, t.id, t.org); ClaudeCarry.to = "$other|$kind" }
         text = ""; files.clear()
         Nav.replace(Screen.ClaudeTalk(other, kind, "", ""))
     }
+    // a merged conversation goes on in the one that is there already, only an account without one gets a new one
+    fun goOn(other: String) { if (other == accId) toMate = false else if (other == join?.acc) toMate = true else carry(other) }
+    val began = remember { if (id.isEmpty()) ClaudeCarry.take("$accId|$kind") else null }
+    LaunchedEffect(t.id) { if (began != null && t.id.isNotEmpty() && join == null) { ClaudeJoin.set(accId, kind, t.id, t.org.ifEmpty { app.org }, began); join = began } }
     LaunchedEffect(fresh, app.repos) {
         if (fresh && kind == "code" && ClaudeCarry.repo.isNotEmpty()) app.repos.firstOrNull { it.full.equals(ClaudeCarry.repo, true) }?.let { repo = it; branch = ClaudeCarry.branch; ClaudeCarry.repo = "" }
     }
     LaunchedEffect(Unit) { if (fresh && kind == "code" && ClaudeCarry.repo.isNotEmpty()) app.run { app.loadPlaces() } }
+    val mouth: Pair<() -> Boolean, () -> Unit> = ({ app.hearing } to { if (app.hearing) app.stopHearing() else if (micFree(ctx)) listen() else allow.launch(android.Manifest.permission.RECORD_AUDIO) })
+    androidx.compose.runtime.CompositionLocalProvider(LocalMouth provides mouth) {
     Column(Modifier.fillMaxSize().background(aiBack()).statusBarsPadding().navigationBarsPadding().imePadding()) {
+        OfflineLine()
         Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Round(Icons.AutoMirrored.Outlined.ArrowBack, L("Back")) { Nav.pop() }
-            Column(Modifier.weight(1f).clickable(enabled = !fresh) { sheet = "info" }.padding(start = 4.dp)) {
-                Text(if (temp) L("Incognito chat") else t.title.ifBlank { app.sessions.firstOrNull { it.id == t.id }?.title.orEmpty() }.ifBlank { if (fresh) (if (kind == "code") L("New session") else L("New chat")) else if (kind == "duet") "Claude Duet" else if (kind == "code") "Claude Code" else "Claude" }, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val others = (if (kind == "code") app.sessions else app.chats).let { if (kind == "duet") emptyList() else it }
+            val step = with(androidx.compose.ui.platform.LocalDensity.current) { 22.dp.toPx() }
+            val buzz = androidx.compose.ui.platform.LocalHapticFeedback.current
+            val near by rememberUpdatedState(others)
+            // the list is there before the first swipe asks for it
+            LaunchedEffect(app, kind) { if (!fresh && kind != "duet" && near.size < 2) app.run { if (kind == "code") app.loadSessions() else app.loadChats() } }
+            // one swipe over the name is one conversation further, at once: up or left the next, down or right the one before
+            Column(Modifier.weight(1f).clickable(enabled = !fresh) { sheet = "info" }.pointerInput(t.id) {
+                var x = 0f; var y = 0f; var gone = false
+                detectDragGestures(onDragStart = { x = 0f; y = 0f; gone = false }) { c, d ->
+                    c.consume(); x += d.x; y += d.y
+                    val side = kotlin.math.abs(x) > kotlin.math.abs(y); val far = if (side) x else y
+                    if (gone || kotlin.math.abs(far) < step) return@detectDragGestures
+                    gone = true
+                    val on = if (far < 0) 1 else -1
+                    val at = near.indexOfFirst { bare(it.id) == bare(t.id) }
+                    val r = (if (at < 0) near.firstOrNull() else near.getOrNull(at + on)) ?: return@detectDragGestures
+                    buzz.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                    Nav.turnTo(Screen.ClaudeTalk(accId, kind, r.id, r.org), if (side) on else on * 2)
+                }
+            }.padding(start = 4.dp)) {
+                Text(if (temp) L("Incognito chat") else t.title.ifBlank { named }.ifBlank { if (fresh) (if (kind == "code") L("New session") else L("New chat")) else if (kind == "duet") "Claude Duet" else if (kind == "code") "Claude Code" else "Claude" }, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val sub = listOf(t.repo.substringAfterLast('/'), t.branch).filter { it.isNotBlank() }.joinToString(" · ")
                 if (temp) Text(L("Not kept in your history"), color = Dim, fontSize = 12.sp, maxLines = 1)
                 else if (sub.isNotBlank()) Text(sub, color = Dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -656,32 +799,20 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
             if (kind != "duet") {
                 LaunchedEffect(to.app) { while (true) { runCatching { to.app.loadUsage() }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }; delay(120_000) } }
                 val used = to.app.limits.firstOrNull()?.percent
-                val left = Extra.flag("claude_left")
                 // how full the conversation itself is, once it is worth knowing, as a thin ring inside
-                val full = if (to.room > 0 && to.used * 10 > to.room * 6) (to.used.toFloat() / to.room).coerceAtMost(1f) else 0f
-                Box(Modifier.size(44.dp).clip(CircleShape).background(Card).clickable { sheet = "usage" }.drawBehind {
-                    fun ring(inset: Float, wide: Float, part: Float, c: Color) {
-                        val sz = androidx.compose.ui.geometry.Size(size.width - 2 * inset, size.height - 2 * inset); val o = androidx.compose.ui.geometry.Offset(inset, inset)
-                        drawArc(Color(0xFF2A2A2A), 0f, 360f, false, o, sz, style = Stroke(wide)); drawArc(c, -90f, 360f * part, false, o, sz, style = Stroke(wide, cap = StrokeCap.Round))
-                    }
-                    if (used != null) ring(5.dp.toPx(), 3.dp.toPx(), (if (left) 100 - used else used).coerceIn(0, 100) / 100f, if (used >= 80) Warn else Blue)
-                    if (full > 0) ring(9.5.dp.toPx(), 1.5.dp.toPx(), full, if (full > 0.75f) Warn else Dim)
-                }, contentAlignment = Alignment.Center) {
-                    if (used == null) Icon(Icons.Outlined.DataUsage, L("Usage"), Modifier.size(20.dp), tint = Color.White)
-                    else Text("${(if (left) 100 - used else used).coerceIn(0, 100)}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                }
+                UsageRing(used, if (to.room > 0 && to.used * 10 > to.room * 6) (to.used.toFloat() / to.room).coerceAtMost(1f) else 0f) { sheet = "usage" }
             }
             // only a chat that has not begun can be made one that leaves no trace
-            if (kind == "chat" && fresh && t.items.isEmpty()) Round(Icons.Outlined.VisibilityOff, L("Incognito chat"), temp) { Nav.replace(Screen.ClaudeTalk(accId, kind, "", "", temp = !temp)) }
+            if (kind == "chat" && fresh && t.items.isEmpty()) Round(Icons.Outlined.VisibilityOff, L("Incognito chat"), temp) { Nav.push(Screen.PrivateAsk) }
             if (!fresh) Box {
                 var menu by remember { mutableStateOf(false) }
                 Round(Icons.Outlined.MoreVert, L("Info")) { if (kind != "duet") menu = true else sheet = "info" }
                 androidx.compose.material3.DropdownMenu(menu, { menu = false }, containerColor = Color.Black) {
                     if (kind == "code") androidx.compose.material3.DropdownMenuItem({ Text(L("Changes"), color = Color.White) }, { menu = false; sheet = "changes" })
+                    if (t.id.isNotEmpty()) androidx.compose.material3.DropdownMenuItem({ Text(L(if (AiInbox.inInbox(accId, kind, t.id)) "Remove from inbox" else "Show in inbox"), color = Color.White) }, { menu = false; AiInbox.flip(accId, kind, t.id, t.title.ifBlank { row.title }) })
                     androidx.compose.material3.DropdownMenuItem({ Text(L("Info"), color = Color.White) }, { menu = false; sheet = "info" })
+                    androidx.compose.material3.DropdownMenuItem({ Text(L("Moving background") + if (Extra.flag("ai_bg")) " ✓" else "", color = Color.White) }, { menu = false; Extra.set("ai_bg", !Extra.flag("ai_bg")) })
                     if (kind == "code") androidx.compose.material3.DropdownMenuItem({ Text(L("Archive"), color = Color.White) }, { menu = false; app.run { app.archive(row); withContext(Dispatchers.Main) { Nav.pop() } } })
-                    val inKey = AiInbox.claudeKey(accId, kind, t.id)
-                    androidx.compose.material3.DropdownMenuItem({ Text(L(if (inKey in AiInbox.put) "Take out of the inbox" else "Show in the inbox"), color = Color.White) }, { menu = false; AiInbox.toggle(inKey, t.title) })
                     androidx.compose.material3.DropdownMenuItem({ Text(L(if (Extra.flag("claude_who")) "Hide who wrote each message" else "Show who wrote each message"), color = Color.White) }, { menu = false; Extra.set("claude_who", !Extra.flag("claude_who")) })
                 }
             }
@@ -700,7 +831,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
         else if (t.problem.isNotBlank()) Problem(t.problem, { t.problem = ""; t.close(); t.open() }) { Nav.push(Screen.Login(accId)) }
         else if (fresh && app.problem.isNotBlank()) Problem(app.problem, { app.run { if (kind == "code") app.loadPlaces() } }) { Nav.push(Screen.Login(accId)) }
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            LazyColumn(Modifier.fillMaxSize(), state = list, reverseLayout = true, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            LazyColumn(Modifier.fillMaxSize().aiAnimation(), state = list, reverseLayout = true, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 if (to.working) item(key = "doing") { Doing(to) }
                 // a message taken back returns to the box, with its files
                 val taken = { m: ClaudeItem.Said -> text = if (text.isBlank()) m.text else m.text + "\n" + text; files.addAll(m.data); Unit }
@@ -731,11 +862,11 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                 went = false
                 val free = ClaudeJoin.others(to.app.accId).map { it.id }.filter { ClaudeJoin.spent(it) < 100 }.minByOrNull { ClaudeJoin.spent(it) } ?: return@LaunchedEffect
                 Toast.makeText(ctx, L("The limit is used up, going on with %s").format(ClaudeJoin.name(free)), Toast.LENGTH_LONG).show()
-                if (free == join?.acc) toMate = true else if (free == accId) toMate = false else carry(free)
+                goOn(free)
             }
         }
         if (stuck && !fresh) Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp).clip(RoundedCornerShape(18.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(18.dp)).padding(horizontal = 14.dp, vertical = 6.dp)) {
-            ClaudeJoin.others(accId).forEach { a -> Row(Modifier.fillMaxWidth().clickable { carry(a.id) }.padding(vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+            ClaudeJoin.others(to.app.accId).forEach { a -> Row(Modifier.fillMaxWidth().clickable { goOn(a.id) }.padding(vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
                 AccountFace(a.id, 26); Spacer(Modifier.width(10.dp)); Text(L("Go on with this account"), color = Color.White, fontSize = 14.5.sp) } }
             Row(Modifier.fillMaxWidth().clickable { if (text.isBlank()) text = L("Continue"); later = true }.padding(vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.Schedule, null, Modifier.size(22.dp), tint = Color.White); Spacer(Modifier.width(12.dp)); Text(L("Send when the limit resets"), color = Color.White, fontSize = 14.5.sp) }
@@ -749,6 +880,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                 Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Outlined.Checklist, null, Modifier.size(18.dp), tint = Dim); Spacer(Modifier.width(10.dp)); Text((t.todos.firstOrNull { it.state == "in_progress" } ?: t.todos.first { it.state != "completed" }).text, Modifier.weight(1f), color = Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis); Text("${t.todos.size - open}/${t.todos.size}", color = Dim, fontSize = 13.sp) }
                 if (all) t.todos.forEach { d -> Row(Modifier.padding(top = 7.dp)) { Icon(if (d.state == "completed") Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked, null, Modifier.size(17.dp), tint = if (d.state == "completed") Plus else if (d.state == "in_progress") Clay else Dim); Spacer(Modifier.width(10.dp)); Text(d.text, color = if (d.state == "completed") Dim else Color.White, fontSize = 14.sp) } }
             } }
+        AiPickBar { l -> text = l.joinToString("") { quoted(it, "") } + text }
         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).clip(RoundedCornerShape(28.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(28.dp)).padding(8.dp)) {
             if (kind == "code" && fresh) Row(Modifier.horizontalScroll(rememberScrollState()).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Tag(Icons.Outlined.Cloud, app.environments.firstOrNull { it.id == env }?.name ?: L("Environment")) { sheet = "env" }
@@ -776,8 +908,12 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                     }
                 }
             }) { ClaudeJoin.cut(accId, kind, t.id); join = null; toMate = false }
-            if (files.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { files.toList().forEach { f -> FileThumb(f, 72) { files.remove(f) } } }
+            if (files.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { files.toList().forEach { f -> FileThumb(f, 72, remove = { files.remove(f) }, all = files.toList()) } }
             if (app.hearing) Listening()
+            // a small text file can just as well be part of the message
+            files.firstOrNull { it.isText() && it.bytes.size <= 4000 }?.let { f -> if (!app.hearing) TextButton({ text = (text.trimEnd() + "\n\n" + String(f.bytes, Charsets.UTF_8).trim()).trim(); files.remove(f) }) { Text(L("Put the text into the message"), color = Color.White) } }
+            if (text.length > 4000 && kind != "duet" && !app.hearing) TextButton({ splitting = true }) { Text(L("Split into several .txt files…"), color = Color.White) }
+            if (splitting) SplitDialog(text.trim(), Int.MAX_VALUE, { splitting = false }) { l -> l.forEachIndexed { i, p -> files.add(ClaudeFile("message-${i + 1}of${l.size}.txt", "text/plain", p.toByteArray())) }; text = "" }
             if (text.length > 4000 && kind != "duet" && !app.hearing) TextButton({ files.add(ClaudeFile("message-${files.size + 1}.txt", "text/plain", text.toByteArray())); text = "" }) { Text(L("Send as a .txt file"), color = Color.White) }
             PasteTarget({ u, _ -> scope.launch(kotlinx.coroutines.Dispatchers.IO) { val f = readFiles(ctx, u); kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { files.addAll(f) } } }, Modifier.weight(1f, fill = false).fillMaxWidth()) {
                 val box = rememberScrollState()
@@ -792,27 +928,29 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                     var end = 0
                     androidx.compose.runtime.snapshotFlow { box.maxValue }.collect { m -> if (m != Int.MAX_VALUE) { if (app.hearing || box.value >= end - 60) box.scrollTo(m); end = m } }
                 }
-                Box(Modifier.fillMaxWidth().heightIn(max = 190.dp).verticalScroll(box)) { BasicTextField(text, { text = it }, visualTransformation = coming, modifier = Modifier.fillMaxWidth().heightIn(min = 26.dp).padding(horizontal = 12.dp, vertical = 8.dp), textStyle = TextStyle(color = Color.White, fontSize = 16.5.sp, lineHeight = 22.sp), cursorBrush = SolidColor(Clay),
-                    decorationBox = { inner -> Box { if (text.isEmpty()) Text(if (kind == "code") (if (t.working) L("Add something while it works") else L("Tell Claude what to do")) else if (kind == "duet") L("Write to Duet") else L("Ask Claude"), color = Dim, fontSize = 16.5.sp); inner() } }) }
+                Box(Modifier.fillMaxWidth().heightIn(max = 190.dp).verticalScroll(box)) { BasicTextField(text, { text = it }, visualTransformation = coming, modifier = Modifier.focusRequester(keys).fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 12.dp, vertical = 8.dp), textStyle = TextStyle(color = Color.White, fontSize = 16.5.sp, lineHeight = 22.sp), cursorBrush = SolidColor(Clay),
+                    decorationBox = { inner -> Box { if (text.isEmpty()) Text((if (kind == "code") (if (t.working) L("Add something while it works") else L("Tell Claude what to do")) else if (kind == "duet") L("Write to Duet") else L("Ask Claude")) + (if (mate != null) " · " + ClaudeJoin.name(to.app.accId) else ""), color = Dim, fontSize = 16.5.sp); inner() } }) }
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (kind != "duet") Round(Icons.Outlined.Add, L("Attach")) { pick.launch("*/*") }
                 val s = if (kind == "chat") "chat" else "code"
                 if (kind != "duet") {
                     val m = to.model.ifEmpty { to.app.model[s].orEmpty() }; val e = (if (kind == "chat") to.app.effort["chat"] else to.effort.ifEmpty { to.app.effort["code"] }).orEmpty()
+                        .ifEmpty { to.app.find(s, m)?.efforts?.firstOrNull { it.best }?.id.orEmpty() }
                     // the box takes all that is left, so that sending stands at the right edge
-                    Box(Modifier.weight(1f)) { Row(Modifier.height(44.dp).clip(CircleShape).background(Color(0xFF161616)).clickable { sheet = "model" }.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (m.isEmpty()) L("Model") else to.app.modelName(s, m), color = Color.White, fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        to.app.find(s, m)?.efforts?.firstOrNull { it.id == e }?.let { Text("  " + it.name, color = Dim, fontSize = 14.5.sp, maxLines = 1) }
+                    // the effort stands below the name, so that both fit however many buttons there are
+                    Box(Modifier.weight(1f)) { Column(Modifier.height(44.dp).clip(CircleShape).background(Color(0xFF161616)).clickable { sheet = "model" }.padding(horizontal = 14.dp), verticalArrangement = Arrangement.Center) {
+                        Text(if (m.isEmpty()) L("Model") else to.app.modelName(s, m).removePrefix("Claude "), color = Color.White, fontSize = 13.sp, lineHeight = 15.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        to.app.find(s, m)?.efforts?.firstOrNull { it.id == e }?.let { Text(it.name, color = Dim, fontSize = 11.sp, lineHeight = 13.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
                     } }
                 } else Spacer(Modifier.weight(1f))
                 // tap to speak and tap again to end; a long press chooses the language
                 Box(Modifier.size(44.dp).clip(CircleShape).background(if (app.hearing) Color(0xFFE5484D) else Color(0xFF161616)).combinedClickable(onLongClick = { tongue = true }) {
                     if (app.hearing) app.stopHearing()
-                    else if (ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) listen()
+                    else if (micFree(ctx)) listen()
                     else allow.launch(android.Manifest.permission.RECORD_AUDIO)
                 }, contentAlignment = Alignment.Center) { Icon(if (app.hearing) Icons.Outlined.Stop else Icons.Outlined.Mic, L("Speak"), tint = Color.White) }
-                if (to.working && kind != "duet") Round(Icons.Outlined.Stop, L("Stop")) { to.stop() }
+                if (to.working && kind != "duet") StopTwice { to.stop() }
                 val can = (text.isNotBlank() || files.isNotEmpty()) && !(kind == "chat" && to.working) && !(kind == "code" && fresh && (env.isEmpty() || t.loading))
                 if (can || !to.working) Box(Modifier.size(44.dp).clip(CircleShape).background(if (can) Color.White else Color(0xFF1E1E1E)).combinedClickable(onLongClick = { if (kind != "duet") later = true }) {
                     app.stopHearing(true)
@@ -820,6 +958,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                 }, contentAlignment = Alignment.Center) { Icon(Icons.Outlined.ArrowUpward, L("Send"), tint = if (can) Color.Black else Dim) }
             }
         }
+    }
     }
     if (later) AiScheduleSheet(AiTarget(to.app.accId, true, kind, to.id, to.org, to.title), text, files.toList(), { text = ""; files.clear() }) { later = false }
     if (joining.isNotEmpty()) JoinPicker(joining, kind, t.title, t.repo, { r ->
@@ -880,16 +1019,20 @@ internal fun DiffView(lines: List<String>, most: Int = 60) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun StepView(s: ClaudeStep, live: Boolean) {
     var open by rememberSaveable(s.id) { mutableStateOf(false) }
+    var all by rememberSaveable(s.id + "all") { mutableStateOf(false) }
     val more = s.diff.isNotEmpty() || s.input.isNotBlank() || s.output.isNotBlank()
     Column(Modifier.fillMaxWidth().animateContentSize()) {
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable(enabled = more) { open = !open }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).combinedClickable(onLongClick = { all = true; open = true }) { if (more || open) { open = !open; if (!open) all = false } }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.width(26.dp)) { if (!s.done && live) CircularProgressIndicator(Modifier.size(15.dp), color = Clay, strokeWidth = 1.7.dp) else Icon(if (s.failed) Icons.Outlined.ErrorOutline else stepIcon(s.tool), null, Modifier.size(17.dp), tint = if (s.failed) Minus else Dim) }
-            Text(s.title.ifBlank { s.tool }, Modifier.weight(1f), color = Color(0xFFD5D5D8), fontSize = 14.sp, maxLines = if (open) 6 else 1, overflow = TextOverflow.Ellipsis); Spacer(Modifier.width(8.dp)); Counts(s.plus, s.minus)
+            Text(s.title.ifBlank { s.tool }, Modifier.weight(1f), color = Color(0xFFD5D5D8), fontSize = 14.sp, maxLines = if (all) Int.MAX_VALUE else if (open) 6 else 1, overflow = TextOverflow.Ellipsis); Spacer(Modifier.width(8.dp)); Counts(s.plus, s.minus)
         }
         if (open) Column(Modifier.padding(start = 26.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (s.file.isNotBlank()) androidx.compose.foundation.text.selection.SelectionContainer { Text(s.file, color = Dim, fontSize = 12.5.sp) }
+            if (all && s.diff.isNotEmpty() && s.input.isNotBlank()) CodeBlock(s.input, s.tool)
             if (s.diff.isNotEmpty()) DiffView(s.diff) else if (s.input.isNotBlank()) CodeBlock(s.input, s.tool)
             if (s.output.isNotBlank() && s.diff.isEmpty()) CodeBlock(s.output, L("Result"))
         }
@@ -918,17 +1061,20 @@ private fun RunningCard(l: List<app.booper.engine.ClaudeRunning>) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun WorkView(w: ClaudeItem.Work, live: Boolean) {
     var open by rememberSaveable(w.id) { mutableStateOf(false) }
+    var files by rememberSaveable(w.id + "files") { mutableStateOf(false) }
     if (w.steps.size == 1) { StepView(w.steps[0], live); return }
     val p = w.steps.sumOf { it.plus }; val m = w.steps.sumOf { it.minus }
     val what = w.steps.groupBy { when (it.tool) { "Bash" -> L("commands"); "Edit", "Write", "MultiEdit" -> L("edits"); "Read" -> L("files read"); "Grep", "Glob", "WebSearch", "web_search" -> L("searches"); else -> L("steps") } }.map { "${it.value.size} ${it.key}" }.joinToString(", ")
     Column(Modifier.fillMaxWidth().animateContentSize()) {
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { open = !open }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).combinedClickable(onLongClick = { open = true; files = true }) { open = !open; files = false }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(what, Modifier.weight(1f, false), color = Dim, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis); Spacer(Modifier.width(8.dp)); Counts(p, m)
             Icon(if (open) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null, Modifier.size(18.dp), tint = Dim)
         }
+        if (open && files) w.steps.map { it.file }.filter { it.isNotBlank() }.distinct().forEach { Text(it, Modifier.padding(start = 26.dp, bottom = 2.dp), color = Dim, fontSize = 12.5.sp) }
         if (open) w.steps.forEach { StepView(it, live) } else if (live) w.steps.lastOrNull { !it.done }?.let { StepView(it, true) }
     }
 }
@@ -941,12 +1087,12 @@ private fun ItemView(t: ClaudeTalk, x: ClaudeItem, app: ClaudeApp, back: (Claude
     when (x) {
         is ClaudeItem.Said -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
             val look = aiLook(true)
-            AiHold(x.text, app.accId + "|ai", quote, Modifier.widthIn(max = 320.dp).clip(look.shape).background(look.back).graphicsLayer { alpha = if (x.waiting) 0.6f else 1f }.padding(horizontal = 16.dp, vertical = 11.dp)) {
-                if (x.data.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { x.data.forEach { f -> FileThumb(f, 108) } }
+            AiHold(x.text, app.accId + "|ai", quote, Modifier.widthIn(max = 320.dp).clip(look.shape).background(look.back).aiEdge(look).graphicsLayer { alpha = if (x.waiting) 0.6f else 1f }.padding(horizontal = 16.dp, vertical = 11.dp)) {
+                if (x.data.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { x.data.forEach { f -> FileThumb(f, 108, all = x.data) } }
                 x.files.filter { n -> x.data.none { it.name == n } }.forEach { f -> Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Outlined.Description, null, Modifier.size(15.dp), tint = Dim); Spacer(Modifier.width(6.dp)); Text(f, color = Dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) } }
-                var all by remember(x.id) { mutableStateOf(false) }
-                if (x.text.isNotBlank()) Text(remember(x.text) { markdownInline(x.text, Color(0xFF7FB2FF)) }, color = look.ink, fontSize = 16.sp, lineHeight = 22.sp, maxLines = if (all) Int.MAX_VALUE else 14, overflow = TextOverflow.Ellipsis)
-                if (!all && (x.text.length > 700 || x.text.count { it == '\n' } > 13)) Text(L("Show more"), Modifier.clickable { all = true }.padding(top = 6.dp), color = Dim, fontSize = 14.sp)
+                var all by remember(x.id) { mutableStateOf(false) }; var cut by remember(x.id) { mutableStateOf(false) }
+                if (x.text.isNotBlank()) Text(remember(x.text) { markdownInline(x.text, Color(0xFF7FB2FF)) }, color = look.ink, fontSize = 16.sp, lineHeight = 22.sp, maxLines = if (all) Int.MAX_VALUE else 14, overflow = TextOverflow.Ellipsis, onTextLayout = { if (!all) cut = it.hasVisualOverflow })
+                if (!all && cut) Text(L("Show more"), Modifier.clickable { all = true }.padding(top = 6.dp), color = Dim, fontSize = 14.sp)
             }
             if (x.waiting && !x.failed) Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(if (t.uploading == x.id) L("Uploading files…") else if (x.sent) L("Sent, waiting for Claude…") else L("Sending…"), Modifier.padding(top = 3.dp, end = 6.dp), color = Dim, fontSize = 12.sp)
@@ -968,7 +1114,7 @@ private fun ItemView(t: ClaudeTalk, x: ClaudeItem, app: ClaudeApp, back: (Claude
         is ClaudeItem.Page -> { val ctx = LocalContext.current
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(16.dp)).clickable { runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(x.url))) } }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.Description, null, tint = Color.White); Spacer(Modifier.width(12.dp)); Text(L("Open artifact"), color = Color.White, fontSize = 15.sp) } }
-        is ClaudeItem.Seen -> Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) { x.files.forEach { FileThumb(it, 120) } }
+        is ClaudeItem.Seen -> Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) { x.files.forEach { FileThumb(it, 120, all = x.files) } }
         is ClaudeItem.Work -> WorkView(x, t.working && t.items.lastOrNull { it !is ClaudeItem.Said || !it.waiting }?.id == x.id)
         is ClaudeItem.Note -> Text(x.text, Modifier.fillMaxWidth().padding(vertical = 2.dp), color = if (x.bad) Color(0xFFFF9C9C) else Dim, fontSize = 13.5.sp)
         is ClaudeItem.Ask -> Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Card).border(1.dp, Warn.copy(alpha = 0.5f), RoundedCornerShape(20.dp)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1063,5 +1209,23 @@ private fun BusyMark(color: Color) {
             // a dot leaves the longest ray
             if (beat > 0.75f) drawCircle(color, r * 0.09f * (beat - 0.75f) * 4, center + way * (r * 0.98f))
         }
+    }
+}
+
+/** The five hours' use as a ring with its number; a second, thin one inside tells how full the conversation is. */
+@Composable
+private fun UsageRing(used: Int?, full: Float = 0f, tap: () -> Unit) {
+    val left = Extra.flag("claude_left")
+    val hot = Warn; val cool = Blue
+    Box(Modifier.size(44.dp).clip(CircleShape).background(Card).clickable(onClick = tap).drawBehind {
+        fun ring(inset: Float, wide: Float, part: Float, c: Color) {
+            val sz = androidx.compose.ui.geometry.Size(size.width - 2 * inset, size.height - 2 * inset); val o = androidx.compose.ui.geometry.Offset(inset, inset)
+            drawArc(Color(0xFF2A2A2A), 0f, 360f, false, o, sz, style = Stroke(wide)); drawArc(c, -90f, 360f * part, false, o, sz, style = Stroke(wide, cap = StrokeCap.Round))
+        }
+        if (used != null) ring(5.dp.toPx(), 3.dp.toPx(), (if (left) 100 - used else used).coerceIn(0, 100) / 100f, if (used >= 80) hot else cool)
+        if (full > 0) ring(9.5.dp.toPx(), 1.5.dp.toPx(), full, if (full > 0.75f) hot else Dim)
+    }, contentAlignment = Alignment.Center) {
+        if (used == null) Icon(Icons.Outlined.DataUsage, L("Usage"), Modifier.size(20.dp), tint = Color.White)
+        else Text("${(if (left) 100 - used else used).coerceIn(0, 100)}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
     }
 }

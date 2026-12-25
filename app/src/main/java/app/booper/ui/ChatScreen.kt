@@ -2,6 +2,8 @@
 
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.ui.zIndex
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.material.icons.outlined.Star
@@ -175,6 +177,7 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -432,11 +435,14 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     var emojis by remember { mutableStateOf(false) }
     var schedule by remember { mutableStateOf(false) }
     var holdSend by remember { mutableStateOf(false) }
+    var splitting by remember { mutableStateOf(false) }
     var quotes by remember(key) { mutableStateOf(listOf<Message>()) }
     var replyIfSilent by remember { mutableStateOf(false) }
     var ask by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
     var issueFrom by remember { mutableStateOf<String?>(null) }
     var selected by remember { mutableStateOf<Message?>(null) }
+    val ticked = remember(key) { androidx.compose.runtime.mutableStateMapOf<String, Message>() }
+    androidx.activity.compose.BackHandler(ticked.isNotEmpty()) { ticked.clear() }
     var reply by remember { mutableStateOf<Message?>(null) }
     // "Reply" pressed in the photo/video viewer
     LaunchedEffect(Ui.replyTo) { Ui.replyTo?.let { reply = it; Ui.replyTo = null } }
@@ -458,7 +464,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     val opened = remember(key) { System.currentTimeMillis() - 5000 }
     var replied by remember(key) { mutableStateOf(false) }
     val camFile = remember { File(Engine.mediaDir(), "camera_${System.currentTimeMillis()}.jpg") }
-    val recFile = remember { File(Engine.mediaDir(), "voice_${System.currentTimeMillis()}.ogg") }
+    var recFile by remember { mutableStateOf(File(Engine.mediaDir(), "voice_${System.currentTimeMillis()}.ogg")) }
     val recWave = remember { androidx.compose.runtime.mutableStateListOf<Float>() }
     var recStart by remember { mutableStateOf(0L) }
     var recAac by remember { mutableStateOf(false) }
@@ -467,6 +473,38 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     // the part of the recording that is sent, and the file it was already cut into
     var voicePart by remember { mutableStateOf(0f to 1f) }
     var voiceCut by remember { mutableStateOf<Pair<Pair<Float, Float>, File>?>(null) }
+    /** What was recorded and not sent is written down: leaving the chat, a call or a crash does not lose it. */
+    fun keepVoice(done: Boolean) = app.booper.data.Extra.put("voice_$key", org.json.JSONObject().put("f", recFile.name).put("s", voiceSecs).put("at", recStart).put("aac", recAac).put("done", done).put("w", org.json.JSONArray(recWave.map { (it * 100).toInt() })).toString())
+    fun dropVoice() = app.booper.data.Extra.put("voice_$key", "")
+    fun endRecording() {
+        val r = recording ?: return
+        runCatching { r.stop() }; r.release(); recording = null
+        voiceSecs = ((System.currentTimeMillis() - recStart) / 1000).coerceAtLeast(1)
+        voiceDraft = if (recFile.length() > 1000) recFile else null
+        if (voiceDraft != null) keepVoice(true) else dropVoice()
+    }
+    LaunchedEffect(key) {
+        if (recording != null || voiceDraft != null) return@LaunchedEffect
+        val o = app.booper.data.Extra.text("voice_$key").takeIf { it.isNotEmpty() }?.let { runCatching { org.json.JSONObject(it) }.getOrNull() } ?: return@LaunchedEffect
+        val f = File(Engine.mediaDir(), o.optString("f")); recAac = o.optBoolean("aac")
+        // cut off by a crash: an OGG file can be played up to there, an M4A one has no end and cannot
+        if (f.length() <= 1000 || (!o.optBoolean("done") && recAac)) { dropVoice(); return@LaunchedEffect }
+        recFile = f; recStart = o.optLong("at")
+        voiceSecs = if (o.optBoolean("done")) o.optLong("s", 1) else ((f.lastModified() - recStart) / 1000).coerceAtLeast(1)
+        recWave.clear(); o.optJSONArray("w")?.let { w -> for (i in 0 until w.length()) recWave.add(w.optInt(i) / 100f) }
+        voicePart = 0f to 1f; voiceCut = null; voiceDraft = f
+    }
+    // out of sight Android gives no sound to a recording: it ends there and waits to be sent
+    val recView = androidx.compose.ui.platform.LocalView.current
+    val recLife = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    DisposableEffect(recording != null) {
+        val on = recording != null
+        if (on) recView.keepScreenOn = true
+        val o = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_STOP) endRecording() }
+        if (on) recLife.lifecycle.addObserver(o)
+        onDispose { if (on) { recLife.lifecycle.removeObserver(o); recView.keepScreenOn = false } }
+    }
+    DisposableEffect(key) { onDispose { endRecording() } }
 
     // beside the open list the words of the whole app would change: only the keyboard follows there
     if (!quick && !split && !Nav.wide) DisposableEffect(m.lang) { chatLang = m.lang; onDispose { chatLang = "" } }
@@ -535,7 +573,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     large?.let { (uri, mime, size) ->
         val video = mime.removePrefix("doc:").startsWith("video/")
         AlertDialog(onDismissRequest = { large = null }, title = { Text(L("Large file")) },
-            text = { Text(L("It is too big for one message and can go in %d parts.").format(Split.parts(size)) + if (video) "\n" + L("A video is cut into parts that each play by themselves.") else "") },
+            text = { Text(L("It is too big for one message and can go in %d parts.").format(Split.parts(key, size)) + if (video) "\n" + L("A video is cut into parts that each play by themselves.") else "") },
             confirmButton = { TextButton({
                 large = null; replied = true
                 val name = displayName(ctx, uri)
@@ -545,10 +583,10 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                     val clip = withContext(Dispatchers.IO) { VideoCut.info(ctx, uri) }
                     if (clip == null) { Split.send(ctx, key, uri, name, size); return@launch }
                     // cuts fall on whole frames, so one spare part leaves room
-                    val n = Split.parts(size) + 1
+                    val n = Split.parts(key, size) + 1
                     for (i in 0 until n) {
                         val f = VideoCut.run(ctx, uri, clip, clip.ms * i / n, clip.ms * (i + 1) / n, 0, 0) {}
-                        if (f == null || f.length() > 90L * 1024 * 1024) { Split.send(ctx, key, uri, name, size); break }
+                        if (f == null || f.length() > Split.limit(key)) { Split.send(ctx, key, uri, name, size); break }
                         val data = withContext(Dispatchers.IO) { f.readBytes().also { f.delete() } }
                         Native.sendMedia(key, "video/mp4", "video_${i + 1}.mp4", data, "${i + 1}/$n").join()
                     }
@@ -561,7 +599,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
         val mime = forcedMime ?: cr.getType(uri) ?: "application/octet-stream"
         // too large for one message: offered in parts, before it is read into memory
         val whole = withContext(Dispatchers.IO) { Split.size(ctx, uri) }
-        if (whole > 90L * 1024 * 1024) {
+        if (whole > Split.limit(key)) {
             if (acc?.network?.kind == app.booper.data.Kind.NATIVE) large = Triple(uri, mime, whole)
             else Toast.makeText(ctx, L("File too large"), Toast.LENGTH_SHORT).show()
             return@launch
@@ -595,11 +633,11 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
         Engine.sendFile(key, name, outMime, bytes, caption, once = once, replyTo = answer); replied = true
     }
     LaunchedEffect(key) {
-        // content shared into Booper from another app
+        // content shared into Booper from another app: it waits in the box, sending is a press of its own
         Ui.share?.let { sh ->
             Ui.share = null
-            if (sh.text.isNotBlank()) Engine.send(key, sh.text)
-            sh.uris.forEach { u -> sendBytes(u, null) }
+            if (sh.text.isNotBlank()) text = sh.text
+            sh.uris.forEach { queue(it) }
         }
     }
     var newPoll by remember { mutableStateOf(false) }
@@ -636,18 +674,13 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
         attach = false
         if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) takePic.launch(camUri) else camPerm.launch(Manifest.permission.CAMERA)
     }
-    val micPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    val micPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if (!it || !micFree(ctx)) micBlocked(ctx) }
     fun toggleRecord() {
         val r = recording
         // stop ends the recording into a preview (play / delete / send); nothing goes out until send
-        if (r != null) {
-            runCatching { r.stop() }; r.release(); recording = null
-            voiceSecs = ((System.currentTimeMillis() - recStart) / 1000).coerceAtLeast(1)
-            voiceDraft = if (recFile.length() > 1000) recFile else null
-            return
-        }
+        if (r != null) { endRecording(); return }
         voiceDraft = null; recWave.clear(); voicePart = 0f to 1f; voiceCut = null; recStart = System.currentTimeMillis()
-        if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) { micPerm.launch(Manifest.permission.RECORD_AUDIO); return }
+        if (!micFree(ctx)) { micPerm.launch(Manifest.permission.RECORD_AUDIO); return }
         runCatching {
             val rec = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(ctx) else @Suppress("DEPRECATION") MediaRecorder()
             rec.setAudioSource(MediaRecorder.AudioSource.MIC)
@@ -656,12 +689,15 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
             if (!recAac) { rec.setOutputFormat(MediaRecorder.OutputFormat.OGG); rec.setAudioEncoder(MediaRecorder.AudioEncoder.OPUS) }
             else { rec.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4); rec.setAudioEncoder(MediaRecorder.AudioEncoder.AAC) }
             rec.setAudioChannels(1); rec.setAudioSamplingRate(48000); rec.setAudioEncodingBitRate(32000)
-            rec.setOutputFile(recFile.absolutePath); rec.prepare(); rec.start(); recording = rec
+            // a file of its own each time: the last one may still be on its way out
+            recFile = File(Engine.mediaDir(), "voice_${System.currentTimeMillis()}.ogg")
+            rec.setOnErrorListener { _, _, _ -> endRecording() }
+            rec.setOutputFile(recFile.absolutePath); rec.prepare(); rec.start(); recording = rec; keepVoice(false)
             scope.launch { while (recording === rec) { recWave.add((runCatching { rec.maxAmplitude }.getOrDefault(0) / 32767f).coerceIn(0f, 1f)); kotlinx.coroutines.delay(80) } }
         }.onFailure { Toast.makeText(ctx, it.message, Toast.LENGTH_SHORT).show() }
     }
     fun cancelVoice() {
-        recording?.let { runCatching { it.stop() }; it.release() }; recording = null
+        recording?.let { runCatching { it.stop() }; it.release() }; recording = null; dropVoice()
         Voice.stop(); voiceDraft = null; recWave.clear(); Ui.viewOnce = false
     }
     /** Hands over the part between the two handles; the recording itself stays, so they can be moved back. */
@@ -690,7 +726,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                 Engine.sendFile(key, "voice.m4a", "audio/mp4", f.readBytes(), "", levels.toString(), replyTo = answered())
             } else Engine.sendFile(key, "voice.ogg", "audio/ogg; codecs=opus", f.readBytes(), "", if (acc?.network == Network.WHATSAPP && w.isNotEmpty()) levels.toString() else "", once = Ui.viewOnce, replyTo = answered())
             Ui.viewOnce = false; reply = null
-            voiceDraft = null; recWave.clear()
+            voiceDraft = null; recWave.clear(); dropVoice()
         }
     }
 
@@ -842,6 +878,19 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                 Text(L("Done"), Modifier.clickable { app.booper.data.Extra.toggle("later_$key", later.first()) }.padding(4.dp), fontSize = 12.sp, color = Color.Gray)
             }
         }
+        if (ticked.isNotEmpty()) {
+            var sure by remember { mutableStateOf(false) }
+            val clip = androidx.compose.ui.platform.LocalClipboardManager.current
+            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton({ ticked.clear() }) { Icon(Icons.Outlined.Close, L("Cancel"), tint = Color.White) }
+                Text("${ticked.size}", Modifier.weight(1f), fontSize = 18.sp, color = Color.White)
+                IconButton({ clip.setText(androidx.compose.ui.text.AnnotatedString(ticked.values.sortedBy { it.ts }.map { it.text }.filter { it.isNotBlank() }.joinToString("\n\n"))); ticked.clear() }) { Icon(Icons.Outlined.ContentCopy, L("Copy"), tint = Color.White) }
+                IconButton({ sure = true }) { Icon(Icons.Outlined.Delete, L("Delete"), tint = Color.White) }
+            }
+            if (sure) androidx.compose.material3.AlertDialog({ sure = false }, containerColor = Color.Black, title = { Text(L("Delete for me") + " (${ticked.size})?") },
+                confirmButton = { androidx.compose.material3.TextButton({ ticked.values.toList().forEach { Native.deleteMsg(sk(it), it.id, false) }; ticked.clear(); sure = false }) { Text(L("Delete")) } },
+                dismissButton = { androidx.compose.material3.TextButton({ sure = false }) { Text(L("Cancel")) } })
+        }
         Box(Modifier.weight(1f).fillMaxWidth()) {
         LazyColumn(Modifier.fillMaxSize().vScrollbar(list).let { if (quick) it else it.bgAnimation(if (m.anim > 0) m.anim - 1 else s.bgAnim) }.shoulderFilter(), state = list, reverseLayout = true, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
             if (Native.typingNow.containsKey(key)) item(key = "typing") {
@@ -859,6 +908,9 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                 Box(Modifier.background(if (lit) Color.White.copy(alpha = 0.16f) else Color.Transparent, RoundedCornerShape(16.dp)).graphicsLayer { alpha = pop.value; translationY = (1f - pop.value) * 70.dp.toPx(); val sc = 0.88f + 0.12f * pop.value; scaleX = sc; scaleY = sc; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, 1f) }
                     .animateItem(fadeInSpec = tween(320), fadeOutSpec = tween(180), placementSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow))) {
                     val stack = stacks[msg.id]
+                    // while ticking, a tap anywhere on the message ticks it and does nothing else
+                    if (ticked.isNotEmpty()) Box(Modifier.matchParentSize().zIndex(1f).background(if (msg.id in ticked) Color.White.copy(alpha = 0.18f) else Color.Transparent, RoundedCornerShape(16.dp))
+                        .clickable { val all = stack ?: listOf(msg); if (msg.id in ticked) all.forEach { ticked.remove(it.id) } else all.forEach { ticked[it.id] = it } })
                     if (stack != null) PhotoStack(stack, msg.out, chat?.group == true && !msg.out, msg.sender.takeIf { chat?.group == true && !msg.out && !app.booper.engine.Contacts.isLid(it) }.orEmpty(), mv, s.obscureAll || m.obscure, key, msg.time, { selected = msg }) { reply = msg }
                     else Bubble(if (msg.quoted.isBlank() && msg.replyId.isNotEmpty()) msg.copy(quoted = byId[msg.replyId]?.let { o -> if (o.viewOnce) L("View-once message") else o.text.ifBlank { when (o.media.firstOrNull()?.type) { "image" -> L("Photo"); "video" -> L("Video"); "audio" -> L("Voice message"); "file" -> L("File"); "sticker" -> L("Sticker"); else -> "" } } }.orEmpty().ifBlank { L("Message") }) else msg, m, s, grouped, rows.getOrNull(i - 1).let { nw -> nw == null || nw.out != msg.out || nw.sender != msg.sender || (nw.ts - msg.ts) >= 5 * 60_000 }, chat?.group == true, msg.id in m.bookmarks, quick, mv, onLong = { selected = msg }, onReply = { reply = msg }, net = Store.account(sk(msg).substringBefore('|'))?.network, chatKey = sk(msg), onQuote = { seek = msg }) }
                 if (msg.id == newDividerAt || stacks[msg.id]?.any { it.id == newDividerAt } == true) NewDivider()
@@ -938,7 +990,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                                 IconButton({ hideIn = u }) { Icon(Icons.Outlined.BlurOn, L("Hide parts"), tint = Color.White) }
                             } else if (t.startsWith("video/")) IconButton({ cutIn = u }) { Icon(Icons.Outlined.ContentCut, L("Trim video"), tint = Color.White) }
                         } }
-                        IconButton({ val k = pager.currentPage; pending = pending.filterIndexed { j, _ -> j != k }; if (pending.isEmpty()) previewAt = null }) { Icon(Icons.Outlined.Delete, null, tint = Color.White) }
+                        IconButton({ val k = pager.currentPage.coerceAtMost(pending.lastIndex); pending = pending.filterIndexed { j, _ -> j != k }; if (pending.isEmpty()) previewAt = null }) { Icon(Icons.Outlined.Delete, null, tint = Color.White) }
                     }
                     androidx.compose.foundation.pager.HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth()) { p ->
                         val (u, mm) = pending.getOrNull(p) ?: return@HorizontalPager
@@ -1137,6 +1189,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                             PopRow(Icons.Outlined.DeleteOutline, L("Delete for me"), danger = true) { Native.deleteMsg(sk(msg), msg.id, false); close() }
                             PopRow(Icons.Outlined.Close, L("Cancel")) { delMenu = false }
                         } else {
+                            row("select", Icons.Outlined.CheckCircle, L("Select")) { ticked[msg.id] = msg; close() }
                             // replying is a swipe; the row is only there for those who turned the swipe off
                             if (!s.swipeReply) PopRow(Icons.AutoMirrored.Outlined.Reply, L("Reply")) { reply = msg; close() }
                             if (msg.out && native && acc?.network != Network.INSTAGRAM && msg.text.isNotBlank() && pollOf(msg.text) == null && placeOf(msg.text) == null) row("edit", Icons.Outlined.Edit, L("Edit")) { editing = msg; text = msg.text; close() }
@@ -1180,10 +1233,15 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     }
     ask?.let { (t, draft) -> AskDialog(t, draft, use = { out -> text = out }) { ask = null } }
     issueFrom?.let { t -> IssueFromText(t) { issueFrom = null } }
+    if (splitting) SplitDialog(text.trim(), acc?.network?.textLimit ?: 20000, { splitting = false }) { l ->
+        text = ""; Ui.setDraft(key, "")
+        scope.launch { l.forEachIndexed { i, p -> if (i > 0) kotlinx.coroutines.delay(700); Engine.send(key, p) } }
+    }
     if (holdSend) AlertDialog(onDismissRequest = { holdSend = false }, confirmButton = {}, title = { Text(L("Send")) }, text = {
         Column {
             @Composable fun row(t: String, go: () -> Unit) = Text(t, Modifier.fillMaxWidth().clickable { holdSend = false; go() }.padding(vertical = 11.dp), fontSize = 16.sp)
             row(L("Send later")) { schedule = true }
+            if (text.length > 200 && editing == null) row(L("Split into several messages…")) { splitting = true }
             if (text.isNotBlank()) row(L("Improve with AI")) { ask = text to true }
             if (text.trim().split(Regex("\\n\\s*\\n")).size > 1) row(L("Send each paragraph on its own")) {
                 val parts = text.trim().split(Regex("\\n\\s*\\n")).map { it.trim() }.filter { it.isNotEmpty() }
@@ -1328,10 +1386,11 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
                    onLong: () -> Unit, onReply: () -> Unit, net: Network? = null, chatKey: String = LocalChat.current.ifEmpty { Ui.chatKey }, onQuote: () -> Unit = {}) {
     val hap = LocalHapticFeedback.current
     val solid = if (msg.out) (if (m.bubbleColor != 0L) m.bubbleColor else if (s.nativeColors && net != null) nativeBubble(net) else s.bubbleOut).color() else (if (m.bubbleIn != 0L) m.bubbleIn else s.bubbleIn).color()
-    val bg = solid.copy(alpha = s.bubbleAlpha.coerceIn(0.1f, 1f))
+    val glass = app.booper.data.Extra.flag("glass")
+    val bg = solid.copy(alpha = if (glass) 0f else s.bubbleAlpha.coerceIn(0.1f, 1f))
     // a bubble that is seen through has its writing picked against what shows behind it
     val behind = bg.compositeOver(if (m.wall != 0L) m.wall.color() else if (s.chatWallpaper != 0L) s.chatWallpaper.color() else MaterialTheme.colorScheme.background)
-    val fg = (if (msg.out) s.bubbleOutText else s.bubbleInText).color().let { if ((if (msg.out) m.bubbleColor else m.bubbleIn) != 0L) readable(it, behind) else if (s.bubbleAlpha < 0.7f) readable(it, behind) else it }
+    val fg = (if (msg.out) s.bubbleOutText else s.bubbleInText).color().let { if ((if (msg.out) m.bubbleColor else m.bubbleIn) != 0L) readable(it, behind) else if (glass || s.bubbleAlpha < 0.7f) readable(it, behind) else it }
     val shape = bubbleShape(msg.out, s.bubbleRadius, s.bubbleTails, grouped)
     val obscure = s.obscureAll || m.obscure
     var reveal by remember { mutableStateOf(false) }
@@ -1451,7 +1510,7 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
         else if (!msg.viewOnce && msg.text.isNotBlank()) {
             val url = if (s.linkPreviews) urlRe.find(msg.text)?.value else null
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.widthIn(max = 330.dp).clip(shape).background(bg).bubbleFx(s, shape).let { if (s.bubbleBorder) it.border(0.8.dp, Color.White.copy(alpha = 0.28f), shape) else it }
+                Column(Modifier.widthIn(max = 330.dp).clip(shape).background(bg).bubbleFx(s, shape).glassEdge(shape).let { if (s.bubbleBorder) it.border(0.8.dp, Color.White.copy(alpha = 0.28f), shape) else it }
                     .combinedClickable(onClick = { if (obscure) reveal = !reveal }, onDoubleClick = doubleTap(msg, chatKey, onReply), onLongClick = { if (s.haptics) hap.performHapticFeedback(HapticFeedbackType.LongPress); onLong() })) {
                     // the replied-to message sits inside the bubble; mine is labelled "You"
                     if (msg.quoted.isNotBlank() && !quoteApart) QuoteBox(msg.quoted, quotedMsg, mv, Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp), onQuote)
@@ -1487,16 +1546,19 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
                 }
             }
         }
-        if (msg.reactions.isNotBlank() || bookmarked || (msg.time.isNotBlank() && (lastOfRun || msg.out))) Row(Modifier.padding(horizontal = 10.dp, vertical = 1.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (msg.reactions.isNotBlank() || bookmarked || (msg.time.isNotBlank() && lastOfRun)) Row(Modifier.padding(horizontal = 10.dp, vertical = 1.dp), verticalAlignment = Alignment.CenterVertically) {
             if (bookmarked) Icon(Icons.Outlined.Bookmark, null, Modifier.size(13.dp), tint = MaterialTheme.colorScheme.primary)
             if (msg.reactions.isNotBlank()) Text(msg.reactions, fontSize = 15.sp, modifier = Modifier.padding(end = 6.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 6.dp))
-            // every message of mine carries its ticks; the time stands under the last of a run only
-            if (msg.time.isNotBlank() && (lastOfRun || msg.out)) {
+            // the time and the ticks stand under the last of a run only
+            if (msg.time.isNotBlank() && lastOfRun) {
                 // a tap on the ticks tells when it was delivered and read
                 var info by remember(msg.id) { mutableStateOf(false) }
                 Box {
-                    Row(if (msg.out) Modifier.clip(RoundedCornerShape(10.dp)).clickable { info = true }.padding(vertical = 3.dp) else Modifier, verticalAlignment = Alignment.CenterVertically) {
-                        if (lastOfRun) Text(msg.time, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    // over a moving background the time stands on a dark patch, or it is lost against the light
+                    val lively = app.booper.data.Prefs.s.collectAsState().value.bgAnim != 0
+                    Row((if (msg.out) Modifier.clip(RoundedCornerShape(10.dp)).clickable { info = true }.padding(vertical = 3.dp) else Modifier)
+                        .let { if (lively) it.background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(10.dp)).padding(horizontal = 6.dp) else it }, verticalAlignment = Alignment.CenterVertically) {
+                        if (lastOfRun) Text(msg.time, fontSize = 11.sp, color = if (lively) Color(0xFFD5D5D8) else MaterialTheme.colorScheme.onSurfaceVariant)
                         if (msg.out) Ticks(msg.seen || msg.delivered, if (msg.seen) Color.White else Color(0xFF6B6B70))
                     }
                     if (msg.out) ReceiptMenu(msg, chatKey, info) { info = false }
@@ -1540,7 +1602,7 @@ private fun VoiceBubble(id: String, key: String, src: String, dur: String, bg: C
             else -> { Native.downloadMedia(Ui.chatKey, src) }
         }
     }
-    Row(Modifier.padding(vertical = 2.dp).fillMaxWidth(0.86f).widthIn(max = 340.dp).clip(shape).background(bg).bubbleFx(app.booper.data.Prefs.s.collectAsState().value, shape)
+    Row(Modifier.padding(vertical = 2.dp).fillMaxWidth(0.86f).widthIn(max = 340.dp).clip(shape).background(bg).bubbleFx(app.booper.data.Prefs.s.collectAsState().value, shape).glassEdge(shape)
         .combinedClickable(onClick = { play() }, onLongClick = { if (f != null) full = true else onLong() }).padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         if (fetching) androidx.compose.material3.CircularProgressIndicator(Modifier.padding(4.dp).size(24.dp), color = fg, strokeWidth = 2.dp)
         else Icon(if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, null, tint = fg, modifier = Modifier.size(32.dp))
@@ -1962,7 +2024,8 @@ fun ChatInfoScreen(key: String, from: Screen.Person? = null) {
             MenuRow(Icons.Outlined.PhotoLibrary, L("Media visibility"), trailing = { BSwitch(m.gallery) { flip() } }) { flip() }
         }
         row("bookmarks") { MenuRow(Icons.Outlined.Bookmark, L("Bookmarks"), trailing = { Icon(Icons.Outlined.ChevronRight, null) }) { Nav.push(Screen.Starred(key)) } }
-        row("mute") { MenuRow(if (m.muted) Icons.Outlined.Notifications else Icons.Outlined.NotificationsOff, if (m.muted) L("Unmute") else L("Mute")) { Store.editMeta(key) { it.copy(muted = !it.muted) } } }
+        row("mute") { val silent = m.muted || (key.endsWith("@newsletter") && Store.chat(key)?.mutedRemote == true)
+        MenuRow(if (silent) Icons.Outlined.Notifications else Icons.Outlined.NotificationsOff, if (silent) L("Unmute") else L("Mute")) { Store.editMeta(key) { it.copy(muted = !silent) }; if (silent && key.endsWith("@newsletter")) app.booper.engine.Native.channelSound(key) } }
         if (c?.group == true && acc?.network?.native == true) row("mentions", m.mentions) {
             SwitchRow(Icons.Outlined.AlternateEmail, L("Only when I am mentioned"), L("This group notifies only when you are named or someone answers you"), m.mentions) { v -> Store.linked(key).forEach { k -> Store.editMeta(k) { it.copy(mentions = v, muted = if (v) false else it.muted) } } }
         }
@@ -2239,7 +2302,7 @@ private fun FileCard(md: app.booper.data.Media, bg: Color, fg: Color, shape: Sha
     val here = LocalChat.current.ifEmpty { Ui.chatKey }
     fun fetch(thenOpen: Boolean) { waiting = true; openAfter = thenOpen; Native.downloadMedia(here, md.src) }
     fun stop() { waiting = false; openAfter = false; Native.cancelDownload(md.src) }
-    Column(Modifier.padding(vertical = 2.dp).widthIn(max = 300.dp).clip(shape).background(bg).bubbleFx(app.booper.data.Prefs.s.collectAsState().value, shape)
+    Column(Modifier.padding(vertical = 2.dp).widthIn(max = 300.dp).clip(shape).background(bg).bubbleFx(app.booper.data.Prefs.s.collectAsState().value, shape).glassEdge(shape)
         .combinedClickable(onClick = { if (f != null) openFile(ctx, f, name) else if (waiting) stop() else fetch(true) }, onLongClick = onLong)) {
         if (thumb != null) androidx.compose.foundation.Image(thumb, null, Modifier.fillMaxWidth().heightIn(max = 170.dp).background(Color.White), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
         Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -2357,7 +2420,7 @@ private fun ViewOnceCard(chatKey: String, msg: Message, bg: Color, fg: Color, sh
     LaunchedEffect(md?.src) { if (md != null && !msg.out && !ready) Native.downloadMedia(chatKey, md.src) }
     reading?.let { t -> AlertDialog(onDismissRequest = { reading = null }, confirmButton = { TextButton({ reading = null }) { Text(L("Close")) } },
         title = { Text(L("View-once message")) }, text = { Text(t, Modifier.verticalScroll(rememberScrollState()), fontSize = 17.sp) }, properties = androidx.compose.ui.window.DialogProperties(securePolicy = androidx.compose.ui.window.SecureFlagPolicy.SecureOn)) }
-    Row(Modifier.padding(vertical = 2.dp).clip(shape).background(bg).bubbleFx(app.booper.data.Prefs.s.collectAsState().value, shape)
+    Row(Modifier.padding(vertical = 2.dp).clip(shape).background(bg).bubbleFx(app.booper.data.Prefs.s.collectAsState().value, shape).glassEdge(shape)
         .combinedClickable(onClick = {
             if (words != null) Native.openViewOnce(chatKey, msg) { reading = words }
             else if (opened) Toast.makeText(ctx, L("This one is no longer on the phone"), Toast.LENGTH_SHORT).show()
@@ -2521,13 +2584,13 @@ private fun CallDialog(key: String, onDismiss: () -> Unit) {
     val acc = Store.account(key.substringBefore('|'))
     val phone = if (acc?.network == Network.WHATSAPP && !Store.isCrowd(key)) app.booper.engine.Calls.number(key) else null
     val here = if (acc?.network == Network.WHATSAPP) app.booper.engine.Voip.target(key) else null
-    AlertDialog(onDismissRequest = onDismiss, confirmButton = {}, title = { Text(L("Call")) }, text = {
+    CornerMenu(onDismiss) {
         Column {
             if (acc?.network == Network.WHATSAPP && Store.chat(key)?.group == true) {
                 val scope = rememberCoroutineScope()
                 val pkg = app.booper.engine.Calls.whatsApp(ctx)
                 if (pkg == null) Text(L("Group calls need the WhatsApp app"))
-                else MenuRow(Icons.Outlined.Call, L("Group call in the WhatsApp app"), sub = L("Opens the group there; press call")) {
+                else CallRow(Icons.Outlined.Call, L("WhatsApp group call")) {
                     scope.launch {
                         val link = withContext(Dispatchers.IO) { runCatching { Native.groupAction(key, "invite") } }
                         onDismiss()
@@ -2536,29 +2599,54 @@ private fun CallDialog(key: String, onDismiss: () -> Unit) {
                     }
                 }
             } else if (here != null) {
-                MenuRow(Icons.Outlined.Call, L("WhatsApp voice call"), sub = L("In Booper, the WhatsApp app is not needed")) { onDismiss(); app.booper.engine.Calls.start(ctx, key, false) }
-                MenuRow(Icons.Outlined.Videocam, L("WhatsApp video call"), sub = L("New, may not work with every phone yet")) { onDismiss(); app.booper.engine.Calls.start(ctx, key, true) }
+                CallRow(Icons.Outlined.Call, L("Voice call")) { onDismiss(); app.booper.engine.Calls.start(ctx, key, false) }
+                CallRow(Icons.Outlined.Videocam, L("Video call")) { onDismiss(); app.booper.engine.Calls.start(ctx, key, true) }
                 if (phone != null && app.booper.engine.Calls.whatsApp(ctx) != null) {
-                    MenuRow(Icons.Outlined.Chat, L("Voice call in the WhatsApp app")) { onDismiss(); app.booper.engine.Calls.official(ctx, key, false) }
-                    MenuRow(Icons.Outlined.Chat, L("Video call in the WhatsApp app")) { onDismiss(); app.booper.engine.Calls.official(ctx, key, true) }
+                    CallRow(Icons.Outlined.Chat, L("Voice in WhatsApp")) { onDismiss(); app.booper.engine.Calls.official(ctx, key, false) }
+                    CallRow(Icons.Outlined.Chat, L("Video in WhatsApp")) { onDismiss(); app.booper.engine.Calls.official(ctx, key, true) }
                 }
-                if (phone != null) MenuRow(Icons.Outlined.Call, L("Phone call"), sub = "+$phone") {
+                if (phone != null) CallRow(Icons.Outlined.Call, L("Phone call")) {
                     onDismiss(); runCatching { ctx.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:+$phone")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                 }
             } else if (phone != null) {
-                MenuRow(Icons.Outlined.Chat, L("WhatsApp voice call"), sub = L("Rings at once when the number is in your contacts")) { onDismiss(); app.booper.engine.Calls.start(ctx, key, false) }
-                MenuRow(Icons.Outlined.Videocam, L("WhatsApp video call")) { onDismiss(); app.booper.engine.Calls.start(ctx, key, true) }
-                MenuRow(Icons.Outlined.Call, L("Phone call"), sub = "+$phone") {
+                CallRow(Icons.Outlined.Chat, L("Voice call")) { onDismiss(); app.booper.engine.Calls.start(ctx, key, false) }
+                CallRow(Icons.Outlined.Videocam, L("Video call")) { onDismiss(); app.booper.engine.Calls.start(ctx, key, true) }
+                CallRow(Icons.Outlined.Call, L("Phone call")) {
                     onDismiss(); runCatching { ctx.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:+$phone")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                 }
-            } else if (acc?.network == Network.TELEGRAM && !Store.isCrowd(key)) {
-                MenuRow(Icons.Outlined.Call, L("Telegram voice call"), sub = L("Rings at once when the number is in your contacts")) { onDismiss(); app.booper.engine.Calls.start(ctx, key, false) }
-                MenuRow(Icons.Outlined.Videocam, L("Telegram video call")) { onDismiss(); app.booper.engine.Calls.start(ctx, key, true) }
+            } else if (WebCallActivity.can(key)) {
+                CallRow(Icons.Outlined.Call, L("Voice call")) { onDismiss(); app.booper.engine.Calls.start(ctx, key, false) }
+                CallRow(Icons.Outlined.Videocam, L("Video call")) { onDismiss(); app.booper.engine.Calls.start(ctx, key, true) }
             } else if (acc?.network?.kind == Kind.WEB) {
-                MenuRow(Icons.Outlined.Call, L("Call"), sub = acc.network.title) { onDismiss(); Engine.call(key) }
-            } else Text(L("Calls open in the official app"))
+                CallRow(Icons.Outlined.Call, L("Call")) { onDismiss(); Engine.call(key) }
+            } else Text(L("Calls open in the official app"), Modifier.padding(horizontal = 18.dp, vertical = 13.dp), color = Color.White, fontSize = 15.sp)
         }
-    })
+    }
+}
+
+@Composable
+private fun CallRow(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String, onClick: () -> Unit) =
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 18.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, Modifier.size(21.dp), tint = Color.White); Spacer(Modifier.width(14.dp))
+        Text(text, fontSize = 16.sp, color = Color.White, maxLines = 1, softWrap = false)
+    }
+
+/** A small menu that grows out of the top right corner, below the bar of the chat. */
+@Composable
+private fun CornerMenu(onDismiss: () -> Unit, content: @Composable () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { open = true }
+    val p by animateFloatAsState(if (open) 1f else 0f, spring(dampingRatio = 0.78f, stiffness = 520f), label = "corner")
+    val edge = with(androidx.compose.ui.platform.LocalDensity.current) { 10.dp.roundToPx() to 60.dp.roundToPx() }
+    val bar = androidx.compose.foundation.layout.WindowInsets.statusBars.getTop(androidx.compose.ui.platform.LocalDensity.current)
+    val place = remember(edge, bar) { object : androidx.compose.ui.window.PopupPositionProvider {
+        override fun calculatePosition(anchorBounds: androidx.compose.ui.unit.IntRect, windowSize: androidx.compose.ui.unit.IntSize, layoutDirection: androidx.compose.ui.unit.LayoutDirection, popupContentSize: androidx.compose.ui.unit.IntSize) =
+            androidx.compose.ui.unit.IntOffset(windowSize.width - popupContentSize.width - edge.first, bar + edge.second)
+    } }
+    androidx.compose.ui.window.Popup(place, onDismissRequest = onDismiss, properties = androidx.compose.ui.window.PopupProperties(focusable = true)) {
+        Box(Modifier.graphicsLayer { transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, 0f); scaleX = 0.55f + 0.45f * p; scaleY = 0.55f + 0.45f * p; alpha = p.coerceIn(0f, 1f) }
+            .width(androidx.compose.foundation.layout.IntrinsicSize.Max).clip(RoundedCornerShape(22.dp)).background(Color(0xFF161618)).border(1.dp, Color(0xFF2C2C2E), RoundedCornerShape(22.dp)).padding(vertical = 6.dp)) { content() }
+    }
 }
 
 private fun pinShortcut(ctx: android.content.Context, key: String) {
@@ -2599,7 +2687,7 @@ private fun liveClip(b: ByteArray): ByteArray? {
     return null
 }
 
-private fun fromHeic(b: ByteArray): ByteArray? {
+internal fun fromHeic(b: ByteArray): ByteArray? {
     val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
     android.graphics.BitmapFactory.decodeByteArray(b, 0, b.size, o)
     // a picture of fifty million points would not fit in memory
@@ -2608,3 +2696,8 @@ private fun fromHeic(b: ByteArray): ByteArray? {
     val os = java.io.ByteArrayOutputStream(); bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, os)
     return os.toByteArray() + (liveClip(b) ?: ByteArray(0))
 }
+
+/** See-through bubbles are told apart by a line in the accent colour. */
+@Composable
+internal fun Modifier.glassEdge(shape: androidx.compose.ui.graphics.Shape): Modifier =
+    if (app.booper.data.Extra.flag("glass")) border(1.dp, Color((app.booper.data.Prefs.s.collectAsState().value.accent or 0xFF000000).toInt()).copy(alpha = 0.75f), shape) else this

@@ -1,5 +1,7 @@
 package app.booper.ui
 
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.text.font.FontWeight
 import kotlinx.coroutines.selects.select
@@ -377,13 +379,10 @@ fun GalleryScreen(items: List<GalleryItem>, start: Int) {
     val pager = rememberPagerState(start.coerceIn(0, items.size - 1)) { items.size }
     var controls by remember { mutableStateOf(true) }
     var comments by remember { mutableStateOf(false) }
-    var zoom by remember { mutableFloatStateOf(1f) }
-    var off by remember { mutableStateOf(Offset.Zero) }
+    val zs = rememberZoom()
     var dragY by remember { mutableFloatStateOf(0f) }
-    // what still moves after the finger left: the picture running out, or the page going back to its place
-    var glide by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    // the page going back to its place
     var back by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-    fun within(o: Offset, z: Float, w: Int, h: Int): Offset { val x = w * (z - 1f).coerceAtLeast(0f) / 2f; val y = h * (z - 1f).coerceAtLeast(0f) / 2f; return Offset(o.x.coerceIn(-x, x), o.y.coerceIn(-y, y)) }
     fun rise() { back = scope.launch { androidx.compose.animation.core.animate(dragY, 0f) { v, _ -> dragY = v } } }
     var paused by remember { mutableStateOf(false) }
     var fast by remember { mutableStateOf(false) }
@@ -392,67 +391,26 @@ fun GalleryScreen(items: List<GalleryItem>, start: Int) {
     val mv by Engine.mediaVersion.collectAsState()
     val item = items.getOrNull(pager.currentPage) ?: return
     LaunchedEffect(pager.settledPage) { preload(ctx, items, pager.settledPage) }
-    LaunchedEffect(pager.settledPage) { glide?.cancel(); zoom = 1f; off = Offset.Zero; paused = false; video.pos = 0; video.dur = 0 }
+    LaunchedEffect(pager.settledPage) { zs.reset(); paused = false; video.pos = 0; video.dur = 0 }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         HorizontalPager(pager, Modifier.fillMaxSize().graphicsLayer { translationY = dragY; alpha = 1f - (dragY / 1200f).coerceIn(0f, 0.6f) },
-            userScrollEnabled = zoom <= 1.01f, beyondViewportPageCount = 1) { page ->
+            userScrollEnabled = zs.zoom <= 1.01f, beyondViewportPageCount = 1) { page ->
             val it0 = items[page]
             val current = page == pager.settledPage
             Box(Modifier.fillMaxSize()
+                .zoomGestures(zs, page)
                 .pointerInput(page) {
-                    // two fingers zoom (up to 8x), one finger pans while zoomed; otherwise swiping belongs to the pager
-                    awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false)
-                        glide?.cancel()
-                        val speed = androidx.compose.ui.input.pointer.util.VelocityTracker()
-                        // the slight shake of a tap is not a drag: taking it would cancel the double tap that zooms out
-                        var moved = false
-                        var way = Offset.Zero
-                        do {
-                            val ev = awaitPointerEvent()
-                            val down = ev.changes.count { it.pressed }
-                            way += ev.calculatePan()
-                            if (down >= 2 || way.getDistance() > viewConfiguration.touchSlop) moved = true
-                            if (moved && (down >= 2 || zoom > 1.01f)) {
-                                // the spot between the fingers stays between them
-                                val z = if (down >= 2) (zoom * ev.calculateZoom()).coerceIn(1f, 8f) else zoom
-                                val mid = if (down >= 2) ev.calculateCentroid(useCurrent = false).takeIf { it != Offset.Unspecified }?.minus(Offset(size.width / 2f, size.height / 2f)) ?: Offset.Zero else Offset.Zero
-                                off = if (z > 1f) within(mid - (mid - off) * (z / zoom) + ev.calculatePan(), z, size.width, size.height) else Offset.Zero
-                                zoom = z
-                                ev.changes.forEach { if (it.positionChanged()) it.consume() }
-                            }
-                            if (down == 1) ev.changes.firstOrNull { it.pressed }?.let { speed.addPosition(it.uptimeMillis, it.position) } else if (down > 1) speed.resetTracking()
-                        } while (ev.changes.any { it.pressed })
-                        // let go in the middle of a push: the picture runs on and slows down by itself
-                        if (moved && zoom > 1.01f) {
-                            val v = speed.calculateVelocity(); val w = size.width; val h = size.height
-                            if (kotlin.math.hypot(v.x, v.y) > 100f) glide = scope.launch {
-                                val run = androidx.compose.animation.core.exponentialDecay<Float>(frictionMultiplier = 0.9f)
-                                launch { with(run) { androidx.compose.animation.core.AnimationState(off.x, v.x).animateDecay(this) { val to = within(Offset(value, off.y), zoom, w, h); off = to; if (to.x != value) cancelAnimation() } } }
-                                launch { with(run) { androidx.compose.animation.core.AnimationState(off.y, v.y).animateDecay(this) { val to = within(Offset(off.x, value), zoom, w, h); off = to; if (to.y != value) cancelAnimation() } } }
-                            }
-                        }
-                    }
-                }
-                .pointerInput(page) {
-                    detectVerticalDragGestures(onDragStart = { back?.cancel() }, onDragEnd = { if (dragY > 260f) Nav.pop() else rise() }, onDragCancel = { rise() }) { _, d -> if (zoom <= 1.01f) dragY = (dragY + d).coerceAtLeast(0f) }
+                    detectVerticalDragGestures(onDragStart = { back?.cancel() }, onDragEnd = { if (dragY > 260f) Nav.pop() else rise() }, onDragCancel = { rise() }) { _, d -> if (zs.zoom <= 1.01f) dragY = (dragY + d).coerceAtLeast(0f) }
                 }
                 .pointerInput(page) {
                     detectTapGestures(
                         onTap = { controls = !controls },
-                        onDoubleTap = if (it0.video) null else { at ->
-                            // to the spot that was tapped, or back to the whole picture
-                            val z0 = zoom; val o0 = off; val z1 = if (zoom > 1f) 1f else 2.5f
-                            val spot = at - Offset(size.width / 2f, size.height / 2f)
-                            val o1 = if (z1 == 1f) Offset.Zero else within(spot - spot * z1, z1, size.width, size.height)
-                            glide?.cancel()
-                            glide = scope.launch { androidx.compose.animation.core.animate(0f, 1f, animationSpec = androidx.compose.animation.core.tween(220)) { t, _ -> zoom = z0 + (z1 - z0) * t; off = o0 + (o1 - o0) * t } }
-                        },
+                        onDoubleTap = { at -> zs.flip(at, size.width, size.height) },
                         onLongPress = { if (it0.video) fast = true },
                         onPress = { tryAwaitRelease(); fast = false })
                 }, contentAlignment = Alignment.Center) {
-                val zm = Modifier.fillMaxSize().graphicsLayer { if (current) { scaleX = zoom; scaleY = zoom; translationX = off.x; translationY = off.y } }
+                val zm = Modifier.fillMaxSize().then(if (current) Modifier.zoomed(zs) else Modifier)
                 // older messages may only hold a dead address: the link written in the message still names the video
                 val tt = tiktokId.find(it0.src)?.groupValues?.get(1)
                     ?: it0.msg?.text?.takeIf { _ -> it0.video }?.let { t -> Regex("tiktok\\.com/\\S*?/video/(\\d+)").find(t)?.groupValues?.get(1) }
@@ -487,8 +445,9 @@ fun GalleryScreen(items: List<GalleryItem>, start: Int) {
                 }
             }
         }
-        if (fast) Text("2x ▶▶", color = Color.White, fontSize = 14.sp, modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 64.dp)
-            .clip(CircleShape).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 14.dp, vertical = 6.dp))
+        if (fast) Row(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 64.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("2x", color = Color.White, fontSize = 14.sp); Spacer(Modifier.width(4.dp)); Icon(Icons.Filled.FastForward, null, Modifier.size(18.dp), tint = Color.White)
+        }
         // a tap hides every control, for clean screenshots and recordings
         if (controls) {
             val round = Modifier.clip(CircleShape).background(Color.Black.copy(alpha = 0.45f))

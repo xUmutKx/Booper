@@ -77,6 +77,11 @@ object Voip {
         val on = onScreen && (saver.value != 2 || opened.value)
         io.launch { runCatching { Mobile.callWatch(l.acc, l.id, on) } }
     }
+    /** Asks the other side for a whole picture. */
+    fun freshPicture() {
+        val l = now.value?.takeIf { it.step == Step.ACTIVE && it.seen } ?: return
+        if (onScreen && (saver.value != 2 || opened.value)) io.launch { runCatching { Mobile.callWatch(l.acc, l.id, false); Mobile.callWatch(l.acc, l.id, true) } }
+    }
     /** Follows the connection while the call runs and fits the own picture to it. */
     private fun follow(acc: String, id: String) {
         meter?.cancel(); net.value = null
@@ -116,7 +121,7 @@ object Voip {
     @Volatile private var count = 0
     private val gone = java.util.Collections.synchronizedSet(HashSet<String>())
 
-    private fun busy() = now.value.let { it != null && it.step != Step.ENDED }
+    fun busy() = now.value.let { it != null && it.step != Step.ENDED }
     private fun edit(id: String, f: (Live) -> Live) = now.update { l -> if (l != null && l.id == id && l.step != Step.ENDED) f(l) else l }
 
     /** The WhatsApp chat of the person behind [key] that can be called, null when there is none. */
@@ -199,6 +204,7 @@ object Voip {
                 CallService.show(ctx) // shows how long it lasts
                 watch(); follow(acc, id)
                 sound(acc, id)
+                if (CallRec.wanted) CallRec.start(a.name)
             }
             "seen" -> edit(id) { it.copy(seen = true) }
             "unseen" -> edit(id) { it.copy(seen = false) }
@@ -259,7 +265,7 @@ object Voip {
                 while (on()) {
                     val k = rec.read(b, n, PIECE - n); if (k < 0) break
                     n += k
-                    if (n == PIECE) { n = 0; if (now.value?.muted != true) Mobile.callMic(acc, id, b) }
+                    if (n == PIECE) { n = 0; if (now.value?.muted != true) { CallRec.mic(b); Mobile.callMic(acc, id, b) } }
                 }
             }.onFailure { android.util.Log.w("Booper", "mic", it) }
             runCatching { echo?.release() }; runCatching { rec?.stop() }; runCatching { rec?.release() }
@@ -273,7 +279,7 @@ object Voip {
             runCatching {
                 out!!.play()
                 // a piece that is late or lost is made up by the core before this runs dry (two pieces are waiting here)
-                while (on()) { val b = Mobile.callEar(acc, id, 100) ?: continue; if (b.isNotEmpty()) out.write(b, 0, b.size) }
+                while (on()) { val b = Mobile.callEar(acc, id, 100) ?: continue; if (b.isNotEmpty()) { CallRec.ear(b); out.write(b, 0, b.size) } }
             }.onFailure { android.util.Log.w("Booper", "ear", it) }
             runCatching { out?.stop() }; runCatching { out?.release() }
         }
@@ -286,6 +292,7 @@ object Voip {
         val ran = l.step != Step.RINGING
         if (l.id.isNotEmpty()) gone.add(l.id)
         now.value = l.copy(step = Step.ENDED, why = why, camera = false)
+        CallRec.stop()
         sounding = false; timer?.cancel(); meter?.cancel(); hush()
         if (!ran) return
         runCatching { if (Build.VERSION.SDK_INT >= 31) am.clearCommunicationDevice() else { am.isSpeakerphoneOn = false }; Unit }

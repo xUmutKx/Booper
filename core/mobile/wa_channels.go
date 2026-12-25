@@ -114,6 +114,13 @@ func (a *waAccount) followChannel(link string) (string, error) {
 		return "", err
 	}
 	a.channel(n)
+	// a channel just followed speaks up: the server starts it muted
+	if err := a.client.NewsletterToggleMute(context.Background(), n.ID, false); err == nil {
+		a.mu.Lock()
+		a.chanMute[n.ID.String()] = false
+		a.mu.Unlock()
+		emit("channel", a.id, map[string]any{"chat": jChat{ID: n.ID.String(), Title: n.ThreadMeta.Name.Text, Muted: false, Group: true}})
+	}
 	go a.channelHistory(n.ID, 30)
 	return n.ID.String(), nil
 }
@@ -121,4 +128,25 @@ func (a *waAccount) followChannel(link string) (string, error) {
 func channelCode(link string) string {
 	code := link[strings.Index(link, waChannelLink)+len(waChannelLink):]
 	return strings.TrimSpace(strings.SplitN(strings.SplitN(code, "?", 2)[0], "/", 2)[0])
+}
+
+// ChannelMute switches the sound of a followed channel on or off, in the account itself.
+func ChannelMute(acc, chat string, mute bool) error {
+	a := waEnsure(acc)
+	if err := a.init(); err != nil {
+		return err
+	}
+	jid, err := types.ParseJID(chat)
+	if err != nil {
+		return err
+	}
+	if err = a.client.NewsletterToggleMute(context.Background(), jid, mute); err != nil {
+		return err
+	}
+	a.mu.Lock()
+	if a.chanMute != nil {
+		a.chanMute[chat] = mute
+	}
+	a.mu.Unlock()
+	return nil
 }

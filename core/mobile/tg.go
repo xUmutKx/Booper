@@ -41,6 +41,7 @@ type tgAccount struct {
 	lastIn   map[string]int
 	selfID   int64
 	lastErr  error
+	resting  bool // paused: the next start makes a new client
 	polls    map[int64]*tgPoll
 	liveMsg  map[string]int // chat -> the live location being shared there
 }
@@ -90,10 +91,20 @@ func (a *tgAccount) loadCfg() error {
 	return nil
 }
 
+// isShut tells whether the channel is closed; nothing is ever sent through it.
+func isShut(c chan struct{}) bool {
+	select {
+	case <-c:
+		return true
+	default:
+		return false
+	}
+}
+
 // start runs the MTProto client in the background (idempotent).
 func (a *tgAccount) start() error {
 	a.mu.Lock()
-	if a.client != nil {
+	if a.client != nil && !a.resting {
 		a.mu.Unlock()
 		return nil
 	}
@@ -191,37 +202,61 @@ func (a *tgAccount) start() error {
 	})
 	a.api = a.client.API()
 	a.ctx, a.cancel = context.WithCancel(context.Background())
-	a.ready = make(chan struct{})
+	// who waits for the connection goes on waiting for the new one
+	if a.ready == nil || isShut(a.ready) {
+		a.ready = make(chan struct{})
+	}
 	ready := a.ready
+	a.resting = false
 	client, runCtx := a.client, a.ctx
 	a.mu.Unlock()
 	go func() {
-		for {
-			err := client.Run(runCtx, func(ctx context.Context) error {
-				close(ready)
-				st, err := client.Auth().Status(ctx)
-				if err != nil {
-					return err
-				}
-				if st.Authorized {
-					a.onAuthorized(ctx)
-				} else {
-					state(a.id, false, "Login required", "")
-				}
-				<-ctx.Done()
-				return ctx.Err()
-			})
-			if runCtx.Err() != nil {
-				return
-			}
-			a.lastErr = err
-			fail(a.id, "telegram", err)
-			time.Sleep(5 * time.Second)
+		err := client.Run(runCtx, func(ctx context.Context) error {
 			a.mu.Lock()
-			a.ready = make(chan struct{})
-			ready = a.ready
+			if a.client == client && !isShut(ready) {
+				close(ready)
+			}
 			a.mu.Unlock()
+			st, err := client.Auth().Status(ctx)
+			if err != nil {
+				return err
+			}
+			if st.Authorized {
+				a.onAuthorized(ctx)
+			} else {
+				state(a.id, false, "Login required", "")
+			}
+			<-ctx.Done()
+			return ctx.Err()
+		})
+		if runCtx.Err() != nil {
+			return
 		}
+		if err == nil {
+			err = fmt.Errorf("connection closed")
+		}
+		a.mu.Lock()
+		if a.client != client {
+			a.mu.Unlock()
+			return
+		}
+		a.lastErr = err
+		if isShut(a.ready) {
+			a.ready = make(chan struct{})
+		}
+		a.mu.Unlock()
+		fail(a.id, "telegram", err)
+		time.Sleep(5 * time.Second)
+		// a client that has run once is closed for good: the next connection needs a new one
+		a.mu.Lock()
+		if runCtx.Err() != nil || a.client != client {
+			a.mu.Unlock()
+			return
+		}
+		a.cancel()
+		a.resting = true
+		a.mu.Unlock()
+		_ = a.start()
 	}()
 	return nil
 }
@@ -864,6 +899,9 @@ func randID() int64 {
 	return int64(binary.LittleEndian.Uint64(b[:]) >> 1)
 }
 
+// tgTries keeps the numbers of texts whose sending did not come to an end.
+var tgTries sync.Map
+
 func (a *tgAccount) sendText(chat, text, replyTo string) (string, error) {
 	if err := a.waitReady(); err != nil {
 		return "", err
@@ -872,15 +910,32 @@ func (a *tgAccount) sendText(chat, text, replyTo string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	req := &tg.MessagesSendMessageRequest{Peer: peer, Message: text, RandomID: randID()}
+	// The same message tried again carries the same number: Telegram then does not deliver it twice.
+	try := a.id + "\x00" + chat + "\x00" + replyTo + "\x00" + text
+	rnd := randID()
+	if old, ok := tgTries.LoadAndDelete(try); ok {
+		rnd = old.(int64)
+	}
+	req := &tg.MessagesSendMessageRequest{Peer: peer, Message: text, RandomID: rnd}
 	if e := a.tagged(chat, text); len(e) > 0 {
 		req.SetEntities(e)
 	}
 	if id, err := strconv.Atoi(replyTo); err == nil && id > 0 {
 		req.SetReplyTo(&tg.InputReplyToMessage{ReplyToMsgID: id})
 	}
-	upd, err := a.api.MessagesSendMessage(a.ctx, req)
+	a.mu.Lock()
+	api, base := a.api, a.ctx
+	a.mu.Unlock()
+	ctx, stop := context.WithTimeout(base, 40*time.Second)
+	defer stop()
+	upd, err := api.MessagesSendMessage(ctx, req)
+	if tgerr.Is(err, "RANDOM_ID_DUPLICATE") {
+		// it had arrived the first time, only the answer was lost
+		go a.history(chat, 20)
+		return "", nil
+	}
 	if err != nil {
+		tgTries.Store(try, rnd)
 		return "", err
 	}
 	// In groups and channels the answer is a list of updates, not the short form. The message has to be
@@ -1028,6 +1083,16 @@ func (a *tgAccount) react(chat, msgID, emoji string) {
 	}
 	_, err = a.api.MessagesSendReaction(a.ctx, &tg.MessagesSendReactionRequest{Peer: peer, MsgID: id, Reaction: []tg.ReactionClass{&tg.ReactionEmoji{Emoticon: emoji}}})
 	fail(a.id, "react", err)
+}
+
+// pause ends the connection; the old client stays in place for whoever still holds it.
+func (a *tgAccount) pause() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.client != nil && !a.resting {
+		a.cancel()
+		a.resting = true
+	}
 }
 
 func (a *tgAccount) logout() {

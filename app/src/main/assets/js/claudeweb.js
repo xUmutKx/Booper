@@ -66,10 +66,12 @@ Object.assign(B.A, {
     }
     listed = out.sort((a, b) => a.at < b.at ? 1 : -1);
   };
-  const relist = () => { if (location.pathname.startsWith('/login')) return; list().catch(e => console.log('[booper] claude orgs ' + e)); };
+  // the empty page (Engine.bare) shows nothing of the account: signed in until claude.ai says otherwise
+  let out = false;
+  const relist = () => { if (location.pathname.startsWith('/login')) return; list().catch(e => { out = /^Error: 40[13]/.test(String(e)); console.log('[booper] claude orgs ' + e); }); };
   setTimeout(relist, 2500); setInterval(relist, 120000);
   const pageIn = B.A.loggedIn, pageChats = B.A.chats, pageOpen = B.A.open;
-  B.A.loggedIn = () => pageIn.call(B.A) || !!(orgs && orgs.length);
+  B.A.loggedIn = () => pageIn.call(B.A) || !!(orgs && orgs.length) || (location.pathname === '/robots.txt' && !out);
   B.A.chats = () => {
     const rows = pageChats.call(B.A), have = new Set(rows.map(r => r.id));
     return rows.concat(listed.filter(c => !have.has(c.id)).map(c => ({ id: c.id, title: c.title, preview: '', ts: Date.parse(c.at) || 0, time: '', unread: 0, avatar: '', muted: false })));

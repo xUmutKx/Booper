@@ -20,6 +20,7 @@ import app.booper.data.Prefs
 import app.booper.data.Store
 import app.booper.engine.Engine
 import app.booper.engine.Notifier
+import app.booper.engine.Rest
 import app.booper.ui.MailStore
 import app.booper.ui.MainActivity
 
@@ -85,18 +86,18 @@ class SyncService : Service() {
         // the service stays in the foreground for as long as it runs: without that Android freezes the app within minutes,
         // unless the system holds on to the app because of its notification access
         val quiet = QuietKeep.works(this)
-        if (!quiet || intent?.getBooleanExtra("fg", false) == true) goForeground()
+        if ((!quiet && !Rest.all) || intent?.getBooleanExtra("fg", false) == true) goForeground()
         if (quiet) { h.removeCallbacks(retry); ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
         stayAwake()
         Engine.startAll()
         Engine.wakeWeb(25_000)
-        scheduleWake(this)
+        if (!Rest.all) scheduleWake(this)
         app.booper.engine.Updater.check()
         app.booper.engine.MailWatch.start()
         app.booper.engine.AutoBackup.check()
         app.booper.engine.Past.keep()
         app.booper.engine.Nudge.check()
-        return START_STICKY
+        return if (Rest.all) START_NOT_STICKY else START_STICKY
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) { MainActivity.sessionUnlocked = false; super.onTaskRemoved(rootIntent) }
@@ -110,14 +111,16 @@ class SyncService : Service() {
     companion object {
         private fun wakeIntent(c: Context) = PendingIntent.getBroadcast(c, 4242, Intent(c, BootReceiver::class.java).setAction("app.booper.KEEPALIVE"),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        /** Every 15 minutes, also while the phone dozes: starts the service again if the system killed it. */
+        /** Every 9 minutes (Android allows no less while it dozes), also while the phone dozes: starts the service again if the system killed it. */
         fun scheduleWake(c: Context) = runCatching {
-            c.getSystemService(AlarmManager::class.java).setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + 15 * 60_000L, wakeIntent(c))
+            c.getSystemService(AlarmManager::class.java).setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + 9 * 60_000L, wakeIntent(c))
         }
         fun start(c: Context) {
             // a live location runs in the service also when background sync is off
-            if ((!Prefs.v.backgroundSync && app.booper.engine.Native.sharing.isEmpty() && !app.booper.engine.AiQueue.busy) || Store.accounts.value.isEmpty()) return
-            scheduleWake(c)
+            if ((!Prefs.v.backgroundSync && app.booper.engine.Native.sharing.isEmpty() && !app.booper.engine.AiQueue.busy) || Store.accounts.value.isEmpty() || Rest.noService()) return
+            // only while Booper is open: a plain service does, there is nothing to hold on to afterwards
+            if (Rest.all && Engine.front.value > 0 && app.booper.engine.Native.sharing.isEmpty() && !app.booper.engine.AiQueue.busy) { runCatching { c.startService(Intent(c, SyncService::class.java)) }; return }
+            if (!Rest.all) scheduleWake(c)
             if (QuietKeep.works(c) && runCatching { c.startService(Intent(c, SyncService::class.java)) }.getOrNull() != null) return
             runCatching { androidx.core.content.ContextCompat.startForegroundService(c, Intent(c, SyncService::class.java).putExtra("fg", true)) }
         }
@@ -130,6 +133,7 @@ class SyncService : Service() {
 
 class ActionReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
+        Rest.wake()
         Engine.startAll()
         when (i.action) {
             REPLY -> {
@@ -215,5 +219,5 @@ class ActionReceiver : BroadcastReceiver() {
 }
 
 class BootReceiver : BroadcastReceiver() {
-    override fun onReceive(c: Context, i: Intent) { SyncService.start(c); runCatching { Engine.startAll(); app.booper.engine.Streak.tick() } }
+    override fun onReceive(c: Context, i: Intent) { if (Rest.all) return; SyncService.start(c); runCatching { Engine.startAll(); app.booper.engine.Streak.tick() } }
 }

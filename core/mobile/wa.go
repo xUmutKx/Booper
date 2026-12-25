@@ -58,6 +58,8 @@ type waAccount struct {
 	rows     []waRow
 	rowTimer *time.Timer
 	crowds   map[string]waCrowd // group -> its members
+	probing  bool
+	probed   time.Time
 }
 
 func waEnsure(acc string) *waAccount {
@@ -69,6 +71,32 @@ func waEnsure(acc string) *waAccount {
 	a := &waAccount{id: acc, senders: map[string]types.JID{}, last: map[string][2]string{}, avatars: map[string]bool{}, lidPN: map[string]types.JID{}, lidName: map[string]string{}, aliased: map[string]bool{}, learned: map[string]bool{}, oldest: map[string]types.MessageInfo{}}
 	wa[acc] = a
 	return a
+}
+
+// probe asks a connection that looks alive for an answer. While the phone slept it may have died without a word, and
+// then neither messages nor calls arrive until somebody notices.
+func (a *waAccount) probe() {
+	a.mu.Lock()
+	if a.probing || time.Since(a.probed) < 20*time.Second {
+		a.mu.Unlock()
+		return
+	}
+	a.probing = true
+	a.mu.Unlock()
+	defer func() {
+		a.mu.Lock()
+		a.probing, a.probed = false, time.Now()
+		a.mu.Unlock()
+	}()
+	for i := 0; i < 2; i++ {
+		ctx, stop := context.WithTimeout(context.Background(), 15*time.Second)
+		ok, _ := a.client.DangerousInternals().SendKeepAlive(ctx)
+		stop()
+		if ok || !a.client.IsConnected() {
+			return
+		}
+	}
+	a.client.ResetConnection()
 }
 
 func (a *waAccount) dbPath() string { return filepath.Join(dataDir, "wa_"+safe(a.id)+".db") }
@@ -115,6 +143,7 @@ func (a *waAccount) connect() error {
 		return nil
 	}
 	if a.client.IsConnected() {
+		a.probe()
 		return nil
 	}
 	state(a.id, true, "Connecting…", "")
@@ -431,6 +460,15 @@ func (a *waAccount) handle(evt any) {
 		if e.IsUnavailable && e.UnavailableType == events.UnavailableTypeViewOnce {
 			chat := a.canon(e.Info.Chat, e.Info.SenderAlt).String()
 			m := jMsg{ID: e.Info.ID, Out: e.Info.IsFromMe, Text: "vo:pending", VO: true, Time: hm(e.Info.Timestamp), Date: dmy(e.Info.Timestamp), TS: e.Info.Timestamp.UnixMilli()}
+			// whose it is is known even when what is in it is not
+			if e.Info.IsGroup && !e.Info.IsFromMe {
+				a.learnGroup(e.Info.Chat)
+				m.Sender = a.senderName(e.Info.Sender, e.Info.SenderAlt, e.Info.PushName)
+				a.senderAvatarLater(e.Info.Sender, m.Sender)
+			}
+			a.mu.Lock()
+			a.senders[e.Info.ID] = e.Info.Sender
+			a.mu.Unlock()
 			emit("message", a.id, map[string]any{"chat": chat, "msg": m})
 		}
 	case *events.CallOffer:
@@ -593,7 +631,7 @@ func (a *waAccount) chatName(jid types.JID, pushName string, fromMe bool) string
 			a.learnParticipants(info)
 			return info.Name
 		}
-		return jid.User
+		return "" // not its id: that would be read as somebody's hidden number
 	}
 	// a hidden id is not a phone number: the person behind it is looked up first
 	if jid.Server == types.HiddenUserServer {

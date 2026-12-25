@@ -1,5 +1,6 @@
 package app.booper.ui
 
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.outlined.TravelExplore
@@ -145,26 +146,21 @@ internal object AiInbox {
     var show: Boolean
         get() = held ?: aiPrefs().getBoolean("aiInbox", false)
         set(v) { held = v; aiPrefs().edit().putBoolean("aiInbox", v).apply() }
+    private var pinned by mutableStateOf<Set<String>?>(null)
+    /** Single conversations that stand in the inbox although the others stay on their own screens. */
+    var kept: Set<String>
+        get() = pinned ?: aiPrefs().getStringSet("kept", emptySet()).orEmpty().toSet()
+        set(v) { pinned = v; aiPrefs().edit().putStringSet("kept", v).apply() }
+    private fun path(kind: String, id: String) = if (kind == "code") "/code/session_" + id.removePrefix("cse_").removePrefix("session_") else "/chat/$id"
+    fun inInbox(acc: String, kind: String, id: String) = "$acc|${path(kind, id)}" in kept
+    fun listed(acc: String, id: String) = show || inInbox(acc, "code", id) || ClaudeJoin.of(acc, "code", id)?.let { inInbox(it.acc, "code", it.id) } == true
+    fun flip(acc: String, kind: String, id: String, title: String) {
+        val key = "$acc|${path(kind, id)}"
+        if (key in kept) { kept = kept - key; return }
+        kept = kept + key
+        if (Store.chat(key) == null) Store.addChat(app.booper.data.Chat(acc, path(kind, id), title.ifBlank { "Claude" }, "", "", 0, null, false, false, System.currentTimeMillis()))
+    }
     fun away(accountId: String): Boolean = !show && Store.account(accountId)?.network?.let { it.kind == app.booper.data.Kind.AI || it in aiSites } == true
-    fun away(c: app.booper.data.Chat): Boolean = c.key !in put && away(c.accountId)
-
-    /** Single conversations put into the inbox by hand, each with the title it had then. */
-    var put by mutableStateOf<Map<String, String>>(runCatching { org.json.JSONObject(aiPrefs().getString("aiPut", "{}")!!).let { o -> o.keys().asSequence().associateWith { o.getString(it) } } }.getOrDefault(emptyMap()))
-        private set
-    private fun keep(m: Map<String, String>) { put = m; aiPrefs().edit().putString("aiPut", org.json.JSONObject(m as Map<*, *>).toString()).apply() }
-    /** The key a Claude conversation has in the inbox; a Code session is known under two forms of its id. */
-    fun claudeKey(accId: String, kind: String, id: String): String {
-        val forms = if (kind == "chat") listOf("/chat/$id") else listOf("/code/$id", "/code/session_" + id.substringAfter('_'), "/code/cse_" + id.substringAfter('_'))
-        return forms.map { "$accId|$it" }.firstOrNull { Store.chat(it) != null || it in put } ?: "$accId|${forms.first()}"
-    }
-    fun toggle(key: String, title: String) {
-        if (key in put) keep(put - key) else { keep(put + (key to title)); restore() }
-    }
-    /** A conversation put into the inbox is there even when the account's own list does not hold it. */
-    fun restore() = put.forEach { (key, title) ->
-        val acc = key.substringBefore('|')
-        if (Store.account(acc) != null && Store.chat(key) == null) Store.addChat(app.booper.data.Chat(acc, key.substringAfter('|'), title.ifBlank { "Claude" }, "", "", 0, null, false, false, System.currentTimeMillis()))
-    }
 }
 fun aiScreen(n: Network, accId: String): Screen = if (n == Network.CLAUDE_WEB) Screen.Claude(accId) else Screen.Ai(accId)
 fun aiHome(n: Network, accId: String): Screen { aiPrefs().edit().putString("aiLast_${n.id}", accId).apply(); return aiScreen(n, accId) }
@@ -175,8 +171,9 @@ internal class AiLook(val bubbles: Boolean, val back: Color, val ink: Color, val
 @Composable
 internal fun aiLook(me: Boolean): AiLook {
     val s by Prefs.s.collectAsState()
+    if (app.booper.data.Extra.flag("glass")) return AiLook(false, Color.Transparent, Color.White, RoundedCornerShape(22.dp))
     return if (s.aiBubbles) AiLook(true, (if (me) s.bubbleOut else s.bubbleIn).color(), (if (me) s.bubbleOutText else s.bubbleInText).color(), RoundedCornerShape(s.bubbleRadius.dp))
-    else AiLook(false, if (me) Color(0xFF1B1B1B) else Color.Transparent, Color.White, RoundedCornerShape(22.dp))
+    else AiLook(false, if (app.booper.data.Extra.flag("ai_bg")) Color.Black.copy(alpha = 0.6f) else Color.Black, Color.White, RoundedCornerShape(22.dp))
 }
 /** The words around the bubbles are white: a light background would swallow them. */
 @Composable
@@ -184,7 +181,17 @@ internal fun aiBack(): Color { val s by Prefs.s.collectAsState(); return if (!s.
 @Composable
 internal fun AiAnswer(text: String) {
     val look = aiLook(false)
-    if (look.bubbles) Box(Modifier.fillMaxWidth(0.94f).clip(look.shape).background(look.back).padding(horizontal = 14.dp, vertical = 10.dp)) { MarkdownText(text, color = look.ink) } else MarkdownText(text)
+    Box(Modifier.fillMaxWidth(if (look.bubbles) 0.94f else 1f).clip(look.shape).background(look.back).aiEdge(look).padding(horizontal = 14.dp, vertical = 10.dp)) { MarkdownText(text, color = look.ink) }
+}
+
+/** A black bubble on black is told apart by its thin edge. */
+@Composable
+internal fun Modifier.aiEdge(look: AiLook): Modifier = if (look.bubbles) this else if (app.booper.data.Extra.flag("glass")) glassEdge(look.shape) else border(1.dp, Color(0xFF2A2A2A), look.shape)
+
+@Composable
+internal fun Modifier.aiAnimation(): Modifier {
+    val kind = Prefs.s.collectAsState().value.bgAnim
+    return if (app.booper.data.Extra.flag("ai_bg")) bgAnimation(if (kind == 0) 7 else kind) else this
 }
 
 /** One tap: the account used last, or the sign-in when there is none yet. */
@@ -386,6 +393,8 @@ fun AiTalkScreen(accId: String, id: String, title: String, path: String = "", te
     val app = remember(accId) { PageAi.of(accId) }
     val t = remember(accId, id, path, temp, no) { app.talk(id, title, path, temp, no) }
     val ctx = LocalContext.current; val scope = rememberCoroutineScope()
+    val keys = remember { androidx.compose.ui.focus.FocusRequester() }
+    androidx.compose.runtime.LaunchedEffect(Unit) { if (id.isEmpty()) { kotlinx.coroutines.delay(350); runCatching { keys.requestFocus() } } }
     DisposableEffect(t) { t.open(); if (chatKey.isNotEmpty()) Engine.seen(chatKey); onDispose { t.close() } }
     val draft = if (temp) "" else "ai|$accId|" + id.ifEmpty { "new$path" }
     var text by rememberSaveable(id, path, no) { mutableStateOf(if (draft.isEmpty()) "" else AiDrafts.text(draft)) }
@@ -412,7 +421,7 @@ fun AiTalkScreen(accId: String, id: String, title: String, path: String = "", te
                 Text(if (temp) L("Not kept, gone when you leave") else app.name, color = Dim, fontSize = 12.sp, maxLines = 1)
             }
             // only a chat that has not begun can be made a temporary one
-            if (t.fresh && id.isEmpty() && path.isEmpty()) Round(Icons.Outlined.VisibilityOff, L("Temporary chat"), temp) { Nav.replace(Screen.AiTalk(accId, "", "", temp = !temp)) }
+            if (t.fresh && id.isEmpty() && path.isEmpty()) Round(Icons.Outlined.VisibilityOff, L("Temporary chat"), temp) { Nav.push(Screen.PrivateAsk) }
             if (!t.fresh) Round(Icons.Outlined.Edit, L("New chat")) { Nav.replace(Screen.AiTalk(accId, "", "", temp = false)) }
             if (t.id.isNotEmpty() && !temp) Round(Icons.Outlined.MoreVert, L("Info")) { sheet = "row" }
         }
@@ -422,7 +431,7 @@ fun AiTalkScreen(accId: String, id: String, title: String, path: String = "", te
             val shown = t.items
             val toEnd = stickToEnd(list, listOf(shown.size, shown.lastOrNull(), t.working))
             sent = toEnd
-            LazyColumn(Modifier.fillMaxSize(), state = list, reverseLayout = true, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            LazyColumn(Modifier.fillMaxSize().aiAnimation(), state = list, reverseLayout = true, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 if (t.working && shown.lastOrNull()?.let { it.me || (it.text.isBlank() && it.images.isEmpty()) } != false) item(key = "doing") { Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp); Spacer(Modifier.width(12.dp)); Text(L("Thinking…"), color = Dim, fontSize = 14.5.sp) } }
                 items(shown.indices.reversed().toList(), key = { it }) { i -> shown.getOrNull(i)?.let { TurnView(t, it) { q -> text = quoted(q, text) } } }
                 if (app.gem && t.id.isNotEmpty() && shown.size >= 8) item(key = "older") { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { TextButton({ t.older() }, enabled = !t.loading && !t.working) { Text(L("Earlier messages"), color = Dim) } } }
@@ -433,13 +442,14 @@ fun AiTalkScreen(accId: String, id: String, title: String, path: String = "", te
             val away by remember { derivedStateOf { list.firstVisibleItemIndex > 1 } }
             if (away) Box(Modifier.align(Alignment.BottomCenter).padding(8.dp)) { Round(Icons.Outlined.ArrowDownward, L("To the end")) { scope.launch { list.animateScrollToItem(0) } } }
         }
+        AiPickBar { l -> text = l.joinToString("") { quoted(it, "") } + text }
         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).clip(RoundedCornerShape(28.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(28.dp)).padding(8.dp)) {
             if (files.isNotEmpty() || t.tool.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (t.tool.isNotEmpty()) Chip(t.tool) { t.tool = "" }
-                files.toList().forEach { f -> FileThumb(f, 72) { files.remove(f) } }
+                files.toList().forEach { f -> FileThumb(f, 72, remove = { files.remove(f) }, all = files.toList()) }
             }
             PasteTarget({ u, _ -> attach(listOf(u)) }, Modifier.fillMaxWidth()) {
-                BasicTextField(text, { text = it }, Modifier.fillMaxWidth().heightIn(min = 26.dp, max = 190.dp).padding(horizontal = 12.dp, vertical = 8.dp), textStyle = TextStyle(color = Color.White, fontSize = 16.5.sp, lineHeight = 22.sp), cursorBrush = SolidColor(Color.White),
+                BasicTextField(text, { text = it }, Modifier.focusRequester(keys).fillMaxWidth().heightIn(min = 26.dp, max = 190.dp).padding(horizontal = 12.dp, vertical = 8.dp), textStyle = TextStyle(color = Color.White, fontSize = 16.5.sp, lineHeight = 22.sp), cursorBrush = SolidColor(Color.White),
                     decorationBox = { inner -> Box { if (text.isEmpty()) Text(L("Ask %s").format(app.name), color = Dim, fontSize = 16.5.sp); inner() } })
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -449,7 +459,7 @@ fun AiTalkScreen(accId: String, id: String, title: String, path: String = "", te
                     Icon(Icons.Outlined.Tune, null, Modifier.size(17.dp), tint = Dim); Spacer(Modifier.width(8.dp)); Text(on?.name ?: L("Model"), color = Color.White, fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 } }
                 val can = (text.isNotBlank() || files.isNotEmpty()) && !t.working && !t.loading
-                if (t.working) Round(Icons.Outlined.Stop, L("Stop"), true) { t.stop() }
+                if (t.working) StopTwice { t.stop() }
                 if (!t.working || text.isNotBlank()) Box(Modifier.size(44.dp).clip(CircleShape).background(if (can) Color.White else Color(0xFF1E1E1E)).combinedClickable(onLongClick = { later = true }) {
                     if (can && t.send(text.trim(), files.toList())) { text = ""; files.clear(); sent(); scope.launch { list.scrollToItem(0) } }
                 }, contentAlignment = Alignment.Center) { Icon(Icons.Outlined.ArrowUpward, L("Send"), tint = if (can) Color.Black else Dim) }
@@ -503,11 +513,11 @@ private fun TurnView(t: AiTalk, x: AiTurn, quote: (String) -> Unit) {
         val own by produceState(emptyList<ClaudeFile>(), x.text, x.files) { value = withContext(Dispatchers.IO) { app.booper.engine.AiSent.of(t.app.accId, x.text, x.files) } }
         val shownFiles = if (x.images.isEmpty()) own else own.filter { !it.mime.startsWith("image/") }
         if (shownFiles.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { shownFiles.forEach { f -> FileThumb(f, 108) } }
-        AiHold(x.text, t.app.accId + "|ai", quote, Modifier.widthIn(max = 320.dp).clip(look.shape).background(look.back).graphicsLayer { alpha = if (x.waiting) 0.6f else 1f }.padding(horizontal = 16.dp, vertical = 11.dp)) {
+        AiHold(x.text, t.app.accId + "|ai", quote, Modifier.widthIn(max = 320.dp).clip(look.shape).background(look.back).aiEdge(look).graphicsLayer { alpha = if (x.waiting) 0.6f else 1f }.padding(horizontal = 16.dp, vertical = 11.dp)) {
             x.files.filter { n -> own.none { it.name == n } }.forEach { f -> Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Outlined.Description, null, Modifier.size(15.dp), tint = Dim); Spacer(Modifier.width(6.dp)); Text(f, color = Dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) } }
-            var all by remember(x.id) { mutableStateOf(false) }
-            if (x.text.isNotBlank()) Text(x.text, color = look.ink, fontSize = 16.sp, lineHeight = 22.sp, maxLines = if (all) Int.MAX_VALUE else 14, overflow = TextOverflow.Ellipsis)
-            if (!all && (x.text.length > 700 || x.text.count { it == '\n' } > 13)) Text(L("Show more"), Modifier.clickable { all = true }.padding(top = 6.dp), color = Dim, fontSize = 14.sp)
+            var all by remember(x.id) { mutableStateOf(false) }; var cut by remember(x.id) { mutableStateOf(false) }
+            if (x.text.isNotBlank()) Text(x.text, color = look.ink, fontSize = 16.sp, lineHeight = 22.sp, maxLines = if (all) Int.MAX_VALUE else 14, overflow = TextOverflow.Ellipsis, onTextLayout = { if (!all) cut = it.hasVisualOverflow })
+            if (!all && cut) Text(L("Show more"), Modifier.clickable { all = true }.padding(top = 6.dp), color = Dim, fontSize = 14.sp)
         }
         if (x.failed) Row(verticalAlignment = Alignment.CenterVertically) { Text(L("Not sent"), color = Bad, fontSize = 13.sp); if (x.files.isEmpty()) TextButton({ t.again(x) }) { Text(L("Try again"), color = Color.White) } }
     } else Column(Modifier.fillMaxWidth()) {
@@ -528,4 +538,15 @@ private fun toolIcon(n: String): ImageVector = n.lowercase().let { s ->
         "learn" in s || "öğren" in s -> Icons.Outlined.School
         else -> Icons.Outlined.AutoAwesome
     }
+}
+
+/** Stops only on a second tap soon after the first: one that slipped would throw away the answer. */
+@Composable
+internal fun StopTwice(stop: () -> Unit) {
+    var armed by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(armed) { if (armed) { kotlinx.coroutines.delay(2500); armed = false } }
+    val ctx = LocalContext.current
+    Box(Modifier.size(44.dp).clip(CircleShape).background(if (armed) Color(0xFFE5484D) else Card).border(1.dp, Line, CircleShape).clickable {
+        if (armed) { armed = false; stop() } else { armed = true; android.widget.Toast.makeText(ctx, L("Tap again to stop"), android.widget.Toast.LENGTH_SHORT).show() }
+    }, contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Stop, L("Stop"), tint = Color.White) }
 }

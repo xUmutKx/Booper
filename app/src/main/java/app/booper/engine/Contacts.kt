@@ -26,7 +26,17 @@ object Contacts {
         val phone = lids[d]
         // phone numbers reach 13 digits, hidden ids are longer
         if (phone == null && !lid && d.length < 14) return s
-        return if (phone != null) name("+$phone") else app.booper.ui.L("Unknown number")
+        return if (phone != null) name("+$phone") else hidden(d)
+    }
+
+    /** Somebody whose number WhatsApp does not tell: the end of their id keeps them apart. */
+    private fun hidden(d: String) = app.booper.ui.L("Hidden number") + " ·" + d.takeLast(4)
+    /** A title that says nothing about who or what it is; such a one is asked for again. */
+    fun unnamed(title: String, id: String): Boolean {
+        val t = title.trim()
+        if (t.isEmpty() || t == id || t == id.substringBefore('@') || t == "Unknown number" || t == "Bilinmeyen numara") return true
+        if (t.startsWith(app.booper.ui.L("Hidden number")) || t.endsWith("@lid") || t.endsWith("@g.us")) return true
+        return t.removePrefix("+").let { it.length >= 14 && it.all { c -> c.isDigit() } }
     }
 
     private fun key(n: String): String = n.filter { it.isDigit() }.takeLast(10)

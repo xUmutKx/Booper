@@ -81,7 +81,10 @@ class PageAi private constructor(val accId: String) {
         Engine.eval(acc, code) { d.complete(it) }
         return withTimeoutOrNull(8000) { d.await() }?.takeIf { it != "null" }?.let { r -> runCatching { JSONTokener(r).nextValue() as? String }.getOrNull() ?: r }
     }
+    /** Holds while the page is closed because Booper is out of sight. */
+    internal suspend fun ready0() { Store.account(accId)?.let { Rest.until(it.network.id) } }
     internal suspend fun ready() {
+        Store.account(accId)?.let { Rest.until(it.network.id) }
         val ok = withTimeoutOrNull(40_000) {
             while (js("(function(){if(window.__booperOld||!/^(chatgpt\\.com|gemini\\.google\\.com)$/.test(location.hostname)||!document.body||document.readyState==='loading'||!window.BooperNative)return '';if(!window.__bai){\n$bridge\n}return 'y'})()") != "y") delay(400)
             true
@@ -351,6 +354,7 @@ class AiTalk(val app: PageAi, id0: String, title0: String, private val path: Str
             while (true) {
                 delay(if (System.currentTimeMillis() - begun < 30_000) 350 else 700)
                 // with Booper out of sight the page would be put to sleep in the middle of the answer
+                Rest.answering(); app.ready0()
                 if (Engine.front.value <= 0) Engine.wakeWeb(60_000)
                 val s = app.snap(2)
                 if (s == null) { if (++gone > 40) throw IOException(L("The page did not answer")); app.ready(); continue }

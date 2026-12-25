@@ -194,12 +194,7 @@ private fun PdfPages(f: File) {
 }
 
 @Composable
-private fun Picture(f: File) {
-    var scale by remember { mutableFloatStateOf(1f) }; var x by remember { mutableFloatStateOf(0f) }; var y by remember { mutableFloatStateOf(0f) }
-    val t = rememberTransformableState { z, p, _ -> scale = (scale * z).coerceIn(1f, 8f); if (scale == 1f) { x = 0f; y = 0f } else { x += p.x; y += p.y } }
-    coil.compose.AsyncImage(f, null, Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures(onDoubleTap = { if (scale > 1f) { scale = 1f; x = 0f; y = 0f } else scale = 2.5f }) }.transformable(t)
-        .graphicsLayer { scaleX = scale; scaleY = scale; translationX = x; translationY = y }, contentScale = ContentScale.Fit)
-}
+private fun Picture(f: File) = ZoomPicture(f, rememberZoom())
 
 private class Packed(val path: String, val size: Long)
 

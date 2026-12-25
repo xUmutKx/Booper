@@ -1,5 +1,6 @@
 package app.booper.ui
 
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -45,13 +46,23 @@ private fun ink(rgb: Long, a: Float) = Color(0xFF000000 or rgb).copy(alpha = a.c
 internal fun DrawScope.stars(ph: Float) {
     for (i in 0 until 90) {
         val tw = 0.5f + 0.5f * sin(ph * TURN * (2 + i % 3) + i * 2.4f)
-        drawCircle(ink(0xFFFFFF, (0.15f + 0.5f * rnd(i + 3)) * (0.35f + 0.65f * tw)), (0.5f + rnd(i + 7) * 0.8f) * density, Offset(rnd(i) * size.width, rnd(i + 999) * size.height))
+        drawCircle(ink(0xFFFFFF, (0.2f + 0.65f * rnd(i + 3)) * (0.2f + 0.8f * tw)), (0.5f + rnd(i + 7) * 0.8f) * density, Offset(rnd(i) * size.width, rnd(i + 999) * size.height))
     }
     for (i in 0 until 9) {
         val x = rnd(i + 501) * size.width; val y = rnd(i + 777) * size.height
         val tw = (0.5f + 0.5f * sin(ph * TURN * (1 + i % 3) + i * 1.9f)).pow(3); val l = (3 + 6 * tw) * density
-        drawLine(ink(0xFFF4E0, 0.15f + 0.7f * tw), Offset(x - l, y), Offset(x + l, y), 0.8f * density)
-        drawLine(ink(0xFFF4E0, 0.15f + 0.7f * tw), Offset(x, y - l), Offset(x, y + l), 0.8f * density)
+        // a sharp four-pointed star, turned to stand on the slant
+        val w = l * 0.2f; val d = 0.7071f
+        val star = Path().apply {
+            for (k in 0 until 8) {
+                val r = if (k % 2 == 0) l * 0.85f else w
+                val c = if (k % 2 == 0) floatArrayOf(d, -d, -d, d)[k / 2] else floatArrayOf(0f, -1f, 0f, 1f)[k / 2]
+                val sn = if (k % 2 == 0) floatArrayOf(d, d, -d, -d)[k / 2] else floatArrayOf(1f, 0f, -1f, 0f)[k / 2]
+                if (k == 0) moveTo(x + c * r, y + sn * r) else lineTo(x + c * r, y + sn * r)
+            }
+            close()
+        }
+        drawPath(star, ink(0xFFF4E0, 0.15f + 0.7f * tw))
     }
 }
 
@@ -166,10 +177,10 @@ internal fun Modifier.blackHole(speed: Float = 1f, light: Float = 1f, tint: Long
         // it goes on from where it was when the speed is changed
         val from = sec.floatValue; val start = withFrameNanos { it }; var last = 0L; var n = 0
         while (true) {
-            // about twenty a second is enough for something this slow
+            // each one is worked out on the processor: twenty a second, ten while the phone is warm or saving
             val now = withFrameNanos { it }
-            if (now - last < 45_000_000) continue
-            last = now; val t = from + (now - start) / 1e9 * (0.5 * speed)
+            if (now - last < (if (sparing(ctx)) 100_000_000 else 50_000_000) || shown != null && tooWarm(ctx)) continue
+            last = now; val t = from + (now - start) / 1e9 * (0.625 * 1.3 * speed)
             val b = two[n++ % 2]
             withContext(Dispatchers.Default) { Hole.draw(t, grown, b) }
             shown = b.asImageBitmap(); sec.floatValue = t.toFloat()
@@ -177,9 +188,10 @@ internal fun Modifier.blackHole(speed: Float = 1f, light: Float = 1f, tint: Long
     }
     return drawBehind {
         val t = sec.floatValue
-        stars(t / 14f % 1f)
+        stars(t / 4f % 1f)
         val w = size.width; val high = w * TALL / WIDE
         // on a low screen, as in a preview, the middle of it is what is seen
+        // on a low screen, as in a preview or above the keyboard, the middle of it is what is seen
         val top = (size.height * 0.5f - w * 1.02f).coerceIn(-w * 0.6f, 0f)
         shown?.let { drawImage(it, dstOffset = IntOffset(0, top.toInt()), dstSize = IntSize(w.toInt(), high.toInt()), filterQuality = FilterQuality.Medium, alpha = light, colorFilter = paint) } ?: return@drawBehind
         // a small world far off, lit from the side of the disk
@@ -188,7 +200,7 @@ internal fun Modifier.blackHole(speed: Float = 1f, light: Float = 1f, tint: Long
         drawArc(ink(0xFFD6AA, 0.75f), -35f, 130f, false, Offset(p.x - pr, p.y - pr), Size(pr * 2, pr * 2), style = Stroke(density, cap = StrokeCap.Round))
         val s = (t - shipAt) / 15f
         if (s >= 0f && s < 1f) ship(s, w, top)
-    }
+    }.graphicsLayer {}
 }
 
 /** A ship on its way past the hole: near and large at first, small when it leaves. */

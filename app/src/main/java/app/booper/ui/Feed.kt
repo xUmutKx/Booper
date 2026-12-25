@@ -1,5 +1,6 @@
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.Forum
@@ -177,7 +178,7 @@ private fun AccountChips(n: Network) {
     val on = socialAcc(n)?.id
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { l.forEach { a -> Pill(a.name, a.id == on) { useSocial(n, a.id) } } }
 }
-private fun redditAcc() = socialAcc(Network.REDDIT)?.id
+internal fun redditAcc() = socialAcc(Network.REDDIT)?.id
 /** Cookies of the signed-in Reddit account; every account has a web profile of its own. */
 private fun redditJar() = redditAcc()?.let { app.booper.engine.Engine.cookies(it) } ?: android.webkit.CookieManager.getInstance()
 private suspend fun redditCookie() = withContext(Dispatchers.Main) { runCatching { redditJar().getCookie("https://www.reddit.com") }.getOrNull().orEmpty() }
@@ -388,7 +389,11 @@ private suspend fun bearer(path: String): String? {
 /** Several Reddit JSON pages at once, asked by one signed-in page; null for the ones it did not get. */
 @android.annotation.SuppressLint("SetJavaScriptEnabled")
 private suspend fun webJsons(paths: List<String>): List<String?> {
-    val got = plain(paths.first()) ?: bearer(paths.first()) ?: return webAll(paths)
+    if (paths.any { RedditWeb.only(it) }) return kotlinx.coroutines.coroutineScope { paths.map { p -> async { runCatching { redditGet(p) }.getOrNull() } }.map { it.await() } }
+    val got = plain(paths.first()) ?: bearer(paths.first()) ?: return if (paths.all { RedditWeb.knows(it) }) {
+        val l = kotlinx.coroutines.coroutineScope { paths.map { p -> async { RedditWeb.get(p) } }.map { it.await() } }
+        if (l.any { it != null }) l else webAll(paths)
+    } else webAll(paths)
     val rest = kotlinx.coroutines.coroutineScope { paths.drop(1).map { p -> async { plain(p) ?: bearer(p) } }.map { it.await() } }
     val all = listOf<String?>(got) + rest
     val missing = paths.indices.filter { all[it] == null }
@@ -425,8 +430,14 @@ private suspend fun webAll(paths: List<String>): List<String?> = withContext(Dis
 /** One Reddit JSON page: the web session first when there is one (it shows what the site shows), else the official API. */
 private suspend fun redditGet(path: String): String {
     val session = "reddit_session" in redditCookie()
+    if (RedditWeb.only(path)) return RedditWeb.get(path) ?: error(L("Reddit did not answer"))
     // an answer without data is a refusal: then the API gets its chance
     if (session) (plain(path) ?: bearer(path))?.let { return it }
+    // the site itself, out of sight: also signed out, and without any key
+    if (RedditWeb.knows(path) && (session || rp("redditId").isBlank())) {
+        RedditWeb.get(path)?.let { return it }
+        if (!session) error(L("Reddit did not answer"))
+    }
     if (session) runCatching { val t = webJson("https://old.reddit.com/$path"); if (t.startsWith("[") || "\"data\"" in t) return t }
     return withContext(Dispatchers.IO) {
         val tok = redditToken()
@@ -461,14 +472,32 @@ private suspend fun redditSubs(): Map<String, Boolean> {
     }
     try {
         try { read("on") } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { if (subs.isEmpty()) read("off") }
-    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { if (subs.isEmpty()) error(L("Your Reddit subreddits could not be read. Sign in to Reddit again.")) }
-    if (subs.isNotEmpty()) mySubs = acc to subs
+    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { if (subs.isEmpty()) keptSubs().ifEmpty { error(L("Your Reddit subreddits could not be read. Sign in to Reddit again.")) }.let { return it } }
+    if (subs.isNotEmpty()) { mySubs = acc to subs; keepSubs(subs) }
     return subs
 }
 
-/** One page of the home feed, of a subreddit ("r/name") or of a search, in the chosen order. */
+/**
+ * One page of the home feed, of a subreddit ("r/name") or of a search, in the chosen order. When the joined subreddits bring
+ * nothing or are used up, Reddit's popular posts go on, so the feed has no end.
+ */
 private suspend fun redditPage(after: String, sort: String, query: String, nsfwOnly: Boolean = false, from: HomeFeed? = null): Pair<List<FeedPost>, String> {
-    if (redditCookie().isBlank() && withContext(Dispatchers.IO) { redditToken() } == null) return emptyList<FeedPost>() to ""
+    suspend fun popular(at: String) = redditListed(at, if (sort == "best") "hot" else sort, "r/popular", false, null).let { (l, n) -> l to if (n.isBlank()) "" else "pop:$n" }
+    if (after.startsWith("pop:")) return popular(after.removePrefix("pop:"))
+    val home = !nsfwOnly && query.isBlank()
+    var why: Exception? = null
+    val got = try { redditListed(after, sort, query, nsfwOnly, from) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { why = e; null }
+    if (got != null && got.first.isNotEmpty()) return if (home && got.second.isEmpty()) got.first to "pop:" else got
+    if (home) {
+        val spare = try { popular("") } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
+        if (spare != null && spare.first.isNotEmpty()) return spare
+    }
+    why?.let { throw it }
+    return got!!
+}
+
+private suspend fun redditListed(after: String, sort: String, query: String, nsfwOnly: Boolean, from: HomeFeed?): Pair<List<FeedPost>, String> {
+    if (redditAcc() == null) return emptyList<FeedPost>() to ""
     val word = query.trim().removePrefix("/")
     // the home feed holds only what you joined; the NSFW one only the NSFW subreddits you joined, never a search across Reddit
     if (word.isBlank()) return (from ?: HomeFeed()).page(after.isBlank(), sort, nsfwOnly)
@@ -614,7 +643,7 @@ internal class HomeFeed {
             queue.clear(); had.clear(); started = true
             mine.filter { !nsfwOnly || it.value }.keys.shuffled().chunked(6).forEach { queue.add(Part(it)) }
         }
-        val now = (0 until minOf(6, queue.size)).map { queue.removeFirst() }
+        val now = (0 until minOf(if (RedditWeb.inUse) 2 else 6, queue.size)).map { queue.removeFirst() }
         if (now.isEmpty()) return emptyList<FeedPost>() to ""
         val stages = (listOf((if (sort == "best") "hot" else sort) to "day", "top" to "week", "top" to "month", "top" to "year") + if (sort == "top") listOf("top" to "all") else emptyList())
             .let { l -> val from = if (sort == "top") l.indexOfFirst { it.second == topSpan("day") }.coerceAtLeast(0) else 0; l.drop(from) }
@@ -1070,6 +1099,8 @@ fun FeedScreen() {
             if (src == "rd") {
             MenuRow(androidx.compose.ui.graphics.vector.ImageVector.vectorResource(app.booper.R.drawable.ic_net_lemmy), "Lemmy", sub = Lemmy.user.ifBlank { L("Sign in; its posts appear together with Reddit") }) { settings = false; lemmyDlg = true }
             MenuRow(Icons.Outlined.Key, "Reddit API") { settings = false; redditDlg = true }
+            SwitchRow(Icons.Outlined.Public, L("Reddit as a web page"), L("Works without an account; the source is chosen at the top of it"), app.booper.data.Extra.flag("reddit_web")) { app.booper.data.Extra.set("reddit_web", it) }
+            MenuRow(Icons.Outlined.Public, L("My subreddits and other viewers")) { settings = false; Nav.push(Screen.Look()) }
             }
         }
         if (pages.isEmpty()) Text(L("Add an Instagram or Reddit account to see posts here."), Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1085,6 +1116,8 @@ fun FeedScreen() {
             androidx.compose.runtime.key(src) { SavedPane(src, { sub -> savedOpen = false; query = sub; typed = sub }, Modifier.weight(1f)) }
             return@Column
         }
+        // the posts as a page: with an account or without, from the source that is chosen there
+        if (src == "rd" && app.booper.data.Extra.flag("reddit_web")) { LookPane(if (query.isBlank()) "" else "r/" + query.removePrefix("/").removePrefix("r/"), Modifier.weight(1f).fillMaxWidth(), null); return@Column }
         if (src == "tt" && tt != null) { AccountChips(Network.TIKTOK); androidx.compose.runtime.key(tt.id) { TikTokPane(tt.id, Modifier.weight(1f)) }; return@Column }
         if (src == "dc" && dc != null) { AccountChips(Network.DISCORD); androidx.compose.runtime.key(dc.id) { DiscordPane(dc.id, Modifier.weight(1f)) }; return@Column }
         if (query.isBlank() && !searching) AccountChips(if (src == "ig") Network.INSTAGRAM else Network.REDDIT)
@@ -1095,11 +1128,16 @@ fun FeedScreen() {
         LaunchedEffect(net) { if (net != netWas) { netWas = net; if (src == "rd" && (err.isNotBlank() || posts.isEmpty())) { kotlinx.coroutines.delay(1500); load(true) } } }
         if (src == "rd" && redditAcc() != null && !loading && (err.isNotBlank() || posts.isEmpty())) {
             var page by remember { mutableStateOf(false) }
+            var signIn by remember { mutableStateOf(false) }
             Column(Modifier.padding(horizontal = 16.dp)) {
-                Text(L("If Reddit asks for your age, verify it on its page or choose not now there; posts that are not mature are tried here either way."), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                androidx.compose.material3.TextButton({ page = true }) { Text(L("Open Reddit's page")) }
+                var out by remember { mutableStateOf(false) }
+                LaunchedEffect(page, err) { out = "reddit_session" !in redditCookie() }
+                Text(if (out) L("You are signed out of Reddit, that is why there are no posts.") else L("If Reddit asks for your age you can choose not now on its page; posts that are not mature are shown here without it."), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (out) androidx.compose.material3.Button({ signIn = true; page = true }) { Text(L("Sign in to Reddit")) }
+                androidx.compose.material3.TextButton({ signIn = false; page = true }) { Text(L("Open Reddit's page")) }
+                androidx.compose.material3.TextButton({ app.booper.data.Extra.set("reddit_web", true) }) { Text(L("Read as a web page, also without an account")) }
             }
-            if (page) RedditPage { page = false; plainOff = 0L; scope.launch { load(true) } }
+            if (page) RedditPage(signIn) { page = false; plainOff = 0L; scope.launch { load(true) } }
         }
         // what is typed looks for accounts on Instagram and for subreddits, people and posts on Reddit, whichever is chosen above
         val goTo = { q: String -> val open = { query = q; typed = q; if (q.isNotBlank() && src == "ig" && talk) pick("rd") }
@@ -1137,6 +1175,11 @@ fun FeedScreen() {
                     // the viewer holds this post's own photos and videos
                     val all = p.media.map { GalleryItem(it.url, it.video, link = p.link) }
                     Nav.push(Screen.Gallery(all, all.indexOfFirst { it.src == url }.coerceAtLeast(0)))
+                }
+            }
+            if (src == "rd" && !loading && shown.isEmpty()) item {
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    androidx.compose.material3.TextButton({ Nav.push(Screen.Look(query.trim().removePrefix("/").takeIf { it.startsWith("r/", true) }.orEmpty())) }) { Text(L("Show Reddit's own page")) }
                 }
             }
             if (loading && (!cache.quiet.value || shown.isEmpty())) item { Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.dp) } }
@@ -1335,7 +1378,7 @@ internal fun PostCard(p: FeedPost, covered: Boolean, reveal: () -> Unit, openSub
             val m = p.media[i]
             Box(Modifier.fillMaxSize().clickable { if (covered) reveal() else onOpen(m.url) }, contentAlignment = Alignment.Center) {
                 // system blur needs Android 12; older phones get a plain black cover
-                if (!covered || android.os.Build.VERSION.SDK_INT >= 31) AsyncImage(m.url.substringBefore("#v="), null, Modifier.fillMaxSize().then(if (covered) Modifier.blur(60.dp) else Modifier), contentScale = ContentScale.Fit, onSuccess = { st ->
+                if (!covered || android.os.Build.VERSION.SDK_INT >= 31) AsyncImage(m.url.substringBefore("#v="), null, Modifier.fillMaxSize().pinchLift(m.url.substringBefore("#v="), !covered).then(if (covered) Modifier.blur(60.dp) else Modifier), contentScale = ContentScale.Fit, onSuccess = { st ->
                     val d = st.result.drawable
                     if (i == 0 && d.intrinsicWidth > 0 && d.intrinsicHeight > 0) { ratio = (d.intrinsicWidth.toFloat() / d.intrinsicHeight).coerceIn(0.66f, 1.91f); mediaRatios[p.id] = ratio }
                 })
@@ -1572,14 +1615,17 @@ private fun RedditKeyDialog(done: (Boolean) -> Unit) {
 /** Reddit as the site shows it to the signed-in account. */
 @android.annotation.SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun RedditPage(done: () -> Unit) = androidx.compose.ui.window.Dialog(done, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+private fun RedditPage(signIn: Boolean, done: () -> Unit) = androidx.compose.ui.window.Dialog(done, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
     Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding()) {
         androidx.compose.material3.TextButton(done) { Text(L("Done")) }
         androidx.compose.ui.viewinterop.AndroidView(factory = { c -> android.webkit.WebView(c).also { w ->
             redditAcc()?.let { app.booper.engine.Engine.useProfile(w, it) }
             w.settings.javaScriptEnabled = true; w.settings.domStorageEnabled = true
+            // Reddit and Google turn away a page that says it is inside an app
+            w.settings.userAgentString = app.booper.engine.Engine.MOBILE_UA; redditJar().setAcceptThirdPartyCookies(w, true)
+            w.holdLinks()
             w.webViewClient = object : android.webkit.WebViewClient() { override fun shouldOverrideUrlLoading(v: android.webkit.WebView, r: android.webkit.WebResourceRequest) = !r.url.toString().startsWith("http") }
-            w.loadUrl("https://www.reddit.com/")
+            w.loadUrl(if (signIn) "https://www.reddit.com/login/" else "https://www.reddit.com/")
         } }, onRelease = { redditJar().flush(); it.destroy() }, modifier = Modifier.fillMaxSize())
     }
 }

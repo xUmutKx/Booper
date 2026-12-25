@@ -62,11 +62,14 @@ import app.booper.engine.Engine
 internal object ClaudeJoin {
     class Ref(val acc: String, val id: String, val org: String)
     private fun sp() = Engine.appContext().getSharedPreferences("booper_cljoin", 0)
-    private fun key(acc: String, kind: String, id: String) = "$acc|$kind|$id"
+    // one session is named "cse_…" or "session_…" depending on where it is opened from
+    fun bare(id: String) = id.removePrefix("cse_").removePrefix("session_")
+    private fun key(acc: String, kind: String, id: String) = "$acc|$kind|${bare(id)}"
+    private fun keys(acc: String, kind: String, id: String) = listOf(key(acc, kind, id), "$acc|$kind|cse_${bare(id)}", "$acc|$kind|session_${bare(id)}")
 
     fun of(acc: String, kind: String, id: String): Ref? {
         if (id.isEmpty()) return null
-        val p = sp().getString(key(acc, kind, id), null)?.split('|') ?: return null
+        val p = keys(acc, kind, id).firstNotNullOfOrNull { sp().getString(it, null) }?.split('|') ?: return null
         return if (p.size == 3 && Store.account(p[0]) != null) Ref(p[0], p[1], p[2]) else null
     }
     fun set(acc: String, kind: String, id: String, org: String, with: Ref) {
@@ -75,7 +78,7 @@ internal object ClaudeJoin {
     }
     fun cut(acc: String, kind: String, id: String) {
         val old = of(acc, kind, id)
-        sp().edit().apply { remove(key(acc, kind, id)); if (old != null) remove(key(old.acc, kind, old.id)) }.apply()
+        sp().edit().apply { keys(acc, kind, id).forEach { remove(it) }; if (old != null) keys(old.acc, kind, old.id).forEach { remove(it) } }.apply()
     }
 
     fun others(accId: String) = Store.accounts.value.filter { it.network == Network.CLAUDE_WEB && it.enabled && it.loggedIn && it.id != accId }
@@ -104,7 +107,7 @@ internal fun AccountFace(accId: String, size: Int) {
     if (photo != null) Avatar(photo, "", size.dp, badge = false)
     else Box(Modifier.size(size.dp).clip(CircleShape).background(Color(0xFF2A2A2A)), contentAlignment = Alignment.Center) {
         val no = Store.accounts.value.filter { it.network == Store.account(accId)?.network }.indexOfFirst { it.id == accId } + 1
-        Text("$no", color = Color.White, fontSize = (size * 0.48f).sp, fontWeight = FontWeight.SemiBold)
+        Text("$no", color = Color.White, fontSize = (size * 0.48f).sp, lineHeight = (size * 0.48f).sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -125,7 +128,7 @@ internal fun AccountPills(accId: String, mate: String?, toMate: Boolean, onSelf:
         @Composable fun One(t: String, on: Boolean, id: String?, click: () -> Unit) = if (id != null && !named) {
             Row(Modifier.clip(CircleShape).border(2.dp, if (on) Color.White else Color.Transparent, CircleShape).combinedClickable(onLongClick = { naming = id }, onClick = click).padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
                 AccountFace(id, 30)
-                if (ClaudeApp.of(id).limits.isNotEmpty()) { val p = ClaudeJoin.spent(id); Text("$p%", Modifier.padding(start = 6.dp, end = 6.dp), color = if (p >= 80) Color(0xFFFFB057) else Color.White, fontSize = 12.5.sp) }
+                if (ClaudeApp.of(id).limits.isNotEmpty()) { val p = ClaudeJoin.spent(id); Text("$p%", Modifier.padding(start = 6.dp, end = 6.dp), color = if (p >= 80) tone(0xFFFFB057) else Color.White, fontSize = 12.5.sp) }
             }
         } else Row(Modifier.clip(CircleShape).background(if (on) Color.White else Color(0xFF161616)).combinedClickable(onLongClick = { naming = id }, onClick = click)
             .padding(start = if (id != null) 4.dp else 12.dp, end = 12.dp, top = 4.dp, bottom = 4.dp).heightIn(min = 26.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -148,7 +151,7 @@ internal fun JoinPicker(other: String, kind: String, title: String, repo: String
     // the same name, then the same repository, come first
     fun like(r: ClaudeRow) = if (title.isNotBlank() && r.title.equals(title, true)) 2 else if (repo.isNotBlank() && r.repo.equals(repo, true)) 1 else 0
     val rows = (if (kind == "code") app.sessions else app.chats).filter { it.kind == kind && (q.isBlank() || it.title.contains(q.trim(), true) || it.sub.contains(q.trim(), true)) }.sortedByDescending { like(it) }
-    val dim = Color(0xFF8E8E93); val card = Color(0xFF111111); val line = Color(0xFF242424); val clay = Color(0xFFD97757)
+    val dim = Color(0xFF8E8E93); val card = Color(0xFF111111); val line = Color(0xFF242424); val clay = tone(0xFFD97757)
     ModalBottomSheet(close, containerColor = Color.Black, contentColor = Color.White, sheetState = rememberModalBottomSheetState(true)) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
             // the two accounts that become one conversation

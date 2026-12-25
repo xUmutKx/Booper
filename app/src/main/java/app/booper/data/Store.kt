@@ -205,6 +205,8 @@ object Store {
         val where = net(key)
         // a message that is fetched again keeps what is only known here: that it was deleted, and what it said before
         val fresh = list.map { n -> had[n.id]?.let { o ->
+            // WhatsApp announces a view-once message again without what is in it: what came already stays
+            if (n.text == "vo:pending" && (o.media.isNotEmpty() || o.text.startsWith("vo:text:"))) return@let o
             val changed = (where == Network.INSTAGRAM || where == Network.TELEGRAM || where == Network.DISCORD || where == Network.SIGNAL) && rewritten(o, n.text)
             n.copy(deleted = o.deleted && where != Network.INSTAGRAM, edits = if (changed) o.edits + o.text else o.edits, seen = n.seen || o.seen, delivered = n.delivered || o.delivered)
         } ?: n }

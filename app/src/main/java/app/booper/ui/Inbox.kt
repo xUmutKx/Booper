@@ -2,6 +2,10 @@
 
 package app.booper.ui
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.BarChart
 import app.booper.engine.LocalGroups
@@ -199,6 +203,8 @@ object Ui {
     var newChat by mutableStateOf(false)
     var joinLink by mutableStateOf<String?>(null)
     private val shared = mutableStateOf<ShareData?>(null)
+    /** Already marked on the page for choosing: the person picked in the system's share menu. */
+    var sharePick: String? = null
     /** Waits for a chat to be chosen; once it is taken or called off, the page for choosing goes too. */
     var share: ShareData?
         get() = shared.value
@@ -240,8 +246,10 @@ fun filterChats(space: String, all: List<Chat>, meta: Map<String, ChatMeta>, now
         val searching = q.isNotBlank()
         // what is in the vault is seen in the vault only
         if (x.hidden != (space == HiddenVault.SPACE) || (space == HiddenVault.SPACE && HiddenVault.decoy)) return@filter false
+        // a search leaves out Low Priority and the AI chats that are not in the inbox, unless it is told to look everywhere
+        if (searching && space != "lowp" && !searched(c, x)) return@filter false
         val base = searching || when {
-            space == "inbox" -> !AiInbox.away(c) && !x.archived && !x.lowPriority && !snoozed && !x.hidden && (Store.account(c.accountId)?.network?.let { n -> app.booper.data.Prefs.v.netMode(n) } ?: 0).let { v -> v == 0 || (v == 1 && !c.group) }
+            space == "inbox" -> (c.key in AiInbox.kept || !AiInbox.away(c.accountId)) && !x.archived && !x.lowPriority && !snoozed && !x.hidden && (Store.account(c.accountId)?.network?.let { n -> app.booper.data.Prefs.v.netMode(n) } ?: 0).let { v -> v == 0 || (v == 1 && !c.group) }
             space == "archive" -> x.archived && !x.lowPriority
             space == "lowp" -> x.lowPriority
             space == "snoozed" -> snoozed && !x.lowPriority
@@ -258,6 +266,7 @@ fun filterChats(space: String, all: List<Chat>, meta: Map<String, ChatMeta>, now
                 app.booper.engine.Contacts.name(c.title).contains(q, true) || c.id.contains(q, true) ||
                 (q.count { it.isDigit() } >= 4 && normDigits(q).let { nq -> nq.isNotEmpty() && (normDigits(c.title).contains(nq) || normDigits(c.id.substringBefore('@')).contains(nq)) }))
     }.toList().map { it to (if (it.time.isBlank() && it.order <= 0L) 0L else if (it.order > 1_000_000_000_000L) it.order else timeRank(it.time, it.order)) }
+        .map { p -> if (p.first.id.startsWith("/c")) p.first to maxOf(p.second, ClaudeLast.at(p.first.accountId, p.first.id)) else p }
         // the archive: whatever was archived or wrote last is on top
         .map { p -> if (space == "archive" && q.isBlank()) p.first to maxOf(p.second, m(p.first).archivedAt) else p }
         .sortedWith(compareByDescending<Pair<Chat, Long>> { m(it.first).pinned }.thenByDescending { it.second }.thenBy { it.first.title }).map { it.first }
@@ -299,11 +308,14 @@ fun actionColor(a: String) = when (a) {
     "archive" -> Color(0xFF2E7D5B); "mute" -> Color(0xFF5E5CE6); "pin" -> Color(0xFFB8860B); "read" -> Color(0xFF2E5BFF)
     "lowp" -> Color(0xFF6B6B70); "snooze" -> Color(0xFF8E44AD); "call", "video" -> Color(0xFF25A65B); "info", "locked" -> Color(0xFF6B6B70); else -> Color.DarkGray
 }
+/** Silent: muted here, or a channel muted in the account. */
+private fun quiet(c: Chat) = Store.meta(c.key).muted || (c.key.endsWith("@newsletter") && c.mutedRemote)
+
 fun runAction(a: String, c: Chat) {
     val k = c.key
     when (a) {
         "archive" -> Store.editMeta(k) { it.copy(archived = !it.archived) }
-        "mute" -> Store.editMeta(k) { it.copy(muted = !it.muted) }
+        "mute" -> if (quiet(c)) { Store.editMeta(k) { it.copy(muted = false) }; if (c.mutedRemote && k.endsWith("@newsletter")) app.booper.engine.Native.channelSound(k) } else Store.editMeta(k) { it.copy(muted = true) }
         "pin" -> Store.editMeta(k) { it.copy(pinned = !it.pinned) }
         "read" -> {
             // a merged person is read under every id; this is the "mark as read" that also counts in incognito mode
@@ -330,6 +342,8 @@ private const val SWIPE_AT = 0.22f
 
 @Composable
 fun InboxScreen() {
+    val ringsOn by Prefs.s.collectAsState()
+    if (ringsOn.inboxRings) RingsKeeper()
     val groups by LocalGroups.all.collectAsState()
     androidx.activity.compose.BackHandler(Ui.space == HiddenVault.SPACE) { HiddenVault.close() }
     // back from a space, locked chats among them, or from a filter returns to the inbox instead of leaving the app
@@ -343,8 +357,6 @@ fun InboxScreen() {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { delay(30_000); now = System.currentTimeMillis() } }
     LaunchedEffect(Unit) { warmFeeds() }
-    // conversations put here by hand are kept, whatever an account lists
-    LaunchedEffect(accounts, chatsMap, AiInbox.put) { AiInbox.restore() }
     val enabledIds = accounts.filter { it.enabled }.map { it.id }.toSet()
     val all = chatsMap.filterKeys { it in enabledIds }.values.flatten()
     val folders by Store.labels.collectAsState()
@@ -368,6 +380,12 @@ fun InboxScreen() {
                     colors = TextFieldDefaults.colors(focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent))
                 IconButton({ Ui.searching = false; Ui.query = "" }) { Icon(Icons.Outlined.Close, null) }
             } else {
+                val corner = app.booper.data.Extra.text("corner")
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                if (corner.isNotEmpty()) Box(Modifier.padding(end = 12.dp).clip(CircleShape).clickable { goShortcut(corner, ctx) { Nav.push(it) } }.padding(4.dp)) {
+                    if (corner == "claude") NetBadge(app.booper.data.Network.CLAUDE_WEB, size = 28.dp)
+                    else Icon(if (corner == "mail") Icons.Outlined.Mail else if (corner == "feed") Icons.Outlined.DynamicFeed else Icons.Outlined.AutoAwesome, L(barItems.first { it.first == corner }.second), Modifier.size(28.dp))
+                }
                 Row(Modifier.weight(1f).clickable { Nav.push(Screen.Spaces) }, verticalAlignment = Alignment.CenterVertically) {
                     Text(spaceTitle(Ui.space), fontSize = 27.sp)
                     Spacer(Modifier.width(4.dp))
@@ -484,7 +502,7 @@ fun InboxScreen() {
                     mixed.add(mixed.indexOfFirst { it is Chat && meta[it.key]?.pinned != true && rank(it) < at }.let { if (it < 0) mixed.size else it }, g) }
                 items(mixed, key = { (it as? Chat)?.key ?: ("lg:" + (it as LocalGroup).id) }) { x -> Box(Modifier.animateItem()) { if (x is Chat) SwipeRow(x, meta[x.key] ?: ChatMeta(), s) else LocalGroupRow(x as LocalGroup) } }
             } else items(rest, key = { it.key }) { c -> Box(Modifier.animateItem()) { SwipeRow(c, meta[c.key] ?: ChatMeta(), s) } }
-            if (Ui.searching && Ui.query.length >= 2 && Ui.space != HiddenVault.SPACE) messageHits(Store.messages.value, Ui.query) { k -> Ui.searching = false; Ui.query = ""; Nav.openChat(k) }
+            if (Ui.searching && Ui.query.length >= 2 && Ui.space != HiddenVault.SPACE) messageHits(Store.messages.value.filterKeys { k -> Store.chat(k)?.let { searched(it, Store.meta(k)) } ?: !AiInbox.away(k.substringBefore('|')) }, Ui.query) { k -> Ui.searching = false; Ui.query = ""; Nav.openChat(k) }
             if (list.isEmpty()) item {
                 Text(if (Ui.space == "requests") L("Message requests and chats from unknown numbers show up here.") else L("No chats here"),
                     Modifier.fillMaxWidth().padding(40.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -688,6 +706,8 @@ private fun PullRow(c: Chat, m: ChatMeta, s: Settings) {
 
 /** The time beside a chat; what only the network's own words say ("Yesterday") is read back into a date first. */
 private fun chatTime(c: Chat): String {
+    val ai = if (c.id.startsWith("/c")) ClaudeLast.at(c.accountId, c.id) else 0L
+    if (ai > maxOf(c.order, 1_000_000_000_000L)) return stamp(ai)
     if (c.time.isBlank()) return ""
     val at = if (c.order > 1_000_000_000_000L) c.order else timeRank(c.time, 0L)
     return if (at > 1_000_000_000_000L) stamp(at) else c.time
@@ -717,6 +737,7 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
             { if (Ui.selected.isNotEmpty()) Ui.toggle(c.key) else Ui.sheetFor = c.key }) { if (c.group && gsrc == null) GroupHead(c.key, 44.dp) else Avatar(gsrc, c.name(), 44.dp, acc?.network, m.locked, true, c.accountId) }) {
             if (c.group && gsrc == null) GroupHead(c.key, av)
             else Avatar(gsrc, c.name(), av, acc?.network, m.locked, s.netBadges, c.accountId)
+            if (s.inboxRings && ringed(c)) Box(Modifier.matchParentSize().border(2.dp, androidx.compose.ui.graphics.Brush.sweepGradient(listOf(Color(0xFFFEDA75), Color(0xFFFA7E1E), Color(0xFFD62976), Color(0xFF962FBF), Color(0xFFFEDA75))), CircleShape))
             if (!c.group) OnlineDot(listOf(c.key), 14.dp, Modifier.align(Alignment.TopEnd))
             if (c.key in Ui.selected) Icon(Icons.Outlined.CheckCircle, null, Modifier.align(Alignment.BottomStart).size(22.dp).clip(CircleShape).background(Color.Black), tint = Color.White)
         }
@@ -740,7 +761,8 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
                     val allMsgs by Store.messages.collectAsState()
                     // a reaction newer than the last message is what the row tells about
                     val note = (listOf(c.key) + Store.linked(c.key)).distinct().mapNotNull { Store.reactions[it] }.maxByOrNull { it.ts }
-                    val pv = remember(allMsgs, c.key, c.preview, note) {
+                    val ai = if (c.id.startsWith("/c")) ClaudeLast.of(c.accountId, c.id) else null
+                    val pv = ai ?: remember(allMsgs, c.key, c.preview, note) {
                         val last = (listOf(c.key) + Store.linked(c.key)).distinct().flatMap { allMsgs[it].orEmpty() }.maxByOrNull { it.ts }
                         if (note != null && note.ts > (last?.ts ?: 0L)) note.text else if (last == null || last.ts <= 0) c.preview else {
                             val body = if (last.viewOnce) L("View-once message") else last.text.ifBlank { last.media.firstOrNull()?.let { md -> when (md.type) { "video" -> L("Video"); "audio" -> L("Voice message"); "sticker" -> L("Sticker"); "file" -> md.dur.substringBefore('|'); else -> L("Photo") } }.orEmpty() }
@@ -812,9 +834,29 @@ private fun BottomBar(unreadOnly: Boolean, here: String = "") {
     // from Mail or Social everything that belongs to the inbox goes there first
     fun inbox(f: () -> Unit) { if (here.isNotEmpty()) Nav.home(); f() }
     fun tab(name: String, s: Screen) { if (here == name) return; if (here.isEmpty()) Nav.push(s) else Nav.replace(s) }
-    Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 8.dp, vertical = 10.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+    var moved by remember { mutableFloatStateOf(0f) }
+    val swipeCtx = androidx.compose.ui.platform.LocalContext.current
+    // what a swipe opens comes in the way the finger went
+    fun go(id: String, way: Int) = when (id) {
+        "inbox", "archive" -> inbox { Ui.searching = false; Ui.query = ""; Ui.selected.clear(); Ui.space = id }
+        "search" -> inbox { Ui.searching = true }
+        "settings" -> Nav.pushFrom(Screen.Settings, way)
+        else -> goShortcut(id, swipeCtx) { Nav.pushFrom(it, way) }
+    }
+    Row(Modifier.fillMaxWidth().navigationBarsPadding().pointerInput(here) {
+        sideways(onStart = { moved = 0f }, onEnd = {
+            if (kotlin.math.abs(moved) > 48.dp.toPx()) go(barSwipe(if (moved < 0) "swipeL" else "swipeR"), if (moved < 0) 1 else -1)
+        }) { _, d -> moved += d }
+    }.pointerInput(here) {
+        var up = 0f
+        detectVerticalDragGestures(onDragStart = { up = 0f }, onDragEnd = { if (up < -36.dp.toPx()) go(barSwipe("swipeU"), 2) }) { _, d -> up += d }
+    }.padding(horizontal = 8.dp, vertical = 10.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         var fm by remember { mutableStateOf(false) }
         var social by remember { mutableStateOf(false) }
+        var ais by remember { mutableStateOf(false) }
+        var choose by remember { mutableStateOf(false) }
+        if (choose) BarDialog { choose = false }
+        val ctx = androidx.compose.ui.platform.LocalContext.current
         if (social) SocialSheet({ social = false }) { tab("feed", Screen.Feed) }
         barOrder().forEach { id -> when (id) {
             "filter" -> Box {
@@ -828,9 +870,17 @@ private fun BottomBar(unreadOnly: Boolean, here: String = "") {
             }
             "inbox" -> BarBtn(Icons.Outlined.Inbox, here.isEmpty() && Ui.space == "inbox" && !Ui.searching) { inbox { Ui.searching = false; Ui.query = ""; Ui.selected.clear(); Ui.space = "inbox" } }
             "archive" -> BarBtn(Icons.Outlined.Archive, here.isEmpty() && Ui.space == "archive" && !Ui.searching) { inbox { Ui.searching = false; Ui.query = ""; Ui.selected.clear(); Ui.space = "archive" } }
-            "mail" -> BarBtn(Icons.Outlined.Mail, here == "mail") { tab("mail", Screen.Mail) }
+            "mail" -> BarBtn(Icons.Outlined.Mail, here == "mail", onLong = { choose = true }) { tab("mail", Screen.Mail) }
             "feed" -> BarBtn(Icons.Outlined.DynamicFeed, here == "feed", onLong = { social = true }) { tab("feed", Screen.Feed) }
             "search" -> BarBtn(Icons.Outlined.Search, here.isEmpty() && Ui.searching) { if (here.isNotEmpty()) inbox { Ui.searching = true } else { Ui.searching = !Ui.searching; if (!Ui.searching) Ui.query = "" } }
+            // a tap opens all of them; held, each by its own mark
+            "ai" -> Box {
+                BarBtn(Icons.Outlined.AutoAwesome, false, onLong = { ais = true }) { Nav.push(Screen.AiAll) }
+                DropdownMenu(ais, { ais = false }, containerColor = Color.Black, shape = RoundedCornerShape(22.dp)) {
+                    aiSites.forEach { n -> DropdownMenuItem(leadingIcon = { NetBadge(n, size = 24.dp) }, text = { Text(aiName(n), fontSize = 17.sp) }, onClick = { ais = false; openAi(n, ctx) }) }
+                }
+            }
+            "claude" -> Box(Modifier.clip(RoundedCornerShape(26.dp)).combinedClickable(onLongClick = { choose = true }) { goShortcut("claude", ctx) { Nav.push(it) } }.padding(horizontal = 13.dp, vertical = 12.dp)) { NetBadge(app.booper.data.Network.CLAUDE_WEB, size = 28.dp) }
             "settings" -> BarBtn(Icons.Outlined.Settings, false) { Nav.push(Screen.Settings) }
         } }
     }
@@ -862,17 +912,67 @@ fun snoozeOptions(): List<Pair<String, Long>> {
     return listOf(L("In 1 hour") to now + 3_600_000, L("In 3 hours") to now + 10_800_000, L("Tonight 20:00") to tonight, L("Tomorrow 09:00") to at(1, 9), L("Next week") to at(7, 9))
 }
 
+/** When: the day and the time on one sheet, ready times in one line. A tap outside closes it. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun TimePickDialog(title: String, onDismiss: () -> Unit, extra: @Composable () -> Unit = {}, onPick: (Long) -> Unit) {
     var own by remember { mutableStateOf(false) }
     if (own) { DateTimeDialog(onDismiss) { t -> onPick(t); onDismiss() }; return }
-    AlertDialog(onDismissRequest = onDismiss, containerColor = Color.Black, titleContentColor = Color.White, textContentColor = Color.White, modifier = Modifier.border(1.dp, Color(0xFF242424), RoundedCornerShape(28.dp)), confirmButton = { TextButton(onDismiss) { Text(L("Cancel")) } }, title = { Text(title) }, text = {
-        Column {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val soon = remember { Calendar.getInstance().apply { add(Calendar.MINUTE, 65); set(Calendar.MINUTE, get(Calendar.MINUTE) / 5 * 5) } }
+    val days = remember { (0..13).map { d -> Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, d) } } }
+    var day by remember { mutableIntStateOf(if (soon.get(Calendar.DAY_OF_YEAR) == days[0].get(Calendar.DAY_OF_YEAR)) 0 else 1) }
+    var hour by remember { mutableIntStateOf(soon.get(Calendar.HOUR_OF_DAY)) }
+    var minute by remember { mutableIntStateOf(soon.get(Calendar.MINUTE)) }
+    val at = (days[day].clone() as Calendar).apply { set(Calendar.HOUR_OF_DAY, hour); set(Calendar.MINUTE, minute); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
+    val name = java.text.SimpleDateFormat("EEE d MMM", java.util.Locale.getDefault())
+    fun dayName(i: Int) = if (i == 0) L("Today") else if (i == 1) L("Tomorrow") else name.format(days[i].time)
+    fun pick(t: Long) { onPick(t); onDismiss() }
+    androidx.compose.material3.ModalBottomSheet(onDismiss, containerColor = Color.Black, contentColor = Color.White, sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(title, fontSize = 14.sp, color = Color(0xFF9A9A9E))
+            Text(dayName(day) + " · " + "%02d:%02d".format(hour, minute), fontSize = 28.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, modifier = Modifier.padding(top = 2.dp, bottom = 10.dp))
+            @Composable fun chip(t: String, on: Boolean, click: () -> Unit) = Text(t, Modifier.clip(CircleShape).background(if (on) Color.White else Color(0xFF161616)).clickable(onClick = click).padding(horizontal = 14.dp, vertical = 9.dp),
+                color = if (on) Color.Black else Color.White, fontSize = 14.sp, maxLines = 1, softWrap = false)
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                days.indices.forEach { i -> chip(dayName(i), day == i) { day = i } }
+                chip(L("Other day…"), false) { own = true }
+            }
+            Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                TimeWheel(24, hour) { hour = it }
+                Text(":", fontSize = 26.sp, modifier = Modifier.padding(horizontal = 14.dp))
+                TimeWheel(60, minute) { minute = it }
+            }
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val now = System.currentTimeMillis()
+                chip(L("30 min"), false) { pick(System.currentTimeMillis() + 30 * 60_000L) }
+                snoozeOptions().forEach { (n, t) -> chip(n, false) { pick(if (t - now < 4 * 3600_000L) System.currentTimeMillis() + (t - now) else t) } }
+            }
             extra()
-            snoozeOptions().forEach { (n, t) -> Text(n, Modifier.fillMaxWidth().clickable { onPick(t); onDismiss() }.padding(vertical = 14.dp), fontSize = 18.sp) }
-            Text(L("Pick date and time"), Modifier.fillMaxWidth().clickable { own = true }.padding(vertical = 14.dp), fontSize = 18.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+            Box(Modifier.fillMaxWidth().padding(top = 10.dp).clip(CircleShape).background(Color.White).clickable {
+                if (at > System.currentTimeMillis()) pick(at) else android.widget.Toast.makeText(ctx, L("Pick a time in the future"), android.widget.Toast.LENGTH_SHORT).show()
+            }.padding(vertical = 14.dp), contentAlignment = Alignment.Center) { Text(L("OK"), color = Color.Black, fontSize = 16.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold) }
         }
-    })
+    }
+}
+
+/** A column of numbers that turns: the one in the middle is taken. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun TimeWheel(count: Int, value: Int, onValue: (Int) -> Unit) {
+    val state = androidx.compose.foundation.lazy.rememberLazyListState(value)
+    val cell = with(androidx.compose.ui.platform.LocalDensity.current) { 44.dp.roundToPx() }
+    val middle by remember { androidx.compose.runtime.derivedStateOf { (state.firstVisibleItemIndex + if (state.firstVisibleItemScrollOffset > cell / 2) 1 else 0).coerceIn(0, count - 1) } }
+    LaunchedEffect(middle) { onValue(middle) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    androidx.compose.foundation.lazy.LazyColumn(Modifier.height(132.dp).width(72.dp), state = state, contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 44.dp),
+        flingBehavior = androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior(state)) {
+        items(count) { i ->
+            Box(Modifier.fillMaxWidth().height(44.dp).clickable { scope.launch { state.animateScrollToItem(i) } }, contentAlignment = Alignment.Center) {
+                Text("%02d".format(i), fontSize = if (i == middle) 30.sp else 20.sp, color = if (i == middle) Color.White else Color(0xFF66666A))
+            }
+        }
+    }
 }
 
 /** A day and then a time, both ahead of now. */
@@ -1017,8 +1117,8 @@ fun ChatActions(key: String) {
                         when (id) {
                             "select" -> MenuIcon(L("Select"), Icons.Outlined.CheckCircle, onLong = edit) { Ui.selected.clear(); Ui.selected.add(key); close() }
                             "pin" -> MenuIcon(if (m.pinned) L("Unpin") else L("Pin"), Icons.Outlined.PushPin, filled = m.pinned, onLong = edit) { runAction("pin", c); close() }
-                            "mute" -> MenuIcon(if (m.muted) L("Unmute") else L("Mute"), if (m.muted) Icons.Outlined.Notifications else Icons.Outlined.NotificationsOff, onLong = edit) {
-                                val v = !m.muted; Store.linked(key).forEach { x -> Store.editMeta(x) { it.copy(muted = v) } }; close()
+                            "mute" -> MenuIcon(if (quiet(c)) L("Unmute") else L("Mute"), if (quiet(c)) Icons.Outlined.Notifications else Icons.Outlined.NotificationsOff, onLong = edit) {
+                                val v = !quiet(c); Store.linked(key).forEach { x -> Store.editMeta(x) { it.copy(muted = v) }; if (!v && x.endsWith("@newsletter")) app.booper.engine.Native.channelSound(x) }; close()
                             }
                             "read" -> MenuIcon(if (unread) L("Mark as Read") else L("Mark as Unread"), if (unread) Icons.Outlined.MarkEmailRead else Icons.Outlined.MarkEmailUnread, onLong = edit) { runAction("read", c); close() }
                             "delete" -> MenuIcon(L("Delete chat"), Icons.Outlined.Delete, onLong = edit) { dlg = "delete" }
@@ -1300,7 +1400,7 @@ fun NewChatScreen() {
     var q by remember { mutableStateOf("") }
     val all = chatsMap.values.flatten().filter { !Store.meta(it.key).hidden }
     val lowLinks = all.map { Store.meta(it.key) }.filter { it.lowPriority }.map { it.link }.filter { it.isNotBlank() }.toSet()
-    fun usual(c: Chat) = Store.meta(c.key).let { !it.lowPriority && !it.archived && it.link !in lowLinks } && !AiInbox.away(c)
+    fun usual(c: Chat) = Store.meta(c.key).let { !it.lowPriority && !it.archived && it.link !in lowLinks } && (c.key in AiInbox.kept || !AiInbox.away(c.accountId))
     val frequent = remember(msgs.size) { all.filter { usual(it) }.sortedByDescending { msgs[it.key]?.count { m -> m.out } ?: 0 }.take(5) }
     val list = all.filter { c -> !isStoryChat(c.id) && (q.isNotBlank() || usual(c)) && (q.isBlank() || c.name().contains(q, true) || c.title.contains(q, true) || app.booper.engine.Contacts.name(c.title).contains(q, true) || Store.meta(c.key).nick.contains(q, true) ||
         (q.count { it.isDigit() } >= 4 && normDigits(q).let { n -> normDigits(c.title).contains(n) || normDigits(c.id.substringBefore('@')).contains(n) })) }.sortedByDescending { if (it.order > 1_000_000_000_000L) it.order else timeRank(it.time, it.order) }
@@ -1468,4 +1568,11 @@ fun BlastScreen() {
             }, enabled = text.isNotBlank() && sel.isNotEmpty()) { Icon(Icons.AutoMirrored.Outlined.Send, null) }
         }
     }
+}
+
+/** Whether a search shows [c]. A conversation with an assistant only when it was pinned or put into the inbox. */
+private fun searched(c: Chat, x: ChatMeta): Boolean {
+    val ai = Store.account(c.accountId)?.network?.let { it.kind == app.booper.data.Kind.AI || it in aiSites } == true
+    if (ai && c.key !in AiInbox.kept && !x.pinned && !app.booper.data.Extra.flag("search_ai")) return false
+    return app.booper.data.Extra.flag("search_all") || !x.lowPriority
 }

@@ -1,5 +1,7 @@
 package app.booper.engine
 
+import app.booper.ui.AiInbox
+import app.booper.ui.ClaudeLast
 import app.booper.data.Network
 import app.booper.data.Store
 import kotlinx.coroutines.CancellationException
@@ -40,6 +42,7 @@ object ClaudeWatch {
             while (isActive) {
                 if (withTimeoutOrNull(wait) { nudge.receive() } != null) { wait = 25_000L; continue }
                 wait = 15 * 60_000L
+                Rest.until(Rest.CLAUDE)
                 for (a in Store.accounts.value.filter { it.network == Network.CLAUDE_WEB && it.enabled && it.loggedIn }) try { wait = minOf(wait, look(a.id)) }
                     catch (e: CancellationException) { throw e } catch (e: Throwable) { wait = minOf(wait, 3 * 60_000L) }
             }
@@ -54,6 +57,8 @@ object ClaudeWatch {
         val l = app.sessions; val now = System.currentTimeMillis()
         for (r in l.take(30)) {
             val k = key(acc, r.id); val before = was[k]; was[k] = r.state to r.at
+            // what the inbox shows of a conversation that stands there or is merged with one that does
+            if ((before == null || before.second != r.at) && AiInbox.listed(acc, r.id)) runCatching { app.lastWords(r.id) }.getOrNull()?.let { val t = it.second; android.os.Handler(android.os.Looper.getMainLooper()).post { ClaudeLast.put(acc, "code", r.id, r.at, t) } }
             if (before == null || r.state == "working") continue
             val done = before.first == "working" || r.unread && r.at > before.second
             // one that is open tells of it by itself

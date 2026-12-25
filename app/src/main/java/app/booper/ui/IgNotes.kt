@@ -160,3 +160,14 @@ internal fun ReadNoteDialog(accId: String, n: IgNoteRow, done: () -> Unit) {
         SheetRow(Icons.Outlined.Person, L("Profile")) { done(); Nav.push(Screen.IgProfile(accId, n.user)) }
     }
 }
+
+/** Who put a song up in a note that is read here, lower-case usernames. */
+internal fun singing(): Set<String> = noteCache.value.filter { !it.mine && it.song.isNotBlank() }.map { it.user.lowercase() }.toSet()
+
+/** Reads the notes outside the Social screen, for the inbox rings. */
+internal suspend fun readNotes(accId: String) {
+    withContext(Dispatchers.IO) { runCatching {
+        val a = JSONArray(Native.igNotes(accId))
+        (0 until a.length()).map { a.getJSONObject(it).let { o -> IgNoteRow(o.optString("id"), o.optString("userId"), o.optString("user"), o.optString("pic"), o.optString("text"), o.optString("song"), o.optBoolean("mine")) } }
+    } }.onSuccess { noteCache.value = it; notesAt = System.currentTimeMillis() }
+}

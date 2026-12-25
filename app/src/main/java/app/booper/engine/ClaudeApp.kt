@@ -1,5 +1,6 @@
 package app.booper.engine
 
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.isActive
 import org.json.JSONTokener
@@ -49,6 +50,8 @@ class ClaudeApp private constructor(val accId: String) {
 
         /** True while something is asked or listened to. */
         fun busy() = waits.isNotEmpty()
+        /** Its page was closed: what still waits for an answer of it will not get one. */
+        fun dropped() { waits.keys.toList().forEach { k -> waits.remove(k)?.done?.complete(0 to L("No answer")) } }
 
         /** Called by the page, on its own thread. */
         fun hear(json: String) {
@@ -112,6 +115,7 @@ class ClaudeApp private constructor(val accId: String) {
 
     // ---------- asking
     private suspend fun ready() {
+        Rest.until(Rest.CLAUDE)
         val acc = Store.account(accId) ?: throw Failed(0, L("Account not connected"))
         var tries = 0
         val ok = withTimeoutOrNull(40_000) {
@@ -146,7 +150,7 @@ class ClaudeApp private constructor(val accId: String) {
         fun q(s: String) = JSONObject.quote(s)
         Engine.eval(acc, "window.__booperAsk?(__booperAsk.ask(${q(id)},${q(method)},${q(path)},$h,${if (body == null) "null" else q(body.toString())},${data != null},${file ?: "null"}),'y'):''") { r -> if (r != "\"y\"") { waits.remove(id); w.done.complete(0 to "") } }
         try {
-            return if (data != null) w.done.await() else withTimeoutOrNull(60_000) { w.done.await() } ?: (0 to L("No answer"))
+            return if (data != null) w.done.await() else withTimeoutOrNull(if (file != null) 15 * 60_000L else 60_000L) { w.done.await() }?.also { if (it.first in setOf(403, 503) && it.second.trimStart().startsWith("<")) Engine.wholePage(accId) } ?: (0 to L("No answer"))
         } finally {
             if (waits.remove(id) != null) Engine.eval(acc, "window.__booperAsk&&__booperAsk.stop(${q(id)})") {}
         }
@@ -158,11 +162,36 @@ class ClaudeApp private constructor(val accId: String) {
     var hearing by mutableStateOf(false)
         private set
     private var byHand = false
+    /** The last time nothing but silence came: Android keeps the microphone from Booper, though it seems to be on. */
+    @Volatile var deaf = false
+        private set
     private var unwanted = false
     /** [drop]: what is still on its way is no longer wanted, the message has gone. */
-    fun stopHearing(drop: Boolean = false) { byHand = true; enough = true; if (drop) { unwanted = true; mic?.cancel(); mic = null }; hearing = false }
+    fun stopHearing(drop: Boolean = false) { wanted = false; if (drop) { saidAt = ""; said = "" }; byHand = true; enough = true; if (drop) { unwanted = true; mic?.cancel(); mic = null }; hearing = false }
     @Volatile private var enough = false
     private var round = 0
+
+    /** What has been spoken into the box of [saidAt], with what stood there before; the box follows it, also after something covered the screen. */
+    var said by mutableStateOf("")
+        private set
+    var saidAt by mutableStateOf("")
+        private set
+    /** What stands in that box now: speaking on after a pause continues from there. */
+    @Volatile var typed = ""
+    private var wanted = false
+    /** Speaks into the box until it is stopped by hand or the message goes: when Claude's side ends the listening after a pause, it begins again. */
+    fun dictate(place: String, lang: String, before: String, keep: (String) -> Unit, failed: () -> Unit) {
+        if (hearing) return
+        wanted = true; saidAt = place; typed = before; val t0 = android.os.SystemClock.elapsedRealtime()
+        hear(lang, { x -> if (saidAt == place) { said = if (before.isEmpty()) x else "$before $x"; keep(said) } }) { ok ->
+            val long = android.os.SystemClock.elapsedRealtime() - t0
+            // nothing at all said for as long as the microphone may be open: it was forgotten
+            if (wanted && (ok || long in 5_000..1_100_000)) scope.launch {
+                Engine.front.first { it > 0 } // out of sight Android gives no sound
+                if (wanted && !hearing && saidAt == place) dictate(place, lang, typed.trimEnd(), keep, failed)
+            } else { val asked = wanted; wanted = false; if (saidAt == place) { saidAt = ""; said = "" }; if (asked && !ok) failed() }
+        }
+    }
 
     /**
      * Listens and writes down what is said with Claude's own speech typing: [heard] gets everything said so far,
@@ -172,7 +201,7 @@ class ClaudeApp private constructor(val accId: String) {
     fun hear(lang: String, heard: (String) -> Unit, ended: (ok: Boolean) -> Unit) {
         if (hearing) return
         mic?.cancel()
-        hearing = true; byHand = false; unwanted = false; enough = false; val me = ++round
+        hearing = true; deaf = false; byHand = false; unwanted = false; enough = false; val me = ++round
         mic = scope.launch {
             var done = ""; var part = ""; var loose = ""; var spoke = false; var fine = false
             val id = UUID.randomUUID().toString()
@@ -200,13 +229,16 @@ class ClaudeApp private constructor(val accId: String) {
                 record = r
                 // the microphone opens at once; what is said while the page is still loading waits its turn
                 r.startRecording()
-                // five minutes at most: a forgotten microphone does not stay open
-                val until = System.currentTimeMillis() + 300_000
+                if (r.recordingState != android.media.AudioRecord.RECORDSTATE_RECORDING) { deaf = true; w.done.complete(0 to ""); return@launch }
+                // twenty minutes at most: a forgotten microphone does not stay open
+                val until = System.currentTimeMillis() + 1_200_000
                 mouth = launch(kotlinx.coroutines.Dispatchers.IO) {
-                    val buf = ByteArray(piece)
+                    val buf = ByteArray(piece); var silent = 0
                     while (isActive && !enough && me == round && !w.done.isCompleted && System.currentTimeMillis() < until) {
                         val n = r.read(buf, 0, buf.size)
                         if (n <= 0) break
+                        // a real microphone always has some noise; three seconds of nothing at all means that it is blocked
+                        if (silent >= 0) { if ((0 until n).any { buf[it].toInt() != 0 }) silent = -1 else if (++silent >= 30) { deaf = true; w.done.complete(0 to ""); break } }
                         heardNow.send(Base64.encodeToString(buf, 0, n, Base64.NO_WRAP))
                     }
                     heardNow.close()
@@ -233,7 +265,7 @@ class ClaudeApp private constructor(val accId: String) {
                     val end = withTimeoutOrNull(5000) { w.done.await() }
                     waits.remove(id)
                     // a connection that ends by itself without a word is a failure too: the phone's own typing takes over
-                    fine = byHand || spoke
+                    fine = (byHand || spoke) && !deaf
                     // another one may have begun meanwhile
                     if (round == me) { hearing = false; ended(fine) }
                 }
@@ -275,8 +307,46 @@ class ClaudeApp private constructor(val accId: String) {
     }
     /** Returns when the stream has ended; cancelling the caller ends it. */
     suspend fun stream(method: String, path: String, body: JSONObject? = null, org: String = this.org, caps: String = "", data: (String) -> Unit) { check(raw(method, path, body, org, caps, null, data)) }
-    private suspend fun send(path: String, name: String, mime: String, bytes: ByteArray, org: String): JSONObject =
-        JSONObject(check(raw("POST", path, null, org, "", JSONObject().put("name", name).put("mime", mime).put("data", Base64.encodeToString(bytes, Base64.NO_WRAP)), null)))
+    private suspend fun send(path: String, name: String, mime: String, bytes: ByteArray, org: String, params: String = "", auth: String = ""): JSONObject {
+        ready()
+        val acc = Store.account(accId) ?: throw Failed(0, L("Account not connected"))
+        val key = UUID.randomUUID().toString(); var at = 0
+        while (at < bytes.size) {
+            val n = minOf(786_432, bytes.size - at); val d = CompletableDeferred<String?>()
+            Engine.eval(acc, "window.__booperAsk?(__booperAsk.put('$key','${Base64.encodeToString(bytes, at, n, Base64.NO_WRAP)}'),'y'):''") { d.complete(it) }
+            if (withTimeoutOrNull(20_000) { d.await() } != "\"y\"") throw Failed(0, L("Claude's page did not answer"))
+            at += n
+        }
+        val f = JSONObject().put("key", key).put("name", name).put("mime", mime.ifBlank { "application/octet-stream" })
+        if (params.isNotEmpty()) f.put("params", params); if (auth.isNotEmpty()) f.put("auth", auth)
+        val t = check(raw("POST", path, null, org, "", f, null)).trim()
+        return if (t.startsWith("{")) JSONObject(t) else JSONObject()
+    }
+
+    /**
+     * Gives a file to a coding session and says how its message names it: straight into the session's own storage, as Claude's
+     * app does it, or, where that is not offered to this account, as an ordinary attachment.
+     */
+    suspend fun sessionFile(session: String, org: String, f: ClaudeFile): Pair<String, JSONObject> {
+        val name = f.name.replace(Regex("[^\\p{L}\\p{N}._ ()-]"), "_").takeLast(120).ifBlank { "file" }
+        var why: Throwable? = null
+        try {
+            val g = ask("POST", "/v1/code/sessions/$session/files/uploads", JSONObject(), org)
+            val fs = g.str("filesystem_id"); val jwt = g.str("filestore_jwt"); val dir = g.str("upload_dir").trimEnd('/'); val mount = g.str("mount_dir").trimEnd('/')
+            if (fs.isNotEmpty() && jwt.isNotEmpty() && dir.startsWith("/") && (mount == "/uploads" || mount.startsWith("/uploads/"))) {
+                val mime = f.mime.substringBefore(';').ifBlank { "application/octet-stream" }
+                send("/v1/filestore/fs/createFile", name, mime, f.bytes, org, JSONObject().put("filesystem_id", fs).put("path", "$dir/$name").put("media_type", mime).toString(), jwt)
+                return "staged_files" to JSONObject().put("file_name", name).put("mount_path", "$mount/$name").put("size_bytes", f.bytes.size)
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { why = e }
+        try {
+            val id = send("/api/$org/upload", name, f.mime, f.bytes, org).let { it.str("file_uuid").ifBlank { it.str("uuid") } }
+            if (id.isNotEmpty()) return "file_attachments" to JSONObject().put("file_uuid", id).put("file_name", name)
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) {
+            throw Failed((e as? Failed)?.code ?: 0, listOfNotNull(why?.message, e.message).distinct().joinToString(" · "))
+        }
+        throw why ?: Failed(0, L("Not sent"))
+    }
 
     // ---------- the account
     suspend fun start() {

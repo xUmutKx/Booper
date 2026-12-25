@@ -80,9 +80,14 @@ object Nav {
     var wide = false
     /** The last touch was on the list: what it opens takes the place of what was on the right. */
     var fromList = false
-    fun push(s: Screen) { if (wide && fromList && !inBubble) home(); stack.add(s) }
-    fun pop() { if (stack.size > 1) stack.removeAt(stack.lastIndex) }
+    fun push(s: Screen) { if (wide && fromList && !inBubble) home(); turn = 0; stack.add(s) }
+    fun pop() { turn = 0; if (stack.size > 1) stack.removeAt(stack.lastIndex) }
     fun replace(s: Screen) { pop(); push(s) }
+    /** How the last screen came: 0 as always, 1 / -1 the next or the one before from the side, 2 / -2 from below or above. */
+    var turn = 0
+        private set
+    fun pushFrom(s: Screen, way: Int) { push(s); turn = way }
+    fun turnTo(s: Screen, way: Int) { replace(s); turn = way }
     fun home() { while (stack.size > 1) stack.removeAt(stack.lastIndex) }
     var activity: MainActivity? = null
 
@@ -212,7 +217,7 @@ class MainActivity : FragmentActivity() {
                 CompositionLocalProvider(LocalDensity provides Density(d.density, d.fontScale * s.fontScale)) {
                     androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background, contentColor = MaterialTheme.colorScheme.onBackground) {
                         if (locked) LockScreen { Nav.auth(L("Unlock Booper")) { locked = false; sessionUnlocked = true } }
-                        else Box(Modifier.fillMaxSize().padding(top = if (app.booper.data.Extra.flag("oneHand")) (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.3f).dp else 0.dp)) { Root() }
+                        else Box(Modifier.fillMaxSize().padding(top = if (app.booper.data.Extra.flag("oneHand")) (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.3f).dp else 0.dp)) { Root(); LiftLayer() }
                     }
                 }
             }
@@ -234,7 +239,8 @@ class MainActivity : FragmentActivity() {
             Ui.share = ShareData(i.getStringExtra(Intent.EXTRA_TEXT).orEmpty(), uris)
             Nav.home()
             // a person picked right in the share menu: straight into that chat
-            i.getStringExtra("android.intent.extra.shortcut.ID")?.takeIf { Store.chat(it) != null && !Store.meta(it).locked }?.let { Nav.openChat(it) } ?: Nav.push(Screen.ShareTo)
+            Ui.sharePick = i.getStringExtra("android.intent.extra.shortcut.ID")?.takeIf { Store.chat(it) != null && !Store.meta(it).locked }
+            Nav.push(Screen.ShareTo)
             return
         }
         // a notification or a link opened meanwhile must not get what was meant for somebody else
@@ -272,11 +278,9 @@ class MainActivity : FragmentActivity() {
             return
         }
         i?.data?.toString()?.let { u ->
-            when {
-                inviteNetwork(u) != null || "whatsapp.com" in u -> { Nav.home(); Ui.joinLink = u }
-                "discord.com" in u || "discordapp.com" in u -> runCatching { startActivity(Intent(Intent.ACTION_VIEW, u.toUri()).setPackage("com.android.chrome")) }
-                    .onFailure { runCatching { startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW, u.toUri()), null)) } }
-            }
+            // what Booper has no place for goes on to the browser
+            if (!openLink(u)) runCatching { startActivity(Intent(Intent.ACTION_VIEW, u.toUri()).setPackage("com.android.chrome")) }
+                .onFailure { runCatching { startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW, u.toUri()), null)) } }
         }
     }
 
@@ -455,6 +459,14 @@ private fun OnePane(stack: androidx.compose.runtime.snapshots.SnapshotStateList<
     AnimatedContent(stack.last(), transitionSpec = {
         // Inbox, Mail and Social change in place: the bar below them stands still
         if (initialState in tabs && targetState in tabs) return@AnimatedContent androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
+        val way = Nav.turn
+        if (way != 0) {
+            // the next conversation pushes this one out, the way the finger went
+            val quick = androidx.compose.animation.core.tween<androidx.compose.ui.unit.IntOffset>(200, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+            val to = if (way > 0) 1 else -1
+            return@AnimatedContent if (kotlin.math.abs(way) == 1) androidx.compose.animation.slideInHorizontally(quick) { it * to } togetherWith androidx.compose.animation.slideOutHorizontally(quick) { -it * to }
+            else androidx.compose.animation.slideInVertically(quick) { it * to } togetherWith androidx.compose.animation.slideOutVertically(quick) { -it * to }
+        }
         val spec = androidx.compose.animation.core.tween<androidx.compose.ui.unit.IntOffset>(260, easing = androidx.compose.animation.core.FastOutSlowInEasing)
         if (forward) (androidx.compose.animation.slideInHorizontally(spec) { it / 3 } + fadeIn()) togetherWith (androidx.compose.animation.slideOutHorizontally(spec) { -it / 6 } + fadeOut())
         else (androidx.compose.animation.slideInHorizontally(spec) { -it / 6 } + fadeIn()) togetherWith (androidx.compose.animation.slideOutHorizontally(spec) { it / 3 } + fadeOut())
@@ -481,7 +493,7 @@ internal fun ScreenOf(s: Screen) {
             val acc = s.key.substringBefore('|')
             val claude = if (Store.account(acc)?.network == app.booper.data.Network.CLAUDE_WEB) claudePath(s.key.substringAfter('|')) else null
             val ai = if (app.booper.engine.PageAi.has(Store.account(acc)?.network)) app.booper.engine.PageAi.path(s.key.substringAfter('|')) else null
-            if (claude != null) ClaudeTalkScreen(acc, claude.first, claude.second, "", s.key)
+            if (claude != null) ClaudeTalkScreen(acc, claude.first, if (claude.first == "code") "cse_" + claude.second.removePrefix("cse_").removePrefix("session_") else claude.second, "", s.key)
             else if (ai != null) AiTalkScreen(acc, ai, Store.chat(s.key)?.title.orEmpty(), chatKey = s.key) else ChatScreen(s.key)
         }
         is Screen.Split -> SplitScreen(s.a, s.b)
@@ -495,6 +507,9 @@ internal fun ScreenOf(s: Screen) {
         is Screen.PhotoStack -> PhotoStackScreen(s.items)
         is Screen.Person -> PersonScreen(s)
         is Screen.Web -> WebScreen(s.accId, s.title)
+        is Screen.Look -> LookScreen(s.path)
+        is Screen.PrivateAsk -> PrivateAskScreen()
+        is Screen.Link -> LinkScreen(s.url, s.accId)
         is Screen.Login -> LoginScreen(s.accId, s.fresh)
         Screen.Customize -> CustomizeScreen()
         Screen.NewChat -> NewChatScreen()

@@ -60,11 +60,11 @@ object GitWatch {
     }
 
     @Synchronized fun start() {
-        if (loop?.isActive != true) loop = io.launch { while (isActive) { runCatching { look() }; delay(3 * 60_000L) } }
+        if (loop?.isActive != true) loop = io.launch { while (isActive) { Rest.until(Rest.GIT); runCatching { look() }; delay(3 * 60_000L) } }
     }
 
     private val one = kotlinx.coroutines.sync.Mutex()
-    suspend fun look() { if (one.tryLock()) try { lookNow() } finally { one.unlock() } }
+    suspend fun look() { if (Rest.may(Rest.GIT) && one.tryLock()) try { lookNow() } finally { one.unlock() } }
 
     /** Comments and issues that were told of already, or were there before. */
     private fun heard(id: String): Boolean {

@@ -53,6 +53,8 @@
         <activity android:name=".ui.CallActivity" android:exported="false" android:theme="@style/Theme.Booper" android:launchMode="singleTask" android:supportsPictureInPicture="true" android:resizeableActivity="true"
             android:taskAffinity="app.booper.call" android:screenOrientation="portrait" android:showWhenLocked="true" android:turnScreenOn="true"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode|density"/>
+        <activity android:name=".ui.WebCallActivity" android:exported="false" android:theme="@style/Theme.Booper" android:launchMode="singleTask" android:taskAffinity="app.booper.webcall" android:excludeFromRecents="false"
+            android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode|density"/>
         <activity android:name=".ui.BubbleActivity" android:exported="false" android:theme="@style/Theme.Booper"
             android:windowSoftInputMode="adjustResize" android:allowEmbedded="true" android:resizeableActivity="true" android:documentLaunchMode="always"/>
         <activity-alias android:name=".IconDefault" android:targetActivity=".ui.MainActivity" android:exported="true"
@@ -126,14 +128,18 @@
                 <category android:name="android.intent.category.DEFAULT"/>
                 <category android:name="android.intent.category.BROWSABLE"/>
                 <data android:scheme="https"/><data android:scheme="http"/>
-                <data android:host="chat.whatsapp.com"/><data android:host="t.me"/><data android:host="telegram.me"/>
+                <data android:host="chat.whatsapp.com"/><data android:host="wa.me"/><data android:host="api.whatsapp.com"/><data android:host="whatsapp.com"/><data android:host="www.whatsapp.com"/>
+                <data android:host="t.me"/><data android:host="telegram.me"/><data android:host="telegram.dog"/>
                 <data android:host="discord.gg"/><data android:host="discord.com"/><data android:host="discordapp.com"/>
+                <data android:host="instagram.com"/><data android:host="www.instagram.com"/>
+                <data android:host="tiktok.com"/><data android:host="www.tiktok.com"/><data android:host="vm.tiktok.com"/><data android:host="vt.tiktok.com"/>
+                <data android:host="reddit.com"/><data android:host="www.reddit.com"/><data android:host="old.reddit.com"/><data android:host="redd.it"/>
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW"/>
                 <category android:name="android.intent.category.DEFAULT"/>
                 <category android:name="android.intent.category.BROWSABLE"/>
-                <data android:scheme="tg"/>
+                <data android:scheme="tg"/><data android:scheme="whatsapp"/>
             </intent-filter>
         </activity-alias>
         <service android:name=".service.SyncService" android:exported="false" android:foregroundServiceType="specialUse|dataSync|location">

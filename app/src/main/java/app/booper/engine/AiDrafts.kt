@@ -45,6 +45,7 @@ object AiDrafts {
                 val folder = if (mine) uri.pathSegments.dropLast(1).last() else "p" + Engine.hash(uri.toString())
                 val f = File(File(d, folder), name.replace('/', '_'))
                 if (!mine && (!f.exists() || uri.authority == "app.booper.files")) { f.parentFile?.mkdirs(); c.contentResolver.openInputStream(uri)!!.use { i -> f.outputStream().use { i.copyTo(it) } } }
+                f.parentFile?.setLastModified(System.currentTimeMillis()) // still wanted: a send that is reading it keeps it
                 used.add(folder); a.put(JSONObject().put("d", folder).put("n", f.name).put("m", m))
             }
         }

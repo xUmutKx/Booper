@@ -1,5 +1,6 @@
 package app.booper.engine
 
+import app.booper.data.Extra
 import app.booper.ui.FeedCache
 import app.booper.ui.MAIL_PROFILE
 import app.booper.ui.MailBoxes
@@ -183,6 +184,8 @@ object Engine {
     }
 
     class Session(val account: Account, val web: WebView, val ctx: MutableContextWrapper) {
+        /** The empty page of its site is open, see [bare]. */
+        var bare = false
         var activeChat: String? = null
         var visible = false
         var lastChats: Map<String, Chat> = emptyMap()
@@ -197,15 +200,24 @@ object Engine {
         moveMedia()
         main.post { buryProfiles() }
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main).launch {
-            front.collect { n -> if (n > 0) { hiddenAt = 0L; if (begun) openChats(); wakeWeb() } else { hiddenAt = android.os.SystemClock.uptimeMillis(); main.removeCallbacks(rest); main.postDelayed(rest, 20_000) }; pace(n > 0) }
+            front.collect { n -> Rest.front(n > 0); if (n > 0) { hiddenAt = 0L; if (begun) openChats(); wakeWeb() } else { hiddenAt = android.os.SystemClock.uptimeMillis(); main.removeCallbacks(rest); main.postDelayed(rest, 20_000); main.removeCallbacks(empty); main.postDelayed(empty, EMPTY_AFTER + 1_000) }; pace(n > 0) }
         }
     }
 
     // ---------- battery: with Booper out of sight the hidden pages stand still and are only let run for a moment now and then
     private const val WEB_EVERY = 3 * 60_000L
+    /** Out of sight this long, no page is held between two looks: each is opened, looked at and closed. */
+    private const val EMPTY_AFTER = 3 * 60_000L
     private var awakeUntil = 0L
     private val rest: Runnable = Runnable { restWeb() }
-    private val round = Runnable { if (hiddenAt > 0 && android.os.SystemClock.uptimeMillis() - hiddenAt > 10 * 60_000L) oneByOne() else renew(); wakeWeb(if (hiddenAt > 0) 30_000 else 25_000) }
+    private val empty: Runnable = Runnable {
+        // what was chosen to run only while Booper is open goes, whether or not battery is being saved
+        if (front.value <= 0) sessions.values.filter { inBack(it.account.network) == "open" && free(it) }.forEach { close(it) }
+        restWeb()
+    }
+    /** What a network that is a page does with Booper out of sight: "" looked at in turns, "open" nothing, "keep" runs on. */
+    fun inBack(n: Network) = Extra.text("bg_" + n.id).ifEmpty { Extra.text("bg_all") }.let { if (Rest.all) "open" else it }.takeIf { it == "open" || it == "keep" }.orEmpty()
+    private val round = Runnable { if (hiddenAt > 0 && android.os.SystemClock.uptimeMillis() - hiddenAt > EMPTY_AFTER) oneByOne() else renew(); wakeWeb(if (hiddenAt > 0) 30_000 else 25_000) }
 
     // ---------- memory: every page is a browser of its own with 100 to 300 MB
     private var hiddenAt = 0L
@@ -214,13 +226,20 @@ object Engine {
     private val helpers = setOf(Network.CLAUDE_WEB, Network.CHATGPT_WEB, Network.GEMINI_WEB)
     /** The chat networks that are pages; an assistant's page is opened when it is asked something. */
     private fun chatPages() = Store.accounts.value.filter { it.enabled && it.network.kind == Kind.WEB && it.network !in helpers }
-    private fun openChats() = chatPages().forEach { ensure(it) }
+    private fun openChats() = chatPages().filter { Rest.may(it.network.id) }.forEach { ensure(it) }
+    /** Closes the pages that are to run only while Booper is open, see [Rest]; main thread. */
+    fun closeResting() {
+        if (front.value > 0) return
+        sessions.values.filter { Rest.off(it.account.network.id) && !it.visible && it.web.parent == null }.forEach { close(it) }
+        if (sessions.values.none { it.account.network == Network.CLAUDE_WEB }) ClaudeApp.dropped()
+        if (Rest.all) { main.removeCallbacks(tidy); main.removeCallbacks(rest); main.removeCallbacks(round); main.removeCallbacks(empty) }
+    }
     private fun close(s: Session) { sessions.remove(s.account.id); runCatching { cookies(s).flush() }; runCatching { s.web.destroy() } }
     /** May go: nobody looks at it and nothing is under way in it. ChatGPT's would ask again whether a person is there. */
     private fun free(s: Session) = !s.visible && s.web.parent == null && s.activeChat == null && s.account.loggedIn && s.account.network != Network.CHATGPT_WEB && !(s.account.network == Network.CLAUDE_WEB && ClaudeApp.busy())
     /** Long out of sight: one chat page at a time is opened, looked at and closed again. */
     private fun oneByOne() {
-        val l = chatPages(); val next = if (l.isEmpty()) null else l[turn++ % l.size]
+        val l = chatPages().filter { inBack(it.network) != "open" }; val next = if (l.isEmpty()) null else l[turn++ % l.size]
         sessions.values.filter { it.account.id != next?.id && it.account.network !in helpers && free(it) }.forEach { close(it) }
         next?.let { ensure(it) }
     }
@@ -245,8 +264,10 @@ object Engine {
         val left = awakeUntil - android.os.SystemClock.uptimeMillis()
         main.removeCallbacks(rest); main.removeCallbacks(round)
         if (left > 0) { main.postDelayed(rest, left); return }
+        if (android.os.SystemClock.uptimeMillis() - hiddenAt > EMPTY_AFTER) sessions.values.filter { free(it) && inBack(it.account.network) != "keep" }.forEach { close(it) }
         // stops the scripts of every page of the app
-        sessions.values.firstOrNull()?.web?.pauseTimers()
+        // the pause is for all pages at once: with one that is to run on, there is none
+        if (sessions.values.none { inBack(it.account.network) == "keep" }) sessions.values.firstOrNull()?.web?.pauseTimers()
         if (sessions.isEmpty() && chatPages().isEmpty()) return
         main.postDelayed(round, WEB_EVERY)
     }
@@ -265,8 +286,8 @@ object Engine {
     private val io = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
 
     fun startAll() {
-        Outbox.start(); ClaudeWatch.start()
-        main.post { begun = true; openChats(); Store.accounts.value.filter { it.enabled && it.network in helpers && !it.loggedIn }.forEach { ensure(it) }; main.removeCallbacks(tidy); main.postDelayed(tidy, 60_000) }
+        Outbox.start(); MediaOut.start(); ClaudeWatch.start()
+        main.post { begun = true; openChats(); Store.accounts.value.filter { it.enabled && it.network in helpers && !it.loggedIn && Rest.may(it.network.id) }.forEach { ensure(it) }; main.removeCallbacks(tidy); main.postDelayed(tidy, 60_000) }
         Native.connectAll()
     }
     /** Web pages that are not on screen are loaded again, e.g. after the connection came back. */
@@ -320,7 +341,7 @@ object Engine {
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                 if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) view.evaluateJavascript(boot, null)
             }
-            override fun onPageFinished(view: WebView, url: String?) { inject(s) }
+            override fun onPageFinished(view: WebView, url: String?) { inject(s); if (!s.visible) still(s, true) }
             // the system may end a hidden page to free memory: a new one is made, instead of the app closing
             override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
                 if (sessions[a.id] === s) sessions.remove(a.id)
@@ -344,7 +365,7 @@ object Engine {
         // the page of a natively connected network is only opened for a moment, for what the core cannot do
         if (a.network.native) return s
         if (!own && Store.accounts.value.any { it.id != a.id && it.network == a.network }) { Store.setStatus(a.id, L("This phone's WebView can not keep two accounts of one network apart. Update Android System WebView.")); return s }
-        wv.loadUrl(a.network.url)
+        if (!bare(s)) wv.loadUrl(a.network.url)
         Store.setStatus(a.id, L("Connecting…"))
         // watchdog: re-inject adapter if page replaced it (SPA reloads)
         main.postDelayed(object : Runnable {
@@ -438,6 +459,8 @@ object Engine {
         (s.web.parent as? ViewGroup)?.removeView(s.web)
         s.ctx.baseContext = activity
         s.visible = true; s.web.settings.blockNetworkImage = false
+        still(s, false)
+        if (s.bare) { s.bare = false; s.web.loadUrl(s.account.network.url) }
         parent.addView(s.web, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         // Login on the touch-friendly mobile site when the network allows it; background sync always runs the desktop client.
         // a page already on its sign-in is left as it is: a code may be half typed there
@@ -475,8 +498,25 @@ object Engine {
         runCatching { cookies(s).flush() }
         if (s.account.network == Network.CHATGPT_WEB) { if (Store.account(accId)?.loggedIn == true) s.mobile = false }
         else if (s.mobile && Store.account(accId)?.loggedIn == true) setMobile(s, false, s.account.network.url)
+        still(s, true); bare(s)
         offscreen(s)
     }
+
+    /**
+     * Claude's screens here are Booper's own and only need the sign-in: out of sight its page is an empty one of the same
+     * site, so that nothing is drawn and none of the site's own code runs. When it does not answer, [reload] opens the real one.
+     */
+    private fun bare(s: Session): Boolean {
+        if (s.account.network != Network.CLAUDE_WEB || Store.account(s.account.id)?.loggedIn != true || s.activeChat != null || android.os.SystemClock.uptimeMillis() < wholeUntil) return false
+        s.bare = true; s.web.loadUrl(BARE); return true
+    }
+    private const val BARE = "https://claude.ai/robots.txt"
+    @Volatile private var wholeUntil = 0L
+    /** The site did not answer the empty page: its real one is opened, and used for a while. */
+    fun wholePage(accId: String) = main.post { sessions[accId]?.takeIf { it.bare }?.let { wholeUntil = android.os.SystemClock.uptimeMillis() + 30 * 60_000L; it.bare = false; it.web.loadUrl(it.account.network.url) } }
+
+    /** Nobody sees a hidden page: its animations only warm the phone. */
+    private fun still(s: Session, on: Boolean) = s.web.evaluateJavascript(if (on) "(function(){if(document.getElementById('__still'))return;var e=document.createElement('style');e.id='__still';e.textContent='*,*::before,*::after{animation-duration:.01s!important;animation-iteration-count:1!important;transition-duration:.01s!important;scroll-behavior:auto!important}video{display:none!important}';document.documentElement.appendChild(e);document.querySelectorAll('video').forEach(function(v){v.pause()})})()" else "(function(){var e=document.getElementById('__still');if(e)e.remove()})()", null)
 
     /** Opens a URL (e.g. a Discord invite) inside the account's own web client. */
     fun openUrl(accId: String, url: String) = main.post { Store.account(accId)?.let { a ->
@@ -486,9 +526,9 @@ object Engine {
     /** Opens a path of the network's site in the account's own page. */
     fun openPage(accId: String, path: String) {
         val a = Store.account(accId) ?: return
-        main.post { runCatching { ensure(a).web.loadUrl(a.network.url.toUri().let { it.scheme + "://" + it.host } + path) } }
+        main.post { runCatching { ensure(a).also { it.bare = false }.web.loadUrl(a.network.url.toUri().let { it.scheme + "://" + it.host } + path) } }
     }
-    fun reload(accId: String) = main.post { wakeWeb(45_000); sessions[accId]?.web?.loadUrl(sessions[accId]!!.account.network.url) }
+    fun reload(accId: String) = main.post { wakeWeb(45_000); sessions[accId]?.bare = false; sessions[accId]?.web?.loadUrl(sessions[accId]!!.account.network.url) }
 
     fun stop(accId: String) = main.post {
         sessions.remove(accId)?.web?.apply { (parent as? ViewGroup)?.removeView(this); destroy() }

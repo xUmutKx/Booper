@@ -107,8 +107,12 @@ object Native : Listener {
     fun version(): String = runCatching { Mobile.version() }.getOrDefault("core not loaded")
 
     fun connectAll() = io.launch {
-        Store.accounts.value.filter { it.enabled && it.network.native }.forEach { a -> runCatching { Mobile.connect(a.id, a.network.id) } }
+        Store.accounts.value.filter { it.enabled && it.network.native }.forEach { a -> if (Rest.may(a.network.id)) runCatching { Mobile.connect(a.id, a.network.id) } else Rest.held(a.id) }
     }
+    /** Ends the connection, the login stays; [connect] brings it back. */
+    fun pause(accId: String) = io.launch { Store.account(accId)?.let { runCatching { Mobile.pause(it.id, it.network.id) } } }
+    /** Photos, videos and files on their way out. */
+    val sending = java.util.concurrent.atomic.AtomicInteger()
     /** Send failure text; connection problems read "Disconnected, reconnecting" and kick off a reconnect. */
     private fun sendErr(key: String, e: Throwable): String {
         val m = e.message ?: ""
@@ -118,7 +122,7 @@ object Native : Listener {
         }
         return L("Send failed") + ": " + m
     }
-    fun connect(accId: String) = io.launch { Store.account(accId)?.let { runCatching { Mobile.connect(it.id, it.network.id) } } }
+    fun connect(accId: String) = io.launch { Store.account(accId)?.let { if (Rest.may(it.network.id)) runCatching { Mobile.connect(it.id, it.network.id) } else Rest.held(it.id) } }
 
     private fun net(key: String) = Store.account(key.substringBefore('|'))?.network?.id ?: ""
     private fun chatId(key: String) = key.substringAfter('|')
@@ -253,6 +257,20 @@ object Native : Listener {
         val e = sp.edit().putString(id, "${next.first} ${next.second}")
         if (receiptTimes.size > 4000) receiptTimes.entries.sortedBy { it.value.first }.take(500).forEach { receiptTimes.remove(it.key); e.remove(it.key) }
         e.apply()
+    }
+    private fun group(key: String) = Store.chat(key)?.group == true && net(key).let { it == "whatsapp" || it == "signal" || it == "telegram" }
+    /** In a group a message counts as read once everyone has read it. [older]: newest first, and what is read through makes the ones before read too. */
+    private fun seenByAll(key: String, ids: List<String>, older: Boolean) {
+        io.launch {
+            var all = false
+            for ((i, id) in ids.withIndex()) {
+                if (!all) all = readers(key, id)?.first.let { l -> !l.isNullOrEmpty() && l.all { it.read > 0 } }
+                val seen = all
+                Store.editMessage(key, id) { it.copy(seen = it.seen || seen, delivered = true) }
+                // asking costs a call: only the newest few are looked at
+                if (!all && (!older || i >= 5)) break
+            }
+        }
     }
     /** Goes up when somebody received or read something: an open list of readers is read again. */
     val receiptTurn = androidx.compose.runtime.mutableIntStateOf(0)
@@ -389,7 +407,11 @@ object Native : Listener {
     fun declineCall(acc: String, id: String) = io.launch { runCatching { Mobile.declineCall(acc, id) } }
     /** True when this WhatsApp account is linked as a phone, which is what view-once messages are handed to. */
     fun linkedAsPhone(acc: String): Boolean = runCatching { Mobile.whatsAppIsPhone(acc) }.getOrDefault(false)
-    fun markRead(key: String) = io.launch { runCatching { Mobile.markRead(key.substringBefore('|'), net(key), chatId(key)) } }
+    /** Instagram is never told what was read here, unless that is switched on. */
+    fun channelSound(key: String) = io.launch {
+        runCatching { Mobile.channelMute(key.substringBefore('|'), chatId(key), false) }.onSuccess { Store.setChatField(key) { it.copy(mutedRemote = false) } }
+    }
+    fun markRead(key: String) = io.launch { if (net(key) == "instagram" && !app.booper.data.Extra.flag("ig_seen")) return@launch; runCatching { Mobile.markRead(key.substringBefore('|'), net(key), chatId(key)) } }
     /** Older messages of a chat: 1 on their way, 2 its beginning is reached, 3 no answer; without an entry they can be asked for. */
     val older = androidx.compose.runtime.mutableStateMapOf<String, Int>()
     private val olderFrom = java.util.concurrent.ConcurrentHashMap<String, Message>()
@@ -434,6 +456,7 @@ object Native : Listener {
         val r = runCatching { Mobile.createGroup(acc, a.network.id, name, members) }
         kotlinx.coroutines.withContext(Dispatchers.Main) { done(r.exceptionOrNull()?.let { it.message ?: "Failed" }, r.getOrNull().orEmpty()) }
     }
+    fun igHandles(acc: String): String = runCatching { Mobile.igHandles(acc) }.getOrNull()?.takeIf { it.startsWith("{") } ?: "{}"
     fun igFeed(acc: String, maxId: String): String = Mobile.igFeed(acc, maxId)
     fun igStories(acc: String): String = runCatching { Mobile.igStories(acc) }.getOrDefault("[]")
     fun igMedia(acc: String, id: String): String = Mobile.igMedia(acc, id)
@@ -506,6 +529,22 @@ object Native : Listener {
         peopleAt[key] = now
         l.forEach { tag(key, it) }
         io.launch(kotlinx.coroutines.Dispatchers.Main) { people[key] = l }
+    }
+    /** WhatsApp chats without a name to show, also those that were saved as "Unknown number": asked for once more. */
+    fun nameUnnamed(acc: String) {
+        if (Store.account(acc)?.network != app.booper.data.Network.WHATSAPP) return
+        io.launch {
+            val bad = Store.chats.value[acc].orEmpty().filter { Contacts.unnamed(it.title, it.id) }.map { it.id }
+            if (bad.isEmpty()) return@launch
+            val found = runCatching { JSONObject(Mobile.chatNames(acc, bad.joinToString(","))) }.getOrNull() ?: return@launch
+            Store.editChats(acc) { l -> l.map { c ->
+                if (c.id !in bad) return@map c
+                val now = found.optString(c.id).takeIf { it.isNotBlank() }?.let { Contacts.name(it) }
+                    // nothing to be had: at least not the same words for all of them
+                    ?: if (c.id.endsWith("@g.us")) L("Group") else Contacts.clean(c.id.substringBefore('@') + "@lid").takeIf { c.id.endsWith("@lid") } ?: Contacts.name("+" + c.id.substringBefore('@'))
+                c.copy(title = now)
+            } }
+        }
     }
     private val idTag = Regex("""@\d{6,20}""")
     /** Messages kept from before with "@137112972214290" in them get the names. */
@@ -603,7 +642,7 @@ object Native : Listener {
     fun cancelUpload(key: String, pid: String) {
         cancelled.add(pid)
         runCatching { Mobile.cancelUpload(pid) }
-        Outbox.cancel(pid)
+        Outbox.cancel(pid); MediaOut.gone(pid)
         Store.removeMessage(key, pid)
     }
     fun sendMedia(key: String, mime0: String, name0: String, raw0: ByteArray, caption0: String, wave: String = "", once: Boolean = false, replyTo: String = "") = io.launch {
@@ -627,15 +666,27 @@ object Native : Listener {
         val sz = if (data.size > 1 shl 20) "%.1f MB".format(data.size / 1048576f) else "${data.size / 1024} KB"
         Store.mergeMessages(key, listOf(app.booper.data.Message(pid, true, caption,
             media = listOf(app.booper.data.Media(type, "bm:$pid.$ext", dur = "$name|$sz")), ts = System.currentTimeMillis(), replyId = replyTo)))
-        if (replyTo.isNotBlank()) messageOf(key, replyTo).let { m -> Mobile.replyWith(pid, replyTo, m?.let { quoted(it) }.orEmpty(), m?.sender.orEmpty(), m?.out == true) }
-        runCatching { Mobile.sendMediaC(pid, key.substringBefore('|'), net(key), chatId(key), mime, name, data, wave.ifBlank { caption }, vo) }
-            .onSuccess { Store.removeMessage(key, pid); if (after.isNotEmpty()) sendParts(key, after, "") }
+        val item = MediaOut.Item(pid, key, mime, name, caption, after, wave, vo, replyTo, "$pid.$ext")
+        MediaOut.add(item)
+        upload(item, data)
+    }
+    /** Sends [i]; what only the connection stopped is tried again later. */
+    suspend fun upload(i: MediaOut.Item, data: ByteArray) {
+        val key = i.key; val pid = i.pid
+        if (i.reply.isNotBlank()) messageOf(key, i.reply).let { m -> runCatching { Mobile.replyWith(pid, i.reply, m?.let { quoted(it) }.orEmpty(), m?.sender.orEmpty(), m?.out == true) } }
+        sending.incrementAndGet()
+        runCatching { try { Mobile.sendMediaC(pid, key.substringBefore('|'), net(key), chatId(key), i.mime, i.name, data, i.wave.ifBlank { i.caption }, i.once) } finally { sending.decrementAndGet() } }
+            .onSuccess { MediaOut.gone(pid); Store.removeMessage(key, pid); if (i.after.isNotEmpty()) sendParts(key, i.after, "") }
             .onFailure {
-                if (pid in cancelled) { cancelled.remove(pid); Store.removeMessage(key, pid); return@onFailure }
-                Store.editMessage(key, pid) { m -> m.copy(text = "⚠ " + sendErr(key, it)) }
-                Store.setStatus(key.substringBefore('|'), sendErr(key, it))
+                if (pid in cancelled) { cancelled.remove(pid); MediaOut.gone(pid); Store.removeMessage(key, pid); return@onFailure }
+                val why = sendErr(key, it)
+                if (lostLine.containsMatchIn(it.message.orEmpty()) && MediaOut.later(i)) { Store.setStatus(key.substringBefore('|'), why); return@onFailure }
+                MediaOut.gone(pid)
+                Store.editMessage(key, pid) { m -> m.copy(text = "⚠ $why") }
+                Store.setStatus(key.substringBefore('|'), why)
             }
     }
+    private val lostLine = Regex("not connected|disconnect|offline|EOF|timeout|timed out|deadline exceeded|no such host|unreachable|connection|broken pipe|i/o|TLS handshake|websocket", RegexOption.IGNORE_CASE)
     /** The network passes the message on itself; false: nothing was sent, the file has to go the long way. */
     suspend fun passOn(from: String, msg: app.booper.data.Message, to: String): Boolean = kotlinx.coroutines.withContext(Dispatchers.IO) {
         AutoArchive.onOutgoing(to)
@@ -777,7 +828,7 @@ object Native : Listener {
                         val stale = p != null && account.network.id == "whatsapp" && c.order > 0 && p.order > c.order
                         val n = if (Engine.looking(c.key)) 0 else if (stale) p!!.unread else Store.unreadOf(c.key, c.unread, c.order)
                         if (p == null) c.copy(unread = n)
-                        else c.copy(unread = n, avatar = c.avatar ?: p.avatar, title = c.title.ifBlank { p.title }, preview = if (stale) p.preview else c.preview.ifBlank { p.preview },
+                        else c.copy(unread = n, avatar = c.avatar ?: p.avatar, title = if (Contacts.unnamed(c.title, c.id) && !Contacts.unnamed(p.title, p.id)) p.title else c.title.ifBlank { p.title }, preview = if (stale) p.preview else c.preview.ifBlank { p.preview },
                             time = if (stale) p.time else c.time.ifBlank { p.time }, order = if (stale || c.order <= 0) p.order else c.order, readOnly = p.readOnly)
                     } + l.filter { it.id !in ids }
                 }
@@ -793,6 +844,8 @@ object Native : Listener {
             "channel" -> {
                 val c = chatOf(acc, o.getJSONObject("chat"))
                 Store.upsertChat(c, Engine.looking(c.key), counted = true)
+                // what the account says about a channel's sound is the truth, also when it is on again
+                Store.setChatField(c.key) { it.copy(mutedRemote = c.mutedRemote) }
             }
             "posting" -> {
                 val key = "$acc|${o.getString("chat")}"; val ro = !o.optBoolean("can")
@@ -877,10 +930,11 @@ object Native : Listener {
             "names" -> {
                 val n = o.getJSONObject("names")
                 Store.editChats(acc) { l ->
-                    l.map { c -> if (n.has(c.id) && (c.title.startsWith("+") || c.title == c.id || c.title.all { ch -> ch.isDigit() })) c.copy(title = n.getString(c.id)) else c }
+                    l.map { c -> if (n.has(c.id) && (c.title.startsWith("+") || Contacts.unnamed(c.title, c.id))) c.copy(title = Contacts.name(n.getString(c.id))) else c }
                 }
                 resolveLids(acc)
                 nameOld(acc)
+                nameUnnamed(acc)
             }
             "typing" -> {
                 val ck = "$acc|${o.getString("chat")}"
@@ -896,12 +950,14 @@ object Native : Listener {
                 io.launch(Dispatchers.Main) { receiptTurn.intValue++ }
                 if (upto > 0) Store.messages.value[ck].orEmpty().filter { it.out && !it.seen && (it.id.toIntOrNull() ?: Int.MAX_VALUE) <= upto }.forEach { x ->
                     receipt(x.id, true)
-                    Store.editMessage(ck, x.id) { it.copy(seen = true, delivered = true) }
+                    if (!group(ck)) Store.editMessage(ck, x.id) { it.copy(seen = true, delivered = true) }
                 }
+                if (upto > 0 && group(ck)) seenByAll(ck, Store.messages.value[ck].orEmpty().filter { it.out && !it.seen && (it.id.toIntOrNull() ?: Int.MAX_VALUE) <= upto }.sortedByDescending { it.ts }.map { it.id }, true)
                 if (ids != null) for (i in 0 until ids.length()) {
                     val id = ids.getString(i)
                     receipt(id, rd, o.optLong("ts"))
-                    Store.editMessage(ck, id) { if (rd) it.copy(seen = true, delivered = true) else it.copy(delivered = true) }
+                    if (rd && group(ck)) seenByAll(ck, listOf(id), false)
+                    else Store.editMessage(ck, id) { if (rd) it.copy(seen = true, delivered = true) else it.copy(delivered = true) }
                 }
             }
             "reaction" -> {

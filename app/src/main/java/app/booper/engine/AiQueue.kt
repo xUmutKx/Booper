@@ -71,7 +71,7 @@ object AiQueue {
                 }
             } finally {
                 running.remove(id)
-                if (!busy && !app.booper.data.Prefs.v.backgroundSync && Native.sharing.isEmpty()) app.booper.service.SyncService.stop(Engine.appContext())
+                if ((!busy && !app.booper.data.Prefs.v.backgroundSync && Native.sharing.isEmpty()) || Rest.noService()) app.booper.service.SyncService.stop(Engine.appContext())
             }
         }
     }

@@ -37,6 +37,13 @@ class BooperApp : Application(), coil.ImageLoaderFactory {
         Notifier.init(this)
         Thread { app.booper.engine.Contacts.load(this) }.start()
         app.booper.engine.Native.init(this)
+        // asked for: everything runs in the background again as it did; what was chosen to stop there is forgotten once
+        if (!app.booper.data.Extra.flag("bg_back")) {
+            app.booper.data.Extra.set("bg_back", true)
+            app.booper.data.Extra.set("rest_all", false)
+            (app.booper.data.Network.entries.filter { it.native }.map { it.id } + app.booper.engine.Rest.MAIL + app.booper.engine.Rest.GIT + app.booper.engine.Rest.CLAUDE).forEach { app.booper.data.Extra.put("bg_$it", "") }
+            app.booper.service.QuietKeep.fit(this)
+        }
         Engine.startAll()
         app.booper.service.MailJob.plan(this)
         // keep-media policy: delete cached media older than N days
