@@ -201,11 +201,8 @@ private object ShareSend {
                         if (net?.kind != Kind.NATIVE) error("too large")
                         Split.send(ctx, key, u, name, size).join()
                     } else {
-                        var bytes = withContext(Dispatchers.IO) { ctx.contentResolver.openInputStream(u)!!.use { it.readBytes() } }
-                        var called = name
-                        // WhatsApp pictures are JPEG
-                        if (net == app.booper.data.Network.WHATSAPP && (mime == "image/heic" || mime == "image/heif")) withContext(Dispatchers.IO) { fromHeic(bytes) }?.let { bytes = it; mime = "image/jpeg"; called = name.substringBeforeLast('.') + ".jpg" }
-                        Engine.sendFile(key, called, mime, bytes, if (i == 0) note else "")
+                        val bytes = withContext(Dispatchers.IO) { ctx.contentResolver.openInputStream(u)!!.use { it.readBytes() } }
+                        Engine.sendFile(key, name, mime, bytes, if (i == 0) note else "")
                     }
                 }.isSuccess
                 if (!done) failed = true

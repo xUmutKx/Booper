@@ -569,6 +569,9 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
         ?: x.quoted.trim().takeIf { it.isNotEmpty() && x.replyId.isEmpty() }?.let { q -> all.lastOrNull { it.ts < x.ts && it.id != x.id && it.text.isNotBlank() && (it.text.trim() == q || (q.length > 20 && it.text.trim().startsWith(q.trimEnd('…', '.')))) } }
 
     var large by remember { mutableStateOf<Triple<Uri, String, Long>?>(null) }
+    /** Those of the picked pictures and videos that can be opened only once. */
+    var single by remember(key) { mutableStateOf(setOf<Uri>()) }
+    fun swap(old: Uri, new: Uri, mime: String) { pending = pending.map { if (it.first == old) new to mime else it }; if (old in single) single = single - old + new }
     fun queue(uri: Uri, mime: String? = null) { pending = pending + (uri to mime) }
     large?.let { (uri, mime, size) ->
         val video = mime.removePrefix("doc:").startsWith("video/")
@@ -606,30 +609,18 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
         }
         var bytes = withContext(Dispatchers.IO) { cr.openInputStream(uri)?.use { it.readBytes() } } ?: return@launch
         var outMime = mime
-        // WhatsApp pictures are JPEG: a HEIC one is turned into that, and the video of a live one goes behind it
-        var turned = false
-        if (acc?.network == Network.WHATSAPP && (mime == "image/heic" || mime == "image/heif")) withContext(Dispatchers.IO) {
-            runCatching { fromHeic(bytes) }.getOrNull()?.let { bytes = it; outMime = "image/jpeg"; turned = true }
-        }
-        // a live photo is a picture with its short video behind it: making the picture small must not drop the video
-        val clip = if (acc?.network == Network.WHATSAPP && outMime.startsWith("image/")) withContext(Dispatchers.IO) { liveClip(bytes) } else null
         if (!hd && mime.startsWith("image/") && !mime.contains("gif")) {
-            // SD: shrink to 1280px JPEG
+            // SD: 1280px JPEG, upright. A live photo keeps the short video behind it.
             withContext(Dispatchers.IO) {
                 runCatching {
-                    val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
-                    var ss = 1; while (maxOf(o.outWidth, o.outHeight) / (ss * 2) >= 1280) ss *= 2
-                    val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, android.graphics.BitmapFactory.Options().apply { inSampleSize = ss })
-                    val k = 1280f / maxOf(bmp.width, bmp.height)
-                    val sm = if (k < 1f) android.graphics.Bitmap.createScaledBitmap(bmp, (bmp.width * k).toInt(), (bmp.height * k).toInt(), true) else bmp
-                    val os = java.io.ByteArrayOutputStream(); sm.compress(android.graphics.Bitmap.CompressFormat.JPEG, 78, os)
-                    if (os.size() + (clip?.size ?: 0) < bytes.size) { bytes = os.toByteArray() + (clip ?: ByteArray(0)); outMime = "image/jpeg" }
+                    val small = app.booper.engine.Upright.jpeg(bytes, 1280, 78) ?: return@runCatching
+                    val all = small + ((if (acc?.network == Network.WHATSAPP && !once) app.booper.engine.Upright.clip(bytes) else null) ?: ByteArray(0))
+                    if (all.size < bytes.size) { bytes = all; outMime = "image/jpeg" }
                 }
             }
         }
         if (bytes.size > 90 * 1024 * 1024) { Toast.makeText(ctx, L("File too large"), Toast.LENGTH_SHORT).show(); return@launch }
-        val name = displayName(ctx, uri).let { if (turned) it.substringBeforeLast('.') + ".jpg" else it }
+        val name = displayName(ctx, uri).let { if (outMime != mime && outMime == "image/jpeg") it.substringBeforeLast('.') + ".jpg" else it }
         Engine.sendFile(key, name, outMime, bytes, caption, once = once, replyTo = answer); replied = true
     }
     LaunchedEffect(key) {
@@ -734,9 +725,9 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
         val t = text.trim()
         editing?.let { em -> if (t.isNotEmpty()) Native.editMsg(sk(em), em.id, t); editing = null; text = ""; return }
         if (pending.isNotEmpty()) {
-            val once = Ui.viewOnce; Ui.viewOnce = false
+            val once = single; single = emptySet()
             val to = answered()
-            pending.forEachIndexed { i, (u, m) -> sendBytes(u, m, if (i == 0) t else "", once, if (i == 0) to else "") }
+            pending.forEachIndexed { i, (u, m) -> sendBytes(u, m, if (i == 0) t else "", u in once, if (i == 0) to else "") }
             pending = emptyList(); text = ""; reply = null; return
         }
         if (t.isEmpty()) return
@@ -965,6 +956,8 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
             items(pending.size) { i ->
                 Box(Modifier.size(74.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFF1C1C1E)).clickable { previewAt = i }) {
                     val pm = pending[i].second ?: ctx.contentResolver.getType(pending[i].first) ?: ""
+                    if (pending[i].first in single) OnceMark(Modifier.align(Alignment.BottomStart).zIndex(1f))
+                    if (acc?.network == Network.WHATSAPP && pending[i].first !in single && isLive(pending[i].first, pm)) LiveMark(Modifier.align(Alignment.BottomEnd).zIndex(1f), 18.dp)
                     if (pm.startsWith("image/") || pm.startsWith("video/")) AsyncImage(pending[i].first, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                     else Column(Modifier.fillMaxSize().padding(6.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(Icons.Outlined.Description, null, Modifier.size(24.dp), tint = Color.White)
@@ -1006,6 +999,8 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                             Box(Modifier.size(52.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF1C1C1E)).border(if (i == pager.currentPage) 2.dp else 0.dp, Color.White, RoundedCornerShape(10.dp))
                                 .clickable { scope.launch { pager.animateScrollToPage(i) } }) {
                                 val pm = pending[i].second ?: ctx.contentResolver.getType(pending[i].first) ?: ""
+                                if (pending[i].first in single) OnceMark(Modifier.align(Alignment.BottomStart).zIndex(1f))
+                                if (acc?.network == Network.WHATSAPP && pending[i].first !in single && isLive(pending[i].first, pm)) LiveMark(Modifier.align(Alignment.TopEnd).zIndex(1f), 16.dp)
                                 if (!pm.startsWith("doc:") && (pm.startsWith("image/") || pm.startsWith("video/"))) AsyncImage(pending[i].first, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                                 else Icon(Icons.Outlined.Description, null, Modifier.align(Alignment.Center), tint = Color.White)
                             }
@@ -1016,7 +1011,11 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                         Text(if (hd) "HD" else "SD", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp,
                             modifier = Modifier.clip(RoundedCornerShape(16.dp)).background(Color(0xFF2A2A2A)).clickable { hd = !hd }.padding(horizontal = 18.dp, vertical = 14.dp))
                         Spacer(Modifier.width(6.dp))
-                        if (acc?.network == Network.WHATSAPP || acc?.network == Network.TELEGRAM) OnceButton(48.dp)
+                        if (acc?.network == Network.WHATSAPP || acc?.network == Network.TELEGRAM) pending.getOrNull(pager.currentPage)?.let { (u, mm) ->
+                            val t = mm ?: ctx.contentResolver.getType(u) ?: ""
+                            // only the picture that is looked at, the others stay as they are
+                            if (t.startsWith("image/") || t.startsWith("video/")) OnceButton(48.dp, u in single) { single = if (u in single) single - u else single + u }
+                        }
                         Spacer(Modifier.width(6.dp))
                         TextField(typed, { put(it) }, Modifier.weight(1f), placeholder = { Text(L("Add a caption")) }, maxLines = 4,
                             colors = TextFieldDefaults.colors(focusedContainerColor = Color(0xFF1C1C1E), unfocusedContainerColor = Color(0xFF1C1C1E), focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent, focusedTextColor = Color.White, unfocusedTextColor = Color.White),
@@ -1029,10 +1028,10 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                 }
             }
         }
-        drawOn?.let { u -> DrawPhotoDialog(u, { drawOn = null }) { n -> pending = pending.map { if (it.first == u) n to "image/jpeg" else it }; drawOn = null } }
-        cutIn?.let { u -> VideoCutDialog(u, { cutIn = null }) { n -> pending = pending.map { if (it.first == u) n to "video/mp4" else it }; cutIn = null } }
+        drawOn?.let { u -> DrawPhotoDialog(u, { drawOn = null }) { n -> swap(u, n, "image/jpeg"); drawOn = null } }
+        cutIn?.let { u -> VideoCutDialog(u, { cutIn = null }) { n -> swap(u, n, "video/mp4"); cutIn = null } }
         forward?.let { f -> val from = sk(f); ChatPicker(L("Forward"), L("Send"), sending = true, onDismiss = { forward = null }) { to -> forward = null; ForwardTo.run(from, f, to) } }
-        hideIn?.let { u -> HidePartsDialog(u, { hideIn = null }) { n -> pending = pending.map { if (it.first == u) n to "image/jpeg" else it }; hideIn = null } }
+        hideIn?.let { u -> HidePartsDialog(u, { hideIn = null }) { n -> swap(u, n, "image/jpeg"); hideIn = null } }
         if (acc?.network?.kind == Kind.AI) { val busy by app.booper.engine.Ai.writing.collectAsState()
             if (key in busy) Text(L("Stop"), Modifier.align(Alignment.CenterHorizontally).padding(4.dp).clip(CircleShape).background(Color(0xFF1C1C1E)).clickable { app.booper.engine.Ai.stop(key) }.padding(horizontal = 22.dp, vertical = 9.dp), color = Color.White, fontSize = 15.sp) }
         if (readOnly) Text(L("You cannot post here"), Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp).clip(RoundedCornerShape(22.dp))
@@ -1086,7 +1085,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                 keyboardOptions = KeyboardOptions(imeAction = if (s.enterToSend) ImeAction.Send else ImeAction.Default, hintLocales = m.lang.takeIf { it.isNotEmpty() }?.let { androidx.compose.ui.text.intl.LocaleList(it) }),
                 keyboardActions = KeyboardActions(onSend = { send() })) }
             if (voiceDraft != null && recording == null) {
-                if (acc?.network == Network.WHATSAPP || acc?.network == Network.TELEGRAM) { OnceButton(40.dp); Spacer(Modifier.width(6.dp)) }
+                if (acc?.network == Network.WHATSAPP || acc?.network == Network.TELEGRAM) { OnceButton(40.dp, Ui.viewOnce) { Ui.viewOnce = !Ui.viewOnce }; Spacer(Modifier.width(6.dp)) }
                 Box(Modifier.size(44.dp).clip(CircleShape).background(Color.White).clickable { sendVoice() }, contentAlignment = Alignment.Center) {
                     Icon(Icons.Outlined.ArrowUpward, null, tint = Color.Black, modifier = Modifier.size(24.dp))
                 }
@@ -1486,6 +1485,7 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
                         if (asked) androidx.compose.material3.CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp) else Icon(Icons.Outlined.Download, null, Modifier.size(24.dp))
                         Text(when (md.type) { "video" -> L("Video"); "sticker" -> L("Sticker"); else -> L("Photo") }, Modifier.padding(start = 10.dp), fontSize = 15.sp)
                     } }
+                    if (md.live()) LiveMark(Modifier.align(Alignment.TopEnd))
                     if (low) Box(Modifier.align(Alignment.Center).size(48.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.6f)), contentAlignment = Alignment.Center) {
                         if (loading) androidx.compose.material3.CircularProgressIndicator(Modifier.size(26.dp), color = Color.White, strokeWidth = 2.dp)
                         else Icon(Icons.Outlined.Download, L("Download"), tint = Color.White, modifier = Modifier.size(26.dp))
@@ -2389,14 +2389,20 @@ fun emojiOnly(text: String): Int {
     return n
 }
 
-/** Turns "view once" on or off for what is about to be sent. */
+/** Turns "view once" on or off for one thing that is about to be sent. */
 @Composable
-private fun OnceButton(size: androidx.compose.ui.unit.Dp) {
+private fun OnceButton(size: androidx.compose.ui.unit.Dp, on: Boolean, turn: () -> Unit) {
     val ctx = LocalContext.current
-    Box(Modifier.size(size).clip(CircleShape).background(if (Ui.viewOnce) Color.White else Color(0xFF2A2A2A)).clickable {
-        Ui.viewOnce = !Ui.viewOnce
-        Toast.makeText(ctx, L(if (Ui.viewOnce) "Can be opened only once" else "View once is off"), Toast.LENGTH_SHORT).show()
-    }, contentAlignment = Alignment.Center) { Text("1", color = if (Ui.viewOnce) Color.Black else Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold) }
+    Box(Modifier.size(size).clip(CircleShape).background(if (on) Color.White else Color(0xFF2A2A2A)).clickable {
+        turn()
+        Toast.makeText(ctx, L(if (!on) "Can be opened only once" else "View once is off"), Toast.LENGTH_SHORT).show()
+    }, contentAlignment = Alignment.Center) { Text("1", color = if (on) Color.Black else Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold) }
+}
+
+/** On a picked picture: it can be opened only once. */
+@Composable
+private fun OnceMark(m: Modifier) = Box(m.padding(3.dp).size(18.dp).clip(CircleShape).background(Color.White), contentAlignment = Alignment.Center) {
+    Text("1", color = Color.Black, fontSize = 11.sp, lineHeight = 11.sp, fontWeight = FontWeight.Bold)
 }
 
 /** View-once photo, video or voice message, sent or received: a tap opens it, as often as wanted. */
@@ -2672,33 +2678,6 @@ private fun doubleTap(msg: Message, chatKey: String, reply: () -> Unit): (() -> 
         "copy" -> ({ clip.setText(androidx.compose.ui.text.AnnotatedString(msg.text)) })
         else -> null
     }
-}
-
-/** The video inside a motion photo: an MP4 behind the JPEG, or in the "mpvd" box of a HEIC. motion.go looks for it the same way. */
-private fun liveClip(b: ByteArray): ByteArray? {
-    if (b.size < 64) return null
-    fun four(at: Int) = String(b, at, 4, Charsets.ISO_8859_1)
-    fun number(at: Int) = (0 until 4).fold(0) { n, k -> (n shl 8) or (b[at + k].toInt() and 255) }
-    // from 8 on: the first box of a HEIC is its own "ftyp"
-    for (i in 8..b.size - 12) {
-        if (b[i] != 'f'.code.toByte() || four(i) != "ftyp") continue
-        val from = i - 4
-        if (number(from) !in 16..64 || four(i + 4) !in listOf("isom", "iso2", "mp41", "mp42", "avc1", "qt  ")) continue
-        // what a maker wrote after the box that holds the video is not part of it
-        val end = if (from >= 8 && four(from - 4) == "mpvd" && number(from - 8) in 24..b.size - from + 8) from - 8 + number(from - 8) else b.size
-        return b.copyOfRange(from, end)
-    }
-    return null
-}
-
-internal fun fromHeic(b: ByteArray): ByteArray? {
-    val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    android.graphics.BitmapFactory.decodeByteArray(b, 0, b.size, o)
-    // a picture of fifty million points would not fit in memory
-    var ss = 1; while (maxOf(o.outWidth, o.outHeight) / ss > 4096) ss *= 2
-    val bmp = android.graphics.BitmapFactory.decodeByteArray(b, 0, b.size, android.graphics.BitmapFactory.Options().apply { inSampleSize = ss }) ?: return null
-    val os = java.io.ByteArrayOutputStream(); bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, os)
-    return os.toByteArray() + (liveClip(b) ?: ByteArray(0))
 }
 
 /** See-through bubbles are told apart by a line in the accent colour. */

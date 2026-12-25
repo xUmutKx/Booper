@@ -653,12 +653,16 @@ object Native : Listener {
         Outbox.cancel(pid); MediaOut.gone(pid)
         Store.removeMessage(key, pid)
     }
+    /** Several photos sent in one go must not share a number. */
+    private val pids = java.util.concurrent.atomic.AtomicLong()
     fun sendMedia(key: String, mime0: String, name0: String, raw0: ByteArray, caption0: String, wave: String = "", once: Boolean = false, replyTo: String = "") = io.launch {
         // WhatsApp has no GIF files: there an animation is a short video that plays by itself
         val mp4 = if (mime0 == "image/gif" && net(key) == "whatsapp") Gif.toMp4(raw0) else null
-        val mime = if (mp4 != null) "video/mp4;gif" else mime0
-        val name = if (mp4 != null) name0.substringBeforeLast('.') + ".mp4" else name0
-        val raw = mp4 ?: raw0
+        // a photo goes out upright, and as a JPEG
+        val photo = runCatching { Upright.forSending(raw0, mime0, net(key) == "whatsapp" && !once) }.getOrNull()
+        val mime = if (mp4 != null) "video/mp4;gif" else if (photo != null) "image/jpeg" else mime0
+        val name = if (mp4 != null) name0.substringBeforeLast('.') + ".mp4" else if (photo != null) name0.substringBeforeLast('.') + ".jpg" else name0
+        val raw = mp4 ?: photo ?: raw0
         // a caption the network would refuse follows as ordinary messages
         val cap = if (net(key) == "telegram") 1024 else Store.account(key.substringBefore('|'))?.network?.textLimit ?: 20000
         val after = if (caption0.length > cap) caption0 else ""
@@ -667,13 +671,16 @@ object Native : Listener {
         AutoArchive.onOutgoing(key)
         val vo = once && (net(key) == "whatsapp" || net(key) == "telegram") && listOf("image/", "video/", "audio/").any { mime.startsWith(it) }
         // Show the message right away with an "Uploading…" label; the real one replaces it when the server confirms.
-        val pid = "pending_" + System.currentTimeMillis()
+        val pid = "pending_" + pids.updateAndGet { maxOf(it + 1, System.currentTimeMillis()) }
         val ext = name.substringAfterLast('.', "bin").lowercase().take(5)
         val type = when { mime.startsWith("doc:") -> "file"; mime.startsWith("image/") -> "image"; mime.startsWith("video/") -> "file"; mime.startsWith("audio/") -> "audio"; else -> "file" }
         runCatching { File(Engine.mediaDir(), "$pid.$ext").writeBytes(data) }
         val sz = if (data.size > 1 shl 20) "%.1f MB".format(data.size / 1048576f) else "${data.size / 1024} KB"
-        Store.mergeMessages(key, listOf(app.booper.data.Message(pid, true, caption,
-            media = listOf(app.booper.data.Media(type, "bm:$pid.$ext", dur = "$name|$sz")), ts = System.currentTimeMillis(), replyId = replyTo)))
+        val live = type == "image" && !vo && net(key) == "whatsapp" && Upright.clipAt(data) != null
+        val size = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        if (type == "image") runCatching { android.graphics.BitmapFactory.decodeByteArray(data, 0, data.size, size) }
+        Store.mergeMessages(key, listOf(app.booper.data.Message(pid, true, caption, viewOnce = vo && type != "file",
+            media = listOf(app.booper.data.Media(type, "bm:$pid.$ext", w = size.outWidth.coerceAtLeast(0), h = size.outHeight.coerceAtLeast(0), dur = if (live) "live" else "$name|$sz")), ts = System.currentTimeMillis(), replyId = replyTo)))
         val item = MediaOut.Item(pid, key, mime, name, caption, after, wave, vo, replyTo, "$pid.$ext")
         MediaOut.add(item)
         upload(item, data)

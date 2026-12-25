@@ -205,6 +205,7 @@ fun ChatMediaScreen(key: String) {
                         if (file != null) FileThumb(file)
                         else if (model != null) AsyncImage(model, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                         else Icon(Icons.Outlined.Download, null, tint = Color.Gray)
+                        if (md.live()) LiveMark(Modifier.align(Alignment.TopEnd), 18.dp)
                         if (md.type == "video") Icon(Icons.Outlined.PlayArrow, null, tint = Color.White, modifier = Modifier.size(30.dp))
                     }
                 }
@@ -358,7 +359,7 @@ fun exportChatMedia(ctx: android.content.Context, key: String) {
     var changed = false
     Store.linked(key).flatMap { Store.messages.value[it].orEmpty() }.forEach { m ->
         m.media.filter { it.type == "image" || it.type == "video" || it.type == "file" }.forEach { md ->
-            if (m.out || md.src in done) return@forEach
+            if (m.out || m.viewOnce || md.src in done) return@forEach
             val f = Engine.fullFile(if (md.type == "video") md.src.substringBefore("#v=").replace(".thumb.jpg", ".mp4") else md.src) ?: return@forEach
             val name = if (md.type == "file") md.dur.substringBefore('|').ifBlank { "file" } else "Booper_${m.ts}_${done.size}." + if (md.type == "video") "mp4" else "jpg"
             if (saveFile(ctx, f, name, mimeOf(name))) { done.add(md.src); changed = true }

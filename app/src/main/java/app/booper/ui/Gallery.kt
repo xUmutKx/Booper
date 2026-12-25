@@ -106,7 +106,7 @@ data class GalleryItem(val src: String, val video: Boolean, val msg: Message? = 
 /** Opens the viewer on [src] with every photo and video of the (possibly merged) chat around it. */
 fun openChatMedia(key: String, src: String) {
     val (msgs, _) = Timeline.merge(Store.linked(key).map { it to Store.messages.value[it].orEmpty() })
-    val items = msgs.flatMap { m -> m.media.filter { it.type == "image" || it.type == "video" }.map { GalleryItem(it.src, it.type == "video", m) } }
+    val items = msgs.filter { !it.viewOnce }.flatMap { m -> m.media.filter { it.type == "image" || it.type == "video" }.map { GalleryItem(it.src, it.type == "video", m) } }
     val i = items.indexOfFirst { it.src == src }
     if (i < 0) Nav.push(Screen.Gallery(listOf(GalleryItem(src, false)), 0)) else Nav.push(Screen.Gallery(items, i))
 }

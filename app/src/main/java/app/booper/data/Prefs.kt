@@ -179,6 +179,11 @@ object Prefs {
             if (raw != null) _s.value = _s.value.copy(folderBar = false, swipePages = false, swipeRight = "archive", swipeLeft = "mute")
             sp.edit().putBoolean("inboxPlain", true).putString("settings", _s.value.toJson().toString()).apply()
         }
+        // once: a swipe changes the page only for who switches it on again
+        if (read && !sp.getBoolean("pagesStay", false)) {
+            _s.value = _s.value.copy(swipePages = false)
+            sp.edit().putBoolean("pagesStay", true).putString("settings", _s.value.toJson().toString()).apply()
+        }
         // once: "Remind me" and "Snooze" leave the long-press menu
         if (read && !sp.getBoolean("menuShort", false)) {
             _s.value = _s.value.copy(menuHidden = (_s.value.menuHidden.split(',').filter { it.isNotBlank() } + listOf("remind", "snooze")).distinct().joinToString(","))

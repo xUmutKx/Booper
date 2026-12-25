@@ -85,8 +85,7 @@ object StickerMaker {
     }
 
     fun make(ctx: android.content.Context, uri: Uri, border: Boolean, mode: Int): ByteArray? = runCatching {
-        val opt = BitmapFactory.Options().apply { inMutable = false }
-        var src = ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opt) } ?: return null
+        var src = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() }?.let { app.booper.engine.Upright.load(it, 1600) } ?: return null
         if (src.width > 1600 || src.height > 1600) { val k = 1600f / maxOf(src.width, src.height); src = Bitmap.createScaledBitmap(src, (src.width * k).toInt(), (src.height * k).toInt(), true) }
         var m = mode
         if (m == AUTO) { val cut = cutout(src); if (cut != null) src = cut else m = ROUNDED }

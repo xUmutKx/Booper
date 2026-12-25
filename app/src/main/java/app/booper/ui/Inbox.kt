@@ -421,7 +421,7 @@ fun InboxScreen() {
             // a sideways swipe goes a page along: on the empty part of the list, or on the rows when they have no action of their own
             var dx = 0f
             sideways(onStart = { dx = 0f }, onEnd = {
-                if (!Ui.searching && Ui.selected.isEmpty()) {
+                if (app.booper.data.Prefs.v.swipePages && !Ui.searching && Ui.selected.isEmpty()) {
                     if (kotlin.math.abs(dx) > 90.dp.toPx()) pageStep("", if (dx < 0) 1 else -1, pageCtx)
                 }
             }) { _, d -> dx += d }
@@ -899,13 +899,13 @@ internal fun Tabbed(here: String, content: @Composable () -> Unit) {
     }
 }
 
-/** A sideways swipe that nothing on the page took for itself goes one page along. */
+/** A sideways swipe that nothing on the page took for itself goes one page along, when that is switched on. */
 @Composable
 internal fun Modifier.turnsPages(here: String): Modifier {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     return pointerInput(here) {
         var moved = 0f
-        sideways(can = { !Nav.wide }, onStart = { moved = 0f }, onEnd = { if (kotlin.math.abs(moved) > 90.dp.toPx()) pageStep(here, if (moved < 0) 1 else -1, ctx) }) { _, d -> moved += d }
+        sideways(can = { !Nav.wide && app.booper.data.Prefs.v.swipePages }, onStart = { moved = 0f }, onEnd = { if (kotlin.math.abs(moved) > 90.dp.toPx()) pageStep(here, if (moved < 0) 1 else -1, ctx) }) { _, d -> moved += d }
     }
 }
 

@@ -475,11 +475,7 @@ internal fun readFile(ctx: Context, u: Uri): ClaudeFile? = runCatching {
     val raw = cr.openInputStream(u)!!.use { it.readBytes() }
     if (raw.size > PART) return null
     if (mime.startsWith("image/") && (raw.size > 3_000_000 || mime !in setOf("image/jpeg", "image/png", "image/webp", "image/gif"))) {
-        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }; BitmapFactory.decodeByteArray(raw, 0, raw.size, o)
-        o.inSampleSize = 1; while (maxOf(o.outWidth, o.outHeight) / (o.inSampleSize * 2) >= 1800) o.inSampleSize *= 2
-        o.inJustDecodeBounds = false
-        val b = BitmapFactory.decodeByteArray(raw, 0, raw.size, o)
-        val out = java.io.ByteArrayOutputStream(); b.compress(Bitmap.CompressFormat.JPEG, 88, out); ClaudeFile(name.substringBeforeLast('.') + ".jpg", "image/jpeg", out.toByteArray())
+        ClaudeFile(name.substringBeforeLast('.') + ".jpg", "image/jpeg", app.booper.engine.Upright.jpeg(raw, 2400, 88)!!)
     } else ClaudeFile(name, mime, raw)
 }.getOrNull()
 
@@ -542,7 +538,9 @@ internal fun FileThumb(f: ClaudeFile, size: Int, remove: (() -> Unit)? = null, a
     val bars = WindowInsets.systemBars.union(WindowInsets.displayCutout).asPaddingValues()
     if (big) androidx.compose.ui.window.Dialog({ big = false }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         WholeScreen()
-        val pics = remember(all, f) { all.filter { it.mime.startsWith("image/") || it.isText() }.ifEmpty { listOf(f) } }
+        // a picture of the conversation: the others in it are a swipe away. What comes in meanwhile does not move them.
+        val whole = LocalPictures.current
+        val pics = remember(f) { (if (picture && remove == null) whole().takeIf { f in it } else null) ?: all.filter { it.mime.startsWith("image/") || it.isText() }.ifEmpty { listOf(f) } }
         val pager = androidx.compose.foundation.pager.rememberPagerState(pics.indexOf(f).coerceAtLeast(0)) { pics.size }
         val z = rememberZoom()
         LaunchedEffect(pager.settledPage) { z.reset() }
@@ -620,7 +618,9 @@ internal fun stickToEnd(list: androidx.compose.foundation.lazy.LazyListState, no
     return { follow = true }
 }
 
-/** Bars that move while the microphone is on. */
+/** All pictures of the conversation, in their order. */
+private val LocalPictures = androidx.compose.runtime.compositionLocalOf<() -> List<ClaudeFile>> { { emptyList() } }
+
 /** The microphone of the conversation, for what covers it: is it on, and the tap on it. */
 private val LocalMouth = androidx.compose.runtime.compositionLocalOf<Pair<() -> Boolean, () -> Unit>?> { null }
 
@@ -771,7 +771,9 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
     }
     LaunchedEffect(Unit) { if (fresh && kind == "code" && ClaudeCarry.repo.isNotEmpty()) app.run { app.loadPlaces() } }
     val mouth: Pair<() -> Boolean, () -> Unit> = ({ app.hearing } to { if (app.hearing) app.stopHearing() else if (micFree(ctx)) listen() else allow.launch(android.Manifest.permission.RECORD_AUDIO) })
-    androidx.compose.runtime.CompositionLocalProvider(LocalMouth provides mouth) {
+    androidx.compose.runtime.CompositionLocalProvider(LocalMouth provides mouth, LocalPictures provides {
+        shown.flatMap { (_, x) -> when (x) { is ClaudeItem.Said -> x.data; is ClaudeItem.Seen -> x.files; else -> emptyList() } }.filter { it.mime.startsWith("image/") }
+    }) {
     Column(Modifier.fillMaxSize().background(aiBack()).statusBarsPadding().navigationBarsPadding().imePadding()) {
         OfflineLine()
         Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

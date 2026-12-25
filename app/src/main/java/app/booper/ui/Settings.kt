@@ -838,7 +838,7 @@ fun CustomizeScreen() {
     SubPage(L("Customize")) {
         item { ExtraRows("customize") }
         item { Header(L("Swipe actions")) }
-        item { SwitchRow(Icons.Outlined.Swipe, L("Swipe between Inbox and Archive"), L("Off: a chat has an action on both sides"), s.swipePages) { v -> Prefs.update { it.copy(swipePages = v) } } }
+        item { SwitchRow(Icons.Outlined.Swipe, L("Swipe sideways to change the page"), L("Off: a chat has an action on both sides"), s.swipePages) { v -> Prefs.update { it.copy(swipePages = v) } } }
         if (s.swipePages) item { MenuRow(Icons.Outlined.Swipe, L("Swipe right"), sub = actionLabel(s.rowRight)) { swipe = "rr" } }
         else {
             item { MenuRow(Icons.Outlined.Swipe, L("Swipe right"), sub = actionLabel(s.swipeRight)) { swipe = "r" } }

@@ -862,6 +862,9 @@ func (a *waAccount) toMsg(e *events.Message) (jMsg, bool) {
 		im := msg.GetImageMessage()
 		m.Text = im.GetCaption()
 		m.Media = []jMedia{{Type: "image", Src: "bm:" + key + ".jpg", W: int(im.GetWidth()), H: int(im.GetHeight())}}
+		if im.GetContextInfo().GetPairedMediaType() == waE2E.ContextInfo_MOTION_PHOTO_PARENT {
+			m.Media[0].Dur = liveMark
+		}
 		a.fetch(key+".jpg", im, im.GetJPEGThumbnail(), crowd)
 	case msg.GetStickerMessage() != nil:
 		st := msg.GetStickerMessage()
@@ -1088,10 +1091,17 @@ func (a *waAccount) sendMediaCtx(ctx context.Context, chat, mime, name string, d
 		ci.MentionedJID = who.GetMentionedJID()
 		who = ci
 	}
+	wide, high, small := pictureOf(kind, data)
+	if viewOnce {
+		small = nil // nothing of it may be seen before it is opened
+	}
 	switch kind {
 	case "image":
 		msg = &waE2E.Message{ImageMessage: &waE2E.ImageMessage{ContextInfo: who, Caption: proto.String(caption), Mimetype: proto.String(mime), URL: &up.URL, DirectPath: &up.DirectPath,
-			MediaKey: up.MediaKey, FileEncSHA256: up.FileEncSHA256, FileSHA256: up.FileSHA256, FileLength: ln, ViewOnce: proto.Bool(viewOnce)}}
+			MediaKey: up.MediaKey, FileEncSHA256: up.FileEncSHA256, FileSHA256: up.FileSHA256, FileLength: ln, ViewOnce: proto.Bool(viewOnce), JPEGThumbnail: small}}
+		if wide > 0 {
+			msg.ImageMessage.Width, msg.ImageMessage.Height = proto.Uint32(uint32(wide)), proto.Uint32(uint32(high))
+		}
 	case "video":
 		msg = &waE2E.Message{VideoMessage: &waE2E.VideoMessage{ContextInfo: who, Caption: proto.String(caption), Mimetype: proto.String(mime), URL: &up.URL, DirectPath: &up.DirectPath,
 			MediaKey: up.MediaKey, FileEncSHA256: up.FileEncSHA256, FileSHA256: up.FileSHA256, FileLength: ln, ViewOnce: proto.Bool(viewOnce), GifPlayback: proto.Bool(gif)}}
@@ -1162,7 +1172,10 @@ func (a *waAccount) sendMediaCtx(ctx context.Context, chat, mime, name string, d
 	ext := map[string]string{"image": ".jpg", "video": ".mp4", "audio": ".ogg"}[kind]
 	if ext != "" {
 		_ = os.WriteFile(mediaPath(key+ext), data, 0o600)
-		m.Media = []jMedia{{Type: kind, Src: "bm:" + key + ext}}
+		m.Media = []jMedia{{Type: kind, Src: "bm:" + key + ext, W: wide, H: high}}
+		if clip != nil {
+			m.Media[0].Dur = liveMark
+		}
 	} else {
 		dext := strings.ToLower(filepath.Ext(name))
 		_ = os.WriteFile(mediaPath(key+dext), data, 0o600)

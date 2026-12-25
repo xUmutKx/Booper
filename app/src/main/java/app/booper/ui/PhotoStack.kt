@@ -43,7 +43,7 @@ import coil.compose.AsyncImage
 import kotlinx.coroutines.launch
 
 /** A message that is nothing but photos or videos can go into a stack with its neighbours. */
-private fun Message.onlyMedia() = !deleted && text.isBlank() && quoted.isBlank() && media.isNotEmpty() && media.all { it.type == "image" || it.type == "video" }
+private fun Message.onlyMedia() = !deleted && !viewOnce && text.isBlank() && quoted.isBlank() && media.isNotEmpty() && media.all { it.type == "image" || it.type == "video" }
 
 /**
  * Photos sent in one go (same person, at most a minute apart) become one entry. [rev] is newest first.
@@ -101,6 +101,7 @@ fun PhotoStack(messages: List<Message>, out: Boolean, indent: Boolean, sender: S
                     .clip(RoundedCornerShape(20.dp)).background(Color.Black).border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(20.dp)), contentAlignment = Alignment.Center) {
                     val low = remember(it.src, mv) { Engine.isPreview(it.src) }
                     key(low) { AsyncImage(model(it.src), null, Modifier.fillMaxSize().then(if (obscure) Modifier.blur(24.dp) else if (low) Modifier.blur(8.dp) else Modifier), contentScale = ContentScale.Crop) }
+                    if (i == 0 && it.live()) LiveMark(Modifier.align(Alignment.TopEnd))
                     if (i == 0 && it.video) Icon(Icons.Outlined.PlayArrow, null, Modifier.size(48.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)), tint = Color.White)
                 }
             }
@@ -162,6 +163,7 @@ fun PhotoStackScreen(items: List<GalleryItem>) {
                     onClick = { if (selecting) toggle(i) else Nav.push(Screen.Gallery(items, i)) },
                     onLongClick = { selecting = true; toggle(i) }), contentAlignment = Alignment.Center) {
                     AsyncImage(model(it.src), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                    if (it.live() && !selecting) LiveMark(Modifier.align(Alignment.TopEnd))
                     if (it.video) Icon(Icons.Outlined.PlayArrow, null, Modifier.size(44.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)), tint = Color.White)
                     if (selecting && i in picked) Icon(Icons.Outlined.CheckCircle, null, Modifier.align(Alignment.TopEnd).padding(8.dp).size(30.dp).clip(CircleShape).background(Color.Black), tint = Color.White)
                 }
