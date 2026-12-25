@@ -60,7 +60,7 @@ jobs:
       - name: Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.4.${{ env.BUILD_NUMBER }}
+          tag_name: v0.5.${{ env.BUILD_NUMBER }}
           name: Booper 0.5.0
           files: Booper.apk
           make_latest: true
