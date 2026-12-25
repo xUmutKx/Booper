@@ -187,6 +187,30 @@ private object ForumReader {
         if (!ok) Toast.makeText(ctx, L("Download failed"), Toast.LENGTH_SHORT).show()
     }
 
+    /** True once the page no longer asks for a password; what was typed goes into the forum's own form and nowhere else. */
+    suspend fun signIn(url: String, user: String, password: String): Boolean = withContext(Dispatchers.Main) {
+        Engine.wakeWeb(60_000)
+        js("window.__booperOld=1"); page().loadUrl(url)
+        val form = "document.querySelector('input[type=password]')"
+        var there = false
+        for (i in 0 until 30) { delay(500); if (js("window.__booperOld?'n':($form?'y':'n')") == "y") { there = true; break } }
+        if (!there) return@withContext false
+        val sent = js("(function(u,p){var w=$form;var f=w.form||document;" +
+            "var n=f.querySelector('input[name=username],input[name=login],input[name=vb_login_username],input[type=email],input[type=text]');if(!n)return 'n';" +
+            "n.value=u;w.value=p;[n,w].forEach(function(x){x.dispatchEvent(new Event('input',{bubbles:true}));x.dispatchEvent(new Event('change',{bubbles:true}))});" +
+            "var k=f.querySelector('input[name=autologin],input[name=remember],input[name=cookieuser]');if(k)k.checked=true;" +
+            "var b=f.querySelector('input[type=submit],button[type=submit],button:not([type])');window.__booperOld=1;if(b)b.click();else w.form.submit();return 'y'})(" +
+            JSONObject.quote(user) + "," + JSONObject.quote(password) + ")") == "y"
+        if (!sent) return@withContext false
+        var out = false
+        for (i in 0 until 30) {
+            delay(600)
+            if (js("document.readyState==='loading'?'l':($form?'f':'o')") == "o") { out = true; break }
+        }
+        android.webkit.CookieManager.getInstance().flush()
+        out
+    }
+
     private suspend fun js(code: String): String {
         val d = CompletableDeferred<String?>()
         page().evaluateJavascript(code) { d.complete(it) }
@@ -324,8 +348,20 @@ private fun ForumBody(modifier: Modifier) {
     BackHandler { back() }
     val ctx = androidx.compose.ui.platform.LocalContext.current
     fun outside(u: String) { runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(u)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } }
+    var signing by remember(site.second) { mutableStateOf(false) }
+    val login = (site.second.trimEnd('/') + "/").let { base -> when (kindOf(site.second)) { "phpbb" -> base + "ucp.php?mode=login"; "xf" -> base + "login/"; "vb" -> base + "login.php"; else -> site.second } }
+    fun openPage(u: String) { ForumReader.page().loadUrl(u); show = true }
+    if (signing) ForumSignIn(site.first, { signing = false }, { signing = false; openPage(login) }) { user, password ->
+        val ok = ForumReader.signIn(login, user, password)
+        signing = false
+        if (ok) { Toast.makeText(ctx, L("Signed in"), Toast.LENGTH_SHORT).show(); ForumPlace.pages.clear(); show = false; again++ }
+        // a check, a second step or a wrong word: the page itself says which
+        else { show = true; Toast.makeText(ctx, L("Finish signing in on the page"), Toast.LENGTH_LONG).show() }
+    }
     // a link into the same forum opens here, the others where links open
     fun follow(u: String) {
+        // a sign-in page read as text has no boxes and no button: it gets Booper's own form
+        if (Regex("""mode=login|/login(\.php|/|$|\?)""").containsMatchIn(u) && android.net.Uri.parse(u).host == android.net.Uri.parse(site.second).host) { signing = true; return }
         val to = android.net.Uri.parse(u); val here = android.net.Uri.parse(site.second)
         val file = Regex("""/(download|attachments?|eklenti)(/|$)|\.(zip|rar|apk|7z|exe|pdf)$""", RegexOption.IGNORE_CASE).containsMatchIn(to.path.orEmpty())
         // a file is asked for by the page itself: what it hands over lands in Download, a page in between stands open
@@ -374,11 +410,7 @@ private fun ForumBody(modifier: Modifier) {
                 Icon(if (folded.size >= many - 1) Icons.Outlined.UnfoldMore else Icons.Outlined.UnfoldLess, L("Fold all")) }
             IconButton({ asking = true }, Modifier.size(42.dp)) { Icon(Icons.Outlined.Search, L("Search")) }
             IconButton({ again++ }, Modifier.size(42.dp)) { Icon(Icons.Outlined.Refresh, L("Try again")) }
-            IconButton({
-                val base = site.second.trimEnd('/') + "/"
-                ForumReader.page().loadUrl(when (kindOf(site.second)) { "phpbb" -> base + "ucp.php?mode=login"; "xf" -> base + "login/"; "vb" -> base + "login.php"; else -> site.second })
-                show = true
-            }, Modifier.size(42.dp)) { Icon(Icons.AutoMirrored.Outlined.Login, L("Sign in")) }
+            IconButton({ signing = true }, Modifier.size(42.dp)) { Icon(Icons.AutoMirrored.Outlined.Login, L("Sign in")) }
             // signing in, writing and browser checks happen on the page itself
             IconButton({ if (show) { show = false; again++ } else show = true }, Modifier.size(42.dp)) { Icon(if (show) Icons.Outlined.Close else Icons.Outlined.Language, L("Open page")) }
         }
@@ -739,6 +771,7 @@ private fun ForumSites(modifier: Modifier) {
             Text(L("Forums"), Modifier.weight(1f).padding(start = 18.dp), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
             IconButton({ adding = true }) { Icon(Icons.Outlined.Add, L("Add a forum")) }
         }
+        val rest = more.filter { m -> list.none { hostOf(it.second) == hostOf(m.second) } }
         LazyColumn(contentPadding = PaddingValues(bottom = 90.dp)) {
             items(list) { s ->
                 Row(Modifier.fillMaxWidth().combinedClickable(onLongClick = { remove = s }) { ForumPlace.path = emptyList(); ForumPlace.search = ""; ForumPlace.feed = ""; ForumPlace.site = s }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -749,9 +782,48 @@ private fun ForumSites(modifier: Modifier) {
                     }
                 }
             }
+            if (rest.isNotEmpty()) item { Text(L("Add more"), Modifier.padding(start = 18.dp, top = 16.dp, bottom = 4.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            items(rest) { m ->
+                Row(Modifier.fillMaxWidth().clickable { keepSites(list + m) }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    ForumFace(siteIcon(m.second), m.first, 34, m.second)
+                    Text(m.first, Modifier.weight(1f).padding(start = 14.dp), fontSize = 15.sp)
+                    Icon(Icons.Outlined.Add, L("Add a forum"), Modifier.size(20.dp))
+                }
+            }
         }
     }
 }
+
+/** Name and password for a forum, typed into Booper's own boxes and handed to the forum's form; nothing of it is kept. */
+@Composable
+private fun ForumSignIn(title: String, close: () -> Unit, page: () -> Unit, enter: suspend (String, String) -> Unit) {
+    var user by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var seen by remember { mutableStateOf(false) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    fun go() { if (!busy && user.isNotBlank() && password.isNotEmpty()) { busy = true; scope.launch { enter(user.trim(), password) } } }
+    AlertDialog({ if (!busy) close() }, containerColor = Color.Black, title = { Text(title) }, text = {
+        Column {
+            OutlinedTextField(user, { user = it }, Modifier.fillMaxWidth(), label = { Text(L("User name or e-mail")) }, singleLine = true,
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Email, imeAction = androidx.compose.ui.text.input.ImeAction.Next))
+            OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth().padding(top = 8.dp), label = { Text(L("Password")) }, singleLine = true,
+                visualTransformation = if (seen) androidx.compose.ui.text.input.VisualTransformation.None else androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                trailingIcon = { TextButton({ seen = !seen }) { Text(if (seen) L("Hide") else L("Show")) } },
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password, imeAction = androidx.compose.ui.text.input.ImeAction.Go),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = { go() }))
+            TextButton(page, enabled = !busy) { Text(L("Open the sign-in page instead")) }
+            if (busy) Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp) }
+        }
+    }, confirmButton = { TextButton({ go() }, enabled = !busy && user.isNotBlank() && password.isNotEmpty()) { Text(L("Sign in")) } },
+        dismissButton = { TextButton(close, enabled = !busy) { Text(L("Cancel")) } })
+}
+
+/** Forums worth a tap to add. */
+private val more = listOf(
+    "XDA" to "https://xdaforums.com/", "TechPowerUp" to "https://www.techpowerup.com/forums/", "MacRumors" to "https://forums.macrumors.com/",
+    "Home Assistant" to "https://community.home-assistant.io/", "Kadınlar Kulübü" to "https://www.kadinlarkulubu.com/",
+)
 
 @Composable
 private fun ForumAsk(title: String, fields: List<String>, close: () -> Unit, done: (List<String>) -> Unit) {
