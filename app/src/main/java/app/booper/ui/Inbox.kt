@@ -342,6 +342,7 @@ private const val SWIPE_AT = 0.22f
 
 @Composable
 fun InboxScreen() {
+    val pageCtx = androidx.compose.ui.platform.LocalContext.current
     val ringsOn by Prefs.s.collectAsState()
     if (ringsOn.inboxRings) RingsKeeper()
     val groups by LocalGroups.all.collectAsState()
@@ -417,12 +418,11 @@ fun InboxScreen() {
                     contentPadding = PaddingValues(horizontal = 32.dp, vertical = 16.dp)) { Text(L("Add account"), fontSize = 18.sp) }
             }
         } else LazyColumn(Modifier.weight(1f).vScrollbar(Ui.listState).pointerInput(Unit) {
-            // a sideways swipe moves between Inbox and Archive: on the empty part of the list, or on the rows when they have no action of their own
+            // a sideways swipe goes a page along: on the empty part of the list, or on the rows when they have no action of their own
             var dx = 0f
             sideways(onStart = { dx = 0f }, onEnd = {
                 if (!Ui.searching && Ui.selected.isEmpty()) {
-                    if (dx < -90.dp.toPx() && Ui.space == "inbox") Ui.space = "archive"
-                    else if (dx > 90.dp.toPx() && Ui.space == "archive") Ui.space = "inbox"
+                    if (kotlin.math.abs(dx) > 90.dp.toPx()) pageStep("", if (dx < 0) 1 else -1, pageCtx)
                 }
             }) { _, d -> dx += d }
         }.pointerInput(Ui.selected.isNotEmpty()) {
@@ -838,6 +838,7 @@ private fun BottomBar(unreadOnly: Boolean, here: String = "") {
     val swipeCtx = androidx.compose.ui.platform.LocalContext.current
     // what a swipe opens comes in the way the finger went
     fun go(id: String, way: Int) = when (id) {
+        "step" -> pageStep(here, way, swipeCtx)
         "inbox", "archive" -> inbox { Ui.searching = false; Ui.query = ""; Ui.selected.clear(); Ui.space = id }
         "search" -> inbox { Ui.searching = true }
         "settings" -> Nav.pushFrom(Screen.Settings, way)

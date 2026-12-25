@@ -765,6 +765,7 @@ private val TR: Map<String, String> = hashMapOf(
     "Show who wrote each message" to "Her mesajı kimin yazdığını göster",
     "Hide who wrote each message" to "Kimin yazdığını gizle",
     "Under every message, yours too" to "Her mesajın altında, seninkilerde de",
+    "One by one" to "Sırayla",
     "Votes" to "Oylar",
     "Votes are anonymous" to "Oylar gizli",
     "Color by sender" to "Gönderene göre renk",

@@ -401,7 +401,7 @@ fun BarDialog(close: () -> Unit) {
             listOf("swipeL" to "Swipe the bar left", "swipeR" to "Swipe the bar right", "swipeU" to "Swipe the bar up").forEach { (k, title) ->
                 Text(L(title))
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    (listOf("none" to "Off") + barItems.filter { it.first != "filter" }).forEach { (id, n) ->
+                    ((if (k == "swipeU") listOf("none" to "Off") else listOf("none" to "Off", "step" to "One by one")) + barItems.filter { it.first != "filter" }).forEach { (id, n) ->
                         androidx.compose.material3.FilterChip(barSwipe(k) == id, { Extra.put(k, id) }, { Text(L(n)) })
                     }
                 }
@@ -453,4 +453,20 @@ internal fun goShortcut(id: String, ctx: android.content.Context, open: (Screen)
 }
 
 /** Where a sideways swipe on the bottom bar leads: Claude, on the tab seen last, unless chosen otherwise. */
-internal fun barSwipe(k: String) = Extra.text(k).ifEmpty { if (k == "swipeU") "search" else "claude" }
+internal fun barSwipe(k: String) = Extra.text(k).ifEmpty { if (k == "swipeU") "search" else "step" }
+
+/** The pages a swipe goes through one by one: those of the bottom bar, Mail always among them, Claude last since it has no bar of its own. */
+internal fun swipePages(): List<String> {
+    val on = barOrder()
+    return listOf("inbox", "archive", "mail", "feed", "claude").filter { it == "inbox" || it == "mail" || it in on }
+}
+
+/** One page along from where one is: [here] is the screen with the bar, empty on the inbox itself; [way] 1 is the next, -1 the one before. */
+internal fun pageStep(here: String, way: Int, ctx: android.content.Context) {
+    val pages = swipePages()
+    val now = pages.indexOf(here.ifEmpty { Ui.space })
+    if (now < 0) return
+    val to = pages.getOrNull(now + way) ?: return
+    if (to == "inbox" || to == "archive") { if (here.isNotEmpty()) Nav.home(); Ui.searching = false; Ui.query = ""; Ui.selected.clear(); Ui.space = to; return }
+    goShortcut(to, ctx) { if (here.isEmpty()) Nav.pushFrom(it, way) else if (to == "claude") { Nav.home(); Nav.pushFrom(it, way) } else Nav.turnTo(it, way) }
+}
