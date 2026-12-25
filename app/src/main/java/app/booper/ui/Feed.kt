@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.ui.res.vectorResource
@@ -227,7 +228,7 @@ private fun redditToken(): String? {
 private const val PAGE_TEXT = "(document.querySelector('pre') || document.body || {}).innerText || ''"
 
 /** Sends a form to Reddit as the signed-in person, with the page's sign-in or the API; true when Reddit accepted it. */
-private suspend fun redditPost(api: String, form: String, fine: (Int) -> Boolean = { it in 200..299 }): Boolean {
+internal suspend fun redditPost(api: String, form: String, fine: (Int) -> Boolean = { it in 200..299 }): Boolean {
     fun good(t: String) = runCatching { JSONObject(t).optInt("status") }.getOrDefault(0).let(fine)
     if ("reddit_session" in redditCookie()) {
         val js = """(function(){try{var h=JSON.parse($PAGE_TEXT).data.modhash;var x=new XMLHttpRequest();x.open('POST','/api/$api',false);
@@ -431,7 +432,7 @@ private suspend fun webAll(paths: List<String>): List<String?> = withContext(Dis
 }
 
 /** One Reddit JSON page: the web session first when there is one (it shows what the site shows), else the official API. */
-private suspend fun redditGet(path: String): String {
+internal suspend fun redditGet(path: String): String {
     val session = "reddit_session" in redditCookie()
     if (RedditWeb.only(path)) return RedditWeb.get(path) ?: error(L("Reddit did not answer"))
     // an answer without data is a refusal: then the API gets its chance
@@ -1091,6 +1092,7 @@ fun FeedScreen() {
         }
     }
     LaunchedEffect(rd?.id) { if (rd != null) RedditFilter.flush() }
+    LaunchedEffect(ig?.id, rd?.id) { while (true) { app.booper.engine.Engine.front.first { it > 0 }; SocialNews.load(); kotlinx.coroutines.delay(5 * 60_000L) } }
     val orange = androidx.compose.material3.FilterChipDefaults.filterChipColors(selectedContainerColor = Color(0xFFFF4500), selectedLabelColor = Color.White, selectedLeadingIconColor = Color.White)
     androidx.activity.compose.BackHandler(searching || query.isNotBlank()) { typed = ""; query = ""; searching = false }
     // in an opened subreddit the search is left first, then the subreddit
@@ -1130,7 +1132,12 @@ fun FeedScreen() {
                 searching = !searching
                 if (!searching) { typed = ""; query = "" } else scope.launch { cache.list.scrollToItem(0) }
             }) { Icon(if (searching) Icons.Outlined.Close else Icons.Outlined.Search, L("Search")) }
-            if (src != "dc" && src != "gh" && src != "fo") IconButton({ settings = true }) { Icon(Icons.Outlined.Settings, L("Settings")) }
+            val set = src != "dc" && src != "gh" && src != "fo"
+            // what happened on Instagram and Reddit; held, the settings of this page
+            if (ig != null || rd != null) Box(Modifier.size(44.dp).clip(CircleShape).combinedClickable(onLongClickLabel = L("Settings"), onLongClick = { if (set) settings = true }) { Nav.push(Screen.SocialNews) }, contentAlignment = Alignment.Center) {
+                Icon(Icons.Outlined.Notifications, L("Notifications"))
+                if (SocialNews.fresh) Box(Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 10.dp).size(8.dp).clip(CircleShape).background(Color.White))
+            } else if (set) IconButton({ settings = true }) { Icon(Icons.Outlined.Settings, L("Settings")) }
         }
         if (redditDlg) RedditKeyDialog { redditDlg = false; if (it) { rToken = ""; mySubs = null; scope.launch { load(true) } } }
         if (settings) FeedSettings({ settings = false }) {

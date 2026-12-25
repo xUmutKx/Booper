@@ -65,6 +65,7 @@ func replyIn(ctx context.Context) jReply {
 const waTables = `
 CREATE TABLE IF NOT EXISTS booper_quote (id TEXT PRIMARY KEY, sender TEXT NOT NULL, body BLOB);
 CREATE TABLE IF NOT EXISTS booper_receipt (id TEXT NOT NULL, who TEXT NOT NULL, dl INTEGER NOT NULL DEFAULT 0, seen INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (id, who));
+CREATE TABLE IF NOT EXISTS booper_first (id TEXT PRIMARY KEY, ts INTEGER NOT NULL);
 `
 
 type waRow struct {

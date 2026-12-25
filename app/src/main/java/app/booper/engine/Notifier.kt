@@ -313,14 +313,14 @@ object Notifier {
         val preview = c.copy(preview = if (m.sender.isNotBlank()) "${m.sender}: $body" else body)
         // group members' pictures are fetched when their message arrives: give that a moment too
         val face = c.group && m.sender.isNotBlank() && Native.senderAvatars[m.sender] == null
-        if ((md == null || !Prefs.v.notifPreview) && !face) { message(acc, preview, named = named); return }
+        if ((md == null || !Prefs.v.notifPreview) && !face) { message(acc, preview, named = named, at = m.ts); return }
         // wait briefly for the media download so the notification can show the picture
         val was = Store.readUntil(key)
         // opened and read while the picture was loading: nothing to announce any more
         fun read() = Store.readUntil(key).let { it > was && it >= m.ts }
         Thread {
             if (face) for (i in 0 until 8) { if (Native.senderAvatars[m.sender] != null) break; Thread.sleep(250) }
-            if (md == null || !Prefs.v.notifPreview) { if (!read()) message(acc, preview, named = named); return@Thread }
+            if (md == null || !Prefs.v.notifPreview) { if (!read()) message(acc, preview, named = named, at = m.ts); return@Thread }
             // WhatsApp first stores a tiny blurry preview under the final name: give the real picture time to replace it
             // (groups keep the preview: the real picture is only loaded with a tap)
             val tap = Engine.tapToLoad(key)
@@ -338,7 +338,7 @@ object Notifier {
                 if (i == 6 && !tap && md.type == "image" && !Prefs.v.wifiOnly) Native.downloadMedia(key, md.src)
                 Thread.sleep(250)
             }
-            if (!read()) message(acc, preview, f, named)
+            if (!read()) message(acc, preview, f, named, m.ts)
         }.start()
     }
 
@@ -365,12 +365,12 @@ object Notifier {
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
 
     /** Builds off the main thread so avatar files/URLs can be loaded before posting. */
-    private fun message(acc: Account, c: Chat, image: java.io.File? = null, named: Boolean = false) {
-        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) worker.execute { runCatching { post(acc, c, image, named) } }
-        else runCatching { post(acc, c, image, named) }
+    private fun message(acc: Account, c: Chat, image: java.io.File? = null, named: Boolean = false, at: Long = 0) {
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) worker.execute { runCatching { post(acc, c, image, named, at) } }
+        else runCatching { post(acc, c, image, named, at) }
     }
 
-    private fun post(acc: Account, c: Chat, image: java.io.File? = null, named: Boolean = false) {
+    private fun post(acc: Account, c: Chat, image: java.io.File? = null, named: Boolean = false, at: Long = 0) {
         val m = Store.meta(c.key)
         if (Engine.looking(c.key)) return
         if (m.hidden || isStoryChat(c.id)) return
@@ -424,9 +424,11 @@ object Notifier {
         // Android shows the words beside a bubble only when they differ from the last ones: the same words twice, or
         // "New message" for a chat that is not to be read, get a mark nobody sees
         val before = if (canBubble) runCatching { app.getSystemService(NotificationManager::class.java).activeNotifications.firstOrNull { it.id == id }?.notification?.extras?.getCharSequence(android.app.Notification.EXTRA_TEXT)?.toString() }.getOrNull() else null
+        // when it was written, not when it came: a late one says so
+        val sent = at.takeIf { it > 1_000_000_000_000L }?.coerceAtMost(System.currentTimeMillis()) ?: System.currentTimeMillis()
         val said = text.ifBlank { L("Photo") }
         val mark = if (before != null && (before == said || before == body)) "\u200B" else ""
-        val msg = NotificationCompat.MessagingStyle.Message(said + mark, System.currentTimeMillis(), person)
+        val msg = NotificationCompat.MessagingStyle.Message(said + mark, sent, person)
         if (image != null && !hidden && !(s.obscureAll || m.obscure)) runCatching {
             // stickers (webp, often animated) don't show in many notification shades: send a PNG of the first frame
             val img = if (image.name.endsWith(".webp")) java.io.File(image.parentFile, image.name + ".notif.png").also { png ->
@@ -453,6 +455,7 @@ object Notifier {
             .setSmallIcon(acc.network.glyph.takeIf { it != 0 && s.netBadge } ?: R.drawable.ic_notify)
             .setContentTitle(chatTitle)
             .setContentText(body + mark)
+            .setWhen(sent).setShowWhen(true)
             .apply {
                 if (own) return@apply
                 if (large != null) setStyle(NotificationCompat.BigPictureStyle().bigPicture(large).setBigContentTitle(chatTitle)

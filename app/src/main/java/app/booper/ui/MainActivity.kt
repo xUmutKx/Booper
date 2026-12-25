@@ -547,6 +547,7 @@ internal fun ScreenOf(s: Screen) {
         Screen.About -> AboutScreen()
         Screen.CrashLog -> CrashLogScreen()
         Screen.RedditFilter -> RedditFilterScreen()
+        Screen.SocialNews -> SocialNewsScreen()
         is Screen.Starred -> StarredScreen(s.key)
         is Screen.ChatStats -> ChatStatsScreen(s.key)
         Screen.Past -> PastScreen()

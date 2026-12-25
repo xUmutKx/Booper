@@ -81,6 +81,14 @@ internal class IgPerson(o: JSONObject) {
     /** Every link with its title; the title may be empty. */
     val links: List<Pair<String, String>> = o.optJSONArray("links")?.let { a -> (0 until a.length()).map { a.getJSONObject(it).let { l -> l.optString("url") to l.optString("title") } } } ?: listOf(link to "").filter { link.isNotBlank() }
     val posts = o.optLong("posts"); val followers = o.optLong("followers"); val follows = o.optLong("follows")
+    /** Those I follow who follow this account too: a few names with their pictures, and how many they are in all. */
+    val known: List<Pair<String, String>> = o.optJSONArray("known")?.let { a -> val pics = o.optJSONArray("knownPics"); (0 until a.length()).map { a.getString(it) to pics?.optString(it).orEmpty() } }.orEmpty()
+    private val knownN = o.optLong("knownN"); private val knownText: String = o.optString("knownText")
+    fun knownLine(): String {
+        if (known.isEmpty()) return knownText
+        val names = known.take(2).map { it.first }; val rest = knownN - names.size
+        return L("Followed by") + " " + if (rest > 0) names.joinToString(", ") + " " + L("and %s more").format(shortNumber(rest)) else names.joinToString(", ")
+    }
     /** How the user and this person are connected, in words. */
     fun relation() = listOfNotNull(
         when { following -> L("You follow"); requested -> L("Follow request sent"); else -> L("You don't follow") },
@@ -191,6 +199,14 @@ fun IgProfileScreen(accId: String, user: String) {
                         }
                         if (p.bio.isNotBlank()) Text(p.bio, fontSize = 14.sp)
                         p.links.forEach { (url, title) -> if (title.isNotBlank()) Text(title, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant); Text(linkified(url), fontSize = 14.sp) }
+                        if (!mine) p.knownLine().let { line -> if (line.isNotBlank()) Row(Modifier.fillMaxWidth().padding(top = 8.dp).clickable(enabled = !closed) { follows = "known" }, verticalAlignment = Alignment.CenterVertically) {
+                            p.known.take(3).filter { it.second.isNotBlank() }.let { l ->
+                                if (l.isNotEmpty()) Box(Modifier.padding(end = 8.dp).width((24 + 14 * (l.size - 1)).dp)) {
+                                    l.forEachIndexed { i, (_, pic) -> AsyncImage(pic, null, Modifier.padding(start = (14 * i).dp).size(24.dp).clip(CircleShape).background(Color.Black).border(1.5.dp, MaterialTheme.colorScheme.background, CircleShape), contentScale = ContentScale.Crop) }
+                                }
+                            }
+                            Text(line, fontSize = 13.sp, lineHeight = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        } }
                         if (mine) androidx.compose.material3.OutlinedButton({ editing = true }, Modifier.fillMaxWidth().padding(top = 8.dp)) { Text(L("Edit profile")) }
                     } else if (page.err.isBlank()) Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                     if (page.kept.isNotEmpty()) androidx.compose.foundation.lazy.LazyRow(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -246,8 +262,8 @@ private fun FollowSheet(accId: String, userId: String, kind: String, close: () -
     var busy by remember(kind) { mutableStateOf(true) }
     var err by remember(kind) { mutableStateOf("") }
     suspend fun ask(max: String, q: String): Pair<List<IgPerson>, String> = withContext(Dispatchers.IO) {
-        val o = JSONObject(Native.igFollows(accId, userId, kind, max, q)); val a = o.optJSONArray("people") ?: JSONArray()
-        (0 until a.length()).map { IgPerson(a.getJSONObject(it)) } to o.optString("next")
+        val o = JSONObject(Native.igFollows(accId, userId, if (kind == "known") "followers" else kind, max, q)); val a = o.optJSONArray("people") ?: JSONArray()
+        (0 until a.length()).map { IgPerson(a.getJSONObject(it)) }.filter { kind != "known" || it.following } to o.optString("next")
     }
     LaunchedEffect(kind) {
         var max = ""
@@ -273,7 +289,7 @@ private fun FollowSheet(accId: String, userId: String, kind: String, close: () -
         // what is already here answers at once, Instagram's own search adds the ones further down
         val shown = (if (q.isEmpty()) all.toList() else (all.filter { it.user.contains(q, true) || it.name.contains(q, true) } + found.orEmpty()).distinctBy { it.id }).sortedByDescending { it.following }
         Column(Modifier.fillMaxWidth().height((androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.8f).dp)) {
-            Text(if (kind == "followers") L("Followers") else L("Following"), Modifier.padding(horizontal = 16.dp), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            Text(when (kind) { "followers" -> L("Followers"); "known" -> L("Followers in common"); else -> L("Following") }, Modifier.padding(horizontal = 16.dp), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
             androidx.compose.material3.OutlinedTextField(typed, { typed = it }, Modifier.fillMaxWidth().padding(12.dp), singleLine = true, shape = CircleShape, placeholder = { Text(L("Search")) }, leadingIcon = { Icon(Icons.Outlined.Search, null) })
             if (err.isNotBlank()) Text(err, Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.error)
             LazyColumn(Modifier.fillMaxSize()) {
@@ -375,7 +391,7 @@ internal fun SearchResults(q: String, ig: String?, reddit: Boolean, lemmy: Boole
 }
 
 @Composable
-private fun HitRow(pic: String, title: String, sub: String, mark: androidx.compose.ui.graphics.vector.ImageVector?, onClick: () -> Unit) {
+internal fun HitRow(pic: String, title: String, sub: String, mark: androidx.compose.ui.graphics.vector.ImageVector?, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(46.dp).clip(CircleShape).background(Color.Black).border(1.dp, Color.White.copy(alpha = 0.2f), CircleShape), contentAlignment = Alignment.Center) {
             Text(title.substringAfter('/').take(1).uppercase(), color = Color.White, fontWeight = FontWeight.Bold)

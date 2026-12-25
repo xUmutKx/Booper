@@ -1190,6 +1190,10 @@ type igPerson struct {
 	Posts     int64    `json:"posts"`
 	Followers int64    `json:"followers"`
 	Follows   int64    `json:"follows"`
+	Known     []string `json:"known,omitempty"`
+	KnownPics []string `json:"knownPics,omitempty"`
+	KnownN    int64    `json:"knownN,omitempty"`
+	KnownText string   `json:"knownText,omitempty"`
 }
 
 func igYes(v any) bool { return str(v) == "true" }
@@ -1275,6 +1279,13 @@ func IGProfile(acc, username string) (string, error) {
 		return "{}", fmt.Errorf("instagram: account not found")
 	}
 	p := igPersonOf(u)
+	p.common(u)
+	if p.KnownN == 0 && p.KnownText == "" && p.ID != a.s.UserID {
+		// some answers leave it out: the page by number carries it
+		if more, err := a.ask("GET", "users/"+p.ID+"/info/?from_module=self_profile", nil); err == nil {
+			p.common(obj(more["user"]))
+		}
+	}
 	if f, err := a.ask("GET", "friendships/show/"+p.ID+"/", nil); err == nil {
 		p.friendship(f)
 	}

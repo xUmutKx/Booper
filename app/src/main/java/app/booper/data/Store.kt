@@ -208,7 +208,8 @@ object Store {
             // WhatsApp announces a view-once message again without what is in it: what came already stays
             if (n.text == "vo:pending" && (o.media.isNotEmpty() || o.text.startsWith("vo:text:"))) return@let o
             val changed = (where == Network.INSTAGRAM || where == Network.TELEGRAM || where == Network.DISCORD || where == Network.SIGNAL) && rewritten(o, n.text)
-            n.copy(deleted = o.deleted && where != Network.INSTAGRAM, edits = if (changed) o.edits + o.text else o.edits, seen = n.seen || o.seen, delivered = n.delivered || o.delivered)
+            // sent again or fetched again: it was written when it was first seen, never later
+            (if (o.ts in 1 until n.ts) n.copy(ts = o.ts, time = o.time, date = o.date) else n).copy(deleted = o.deleted && where != Network.INSTAGRAM, edits = if (changed) o.edits + o.text else o.edits, seen = n.seen || o.seen, delivered = n.delivered || o.delivered)
         } ?: n }
         val merged = Timeline.withoutLocalTwins((old.filterNot { it.id in ids } + fresh).sortedBy { it.ts }).takeLast(3000)
         messages.value = messages.value + (key to merged); save()
@@ -276,7 +277,10 @@ object Store {
             val list = all[acc].orEmpty()
             val old = list.firstOrNull { it.id == c.id }
             val n = when { visible -> 0; counted -> old?.unread ?: 0; c.unread < 0 -> (old?.unread ?: 0) + 1; else -> unreadOf(c.key, c.unread, c.order) }
-            val merged = if (old == null) c.copy(unread = n, title = c.title.ifBlank { c.id })
+            // one that came late: counted, but what was said after it stays the last word
+            val late = old != null && c.unread < 0 && c.order > 0 && c.order < old.order
+            val merged = if (late) old!!.copy(unread = n, avatar = c.avatar ?: old.avatar)
+            else if (old == null) c.copy(unread = n, title = c.title.ifBlank { c.id })
             else old.copy(
                 title = c.title.ifBlank { old.title }, preview = c.preview.ifBlank { old.preview }, time = c.time.ifBlank { old.time }, unread = n,
                 avatar = c.avatar ?: old.avatar, order = if (c.order > 0) c.order else old.order, group = c.group || old.group, mutedRemote = c.mutedRemote || old.mutedRemote

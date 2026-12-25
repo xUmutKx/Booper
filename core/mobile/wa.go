@@ -121,6 +121,7 @@ func (a *waAccount) init() error {
 	}
 	_, _ = db.ExecContext(ctx, `DELETE FROM booper_quote WHERE rowid < (SELECT MAX(rowid) FROM booper_quote) - 20000`)
 	_, _ = db.ExecContext(ctx, `DELETE FROM booper_receipt WHERE MAX(dl, seen) < ?`, time.Now().AddDate(0, -3, 0).UnixMilli())
+	_, _ = db.ExecContext(ctx, `DELETE FROM booper_first WHERE ts < ?`, time.Now().AddDate(0, -1, 0).UnixMilli())
 	device, err := container.GetFirstDevice(ctx)
 	if err != nil {
 		return err
@@ -128,6 +129,8 @@ func (a *waAccount) init() error {
 	a.db = db
 	a.client = whatsmeow.NewClient(device, nil)
 	a.client.EnableAutoReconnect = true
+	// what can not be read is asked of the sender, who may be offline for hours; the own phone has it too
+	a.client.AutomaticMessageRerequestFromPhone = true
 	a.client.GetClientPayload = a.payload
 	a.voiceInit() // before the own handler: it has to know a call before that one shows it
 	a.client.AddEventHandler(a.handle)
@@ -385,6 +388,7 @@ func (a *waAccount) handle(evt any) {
 	case *events.HistorySync:
 		a.historySync(e)
 	case *events.Message:
+		e.Info.Timestamp = firstTime(a.db, e.Info.ID, e.Info.Timestamp)
 		asSent := e.Info.Chat
 		if !e.Info.IsGroup {
 			alt := e.Info.SenderAlt
@@ -450,8 +454,9 @@ func (a *waAccount) handle(evt any) {
 			emit("receipt", a.id, map[string]any{"chat": a.canon(e.Chat, alt).String(), "ids": e.MessageIDs, "self": false, "level": "delivered", "ts": e.Timestamp.UnixMilli()})
 		}
 	case *events.UndecryptableMessage:
-		if e.IsUnavailable && !e.Info.IsFromMe {
-			// ask the phone to hand over the content (this is how view-once reaches linked devices)
+		e.Info.Timestamp = keepTime(a.db, e.Info.ID, e.Info.Timestamp)
+		if !e.Info.IsFromMe && (e.UnavailableType == events.UnavailableTypeViewOnce || e.UnavailableType == events.UnavailableTypeSenderDrop) {
+			// ask the phone to hand over the content (this is how view-once reaches linked devices); for all others the library does
 			go func(info types.MessageInfo) {
 				_, err := a.client.SendPeerMessage(context.Background(), a.client.BuildUnavailableMessageRequest(info.Chat, info.Sender, info.ID))
 				fail(a.id, "unavailable", err)

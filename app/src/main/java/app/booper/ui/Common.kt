@@ -126,6 +126,7 @@ sealed class Screen {
     data object Blast : Screen()
     data object Recap : Screen()
     data object Feed : Screen()
+    data object SocialNews : Screen()
     /** A GitHub repository; [tab] is code, issues, pulls, builds, releases or commits. */
     data class GitRepo(val repo: String, val tab: String = "code") : Screen()
     data class GitTalk(val repo: String, val n: Int) : Screen()
