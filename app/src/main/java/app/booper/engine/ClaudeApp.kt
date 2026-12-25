@@ -499,7 +499,10 @@ class ClaudeApp private constructor(val accId: String) {
     private val usagePage = "https://claude.ai/settings/usage"
 
     suspend fun lookReset(again: Boolean = false) {
-        if (reset == "looking" || reset == "using" || !again && reset.isNotEmpty() && reset != "unknown" && System.currentTimeMillis() - resetSeen < 600_000) return
+        if (reset == "looking" || reset == "using") return
+        // what was found is kept over restarts: an answer holds for six hours, a page that could not be read for ten minutes
+        if (resetSeen == 0L) app.booper.data.Extra.text("reset_$accId").split('|').takeIf { it.size == 2 }?.let { (what, at) -> reset = what; resetSeen = at.toLongOrNull() ?: 0L }
+        if (!again && reset.isNotEmpty() && System.currentTimeMillis() - resetSeen < if (reset == "unknown") 600_000 else 6 * 3_600_000) return
         reset = "looking"
         // never left turning: the page gets half a minute, then it can be tried again with a tap
         reset = runCatching { withTimeoutOrNull(30_000L) {
@@ -515,6 +518,7 @@ class ClaudeApp private constructor(val accId: String) {
             }
         } }.getOrNull() ?: "unknown"
         resetSeen = System.currentTimeMillis()
+        app.booper.data.Extra.put("reset_$accId", "$reset|$resetSeen")
     }
 
     /** Uses the saved reset; true when the page no longer offers it afterwards. */

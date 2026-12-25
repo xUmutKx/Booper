@@ -416,7 +416,7 @@ private fun ResetRow(app: ClaudeApp) {
     val ctx = LocalContext.current.applicationContext
     LaunchedEffect(Unit) { app.scope.launch { app.lookReset() } }
     var brief by remember { mutableStateOf(true) }
-    LaunchedEffect(Unit) { delay(5000); brief = false }
+    LaunchedEffect(Unit) { delay(3000); brief = false }
     when (app.reset) {
         "yes" -> MenuRow(Icons.Outlined.Refresh, L("Reset the limit"), L("A saved reset is waiting; it can be used once")) { sure = true }
         "using", "looking" -> if (app.reset == "using" || brief) Row(Modifier.padding(horizontal = 24.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
