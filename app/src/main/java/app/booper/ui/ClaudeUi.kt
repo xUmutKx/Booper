@@ -487,23 +487,33 @@ internal fun readFiles(ctx: Context, u: Uri): List<ClaudeFile> {
 }
 
 /** An attached file as a small picture of itself; a tap opens it. */
+private val textEnds = setOf("txt", "md", "csv", "json", "xml", "html", "css", "js", "ts", "kt", "java", "py", "go", "log", "yml", "yaml", "sh", "srt", "ini", "toml", "sql", "c", "cpp", "h", "tex")
+/** Shown as text here; very large ones are left to other apps. */
+private fun ClaudeFile.isText() = bytes.size < 2_000_000 && !mime.startsWith("image/") && (mime.startsWith("text/") || name.substringAfterLast('.', "").lowercase() in textEnds)
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun FileThumb(f: ClaudeFile, size: Int, remove: (() -> Unit)? = null, all: List<ClaudeFile> = emptyList()) {
     val ctx = LocalContext.current
     var big by remember { mutableStateOf(false) }
     var called by remember { mutableStateOf(false) }
-    val picture = f.mime.startsWith("image/")
+    val picture = f.mime.startsWith("image/"); val words = f.isText()
     val weight = if (f.bytes.size >= 1_000_000) "%.1f MB".format(f.bytes.size / 1_000_000f) else "${f.bytes.size / 1000} KB"
     if (called) AlertDialog({ called = false }, containerColor = Color.Black, title = { Text(weight) }, text = { androidx.compose.foundation.text.selection.SelectionContainer { Text(f.name, color = Color.White) } },
         confirmButton = { TextButton({ called = false }) { Text(L("Close")) } })
     Box {
         Box(Modifier.size(size.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFF161616)).combinedClickable(onLongClick = { called = true }) {
-            if (picture) big = true else runCatching {
+            if (picture || words) big = true else runCatching {
                 val out = java.io.File(java.io.File(ctx.cacheDir, "media/claude").apply { mkdirs() }, f.name.substringAfterLast('/')); out.writeBytes(f.bytes); openFile(ctx, out, out.name)
             }.onFailure { Toast.makeText(ctx, L("Did not work"), Toast.LENGTH_SHORT).show() }
         }, contentAlignment = Alignment.Center) {
             if (picture) coil.compose.AsyncImage(f.bytes, f.name, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+            else if (words) {
+                // the first lines, as they stand in it
+                val top = remember(f) { String(f.bytes, 0, minOf(f.bytes.size, 700), Charsets.UTF_8) }
+                Text(top, Modifier.fillMaxSize().padding(6.dp), color = Color(0xFFBDBDC2), fontSize = 6.sp, lineHeight = 7.5.sp, overflow = TextOverflow.Clip)
+                Text(f.name, Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color(0xCC000000)).padding(horizontal = 5.dp, vertical = 1.dp), color = Color.White, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
             else Column(Modifier.padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Icon(Icons.Outlined.Description, null, Modifier.size(22.dp), tint = Dim)
                 // the end of a long name tells two files apart better than its beginning
@@ -515,7 +525,7 @@ internal fun FileThumb(f: ClaudeFile, size: Int, remove: (() -> Unit)? = null, a
         if (remove != null) Box(Modifier.align(Alignment.TopEnd).padding(3.dp).size(22.dp).clip(CircleShape).background(Color(0xCC000000)).clickable(onClick = remove), contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Close, L("Remove"), Modifier.size(14.dp), tint = Color.White) }
     }
     if (big) androidx.compose.ui.window.Dialog({ big = false }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
-        val pics = remember(all, f) { all.filter { it.mime.startsWith("image/") }.ifEmpty { listOf(f) } }
+        val pics = remember(all, f) { all.filter { it.mime.startsWith("image/") || it.isText() }.ifEmpty { listOf(f) } }
         val pager = androidx.compose.foundation.pager.rememberPagerState(pics.indexOf(f).coerceAtLeast(0)) { pics.size }
         val z = rememberZoom()
         LaunchedEffect(pager.settledPage) { z.reset() }
@@ -529,7 +539,19 @@ internal fun FileThumb(f: ClaudeFile, size: Int, remove: (() -> Unit)? = null, a
         }) {
             androidx.compose.foundation.pager.HorizontalPager(pager, Modifier.fillMaxSize().graphicsLayer { translationY = down; scaleX = 1f - gone * 0.3f; scaleY = 1f - gone * 0.3f }, userScrollEnabled = z.zoom <= 1.01f) { p ->
                 val mine = rememberZoom()
-                ZoomPicture(pics[p].bytes, if (p == pager.settledPage) z else mine, pics[p].name)
+                if (pics[p].isText()) {
+                    val lines = remember(pics[p]) { String(pics[p].bytes, Charsets.UTF_8).lines() }
+                    androidx.compose.foundation.text.selection.SelectionContainer(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(top = 66.dp, bottom = 74.dp, start = 16.dp, end = 16.dp)) {
+                        LazyColumn { items(lines) { l -> Text(l, color = Color(0xFFE6E6E8), fontSize = 13.5.sp, lineHeight = 19.sp) } }
+                    }
+                } else ZoomPicture(pics[p].bytes, if (p == pager.settledPage) z else mine, pics[p].name)
+            }
+            // speaking goes on while a picture is looked at
+            LocalMouth.current?.let { (on, tap) ->
+                Row(Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (on()) { Listening(); Spacer(Modifier.width(10.dp)) }
+                    Box(Modifier.size(50.dp).clip(CircleShape).background(if (on()) Color(0xFFE5484D) else Color(0xCC1E1E1E)).clickable(onClick = tap), contentAlignment = Alignment.Center) { Icon(if (on()) Icons.Outlined.Stop else Icons.Outlined.Mic, L("Speak"), tint = Color.White) }
+                }
             }
             if (pics.size > 1) Text("${pager.currentPage + 1} / ${pics.size}", Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp), color = Color.White, fontSize = 14.sp)
             Box(Modifier.align(Alignment.TopStart).statusBarsPadding().padding(12.dp).size(46.dp).clip(CircleShape).background(Color(0xCC1E1E1E)).clickable { big = false }, contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Close, L("Close"), tint = Color.White) }
@@ -582,6 +604,9 @@ internal fun stickToEnd(list: androidx.compose.foundation.lazy.LazyListState, no
 }
 
 /** Bars that move while the microphone is on. */
+/** The microphone of the conversation, for what covers it: is it on, and the tap on it. */
+private val LocalMouth = androidx.compose.runtime.compositionLocalOf<Pair<() -> Boolean, () -> Unit>?> { null }
+
 @Composable
 private fun Listening() {
     val turn = androidx.compose.animation.core.rememberInfiniteTransition(label = "mic")
@@ -705,6 +730,8 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
         if (fresh && kind == "code" && ClaudeCarry.repo.isNotEmpty()) app.repos.firstOrNull { it.full.equals(ClaudeCarry.repo, true) }?.let { repo = it; branch = ClaudeCarry.branch; ClaudeCarry.repo = "" }
     }
     LaunchedEffect(Unit) { if (fresh && kind == "code" && ClaudeCarry.repo.isNotEmpty()) app.run { app.loadPlaces() } }
+    val mouth: Pair<() -> Boolean, () -> Unit> = ({ app.hearing } to { if (app.hearing) app.stopHearing() else if (micFree(ctx)) listen() else allow.launch(android.Manifest.permission.RECORD_AUDIO) })
+    androidx.compose.runtime.CompositionLocalProvider(LocalMouth provides mouth) {
     Column(Modifier.fillMaxSize().background(aiBack()).statusBarsPadding().navigationBarsPadding().imePadding()) {
         OfflineLine()
         Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -845,8 +872,10 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                     }
                 }
             }) { ClaudeJoin.cut(accId, kind, t.id); join = null; toMate = false }
-            if (files.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { files.toList().forEach { f -> FileThumb(f, 72, remove = { files.remove(f) }) } }
+            if (files.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { files.toList().forEach { f -> FileThumb(f, 72, remove = { files.remove(f) }, all = files.toList()) } }
             if (app.hearing) Listening()
+            // a small text file can just as well be part of the message
+            files.firstOrNull { it.isText() && it.bytes.size <= 4000 }?.let { f -> if (!app.hearing) TextButton({ text = (text.trimEnd() + "\n\n" + String(f.bytes, Charsets.UTF_8).trim()).trim(); files.remove(f) }) { Text(L("Put the text into the message"), color = Color.White) } }
             if (text.length > 4000 && kind != "duet" && !app.hearing) TextButton({ files.add(ClaudeFile("message-${files.size + 1}.txt", "text/plain", text.toByteArray())); text = "" }) { Text(L("Send as a .txt file"), color = Color.White) }
             PasteTarget({ u, _ -> scope.launch(kotlinx.coroutines.Dispatchers.IO) { val f = readFiles(ctx, u); kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { files.addAll(f) } } }, Modifier.weight(1f, fill = false).fillMaxWidth()) {
                 val box = rememberScrollState()
@@ -887,10 +916,14 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                 val can = (text.isNotBlank() || files.isNotEmpty()) && !(kind == "chat" && to.working) && !(kind == "code" && fresh && (env.isEmpty() || t.loading))
                 if (can || !to.working) Box(Modifier.size(44.dp).clip(CircleShape).background(if (can) Color.White else Color(0xFF1E1E1E)).combinedClickable(onLongClick = { if (kind != "duet") later = true }) {
                     app.stopHearing(true)
-                    if (can && to.send(text.trim(), files.toList(), env, repo, branch.ifBlank { repo?.branch.orEmpty() })) { text = ""; files.clear(); toEnd(); scope.launch { list.scrollToItem(0) } }
+                    // a very long text goes along as a file
+                    val long = text.length > 12_000 && kind != "duet"
+                    val all = files.toList() + if (long) listOf(ClaudeFile("message-${files.size + 1}.txt", "text/plain", text.trim().toByteArray())) else emptyList()
+                    if (can && to.send(if (long) "" else text.trim(), all, env, repo, branch.ifBlank { repo?.branch.orEmpty() })) { text = ""; files.clear(); toEnd(); scope.launch { list.scrollToItem(0) } }
                 }, contentAlignment = Alignment.Center) { Icon(Icons.Outlined.ArrowUpward, L("Send"), tint = if (can) Color.Black else Dim) }
             }
         }
+    }
     }
     if (later) AiScheduleSheet(AiTarget(to.app.accId, true, kind, to.id, to.org, to.title), text, files.toList(), { text = ""; files.clear() }) { later = false }
     if (joining.isNotEmpty()) JoinPicker(joining, kind, t.title, t.repo, { r ->

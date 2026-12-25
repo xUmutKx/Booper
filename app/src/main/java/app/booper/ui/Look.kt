@@ -1,5 +1,7 @@
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
@@ -52,6 +54,10 @@ fun LookScreen(path: String) {
     var subs by remember { mutableStateOf(false) }
     val web = remember {
         WebView(ctx).apply {
+            // with the sign-in of the Reddit account in use: signed out, Reddit shows next to nothing
+            redditAcc()?.let { app.booper.engine.Engine.useProfile(this, it) }
+            settings.userAgentString = app.booper.engine.Engine.MOBILE_UA
+            holdLinks()
             settings.javaScriptEnabled = true; settings.domStorageEnabled = true
             settings.useWideViewPort = true; settings.loadWithOverviewMode = true; settings.builtInZoomControls = true; settings.displayZoomControls = false
             webViewClient = WebViewClient()
@@ -63,6 +69,8 @@ fun LookScreen(path: String) {
     Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, L("Back"), tint = Color.White) }
+            IconButton({ copyLink(ctx, web.url ?: "$at/$path") }) { Icon(Icons.Outlined.ContentCopy, L("Copy link"), tint = Color.White) }
+            IconButton({ shareLink(ctx, web.url ?: "$at/$path") }) { Icon(Icons.Outlined.Share, L("Share"), tint = Color.White) }
             FilterChip(false, { subs = true }, { Text(L("My subreddits")) })
             looks.forEach { (name, url) -> FilterChip(at == url, { Extra.put("redditLook", url) }, { Text(name) }) }
             // any other viewer, by its address

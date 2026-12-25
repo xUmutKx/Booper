@@ -1,5 +1,7 @@
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.ContentCopy
 import android.net.Uri
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -70,6 +72,7 @@ fun LinkScreen(url: String, accId: String) {
                 // the sites send to their own apps with addresses of their own: the page stays here
                 override fun shouldOverrideUrlLoading(v: WebView, r: android.webkit.WebResourceRequest) = r.url.scheme != "https" && r.url.scheme != "http"
             }
+            holdLinks()
             loadUrl(url)
         }
     }
@@ -79,6 +82,8 @@ fun LinkScreen(url: String, accId: String) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, L("Back"), tint = Color.White) }
             Text(url.substringAfter("://"), Modifier.weight(1f), color = Color.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            IconButton({ copyLink(ctx, web.url ?: url) }) { Icon(Icons.Outlined.ContentCopy, L("Copy link"), tint = Color.White) }
+            IconButton({ shareLink(ctx, web.url ?: url) }) { Icon(Icons.Outlined.Share, L("Share"), tint = Color.White) }
         }
         AndroidView({ web }, Modifier.weight(1f).fillMaxWidth())
     }

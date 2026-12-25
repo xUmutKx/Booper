@@ -445,7 +445,7 @@ fun AiTalkScreen(accId: String, id: String, title: String, path: String = "", te
         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).clip(RoundedCornerShape(28.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(28.dp)).padding(8.dp)) {
             if (files.isNotEmpty() || t.tool.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (t.tool.isNotEmpty()) Chip(t.tool) { t.tool = "" }
-                files.toList().forEach { f -> FileThumb(f, 72, remove = { files.remove(f) }) }
+                files.toList().forEach { f -> FileThumb(f, 72, remove = { files.remove(f) }, all = files.toList()) }
             }
             PasteTarget({ u, _ -> attach(listOf(u)) }, Modifier.fillMaxWidth()) {
                 BasicTextField(text, { text = it }, Modifier.focusRequester(keys).fillMaxWidth().heightIn(min = 26.dp, max = 190.dp).padding(horizontal = 12.dp, vertical = 8.dp), textStyle = TextStyle(color = Color.White, fontSize = 16.5.sp, lineHeight = 22.sp), cursorBrush = SolidColor(Color.White),

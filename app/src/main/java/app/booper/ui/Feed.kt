@@ -178,7 +178,7 @@ private fun AccountChips(n: Network) {
     val on = socialAcc(n)?.id
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { l.forEach { a -> Pill(a.name, a.id == on) { useSocial(n, a.id) } } }
 }
-private fun redditAcc() = socialAcc(Network.REDDIT)?.id
+internal fun redditAcc() = socialAcc(Network.REDDIT)?.id
 /** Cookies of the signed-in Reddit account; every account has a web profile of its own. */
 private fun redditJar() = redditAcc()?.let { app.booper.engine.Engine.cookies(it) } ?: android.webkit.CookieManager.getInstance()
 private suspend fun redditCookie() = withContext(Dispatchers.Main) { runCatching { redditJar().getCookie("https://www.reddit.com") }.getOrNull().orEmpty() }
@@ -1115,11 +1115,15 @@ fun FeedScreen() {
         LaunchedEffect(net) { if (net != netWas) { netWas = net; if (src == "rd" && (err.isNotBlank() || posts.isEmpty())) { kotlinx.coroutines.delay(1500); load(true) } } }
         if (src == "rd" && redditAcc() != null && !loading && (err.isNotBlank() || posts.isEmpty())) {
             var page by remember { mutableStateOf(false) }
+            var signIn by remember { mutableStateOf(false) }
             Column(Modifier.padding(horizontal = 16.dp)) {
-                Text(L("If Reddit asks for your age, verify it on its page or choose not now there; posts that are not mature are tried here either way."), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                androidx.compose.material3.TextButton({ page = true }) { Text(L("Open Reddit's page")) }
+                var out by remember { mutableStateOf(false) }
+                LaunchedEffect(page, err) { out = "reddit_session" !in redditCookie() }
+                Text(if (out) L("You are signed out of Reddit, that is why there are no posts.") else L("If Reddit asks for your age you can choose not now on its page; posts that are not mature are shown here without it."), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (out) androidx.compose.material3.Button({ signIn = true; page = true }) { Text(L("Sign in to Reddit")) }
+                androidx.compose.material3.TextButton({ signIn = false; page = true }) { Text(L("Open Reddit's page")) }
             }
-            if (page) RedditPage { page = false; plainOff = 0L; scope.launch { load(true) } }
+            if (page) RedditPage(signIn) { page = false; plainOff = 0L; scope.launch { load(true) } }
         }
         // what is typed looks for accounts on Instagram and for subreddits, people and posts on Reddit, whichever is chosen above
         val goTo = { q: String -> val open = { query = q; typed = q; if (q.isNotBlank() && src == "ig" && talk) pick("rd") }
@@ -1597,14 +1601,17 @@ private fun RedditKeyDialog(done: (Boolean) -> Unit) {
 /** Reddit as the site shows it to the signed-in account. */
 @android.annotation.SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun RedditPage(done: () -> Unit) = androidx.compose.ui.window.Dialog(done, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+private fun RedditPage(signIn: Boolean, done: () -> Unit) = androidx.compose.ui.window.Dialog(done, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
     Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding()) {
         androidx.compose.material3.TextButton(done) { Text(L("Done")) }
         androidx.compose.ui.viewinterop.AndroidView(factory = { c -> android.webkit.WebView(c).also { w ->
             redditAcc()?.let { app.booper.engine.Engine.useProfile(w, it) }
             w.settings.javaScriptEnabled = true; w.settings.domStorageEnabled = true
+            // Reddit and Google turn away a page that says it is inside an app
+            w.settings.userAgentString = app.booper.engine.Engine.MOBILE_UA; redditJar().setAcceptThirdPartyCookies(w, true)
+            w.holdLinks()
             w.webViewClient = object : android.webkit.WebViewClient() { override fun shouldOverrideUrlLoading(v: android.webkit.WebView, r: android.webkit.WebResourceRequest) = !r.url.toString().startsWith("http") }
-            w.loadUrl("https://www.reddit.com/")
+            w.loadUrl(if (signIn) "https://www.reddit.com/login/" else "https://www.reddit.com/")
         } }, onRelease = { redditJar().flush(); it.destroy() }, modifier = Modifier.fillMaxSize())
     }
 }

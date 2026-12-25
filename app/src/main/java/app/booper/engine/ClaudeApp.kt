@@ -207,8 +207,8 @@ class ClaudeApp private constructor(val accId: String) {
                 // the microphone opens at once; what is said while the page is still loading waits its turn
                 r.startRecording()
                 if (r.recordingState != android.media.AudioRecord.RECORDSTATE_RECORDING) { deaf = true; w.done.complete(0 to ""); return@launch }
-                // five minutes at most: a forgotten microphone does not stay open
-                val until = System.currentTimeMillis() + 300_000
+                // twenty minutes at most: a forgotten microphone does not stay open
+                val until = System.currentTimeMillis() + 1_200_000
                 mouth = launch(kotlinx.coroutines.Dispatchers.IO) {
                     val buf = ByteArray(piece); var silent = 0
                     while (isActive && !enough && me == round && !w.done.isCompleted && System.currentTimeMillis() < until) {

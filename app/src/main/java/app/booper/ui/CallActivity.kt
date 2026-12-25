@@ -264,6 +264,15 @@ private fun CallView(l: Voip.Live, small: Boolean, onAnswer: () -> Unit, onCamer
             } }, Modifier.align(Alignment.BottomEnd).systemBarsPadding().padding(end = 16.dp, bottom = if (shown) 150.dp else 20.dp).size(108.dp, 144.dp).clip(RoundedCornerShape(14.dp)))
         } }
         if (!small && info) NetInfo(Modifier.align(Alignment.CenterStart).padding(start = 12.dp), plan.takeIf { l.camera })
+        if (shown && busy) {
+            // red while the call is recorded; the choice holds for the next calls
+            val rec by app.booper.engine.CallRec.on.collectAsState()
+            val want = app.booper.engine.CallRec.wanted
+            Row(Modifier.align(Alignment.TopStart).systemBarsPadding().padding(top = 8.dp, start = 12.dp).height(42.dp).clip(CircleShape).background(Color(0x99101012)).clickable { touched++; app.booper.engine.CallRec.toggle(l.name) }.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(14.dp).clip(CircleShape).background(if (rec || want) Color(0xFFE5393A) else Color(0xFF8A8A8E)))
+                if (rec) Text("REC", Modifier.padding(start = 7.dp), color = Color.White, fontSize = 13.sp)
+            }
+        }
         if (shown && busy) Row(Modifier.align(Alignment.TopEnd).systemBarsPadding().padding(top = 8.dp, end = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Small(Icons.Outlined.DataSaverOn, L("Data saver"), saver > 0) { sheet = true }
             Small(Icons.Outlined.PictureInPictureAlt, L("Small window"), onClick = onShrink)

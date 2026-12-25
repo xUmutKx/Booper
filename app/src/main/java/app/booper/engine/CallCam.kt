@@ -250,6 +250,7 @@ class CallEye(private val acc: String, private val id: String, private val on: S
             try {
                 if (f.isNotEmpty()) {
                     val key = whole(f)
+                    CallRec.see(f, key)
                     if (dec == null) {
                         if (!key) continue
                         dec = MediaCodec.createDecoderByType("video/avc").apply { configure(MediaFormat.createVideoFormat("video/avc", 640, 480), on, null, 0); start() }
