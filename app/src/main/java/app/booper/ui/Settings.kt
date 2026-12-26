@@ -681,7 +681,7 @@ fun WebScreen(accId: String, title: String = "") {
     val net by netTurn.collectAsState()
     LaunchedEffect(net) { if (accId in Engine.unreached) { kotlinx.coroutines.delay(1200); Engine.reload(accId) } }
     // the page shown is made black, again after each new one
-    LaunchedEffect(accId) { while (true) { Engine.session(accId)?.web?.blacken(); kotlinx.coroutines.delay(1500) } }
+    LaunchedEffect(accId) { while (true) { Engine.session(accId)?.web?.let { it.blacken(); it.saves() }; kotlinx.coroutines.delay(1500) } }
     if (!loggedIn && acc.network in aiSites) LaunchedEffect(accId) { while (true) { kotlinx.coroutines.delay(1000); val u = Engine.session(accId)?.web?.url.orEmpty(); refused = "accounts.google.com" in u && ("/rejected" in u || "disallowed_useragent" in u) } }
     LaunchedEffect(loggedIn) { if (loggedIn && Engine.isMobile(accId)) { kotlinx.coroutines.delay(1500); Engine.toggleMobile(accId) } }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().navigationBarsPadding()) {

@@ -135,6 +135,9 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
     var repo by mutableStateOf("")
     var tokensIn by mutableLongStateOf(0L)
     var tokensOut by mutableLongStateOf(0L)
+    /** Tokens written since the last message was sent from here; 0 until one was. */
+    var spent by mutableLongStateOf(0L)
+    private var spentFrom = -1L
 
     private val scope get() = app.scope
     private var follow: Job? = null
@@ -187,7 +190,9 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
                     if (fine) { fine = false; bad = 0L; wait = 1500L }
                     if (bad == 0L) bad = System.currentTimeMillis()
                     // a moment's noise is not shown: only what still fails after a while, or will not change
-                    if (app.lasting(e) || System.currentTimeMillis() - bad > 18_000) { loading = false; problem = e.message.orEmpty() } else wait = 1500L
+                    val long = System.currentTimeMillis() - bad
+                    if (!app.lasting(e) && long > 12_000) runCatching { app.renew() }
+                    if (app.lasting(e) || long > 60_000) { loading = false; problem = e.message.orEmpty() } else wait = 1500L
                     if (e is ClaudeApp.Failed && e.code in setOf(401, 403, 404)) { delay(30_000) } else { delay(wait); wait = minOf(wait * 2, 30_000) }
                 }
             }
@@ -538,7 +543,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         repo = c?.optJSONArray("sources").objects().firstOrNull().str("url").trimEnd('/').removeSuffix(".git").split('/').takeLast(2).joinToString("/")
         val x = s.optJSONObject("external_metadata")
         x?.optJSONObject("context_usage")?.let { used = it.optLong("used_tokens"); room = it.optLong("max_tokens") }
-        x?.optJSONObject("usage")?.let { tokensIn = it.optLong("input_tokens") + it.optLong("cache_read_tokens") + it.optLong("cache_write_tokens"); tokensOut = it.optLong("output_tokens") }
+        x?.optJSONObject("usage")?.let { tokensIn = it.optLong("input_tokens") + it.optLong("cache_read_tokens") + it.optLong("cache_write_tokens"); tokensOut = it.optLong("output_tokens"); if (spentFrom >= 0) spent = (tokensOut - spentFrom).coerceAtLeast(0) }
         branch = x?.optJSONObject("current_branches")?.let { b -> b.keys().asSequence().map { b.str(it) }.firstOrNull { it.isNotEmpty() } } ?: c?.optJSONArray("outcomes").objects().firstOrNull()?.optJSONObject("git_info")?.optJSONArray("branches").strings().firstOrNull().orEmpty()
         val list = x?.opt("task_list").let { (it as? JSONObject)?.optJSONArray("items") ?: it as? JSONArray }.objects().map { ClaudeTodo(it.str("content"), it.str("status").lowercase()) }
         if (list.isNotEmpty()) todos = list
@@ -782,6 +787,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
                 act { try { id = app.newSession(text.ifBlank { files.joinToString(", ") { it.name } }, files.filter { carried(it) }, env, at, onBranch); org = app.org; if (!files.all { carried(it) }) post(withFiles("", files.filter { !carried(it) })); keepMine(first); ClaudeWatch.poke(); open(); runCatching { app.loadSessions() } } catch (e: Throwable) { items = items.map { if (it is ClaudeItem.Said) it.copy(waiting = false, failed = true) else it }; throw e } finally { loading = false } }
             } else {
                 val big = files.filter { !carried(it) }
+                spentFrom = tokensOut; spent = 0
                 val e = app.userEvent(text.ifBlank { big.joinToString(", ") { it.name } }, files - big.toSet(), cse()); val u = e.str("uuid")
                 val said = ClaudeItem.Said(u, text, files.map { it.name }, System.currentTimeMillis(), true, data = files)
                 synchronized(waiting) { waiting[u] = said }

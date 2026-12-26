@@ -910,6 +910,10 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                 if (all) t.todos.forEach { d -> Row(Modifier.padding(top = 7.dp)) { Icon(if (d.state == "completed") Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked, null, Modifier.size(17.dp), tint = if (d.state == "completed") Plus else if (d.state == "in_progress") Clay else Dim); Spacer(Modifier.width(10.dp)); Text(d.text, color = if (d.state == "completed") Dim else Color.White, fontSize = 14.sp) } }
             } }
         AiPickBar { l -> text = l.joinToString("") { quoted(it, "") } + text }
+        // how full the conversation is, and what the last message cost
+        if (kind == "code" && t.room > 0) Text(L("Context") + " " + (t.used * 100 / t.room) + "% · " + short(t.used) + " / " + short(t.room) +
+            (if (t.spent > 0) " · " + L("last message") + " " + short(t.spent) + " token" else ""),
+            Modifier.fillMaxWidth().clickable { sheet = "usage" }.padding(horizontal = 24.dp, vertical = 2.dp), color = if (t.used * 100 / t.room > 75) Warn else Dim, fontSize = 12.sp, maxLines = 1)
         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).clip(RoundedCornerShape(28.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(28.dp)).padding(8.dp)) {
             if (kind == "code" && fresh) Row(Modifier.horizontalScroll(rememberScrollState()).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Tag(Icons.Outlined.Cloud, app.environments.firstOrNull { it.id == env }?.name ?: L("Environment")) { sheet = "env" }

@@ -144,7 +144,7 @@ class ClaudeApp private constructor(val accId: String) {
     /** Looks in a row that nothing came of. */
     @Volatile private var silent = 0
     /** The hidden page may be alive and yet not answer any more: it is loaded anew then, unless something else still comes through it. */
-    private suspend fun renew() {
+    internal suspend fun renew() {
         if (waits.isNotEmpty() && ++silent < 3) return
         silent = 0
         dropped()

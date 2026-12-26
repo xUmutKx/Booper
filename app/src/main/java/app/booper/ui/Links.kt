@@ -84,7 +84,7 @@ fun LinkScreen(url: String, accId: String) {
                 override fun onPageFinished(v: WebView, u: String) { v.blacken() }
             }
             blacken()
-            holdLinks()
+            holdLinks(); saves()
             loadUrl(url)
         }
     }
