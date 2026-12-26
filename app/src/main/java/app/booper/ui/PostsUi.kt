@@ -130,7 +130,7 @@ internal fun PostsPane(src: String, tapped: Int, modifier: Modifier, gone: () ->
             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (word.isNotBlank()) LowChip(true, { word = ""; typed = ""; asking = false }) { Text(if (src == "px" && word.startsWith("@")) PostList.nameOf(src, word.drop(1)) else if (src == "rs") word.replace("@", "r/") else word, color = Color.White, fontSize = 13.sp, maxLines = 1); Icon(Icons.Outlined.Close, L("Close"), Modifier.padding(start = 4.dp).size(14.dp), tint = Color.White) }
                 tabs.forEach { (k, n) -> LowChip(tab == k && word.isBlank(), { picked = k; word = ""; typed = "" }) { Text(n, color = Color.White, fontSize = 13.sp) } }
-                if (src == "px" || src == "bs") LowChip(adult, { PostList.adult = !adult; if (src == "px" && !adult && !inside) Toast.makeText(ctx, L("Pixiv shows R-18 only to people who are signed in."), Toast.LENGTH_LONG).show() }) { Text("NSFW", color = Color.White, fontSize = 13.sp) }
+                if (src != "tb") LowChip(adult, { PostList.adult = !adult; if (src == "px" && !adult && !inside) Toast.makeText(ctx, L("Pixiv shows R-18 only to people who are signed in."), Toast.LENGTH_LONG).show() }) { Text("NSFW", color = Color.White, fontSize = 13.sp) }
                 if (word.startsWith("@")) word.drop(1).trim().let { w -> val on = Follow.has(src, w)
                     LowChip(on, { Follow.set(src, w, PostList.nameOf(src, w), !on) }) { Text(if (on) L("Following") else L("Follow"), color = Color.White, fontSize = 13.sp) } }
             }
