@@ -155,14 +155,14 @@ internal fun JoinPicker(other: String, kind: String, title: String, repo: String
     val rows = (if (kind == "code") app.sessions else app.chats).filter { it.kind == kind && (q.isBlank() || it.title.contains(q.trim(), true) || it.sub.contains(q.trim(), true)) }.sortedByDescending { like(it) }
     // the other account may have nothing of this kind to merge with: then that is said, and what can be done instead
     val none = q.isBlank() && rows.isEmpty() && !app.busy && app.problem.isBlank()
-    val dim = Color(0xFF8E8E93); val card = Color(0xFF111111); val line = Color(0xFF242424); val clay = tone(0xFFD97757)
+    val dim = Color(0xFF8E8E93); val card = Color.Black; val line = Color(0xFF2C2C2E); val clay = tone(0xFFD97757)
     ModalBottomSheet(close, containerColor = Color.Black, contentColor = Color.White, sheetState = rememberModalBottomSheetState(true)) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
             // the two accounts that become one conversation
             Row(Modifier.fillMaxWidth().padding(bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(width = 66.dp, height = 44.dp)) {
-                    Box(Modifier.size(44.dp).clip(CircleShape).background(clay), contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Link, null, tint = Color.White) }
-                    Box(Modifier.align(Alignment.CenterEnd).size(44.dp).border(3.dp, Color.Black, CircleShape).padding(3.dp).clip(CircleShape).background(Color(0xFF2A2A2A)), contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(44.dp).clip(CircleShape).background(Color.Black).border(1.dp, Color(0xFF48484A), CircleShape), contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Link, null, tint = Color.White) }
+                    Box(Modifier.align(Alignment.CenterEnd).size(44.dp).border(3.dp, Color.Black, CircleShape).padding(3.dp).clip(CircleShape).background(Color.Black).border(1.dp, Color(0xFF48484A), CircleShape), contentAlignment = Alignment.Center) {
                         Text(ClaudeJoin.name(other).take(1).uppercase(), color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold) }
                 }
                 Column(Modifier.weight(1f).padding(start = 14.dp)) {
@@ -178,7 +178,7 @@ internal fun JoinPicker(other: String, kind: String, title: String, repo: String
             LazyColumn(Modifier.fillMaxWidth().padding(top = 10.dp).heightIn(max = 460.dp), verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
                 item(key = "new") {
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).border(1.dp, line, RoundedCornerShape(18.dp)).clickable(onClick = fresh).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(42.dp).clip(RoundedCornerShape(13.dp)).background(Color.White), contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Add, null, tint = Color.Black) }
+                        Box(Modifier.size(42.dp).clip(RoundedCornerShape(13.dp)).background(Color.Black).border(1.dp, Color(0xFF48484A), RoundedCornerShape(13.dp)), contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Add, null, tint = Color.White) }
                         Column(Modifier.padding(start = 12.dp)) {
                             Text(if (kind == "code") L("New session") else L("New chat"), fontSize = 16.sp, fontWeight = FontWeight.Medium)
                             Text(L("It gets this conversation as a file; you tap send, and the two are merged"), color = dim, fontSize = 13.sp, lineHeight = 17.sp)
@@ -190,7 +190,7 @@ internal fun JoinPicker(other: String, kind: String, title: String, repo: String
                 items(rows.take(80), key = { it.id }) { r ->
                     val best = like(r) > 0
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(card).border(1.dp, if (best) clay else line, RoundedCornerShape(18.dp)).clickable { pick(r) }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(42.dp).clip(RoundedCornerShape(13.dp)).background(tint(r.repo.ifBlank { r.title })), contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(42.dp).clip(RoundedCornerShape(13.dp)).background(Color.Black).border(1.dp, Color(0xFF48484A), RoundedCornerShape(13.dp)), contentAlignment = Alignment.Center) {
                             Text(r.repo.substringAfter('/').ifBlank { r.title }.trim().take(1).uppercase(), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                             // the owner's picture on GitHub lies over the letter once it is there
                             if (r.repo.contains('/')) coil.compose.AsyncImage("https://github.com/" + r.repo.substringBefore('/') + ".png?size=120", null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
@@ -209,8 +209,6 @@ internal fun JoinPicker(other: String, kind: String, title: String, repo: String
         }
     }
 }
-/** A quiet colour that stays with a name. */
-private fun tint(n: String) = Color.hsv(((n.hashCode() % 360) + 360) % 360f, 0.45f, 0.45f)
 
 /** An account's name and picture: several photos, a moving one or a drawn one, the same choices as for a person. */
 @Composable
