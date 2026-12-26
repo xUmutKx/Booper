@@ -41,9 +41,9 @@ jobs:
         run: grep -E "\.go:[0-9]+(:[0-9]+)?:|error|cannot|undefined" go.log | head -60 | while IFS= read -r l; do echo "::error::${l//%/%25}"; done
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: "8.11.1" }
-      # well above the run's number: phones carry a build numbered 163, so run 139 has to be 164
+      # well above the run's number: phones carry a build numbered 179, so run 140 has to be 180
       - name: Number the build
-        run: echo "BUILD_NUMBER=$((GITHUB_RUN_NUMBER + 25))" >> "$GITHUB_ENV"
+        run: echo "BUILD_NUMBER=$((GITHUB_RUN_NUMBER + 40))" >> "$GITHUB_ENV"
       - name: Build
         env:
           TG_API_ID: ${{ secrets.TG_API_ID }}

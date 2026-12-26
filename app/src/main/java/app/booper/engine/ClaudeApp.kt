@@ -274,13 +274,14 @@ class ClaudeApp private constructor(val accId: String) {
     }
 
     /** The bytes of a file Claude handed over. */
-    suspend fun file(uuid: String): ByteArray {
+    suspend fun file(uuid: String, chat: String = "", of: String = ""): ByteArray {
         ready()
         val acc = Store.account(accId) ?: throw Failed(0, L("Account not connected"))
         if (org.isEmpty()) start()
+        val at = "/api/organizations/${of.ifEmpty { org }}/" + if (uuid.startsWith("/")) "conversations/$chat/wiggle/download-file?path=" + java.net.URLEncoder.encode(uuid, "UTF-8").replace("+", "%20") else "files/$uuid/contents"
         val id = UUID.randomUUID().toString(); val got = java.io.ByteArrayOutputStream()
         val w = Wait(CompletableDeferred()) { d -> got.write(Base64.decode(d, Base64.DEFAULT)) }; waits[id] = w
-        Engine.eval(acc, "window.__booperAsk&&__booperAsk.file(${JSONObject.quote(id)},${JSONObject.quote("/api/organizations/$org/files/$uuid/contents")})") {}
+        Engine.eval(acc, "window.__booperAsk&&__booperAsk.file(${JSONObject.quote(id)},${JSONObject.quote(at)})") {}
         val r = try { withTimeoutOrNull(120_000) { w.done.await() } ?: (0 to "") } finally { waits.remove(id) }
         if (r.first !in 200..299) throw Failed(r.first, L("Did not work") + " (" + r.first + ")")
         return got.toByteArray()

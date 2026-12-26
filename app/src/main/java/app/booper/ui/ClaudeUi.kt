@@ -586,14 +586,14 @@ internal fun keepBytes(ctx: android.content.Context, name: String, bytes: ByteAr
 
 /** A file Claude handed over: a tap fetches it into Download and opens it. */
 @Composable
-private fun SentCard(x: ClaudeItem.Sent, app: ClaudeApp) {
+private fun SentCard(x: ClaudeItem.Sent, t: ClaudeTalk) {
     val ctx = LocalContext.current; val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(16.dp)).clickable(enabled = !busy) {
         busy = true
         scope.launch {
             val got = runCatching {
-                val bytes = app.file(x.file)
+                val bytes = if (x.file.startsWith("/")) t.app.file(x.file, t.id, t.org) else t.app.file(x.file)
                 withContext(Dispatchers.IO) { val f = java.io.File(java.io.File(ctx.cacheDir, "media/claude").apply { mkdirs() }, x.name); f.writeBytes(bytes); f to saveToDownloads(ctx, f, x.name) }
             }
             busy = false
@@ -1136,7 +1136,7 @@ private fun ItemView(t: ClaudeTalk, x: ClaudeItem, app: ClaudeApp, back: (Claude
                 if (open && x.text.isNotBlank()) Text(x.text, Modifier.padding(start = 26.dp, top = 6.dp), color = Dim, fontSize = 14.sp, lineHeight = 20.sp, fontStyle = FontStyle.Italic)
             } }
         is ClaudeItem.Doc -> ArtifactCard(x.title, x.kind, x.body)
-        is ClaudeItem.Sent -> SentCard(x, t.app)
+        is ClaudeItem.Sent -> SentCard(x, t)
         is ClaudeItem.Page -> { val ctx = LocalContext.current
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(16.dp)).clickable { runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(x.url))) } }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.Description, null, tint = Color.White); Spacer(Modifier.width(12.dp)); Text(L("Open artifact"), color = Color.White, fontSize = 15.sp) } }

@@ -34,7 +34,7 @@ sealed class ClaudeItem { abstract val id: String
     data class Doc(override val id: String, val title: String, val kind: String, val body: String) : ClaudeItem()
     /** Pictures a step brought back: what Claude looked at. */
     data class Seen(override val id: String, val files: List<ClaudeFile>) : ClaudeItem()
-    /** A file Claude handed over; [file]: its number on the server. */
+    /** A file Claude handed over; [file]: its number on the server, or in a chat its path ("/mnt/…") in Claude's own workspace. */
     data class Sent(override val id: String, val name: String, val file: String) : ClaudeItem()
     /** A page that was published for the person. */
     data class Page(override val id: String, val url: String) : ClaudeItem()
@@ -51,6 +51,17 @@ internal fun claudeGiven(id: String, tool: String, said: String): List<ClaudeIte
     tool.endsWith("SendUserFile") || tool.endsWith("present_files") -> SENT.findAll(said).map { ClaudeItem.Sent("$id-${it.groupValues[2]}", it.groupValues[1].substringAfterLast('/'), it.groupValues[2]) }.toList()
     tool.contains("publish") || tool.endsWith("edit_version") || tool.endsWith("Artifact") -> listOfNotNull(PAGE.find(said)?.let { ClaudeItem.Page("$id-page", it.value) })
     else -> emptyList()
+}
+
+private val LEFT = Regex("computer://(/mnt/[^)\\s\"'>\\]]+)")
+/** The files a chat hands over: they stand in the answer of the step as resources with a path, or only in what the step was asked. */
+private fun chatFiles(id: String, tool: String, input: JSONObject?, r: JSONObject?): List<ClaudeItem.Sent> {
+    fun one(path: String, name: String) = ClaudeItem.Sent("$id-$path", name.ifBlank { path.substringAfterLast('/') }, path)
+    val got = (r?.opt("content") as? JSONArray).objects().filter { it.str("type") == "local_resource" }.mapNotNull { x ->
+        val path = x.str("file_path"); if (path.isBlank()) null else one(path, x.str("name").let { n -> val ext = path.substringAfterLast('/').substringAfterLast('.', ""); if (n.isBlank() || ext.isNotEmpty() && !n.endsWith(".$ext", true)) "" else n }) }
+    if (got.isNotEmpty() || !tool.endsWith("present_files") || r?.optBoolean("is_error") == true) return got.distinctBy { it.file }
+    val asked = input?.optJSONArray("filepaths") ?: return emptyList()
+    return (0 until asked.length()).map { asked.optString(it) }.filter { it.startsWith("/") }.distinct().map { one(it, "") }
 }
 
 /** The artifact or file a tool call writes, when it is one to open. */
@@ -220,11 +231,18 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
                     claudeDoc(s.id, b.str("name"), b.optJSONObject("input") ?: JSONObject())?.let { d -> flush(); out += d }
                     steps += if (r == null) s.copy(done = !live) else s.copy(done = true, failed = r.optBoolean("is_error"), output = said(r.opt("content")).take(8000))
                     seen(s.id, r).takeIf { it.isNotEmpty() }?.let { flush(); out += ClaudeItem.Seen("${s.id}-seen", it) }
-                    if (r != null) claudeGiven(s.id, b.str("name"), said(r.opt("content"))).takeIf { it.isNotEmpty() }?.let { flush(); out += it }
+                    val given = (if (r != null) claudeGiven(s.id, b.str("name"), said(r.opt("content"))) else emptyList()).ifEmpty { if (r != null || !live) chatFiles(s.id, b.str("name"), b.optJSONObject("input"), r) else emptyList() }
+                    if (given.isNotEmpty()) { flush(); out += given }
                 }
             }
         }
-        flush(); return out
+        flush()
+        // a file that is only linked in the words gets its card as well
+        if (!live) {
+            val there = out.mapNotNull { (it as? ClaudeItem.Sent)?.file }.toSet()
+            out += content.filter { it.str("type") == "text" }.flatMap { b -> LEFT.findAll(b.str("text")).map { android.net.Uri.decode(it.groupValues[1]) }.toList() }.distinct().filter { it !in there }.map { ClaudeItem.Sent("$mid-$it", it.substringAfterLast('/'), it) }
+        }
+        return out
     }
 
     private suspend fun loadChat(mine: Boolean = false) {
