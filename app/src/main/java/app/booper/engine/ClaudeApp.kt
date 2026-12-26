@@ -445,12 +445,18 @@ class ClaudeApp private constructor(val accId: String) {
     }
     suspend fun loadSessions() {
         // the list also carries what was archived: that stays out, as does what was archived from here
-        val gone = sp.getStringSet("archived", emptySet()).orEmpty()
-        val (put, open) = ask("GET", "/v1/code/sessions?limit=80").optJSONArray("data").objects()
+        val all = ask("GET", "/v1/code/sessions?limit=80").optJSONArray("data").objects()
+        // brought back on the web or another phone: what the account says counts more than what was noted here, except right after archiving
+        val back = all.filter { s -> s.str("archived_at").isEmpty() && listOf("status", "session_status").map { s.str(it) }.filter { it.isNotEmpty() }.let { l -> l.isNotEmpty() && l.none { it.contains("archived", true) } } &&
+            System.currentTimeMillis() - (putAt[bare(s.str("id"))] ?: 0L) > 120_000L }.mapTo(HashSet()) { bare(it.str("id")) }
+        val noted = sp.getStringSet("archived", emptySet()).orEmpty(); val gone = noted.filterTo(HashSet()) { bare(it) !in back }
+        if (gone.size != noted.size) sp.edit().putStringSet("archived", gone).apply()
+        val (put, open) = all
             .partition { s -> s.str("id") in gone || s.str("archived_at").isNotEmpty() || listOf("status", "session_status", "status_bucket").any { s.str(it).equals("archived", true) } }
         sessions = open.map(::row).sortedByDescending { it.at }
         shelved = put.map(::row).sortedByDescending { it.at }
     }
+    private val putAt = ConcurrentHashMap<String, Long>()
     private fun bare(id: String) = id.removePrefix("cse_").removePrefix("session_")
     /** The session is open here, or still listened to. */
     fun listening(id: String) = talks.values.any { it.kind == "code" && bare(it.id) == bare(id) && it.listening }
@@ -661,7 +667,7 @@ class ClaudeApp private constructor(val accId: String) {
     suspend fun archive(r: ClaudeRow) {
         // the list names a session "cse_…", a screen opened from elsewhere may name it "session_…"
         val id = if (r.id.startsWith("session_")) "cse_" + r.id.removePrefix("session_") else r.id
-        ask("POST", "/v1/code/sessions/$id/archive", JSONObject())
+        ask("POST", "/v1/code/sessions/$id/archive", JSONObject()); putAt[bare(id)] = System.currentTimeMillis()
         sp.edit().putStringSet("archived", sp.getStringSet("archived", emptySet()).orEmpty() + id + r.id).apply()
         sessions = sessions.filter { it.id != r.id && it.id != id }
         shelved = listOf(r) + shelved.filter { it.id != r.id && it.id != id }
@@ -670,9 +676,10 @@ class ClaudeApp private constructor(val accId: String) {
         val id = if (r.id.startsWith("session_")) "cse_" + r.id.removePrefix("session_") else r.id
         try { ask("POST", "/v1/code/sessions/$id/unarchive", JSONObject()) }
         catch (e: Failed) {
-            // the other address of the same session
-            runCatching { ask("POST", "/v1/sessions/session_" + bare(id) + "/unarchive", JSONObject()) }.getOrElse { throw e }
+            // "from active to active": it is back already, only the note on this phone was old. Else the other address of the same session
+            if (!Regex("from\\s+\"?active\"?\\s+to\\s+\"?active").containsMatchIn(e.message.orEmpty())) runCatching { ask("POST", "/v1/sessions/session_" + bare(id) + "/unarchive", JSONObject()) }.getOrElse { throw e }
         }
+        putAt.remove(bare(id))
         val names = sp.getStringSet("archived", emptySet()).orEmpty()
         sp.edit().putStringSet("archived", names.filter { bare(it) != bare(id) }.toSet()).apply()
         shelved = shelved.filter { bare(it.id) != bare(id) }

@@ -56,13 +56,15 @@ internal object Follow {
         Extra.put("follow_$src", l.joinToString("\n") { it.first + "\t" + it.second })
     }
     /** The next posts of everyone followed, newest first; each has a place of its own to go on from. */
-    suspend fun page(src: String, after: String, one: suspend (String, String) -> Pair<List<Post>, String>): Pair<List<Post>, String> = coroutineScope {
+    suspend fun page(src: String, after: String, most: Int = 40, one: suspend (String, String) -> Pair<List<Post>, String>): Pair<List<Post>, String> = coroutineScope {
         val at = if (after.isBlank()) null else JSONObject(after)
-        val who = of(src).map { it.first }.filter { at == null || at.has(it) }
+        val all = at?.keys()?.asSequence()?.toList() ?: of(src).map { it.first }
+        val who = all.take(most)
         val gate = kotlinx.coroutines.sync.Semaphore(6)
         val got = who.map { w -> async { gate.acquire(); try { Result.success(one(w, at?.optString(w).orEmpty())) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { Result.failure(e) } finally { gate.release() } } }.awaitAll()
         if (got.isNotEmpty() && got.all { it.isFailure }) throw got[0].exceptionOrNull()!!
         val next = JSONObject()
+        all.drop(most).forEach { next.put(it, at?.optString(it).orEmpty()) }
         who.forEachIndexed { i, w -> got[i].getOrNull()?.let { (l, n) -> if (l.isNotEmpty() && n.isNotBlank()) next.put(w, n) } }
         got.flatMap { it.getOrNull()?.first.orEmpty() }.sortedByDescending { it.ts } to if (next.length() == 0) "" else next.toString()
     }
@@ -100,7 +102,11 @@ internal object Bsky {
     }
     suspend fun call(path: String, body: JSONObject? = null): JSONObject {
         val a = me
-        if (a == null) return JSONObject(http((if (path.startsWith("app.bsky.feed.searchPosts")) "https://api.bsky.app/xrpc/" else "https://public.api.bsky.app/xrpc/") + path))
+        if (a == null) {
+            // two open servers with the same lists: where one is not reached the other is asked
+            val hosts = listOf("https://public.api.bsky.app/xrpc/", "https://api.bsky.app/xrpc/").let { if (path.startsWith("app.bsky.feed.searchPosts")) it.reversed() else it }
+            return JSONObject(try { http(hosts[0] + path) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { http(hosts[1] + path) })
+        }
         suspend fun ask(x: Acc) = JSONObject(http(x.host + "/xrpc/" + path, mapOf("Authorization" to "Bearer " + x.access), if (body == null) "GET" else "POST", body?.toString()).ifBlank { "{}" })
         return try { ask(a) } catch (e: WebFail) { if (e.code == 401 || "ExpiredToken" in e.body) ask(fresh(a)) else throw e }
     }
@@ -158,10 +164,8 @@ internal object Bsky {
 
 /** Pixiv as its own site reads it: rankings and searches for everyone, the followed artists with the sign-in of its page. */
 internal object Pixiv {
-    private suspend fun cookie() = withContext(Dispatchers.Main) { runCatching { android.webkit.CookieManager.getInstance().getCookie("https://www.pixiv.net") }.getOrNull().orEmpty() }
-    /** A signed-in session's cookie begins with the number of the person. */
-    suspend fun on() = Regex("PHPSESSID=\\d+_").containsMatchIn(cookie())
-    private suspend fun ask(path: String) = JSONObject(http("https://www.pixiv.net/$path", mapOf("Cookie" to cookie(), "User-Agent" to Engine.MOBILE_UA, "Referer" to "https://www.pixiv.net/")))
+    private fun cookie() = Sites.cookie("https://www.pixiv.net")
+    private suspend fun ask(path: String) = JSONObject(http("https://www.pixiv.net/$path", mapOf("Cookie" to cookie(), "User-Agent" to Engine.DESKTOP_UA, "Referer" to "https://www.pixiv.net/")))
     private suspend fun body(path: String): JSONObject = ask("ajax/$path").let { if (it.optBoolean("error")) error(it.str("message").ifBlank { "Pixiv" }); it.getJSONObject("body") }
 
     private val spot = Regex("/img/(\\d{4}(?:/\\d\\d){5})/(\\d+)(_p0)?_")
@@ -210,18 +214,6 @@ internal object Tumblr {
     fun follow(b: String, on: Boolean) = Extra.put("tumblr_blogs", (blogs.filter { it != b } + listOf(b).filter { on }).joinToString("\n"))
     fun name(t: String) = t.trim().removePrefix("@").substringAfter("://").removePrefix("www.").removePrefix("tumblr.com/").substringBefore(".tumblr.com").substringBefore('/').lowercase().filter { it.isLetterOrDigit() || it == '-' }
 
-    /** A key of the person's own, given out by tumblr.com/oauth/apps: with it posts are found by their tag. */
-    var key: String get() = Safe.unlock(Extra.text("tumblr_key")); set(v) = Extra.put("tumblr_key", if (v.isBlank()) "" else Safe.lock(v.trim()))
-    private suspend fun tagged(tag: String, before: String): Pair<List<Post>, String> {
-        if (key.isBlank()) error(L("Tags need an API key of your own: tumblr.com/oauth/apps, then the menu here."))
-        val a = JSONObject(http("https://api.tumblr.com/v2/tagged?limit=20&tag=" + enc(tag) + "&api_key=" + enc(key) + if (before.isBlank()) "" else "&before=$before")).optJSONArray("response").all()
-        return a.map { p -> val b = p.str("blog_name"); val html = listOf("title", "body", "caption", "text", "description", "question", "answer").map { p.str(it) }.filter { it.isNotBlank() }.joinToString("<br><br>")
-            val pics = (p.optJSONArray("photos").all().mapNotNull { it.optJSONObject("original_size")?.str("url") } + img.findAll(html).map { plain(it.groupValues[1]) }).filter { it.startsWith("http") }.distinct().map { FeedMedia(it, false) }
-            val film = p.str("video_url").takeIf { it.startsWith("http") }?.let { listOf(FeedMedia(p.str("thumbnail_url") + "#v=" + it, true)) }.orEmpty()
-            Post("tb", b + "/" + p.str("id_string"), b, b, "https://api.tumblr.com/v2/blog/$b.tumblr.com/avatar/96", plain(html).ifBlank { p.str("summary") }, p.optLong("timestamp") * 1000, film + pics, p.str("post_url"), p.optLong("note_count"))
-        } to a.lastOrNull()?.optLong("timestamp")?.toString().orEmpty()
-    }
-
     private suspend fun ask(blog: String, more: String): JSONObject { val t = try { http("https://$blog.tumblr.com/api/read/json?$more") } catch (e: WebFail) { if (e.code == 404) error(L("No open blog with this name") + ": " + blog) else throw e }
         return JSONObject(t.substring(t.indexOf('{').coerceAtLeast(0), t.lastIndexOf('}') + 1)) }
     private val img = Regex("<img[^>]+src=\"([^\"]+)\""); private val clip = Regex("<source[^>]+src=\"([^\"]+)\""); private val still = Regex("poster=[\"']([^\"']+)")
@@ -237,7 +229,6 @@ internal object Tumblr {
     }
     private suspend fun of(blog: String, start: Int) = ask(blog, "num=20&start=$start").let { o -> val t = o.optJSONObject("tumblelog")?.str("title").orEmpty(); o.optJSONArray("posts").all().map { post(blog, t, it) } }
     suspend fun page(word: String, after: String): Pair<List<Post>, String> {
-        if (word.startsWith("#")) return tagged(word.drop(1).trim(), after)
         val from = after.toIntOrNull() ?: 0
         val l = if (word.isNotBlank()) of(name(word), from) else coroutineScope {
             val got = blogs.map { b -> async { runCatching { of(b, from) } } }.awaitAll()
@@ -251,6 +242,124 @@ internal object Tumblr {
 /** The words of a piece of HTML. */
 private fun plain(html: String) = androidx.core.text.HtmlCompat.fromHtml(html.replace(Regex("<(img|figure|video|source)[^>]*>"), ""), androidx.core.text.HtmlCompat.FROM_HTML_MODE_COMPACT).toString().replace("\uFFFC", "").replace(Regex("\\n{3,}"), "\n\n").trim()
 
+/** The sites whose sign-in is that of their own page, kept in the browser of this app. */
+internal object Sites {
+    val login = mapOf("px" to "https://accounts.pixiv.net/login?return_to=https%3A%2F%2Fwww.pixiv.net%2F&lang=en", "tb" to "https://www.tumblr.com/login")
+    fun cookie(url: String) = runCatching { android.webkit.CookieManager.getInstance().getCookie(url) }.getOrNull().orEmpty()
+    fun on(src: String) = when (src) {
+        // a signed-in session's cookie begins with the number of the person
+        "px" -> Regex("PHPSESSID=\\d+_").containsMatchIn(cookie("https://www.pixiv.net"))
+        "tb" -> "logged_in=1" in cookie("https://www.tumblr.com") || Extra.flag("in_tb")
+        else -> false
+    }
+    /** Called for each page of a sign-in: true once, when it is through. */
+    fun arrived(start: String, now: String): Boolean {
+        val src = login.entries.firstOrNull { it.value == start }?.key ?: return false
+        if (src == "tb" && android.net.Uri.parse(now).path.orEmpty().startsWith("/dashboard")) Extra.set("in_tb", true)
+        if (!on(src)) return false
+        Extra.set("page_$src", true); return true
+    }
+    fun out(src: String) {
+        val m = android.webkit.CookieManager.getInstance(); val d = if (src == "px") "pixiv.net" else "tumblr.com"
+        listOf("https://www.$d", "https://accounts.$d").forEach { u -> cookie(u).split(';').map { it.substringBefore('=').trim() }.filter { it.isNotEmpty() }.forEach { n ->
+            listOf("; Domain=.$d", "").forEach { dom -> m.setCookie(u, "$n=; Max-Age=0; Path=/; Secure$dom") } } }
+        m.flush(); Extra.set("in_$src", false)
+    }
+}
+
+/** What X offers for showing someone's posts on other pages: open without an account, but only a few times in a quarter of an hour, so an answer is kept for a while. */
+internal object XOpen {
+    private val had = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<Post>>>()
+    suspend fun of(name: String): List<Post> {
+        val n = name.trim().removePrefix("@").lowercase(); val now = System.currentTimeMillis()
+        had[n]?.takeIf { now - it.first < 15 * 60_000L }?.let { return it.second }
+        val page = try { http("https://syndication.twitter.com/srv/timeline-profile/screen-name/" + enc(n), mapOf("User-Agent" to Engine.MOBILE_UA)) }
+            catch (e: WebFail) { had[n]?.let { return it.second }; error(if (e.code == 429) L("X allows no more without an account for now. Try again in a few minutes, or sign in.") else L("X does not show this account without signing in") + ": @$n") }
+        val data = Regex("<script id=\"__NEXT_DATA__\"[^>]*>(.*?)</script>", RegexOption.DOT_MATCHES_ALL).find(page)?.groupValues?.get(1) ?: error(L("X does not show this account without signing in") + ": @$n")
+        val l = JSONObject(data).optJSONObject("props")?.optJSONObject("pageProps")?.optJSONObject("timeline")?.optJSONArray("entries").all().mapNotNull { it.optJSONObject("content")?.optJSONObject("tweet")?.let(::post) }.sortedByDescending { it.ts }
+        if (l.isEmpty()) error(L("X does not show this account without signing in") + ": @$n")
+        had[n] = now to l
+        return l
+    }
+    private val day = java.time.format.DateTimeFormatter.ofPattern("EEE MMM dd HH:mm:ss Z yyyy", java.util.Locale.ENGLISH)
+    private fun post(o: JSONObject): Post {
+        val t = o.optJSONObject("retweeted_status") ?: o; val by = if (t !== o) o.optJSONObject("user")?.str("name").orEmpty() else ""
+        val u = t.optJSONObject("user") ?: JSONObject(); val who = u.str("screen_name"); val id = t.str("id_str")
+        var said = t.str("full_text").ifBlank { t.str("text") }
+        t.optJSONObject("entities")?.optJSONArray("urls").all().forEach { said = said.replace(it.str("url"), it.str("expanded_url")) }
+        val media = (t.optJSONObject("extended_entities") ?: t.optJSONObject("entities"))?.optJSONArray("media").all()
+        media.forEach { said = said.replace(it.str("url"), "") }
+        t.optJSONObject("quoted_status")?.let { q -> said += "\n\n@" + q.optJSONObject("user")?.str("screen_name") + ": " + q.str("full_text").ifBlank { q.str("text") } }
+        return Post("tw", id, u.str("name").ifBlank { who }, who, u.str("profile_image_url_https").replace("_normal.", "_bigger."), plain(said.replace("\n", "<br>")), runCatching { java.time.ZonedDateTime.parse(t.str("created_at"), day).toInstant().toEpochMilli() }.getOrDefault(0L),
+            media.map { m -> val film = m.optJSONObject("video_info")?.optJSONArray("variants").all().filter { it.str("content_type") == "video/mp4" }.maxByOrNull { it.optLong("bitrate") }?.str("url").orEmpty()
+                if (film.isNotEmpty()) FeedMedia(m.str("media_url_https") + "#v=" + film, true) else FeedMedia(m.str("media_url_https") + "?name=large", false) },
+            "https://x.com/$who/status/$id", t.optLong("favorite_count"), t.optInt("reply_count"), t.optBoolean("possibly_sensitive"), by = by)
+    }
+}
+
+/**
+ * Reads the posts of a page that is open behind Booper's own list, with the sign-in of its account where it has one. It must stand
+ * on the screen, covered, because the sites only fill what they believe is seen.
+ */
+internal class PageReader(val web: android.webkit.WebView) {
+    private val turn = Mutex(); private var at = ""; private var ready = false
+    init {
+        web.settings.javaScriptEnabled = true; web.settings.domStorageEnabled = true; web.settings.userAgentString = Engine.MOBILE_UA; web.settings.mediaPlaybackRequiresUserGesture = true
+        web.webViewClient = object : android.webkit.WebViewClient() {
+            override fun onPageStarted(v: android.webkit.WebView, u: String, i: android.graphics.Bitmap?) { if (u.startsWith("https://")) ready = true }
+            override fun shouldOverrideUrlLoading(v: android.webkit.WebView, r: android.webkit.WebResourceRequest) = r.url.scheme != "https"
+            override fun onRenderProcessGone(v: android.webkit.WebView, d: android.webkit.RenderProcessGoneDetail): Boolean { at = ""; return true }
+        }
+    }
+    private suspend fun js(code: String): String = kotlinx.coroutines.suspendCancellableCoroutine { c -> web.evaluateJavascript(code) { r -> if (c.isActive) c.resumeWith(Result.success(r.orEmpty())) } }
+    private suspend fun read(): JSONObject? = kotlinx.coroutines.withTimeoutOrNull(6_000) { js(script + "\n;window.__bpPosts.read()") }?.let { t -> runCatching { JSONObject(org.json.JSONTokener(t).nextValue() as String) }.getOrNull() }
+    private fun posts(src: String, o: JSONObject) = o.optJSONArray("posts").all().map { p ->
+        Post(src, p.str("id"), p.str("name"), p.str("who"), p.str("pic"), p.str("text"), p.optLong("ts"), p.optJSONArray("media").all().map { m ->
+            if (m.has("v")) FeedMedia(m.str("u") + if (m.str("v").isBlank()) "" else "#v=" + m.str("v"), true) else FeedMedia(m.str("u"), false) },
+            p.str("link"), p.optLong("likes"), p.optInt("talks"), p.optBoolean("adult"), by = p.str("by").ifBlank { p.str("author").let { if (it.isBlank()) "" else "u/$it" } })
+    }
+    private fun open(url: String, again: Boolean) { if (again || at != url) { at = url; ready = false; web.loadUrl(url) } }
+    private fun wall(src: String, o: JSONObject) = when (o.str("wall")) {
+        "login" -> { if (src == "tb") Extra.set("in_tb", false); error(L("Sign in to see this")) }
+        "blocked" -> error(L("The site refuses this connection for now. Try again later, or sign in."))
+        else -> {}
+    }
+    /** The next posts of a page that are not in [have]; with [again] the page is opened anew. */
+    suspend fun page(src: String, url: String, again: Boolean, have: Set<String>): Pair<List<Post>, String> = turn.withLock { withContext(Dispatchers.Main) {
+        open(url, again)
+        var last = 0; var still = 0; var got = emptyList<Post>()
+        for (i in 0 until 50) {
+            kotlinx.coroutines.delay(500)
+            val o = (if (ready) read() else null) ?: continue
+            got = posts(src, o).filter { it.id !in have }
+            if (got.isEmpty()) { wall(src, o); if (o.optBoolean("end")) return@withContext got to "" }
+            still = if (got.size == last) still + 1 else 0; last = got.size
+            if (got.isNotEmpty() && ((got.size >= 8 && still >= 1) || still >= 6)) return@withContext got to if (o.optBoolean("end")) "" else "more"
+            // nothing on the page yet: it is still loading, moving it would not help
+            if (got.size < 8 && o.optJSONArray("posts").all().isNotEmpty() && i % 2 == 0) js("window.__bpPosts&&window.__bpPosts.more()")
+        }
+        if (got.isEmpty() && have.isEmpty()) { at = ""; error(L("The page showed no posts. Pull down to try again.")) }
+        got to if (got.isEmpty()) "" else "more"
+    } }
+    /** One post with what is written under it. */
+    suspend fun talk(src: String, url: String): Pair<Post, List<Said>> = turn.withLock { withContext(Dispatchers.Main) {
+        open(url, true)
+        val id = url.trimEnd('/').substringAfterLast('/')
+        var post: Post? = null; var said = emptyList<Said>()
+        for (i in 0 until 40) {
+            kotlinx.coroutines.delay(500)
+            val o = (if (ready) read() else null) ?: continue
+            val l = posts(src, o); post = if (src == "tw") l.firstOrNull { it.id == id } else l.firstOrNull()
+            if (post == null) { wall(src, o); continue }
+            val now = if (src == "tw") l.filter { it.id != id }.map { Said(it.name, it.pic, it.text, 0) } else o.optJSONArray("said").all().map { Said(it.str("name"), it.str("pic"), it.str("text"), it.optInt("deep")) }
+            if ((now.isNotEmpty() && now.size == said.size) || i > 16) { said = now; break }
+            said = now
+        }
+        (post ?: error(L("The page showed no posts. Pull down to try again."))) to said
+    } }
+    companion object { private val script by lazy { Engine.asset("js/postpage.js") } }
+}
+
 /** One list as it was left: it stays while the app runs. */
 internal class PostList {
     val posts = mutableStateListOf<Post>()
@@ -259,16 +368,37 @@ internal class PostList {
     var busy by mutableStateOf(false)
     var at = 0L
     val state = androidx.compose.foundation.lazy.LazyListState()
-    suspend fun load(src: String, tab: String, word: String, reset: Boolean) {
+    suspend fun load(src: String, tab: String, word: String, reset: Boolean, reader: PageReader?) {
         if (busy) return
         busy = true; err = ""
         try {
             val after = if (reset) "" else next
-            val (l, n) = when (src) { "bs" -> Bsky.page(tab, word, after); "px" -> Pixiv.page(tab, word, after, adult); else -> Tumblr.page(word, after) }
+            val had = if (reset) HashSet() else posts.mapTo(HashSet()) { it.id }
+            suspend fun site(url: String): Pair<List<Post>, String> = (reader ?: error(L("Sign in to see this"))).page(src, url, reset, had)
+            val who = if (word.startsWith("@")) word.drop(1).trim() else ""
+            val (l, n) = when (src) {
+                "bs" -> Bsky.page(tab, word, after)
+                "px" -> Pixiv.page(tab, word, after, adult)
+                "rs" -> if (who.isEmpty() && tab == "mine") Follow.page("rs", after, 4) { w, _ -> reader!!.page("rs", "https://www.reddit.com/r/" + enc(w) + "/new/", true, emptySet()).first to "" }
+                    else site("https://www.reddit.com/r/" + (if (who.isEmpty()) "popular" else enc(who)) + "/")
+                "tb" -> when {
+                    who.isNotEmpty() || (word.isBlank() && tab == "blogs") -> Tumblr.page(word, after)
+                    word.isNotBlank() -> site("https://www.tumblr.com/search/" + enc(word.removePrefix("#")) + if (tab == "home") "/recent" else "")
+                    tab == "home" -> site("https://www.tumblr.com/dashboard")
+                    else -> site("https://www.tumblr.com/explore/trending")
+                }
+                else -> if (reader == null) { if (who.isEmpty()) Follow.page("tw", after) { w, _ -> XOpen.of(w) to "" } else XOpen.of(who) to "" }
+                    else site(when {
+                        who.isNotEmpty() -> "https://x.com/" + enc(who)
+                        word.isNotBlank() -> "https://x.com/search?q=" + enc(word) + if (tab == "home") "" else "&f=live"
+                        tab == "mine" -> "https://x.com/search?f=live&q=" + enc(Follow.of("tw").joinToString(" OR ") { "from:" + it.first })
+                        else -> "https://x.com/home"
+                    })
+            }
             if (reset) posts.clear()
             val have = posts.mapTo(HashSet()) { it.id }
             posts.addAll(l.filter { have.add(it.id) }); next = n; at = System.currentTimeMillis()
-        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { err = e.message ?: "Error" } finally { busy = false }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: java.io.IOException) { err = L("No connection to the site") + ": " + (e.message ?: "") } catch (e: Exception) { err = e.message ?: "Error" } finally { busy = false }
     }
     companion object {
         private val kept = object : LinkedHashMap<String, PostList>(8, 0.75f, true) { override fun removeEldestEntry(e: MutableMap.MutableEntry<String, PostList>?) = size > 10 }
@@ -282,6 +412,7 @@ internal class PostList {
 internal fun postOf(url: String): Pair<String, String>? {
     val u = android.net.Uri.parse(url); val p = u.pathSegments; val h = u.host.orEmpty().removePrefix("www.")
     return when {
+        (h == "x.com" || h == "twitter.com" || h == "mobile.twitter.com") && p.size >= 3 && p[1] == "status" && socialAcc(app.booper.data.Network.TWITTER) != null -> "tw" to "https://x.com/${p[0]}/status/${p[2]}"
         h == "bsky.app" && p.size >= 4 && p[0] == "profile" && p[2] == "post" -> "bs" to "at://${p[1]}/app.bsky.feed.post/${p[3]}"
         h == "pixiv.net" && "artworks" in p -> p.getOrNull(p.indexOf("artworks") + 1)?.takeIf { x -> x.all { it.isDigit() } }?.let { "px" to it }
         h.endsWith(".tumblr.com") && p.size >= 2 && p[0] == "post" -> "tb" to h.substringBefore('.') + "/" + p[1]

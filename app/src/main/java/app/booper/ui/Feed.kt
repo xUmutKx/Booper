@@ -134,7 +134,7 @@ internal fun SocialSheet(close: () -> Unit, open: () -> Unit) {
         close()
         Places.enter("page:$page") {
             FeedCache.query.value = ""; FeedCache.typed.value = ""; FeedCache.searching.value = false
-            FeedCache.src.value = page; rsp().edit().putString("feedSrc", page).apply(); open()
+            FeedCache.src.value = page; rsp().edit().putString("feedSrc", page).apply(); app.booper.data.Extra.set("hide_$page", false); open()
         }
     }
     if (form == "gh") { val had = app.booper.engine.GitHub.accounts.size; app.booper.ui.GitAccounts { if (app.booper.engine.GitHub.on && had == 0) show("gh") else close() }; return }
@@ -149,12 +149,22 @@ internal fun SocialSheet(close: () -> Unit, open: () -> Unit) {
         if (n.kind == app.booper.data.Kind.WEB) app.booper.engine.Engine.ensure(a)
         app.booper.service.SyncService.start(ctx); Nav.push(Screen.Login(a.id, fresh = true))
     }
-    @Composable fun Line(icon: @Composable () -> Unit, name: String, users: List<Triple<String, Boolean, () -> Unit>>, plus: (() -> Unit)?) {
-        Row(Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp)).clickable { (users.firstOrNull { it.second } ?: users.firstOrNull())?.third?.invoke() ?: plus?.invoke() }.padding(horizontal = 8.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    // what a long press can take away: the page itself, or one account
+    var drop by remember { mutableStateOf<Pair<String, List<Pair<String, () -> Unit>>>?>(null) }
+    drop?.let { (name, l) -> androidx.compose.material3.AlertDialog({ drop = null }, containerColor = Color.Black, title = { Text(L("Remove") + ": " + name) }, confirmButton = { androidx.compose.material3.TextButton({ drop = null }) { Text(L("Cancel"), color = Color.White) } },
+        text = { Column { l.forEach { (t, go) -> Text(t, Modifier.fillMaxWidth().clickable { drop = null; go() }.padding(vertical = 14.dp), fontSize = 16.sp, color = Color.White) } } }) }
+    // without an account yet: sign in, or read what is open to everyone
+    var ask by remember { mutableStateOf<Triple<String, () -> Unit, () -> Unit>?>(null) }
+    ask?.let { (name, login, guest) -> androidx.compose.material3.AlertDialog({ ask = null }, containerColor = Color.Black, title = { Text(name) }, text = { Text(L("Sign in for your own feed, or go on without an account."), color = Color(0xFF9A9A9A)) },
+        confirmButton = { androidx.compose.material3.TextButton({ ask = null; login() }) { Text(L("Sign in"), color = Color.White) } },
+        dismissButton = { androidx.compose.material3.TextButton({ ask = null; guest() }) { Text(L("Go on without an account"), color = Color.White) } }) }
+    @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+    @Composable fun Line(icon: @Composable () -> Unit, name: String, users: List<Triple<String, Boolean, () -> Unit>>, takes: List<Pair<String, () -> Unit>> = emptyList(), tap: (() -> Unit)? = null, note: String = "", plus: (() -> Unit)?) {
+        Row(Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp)).combinedClickable(onLongClick = { if (takes.isNotEmpty()) drop = name to takes }) { (users.firstOrNull { it.second } ?: users.firstOrNull())?.third?.invoke() ?: (tap ?: plus)?.invoke() }.padding(horizontal = 8.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(44.dp).graphicsLayer { alpha = if (users.isEmpty()) 0.55f else 1f }, contentAlignment = Alignment.Center) { icon() }
             Column(Modifier.weight(1f).padding(start = 12.dp)) {
                 Text(name, fontSize = 17.sp, fontWeight = FontWeight.Medium)
-                if (users.isEmpty()) Text(L("Tap to sign in"), fontSize = 13.sp, color = Color(0xFF9A9A9A))
+                if (users.isEmpty()) Text(note.ifBlank { L("Tap to sign in") }, fontSize = 13.sp, color = Color(0xFF9A9A9A))
                 else if (users.size == 1) Text(users[0].first, fontSize = 13.sp, color = Color(0xFF9A9A9A), maxLines = 1)
                 else Row(Modifier.padding(top = 6.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) { users.forEach { (u, on, go) -> Pill(u, on, go) } }
             }
@@ -165,26 +175,36 @@ internal fun SocialSheet(close: () -> Unit, open: () -> Unit) {
         val l = accounts.filter { it.enabled && it.network == n }; val on = socialAcc(n)?.id
         // web accounts need a browser profile of their own each
         val more = l.isEmpty() || n.kind != app.booper.data.Kind.WEB || app.booper.engine.Engine.multiProfile
-        Line({ NetBadge(n, size = 34.dp) }, n.title, l.map { a -> Triple(a.name, a.id == on, { if (n == Network.DISCORD && !a.loggedIn) { close(); Nav.push(Screen.Login(a.id)) } else { useSocial(n, a.id); show(page) } }) }, if (more) ({ add(n, page) }) else null)
+        Line({ NetBadge(n, size = 34.dp) }, n.title, l.map { a -> Triple(a.name, a.id == on, { if (n == Network.DISCORD && !a.loggedIn) { close(); Nav.push(Screen.Login(a.id)) } else { useSocial(n, a.id); show(page) } }) },
+            if (l.isEmpty()) emptyList() else listOf(L("Remove from Social") to { app.booper.data.Extra.set("hide_$page", true) }) + l.map { a -> (L("Remove account") + ": " + a.name) to { app.booper.engine.Engine.logout(a.id); Store.removeAccount(a.id) } }, plus = if (more) ({ add(n, page) }) else null)
     }
     @Composable fun Mark(id: Int) = Icon(androidx.compose.ui.res.painterResource(id), null, Modifier.size(32.dp), tint = Color.White)
     Amoled {
         androidx.compose.material3.ModalBottomSheet(close, containerColor = Color.Black, contentColor = Color.White, sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
                 Text(L("Social"), Modifier.padding(start = 8.dp, bottom = 6.dp), fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
-                fun has(n: Network) = accounts.any { it.enabled && it.network == n }
+                fun has(n: Network, page: String) = accounts.any { it.enabled && it.network == n } && !app.booper.data.Extra.flag("hide_$page")
                 fun page(k: String) = app.booper.data.Extra.flag("page_$k")
                 fun put(k: String) { app.booper.data.Extra.set("page_$k", true); show(k) }
+                // a page that is open to everyone: who is signed in is chosen here, everyone else is asked once
+                @Composable fun Open(k: String, name: String, users: List<Triple<String, Boolean, () -> Unit>>, outs: List<Pair<String, () -> Unit>>, login: () -> Unit) = Line({ Mark(postMark(k)) }, name, users,
+                    if (!page(k)) emptyList() else listOf(L("Remove from Social") to { app.booper.data.Extra.set("page_$k", false) }) + outs, { if (page(k)) put(k) else ask = Triple(name, login, { put(k) }) }, L("Not signed in"), login)
+                fun site(k: String) { app.booper.data.Extra.set("page_$k", true); close(); siteLogin(k) }
                 val lines = listOf(
-                SocialLine(has(Network.INSTAGRAM)) { Net(Network.INSTAGRAM, "ig") }, SocialLine(has(Network.REDDIT)) { Net(Network.REDDIT, "rd") }, SocialLine(has(Network.DISCORD)) { Net(Network.DISCORD, "dc") },
-                SocialLine(has(Network.TIKTOK)) { if (rsp().getBoolean("socialTiktok", false)) Net(Network.TIKTOK, "tt") },
-                SocialLine(Lemmy.shown) { Line({ Mark(app.booper.R.drawable.ic_net_lemmy) }, "Lemmy", if (!Lemmy.on) listOf(Triple(Lemmy.guest + " · " + L("without an account"), true, { Lemmy.shown = true; show("lm") })) else Lemmy.accounts.map { a -> Triple(a.user, a.user == Lemmy.user, { if (a.stale) form = "lemmy" else { Lemmy.use(a.user); Lemmy.shown = true; show("lm") } }) }) { form = "lemmy" } },
-                SocialLine(page("bs")) { Line({ Mark(postMark("bs")) }, "Bluesky", if (Bsky.me == null) listOf(Triple(L("without an account"), true, { put("bs") })) else Bsky.accounts.map { a -> Triple(a.name, a.did == Bsky.me?.did, { sheetScope.launch { Bsky.use(a); put("bs") }; Unit }) }) { form = "bs" } },
-                SocialLine(page("tw")) { Line({ Mark(postMark("tw")) }, "X", accounts.filter { it.enabled && it.network == Network.TWITTER }.map { a -> Triple(a.name, a.id == socialAcc(Network.TWITTER)?.id, { useSocial(Network.TWITTER, a.id); put("tw") }) }.ifEmpty { listOf(Triple(L("without an account"), true, { put("tw") })) }) { app.booper.data.Extra.set("page_tw", true); add(Network.TWITTER, "tw") } },
-                SocialLine(page("tb")) { Line({ Mark(postMark("tb")) }, "Tumblr", listOf(Triple(L("without an account"), true, { put("tb") }))) { app.booper.data.Extra.set("page_tb", true); close(); Nav.push(Screen.Link("https://www.tumblr.com/login", "")) } },
-                SocialLine(page("px")) { Line({ Mark(postMark("px")) }, "Pixiv", listOf(Triple(L("without an account"), true, { put("px") }))) { app.booper.data.Extra.set("page_px", true); close(); Nav.push(Screen.Link("https://accounts.pixiv.net/login?return_to=https%3A%2F%2Fwww.pixiv.net%2F&lang=en", "")) } },
-                SocialLine(page("rs")) { Line({ Mark(postMark("rs")) }, "Reddit web", listOf(Triple(L("without an account"), true, { put("rs") }))) { put("rs") } },
-                SocialLine(app.booper.engine.GitHub.on) { Line({ Mark(app.booper.R.drawable.ic_net_github) }, "GitHub", app.booper.engine.GitHub.accounts.map { a -> Triple(a.user, a.user == app.booper.engine.GitHub.me?.user, { app.booper.engine.GitHub.use(a.user); show("gh") }) }) { form = "gh" } })
+                SocialLine(has(Network.INSTAGRAM, "ig")) { Net(Network.INSTAGRAM, "ig") },
+                SocialLine(if (accounts.any { it.enabled && it.network == Network.REDDIT }) has(Network.REDDIT, "rd") else page("rs")) {
+                    if (accounts.any { it.enabled && it.network == Network.REDDIT }) Net(Network.REDDIT, "rd") else Open("rs", "Reddit", emptyList(), emptyList()) { add(Network.REDDIT, "rd") } },
+                SocialLine(has(Network.DISCORD, "dc")) { Net(Network.DISCORD, "dc") },
+                SocialLine(has(Network.TIKTOK, "tt")) { if (rsp().getBoolean("socialTiktok", false)) Net(Network.TIKTOK, "tt") },
+                SocialLine(Lemmy.shown) { Line({ Mark(app.booper.R.drawable.ic_net_lemmy) }, "Lemmy", Lemmy.accounts.map { a -> Triple(a.user, a.user == Lemmy.user, { if (a.stale) form = "lemmy" else { Lemmy.use(a.user); Lemmy.shown = true; show("lm") } }) },
+                    if (Lemmy.shown) listOf(L("Remove from Social") to { Lemmy.shown = false }) else emptyList(), { if (Lemmy.shown) show("lm") else ask = Triple("Lemmy", { form = "lemmy" }, { Lemmy.shown = true; show("lm") }) }, Lemmy.guest) { form = "lemmy" } },
+                SocialLine(page("bs")) { Open("bs", "Bluesky", Bsky.accounts.map { a -> Triple(a.name, a.did == Bsky.me?.did, { sheetScope.launch { Bsky.use(a); put("bs") }; Unit }) }, siteUsers("bs").map { (n, out) -> (L("Sign out") + ": " + n) to out }) { form = "bs" } },
+                SocialLine(page("tw")) { val l = accounts.filter { it.enabled && it.network == Network.TWITTER }
+                    Open("tw", "X", l.map { a -> Triple(a.name, a.id == socialAcc(Network.TWITTER)?.id, { useSocial(Network.TWITTER, a.id); put("tw") }) }, l.map { a -> (L("Remove account") + ": " + a.name) to { app.booper.engine.Engine.logout(a.id); Store.removeAccount(a.id) } }) { app.booper.data.Extra.set("page_tw", true); add(Network.TWITTER, "tw") } },
+                SocialLine(page("tb")) { Open("tb", "Tumblr", siteUsers("tb").map { (n, _) -> Triple(n, true, { put("tb") }) }, siteUsers("tb").map { (_, out) -> L("Sign out") to out }) { site("tb") } },
+                SocialLine(page("px")) { Open("px", "Pixiv", siteUsers("px").map { (n, _) -> Triple(n, true, { put("px") }) }, siteUsers("px").map { (_, out) -> L("Sign out") to out }) { site("px") } },
+                SocialLine(app.booper.engine.GitHub.on && !app.booper.data.Extra.flag("hide_gh")) { Line({ Mark(app.booper.R.drawable.ic_net_github) }, "GitHub", app.booper.engine.GitHub.accounts.map { a -> Triple(a.user, a.user == app.booper.engine.GitHub.me?.user, { app.booper.engine.GitHub.use(a.user); show("gh") }) },
+                    if (app.booper.engine.GitHub.on) listOf(L("Remove from Social") to { app.booper.data.Extra.set("hide_gh", true) }) else emptyList()) { form = "gh" } })
                 var more by remember { mutableStateOf(lines.none { it.on }) }
                 lines.forEach { if (it.on) it.line() }
                 Row(Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp)).clickable { more = !more }.padding(horizontal = 14.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -778,7 +798,7 @@ internal class FeedState(val name: String) {
     var leftAt = 0L
 }
 /** Loading goes on when the screen is left. */
-private val feedScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.Main.immediate)
+internal val feedScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.Main.immediate)
 
 /** What a list shows; the name also is the one it is kept under. */
 private class FeedAsk(val src: String, val sort: String, val query: String, val nsfwOnly: Boolean, val suggest: Boolean, val mix: Boolean) {
@@ -1010,7 +1030,8 @@ fun FeedScreen() {
     fun setNsfw(on: Boolean) { nsfwPicked = on; sp.edit().putBoolean("feedNsfwOnly", on).apply() }
     // one network at a time
     val tt = socialAcc(Network.TIKTOK)?.takeIf { sp.getBoolean("socialTiktok", false) }
-    val pages = listOfNotNull(if (ig != null) "ig" to Network.INSTAGRAM else null, if (talk) "rd" to Network.REDDIT else null, if (Lemmy.shown) "lm" to null else null, if (dc != null) "dc" to Network.DISCORD else null, if (app.booper.engine.GitHub.on) "gh" to null else null, if (tt != null) "tt" to Network.TIKTOK else null, "fo" to null) + postNets.filter { app.booper.data.Extra.flag("page_" + it.first) }.map { it.first to null }
+    fun hid(k: String) = app.booper.data.Extra.flag("hide_$k")
+    val pages = (listOfNotNull(if (ig != null) "ig" to Network.INSTAGRAM else null, if (talk) "rd" to Network.REDDIT else null, if (Lemmy.shown) "lm" to null else null, if (dc != null) "dc" to Network.DISCORD else null, if (app.booper.engine.GitHub.on) "gh" to null else null, if (tt != null) "tt" to Network.TIKTOK else null, "fo" to null) as List<Pair<String, Network?>>).filter { !hid(it.first) } + postNets.filter { app.booper.data.Extra.flag("page_" + it.first) && (it.first != "rs" || !talk) }.map { it.first to null }
     val src = pages.firstOrNull { it.first == picked }?.first ?: pages.firstOrNull()?.first ?: "ig"
     val nsfwOnly = nsfwPicked && src == "rd"
     val board = src == "rd" || src == "lm"

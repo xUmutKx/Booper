@@ -84,7 +84,10 @@ fun LinkScreen(url: String, accId: String) {
                 override fun onReceivedError(v: WebView, r: android.webkit.WebResourceRequest, e: android.webkit.WebResourceError) = v.trouble(r, e)
                 // the sites send to their own apps with addresses of their own: the page stays here
                 override fun shouldOverrideUrlLoading(v: WebView, r: android.webkit.WebResourceRequest) = r.url.scheme != "https" && r.url.scheme != "http"
-                override fun onPageFinished(v: WebView, u: String) { v.blacken() }
+                override fun onPageFinished(v: WebView, u: String) { v.blacken(); through(u) }
+                override fun doUpdateVisitedHistory(v: WebView, u: String?, again: Boolean) = through(u.orEmpty())
+                private var gone = false
+                private fun through(u: String) { if (!gone && Sites.arrived(url, u)) { gone = true; Toast.makeText(ctx, L("Signed in"), Toast.LENGTH_SHORT).show(); post { Nav.pop() } } }
             }
             blacken()
             holdLinks(); saves()

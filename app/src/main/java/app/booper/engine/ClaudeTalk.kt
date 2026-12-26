@@ -20,8 +20,15 @@ import android.util.Base64
 data class ClaudeStep(val id: String, val tool: String, val title: String, val input: String = "", val output: String = "", val done: Boolean = false, val failed: Boolean = false,
                       val file: String = "", val plus: Int = 0, val minus: Int = 0, val diff: List<String> = emptyList())
 data class ClaudeTodo(val text: String, val state: String)
+/** A command without what only prepares it: values set first and changes of folder. */
+internal fun plainCommand(c: String): String {
+    var t = c.trim()
+    val first = Regex("^(?:(?:export\\s+)?[A-Za-z_]\\w*=(?:\"[^\"]*\"|'[^']*'|[^\\s;&]*)|cd\\s+[^\\s;&]+|set\\s+-\\S+)\\s*(?:;|&&|\\n|\\s|$)\\s*")
+    while (true) { val m = first.find(t) ?: break; t = t.substring(m.range.last + 1).trim() }
+    return t.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty().take(140)
+}
 /** An agent or a command that is running now; [doing]: its latest step. */
-data class ClaudeRunning(val id: String, val agent: Boolean, val title: String, val doing: String, val since: Long)
+data class ClaudeRunning(val id: String, val agent: Boolean, val title: String, val doing: String, val since: Long, val kind: String = "", val steps: List<String> = emptyList())
 data class ClaudeQuestion(val text: String, val head: String, val options: List<ClaudeOption>, val many: Boolean)
 
 sealed class ClaudeItem { abstract val id: String
@@ -700,22 +707,26 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
     private fun atWork(list: List<JSONObject>, results: Map<String, JSONObject>, working: Boolean): List<ClaudeRunning> {
         val at = LinkedHashMap<String, ClaudeRunning>()
         val byTask = HashMap<String, String>()
-        fun step(of: String, doing: String) { if (doing.isNotBlank()) at[of]?.let { at[of] = it.copy(doing = doing) } }
+        // what a call was said to be for: better to read than the command itself
+        val named = HashMap<String, Pair<String, String>>()
+        fun step(of: String, doing: String) { if (doing.isNotBlank()) at[of]?.let { at[of] = it.copy(doing = doing, steps = if (it.steps.lastOrNull() == doing) it.steps else (it.steps + doing).takeLast(30)) } }
         list.forEach { p ->
             val parent = p.str("parent_tool_use_id")
             when (p.str("type")) {
                 "assistant" -> (p.optJSONObject("message")?.opt("content") as? JSONArray).objects().filter { it.str("type") == "tool_use" }.forEach { x ->
                     val i = x.optJSONObject("input") ?: JSONObject(); val name = x.str("name"); val id = x.str("id")
+                    named[id] = i.str("description").ifBlank { plainCommand(i.str("command")) } to i.str("subagent_type")
                     if (parent.isNotEmpty()) step(parent, claudeStep(id, name.substringAfterLast("__"), i).let { it.tool + "  " + it.title })
                     // one that is waited for runs exactly as long as its answer is missing
                     else if ((name == "Task" || name == "Agent") && working && results[id] == null)
-                        at[id] = ClaudeRunning(id, true, i.str("description").ifBlank { i.str("prompt").take(100) }, "", p.optLong("_at"))
+                        at[id] = ClaudeRunning(id, true, i.str("description").ifBlank { i.str("prompt").take(100) }, "", p.optLong("_at"), i.str("subagent_type"))
                 }
                 "system" -> {
                     val task = p.str("task_id"); if (task.isEmpty()) return@forEach
                     val of = p.str("tool_use_id").ifBlank { byTask[task] ?: task }
                     when (p.str("subtype")) {
-                        "task_started" -> { byTask[task] = of; at[of] = ClaudeRunning(of, p.str("task_type").contains("agent"), p.str("description").ifBlank { task }, at[of]?.doing.orEmpty(), p.optLong("_at")) }
+                        "task_started" -> { byTask[task] = of; val had = at[of]; val call = named[of]
+                            at[of] = ClaudeRunning(of, p.str("task_type").contains("agent") || had?.agent == true, call?.first.orEmpty().ifBlank { plainCommand(p.str("description")) }, had?.doing.orEmpty(), had?.since?.takeIf { it > 0 } ?: p.optLong("_at"), call?.second.orEmpty(), had?.steps.orEmpty()) }
                         "task_progress" -> step(of, listOf(p.str("last_tool_name"), p.str("description")).filter { it.isNotBlank() }.joinToString("  "))
                         "task_updated" -> if (p.optJSONObject("patch").str("status") in setOf("completed", "failed", "killed", "stopped")) at.remove(of)
                         "task_notification" -> at.remove(of)

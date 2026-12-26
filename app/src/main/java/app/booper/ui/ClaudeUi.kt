@@ -110,6 +110,7 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -1136,11 +1137,19 @@ private fun RunningCard(l: List<app.booper.engine.ClaudeRunning>) {
             CircularProgressIndicator(Modifier.size(15.dp), color = Clay, strokeWidth = 2.dp); Spacer(Modifier.width(10.dp))
             Text(L("Running") + ": " + head, color = Color.White, fontSize = 14.sp)
         }
-        if (all) Column(Modifier.heightIn(max = 200.dp).verticalScroll(rememberScrollState())) {
-            l.forEach { r -> Column(Modifier.fillMaxWidth().padding(top = 8.dp, start = 25.dp)) {
-                Row { Text(r.title, Modifier.weight(1f), color = Color.White, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis); Text(took(r.since), color = Dim, fontSize = 12.sp) }
-                if (r.doing.isNotBlank()) Text(r.doing, color = Dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            } }
+        if (all) Column(Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState())) {
+            // agents first; a tap on one shows what it has done so far
+            l.sortedByDescending { it.agent }.forEach { r -> var more by rememberSaveable(r.id) { mutableStateOf(false) }
+                Row(Modifier.fillMaxWidth().clickable(enabled = r.steps.isNotEmpty()) { more = !more }.padding(top = 8.dp)) {
+                    Icon(if (r.agent) Icons.Outlined.SmartToy else Icons.Outlined.Terminal, null, Modifier.padding(top = 1.dp).size(16.dp), tint = if (r.agent) Clay else Dim)
+                    Column(Modifier.weight(1f).padding(start = 9.dp)) {
+                        Row { Text(r.title.ifBlank { L(if (r.agent) "Agent" else "Command") }, Modifier.weight(1f), color = Color.White, fontSize = 13.5.sp, maxLines = if (r.agent) 2 else 1, overflow = TextOverflow.Ellipsis); Text(took(r.since), Modifier.padding(start = 8.dp), color = Dim, fontSize = 12.sp) }
+                        val sub = listOf(if (r.agent) r.kind.ifBlank { L("Agent") } else "", if (r.steps.size > 1) L("%d steps").format(r.steps.size) else "").filter { it.isNotBlank() }.joinToString(" · ")
+                        if (sub.isNotBlank()) Text(sub, color = Clay, fontSize = 11.5.sp, maxLines = 1)
+                        if (more) r.steps.forEach { Text(it, color = Dim, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                        else if (r.doing.isNotBlank()) Text(r.doing, color = Dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                } }
         }
     }
 }

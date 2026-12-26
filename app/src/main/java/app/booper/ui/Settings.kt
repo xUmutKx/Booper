@@ -302,7 +302,9 @@ fun AccountsScreen() {
         val id = iconFor
         if (u != null && id != null) ctx.contentResolver.openInputStream(u)?.use { Engine.setAvatarOverride("acc|$id", it.readBytes()) }
     }
-    var showMore by remember { mutableStateOf(true) }
+    val folds = remember { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
+    var bsky by remember { mutableStateOf(false) }
+    if (bsky) BskyLogin { if (Bsky.me != null) app.booper.data.Extra.set("page_bs", true); bsky = false }
     var lemmy by remember { mutableStateOf(false) }
     var git by remember { mutableStateOf(false) }
     var rename by remember { mutableStateOf<String?>(null) }
@@ -336,12 +338,11 @@ fun AccountsScreen() {
     }
     var help by remember { mutableStateOf(false) }
     val isMain = { a: app.booper.data.Account -> a.network.kind == Kind.NATIVE || a.network == Network.TIKTOK }
-    val extra = accounts.count { !isMain(it) }
     SubPage(L("Accounts"), actions = { IconButton({ add = true }) { Icon(Icons.Outlined.PersonAdd, null) } }) {
-        if (extra > 0) item(key = "more") {
-            Row(Modifier.fillMaxWidth().clickable { showMore = !showMore }.padding(horizontal = 24.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(L("Web & AI accounts") + " ($extra)", Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Icon(if (showMore) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null)
+        fun fold(k: String, name: String, n: Int) = item(key = "fold$k") {
+            Row(Modifier.fillMaxWidth().clickable { folds[k] = folds[k] != true }.padding(horizontal = 24.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("$name ($n)", Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(if (folds[k] == true) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null)
             }
         }
         fun cards(list: List<app.booper.data.Account>) = items(list, key = { it.id }) { a ->
@@ -370,8 +371,26 @@ fun AccountsScreen() {
                 }
             }
         }
-        cards(accounts.filterNot(isMain).filter { showMore })
         cards(accounts.filter(isMain))
+        // the parts below are closed until they are tapped
+        val ofAi = { a: app.booper.data.Account -> a.network in aiSites || a.network.kind == Kind.AI }
+        val ofSocial = { a: app.booper.data.Account -> a.network == Network.REDDIT || a.network == Network.TWITTER }
+        val social = accounts.filter(ofSocial); val others = accounts.filter { !isMain(it) && !ofAi(it) && !ofSocial(it) }; val assistants = accounts.filter(ofAi)
+        val sites = listOf("bs", "tb", "px").flatMap { k -> val l = siteUsers(k); if (l.isEmpty() && app.booper.data.Extra.flag("page_$k")) listOf(Triple(k, "", null)) else l.map { (n, out) -> Triple(k, n, out) } }
+        val inSocial = social.size + sites.size + app.booper.engine.GitHub.accounts.size + Lemmy.accounts.size
+        if (inSocial > 0) fold("social", L("Social"), inSocial)
+        if (folds["social"] == true) {
+        cards(social)
+        items(sites, key = { "site" + it.first + it.second }) { (k, n, out) ->
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp).clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceVariant).clickable(enabled = out == null) { if (k == "bs") bsky = true else siteLogin(k) }.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(androidx.compose.ui.res.painterResource(postMark(k)), null, Modifier.size(32.dp).padding(2.dp), tint = markColor())
+                Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                    Text(postNets.first { it.first == k }.second, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    Text(if (out == null) L("Tap to sign in") else n, fontSize = 12.sp, maxLines = 1, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                IconButton({ if (out != null) out() else app.booper.data.Extra.set("page_$k", false) }) { Icon(if (out != null) Icons.Outlined.Logout else Icons.Outlined.Delete, if (out != null) L("Sign out") else L("Remove"), tint = Color(0xFFFF5A5A)) }
+            }
+        }
         items(app.booper.engine.GitHub.accounts, key = { "git" + it.user }) { a ->
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp).clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceVariant).clickable { git = true }.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(androidx.compose.ui.res.painterResource(app.booper.R.drawable.ic_net_github), null, Modifier.size(32.dp).padding(2.dp), tint = markColor())
@@ -390,6 +409,11 @@ fun AccountsScreen() {
                 }
             }
         }
+        }
+        if (others.isNotEmpty()) fold("others", L("Other networks"), others.size)
+        if (folds["others"] == true) cards(others)
+        if (assistants.isNotEmpty()) fold("ai", L("AI"), assistants.size)
+        if (folds["ai"] == true) cards(assistants)
         item { MenuRow(Icons.Outlined.PersonAdd, L("Add account")) { add = true } }
         item { MenuRow(Icons.Outlined.Key, L("Create or get back an account"), sub = "WhatsApp, Telegram, Discord, Instagram, TikTok, Snapchat, Reddit, Lemmy") { help = true } }
         item {
@@ -402,7 +426,7 @@ fun AccountsScreen() {
     if (help) AccountHelpDialog { help = false }
     if (git) GitAccounts { git = false; add = false }
     if (add) AlertDialog(onDismissRequest = { add = false }, confirmButton = { TextButton({ add = false }) { Text(L("Close")) } }, title = { Text(L("Choose network")) }, text = {
-        var more by remember { mutableStateOf(true) }
+        val open = remember { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
         val main = Network.entries.filter { it.kind == Kind.NATIVE || it == Network.TIKTOK }
         @Composable fun NetRow(n: Network) {
             val blocked = n.kind == Kind.WEB && !Engine.multiProfile && accounts.any { it.network == n }
@@ -417,6 +441,20 @@ fun AccountsScreen() {
         }
         LazyColumn {
             items(main) { n -> NetRow(n) }
+            fun part(k: String, name: String) = item(key = "part$k") {
+                Row(Modifier.fillMaxWidth().clickable { open[k] = open[k] != true }.padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(name, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 15.sp)
+                    Icon(if (open[k] == true) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null)
+                }
+            }
+            part("social", L("Social"))
+            if (open["social"] == true) {
+            items(listOf(Network.REDDIT, Network.TWITTER)) { n -> NetRow(n) }
+            items(listOf("bs", "tb", "px")) { k ->
+                Row(Modifier.fillMaxWidth().clickable { add = false; if (k == "bs") bsky = true else siteLogin(k) }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(androidx.compose.ui.res.painterResource(postMark(k)), null, Modifier.size(26.dp).padding(1.dp), tint = markColor()); Spacer(Modifier.width(14.dp)); Text(postNets.first { it.first == k }.second, fontSize = 17.sp, color = MaterialTheme.colorScheme.onSurface)
+                }
+            }
             item {
                 Row(Modifier.fillMaxWidth().clickable { lemmy = true }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(androidx.compose.ui.res.painterResource(app.booper.R.drawable.ic_net_lemmy), null, Modifier.size(26.dp).padding(1.dp), tint = markColor()); Spacer(Modifier.width(14.dp)); Text("Lemmy", fontSize = 17.sp, color = MaterialTheme.colorScheme.onSurface)
@@ -427,15 +465,14 @@ fun AccountsScreen() {
                     Icon(androidx.compose.ui.res.painterResource(app.booper.R.drawable.ic_net_github), null, Modifier.size(26.dp).padding(1.dp), tint = markColor()); Spacer(Modifier.width(14.dp)); Text("GitHub", fontSize = 17.sp, color = MaterialTheme.colorScheme.onSurface)
                 }
             }
-            item {
-                Row(Modifier.fillMaxWidth().clickable { more = !more }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(L("More networks & AI"), Modifier.weight(1f), color = MaterialTheme.colorScheme.primary, fontSize = 14.sp)
-                    Icon(if (more) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null)
-                }
             }
-            if (more) listOf(Kind.WEB, Kind.AI).forEach { k ->
-                item { Text(kindLabel(k), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)) }
-                items(Network.entries.filter { it.kind == k && it !in main }) { n -> NetRow(n) }
+            part("others", L("Other networks"))
+            if (open["others"] == true) items(Network.entries.filter { it.kind == Kind.WEB && it !in main && it !in aiSites && it != Network.REDDIT && it != Network.TWITTER }) { n -> NetRow(n) }
+            part("ai", L("AI"))
+            if (open["ai"] == true) {
+                items(aiSites) { n -> NetRow(n) }
+                item { Text(kindLabel(Kind.AI), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)) }
+                items(Network.entries.filter { it.kind == Kind.AI }) { n -> NetRow(n) }
             }
         }
     })
