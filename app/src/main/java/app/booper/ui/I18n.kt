@@ -782,6 +782,8 @@ private val TR: Map<String, String> = hashMapOf(
     "Running now" to "Şu an çalışanlar",
     "Nothing is being built" to "Çalışan derleme yok",
     "Edited %d files" to "%d dosya değişti",
+    "Show NSFW" to "NSFW göster",
+    "Adult communities you joined are shown too" to "Abone olduğun yetişkin toplulukları da görünür",
     "Votes" to "Oylar",
     "Votes are anonymous" to "Oylar gizli",
     "Color by sender" to "Gönderene göre renk",

@@ -3,12 +3,15 @@ package app.booper.ui
 import android.webkit.CookieManager
 import android.webkit.URLUtil
 import android.webkit.WebView
-import androidx.webkit.WebSettingsCompat
-import androidx.webkit.WebViewFeature
 
-/** The dark greys of a page become black, also of what it draws later; a light page is darkened by Android's own means first. */
+/** A light page is turned around, its pictures turned back, so that white is black; the dark greys of a dark one become black, also of what it draws later. */
 private const val BLACK = "(function(){if(window.__booperBlack||!document.documentElement)return;window.__booperBlack=1;" +
-    "function f(e){var m=/rgba?\\((\\d+), (\\d+), (\\d+)(?:, ([\\d.]+))?/.exec(getComputedStyle(e).backgroundColor);" +
+    "function lum(c){var m=/rgba?\\((\\d+), (\\d+), (\\d+)(?:, ([\\d.]+))?/.exec(c);return m&&(m[4]===undefined||+m[4]>0.1)?(+m[1]*0.3+ +m[2]*0.59+ +m[3]*0.11):-1}" +
+    "function turn(){if(window.__booperTurned||!document.body)return;var b=lum(getComputedStyle(document.body).backgroundColor);if(b<0)b=lum(getComputedStyle(document.documentElement).backgroundColor);" +
+    "if(b<0)b=lum(getComputedStyle(document.body).color)>140?0:255;if(b<160)return;window.__booperTurned=1;var s=document.createElement('style');" +
+    "s.textContent='html{filter:invert(1) hue-rotate(180deg)!important;background:#fff!important}img,video,picture,canvas,iframe,[style*=\"background-image\"]{filter:invert(1) hue-rotate(180deg)!important}picture img{filter:none!important}';" +
+    "document.documentElement.appendChild(s)}turn();setTimeout(turn,1200);setTimeout(turn,4000);" +
+    "function f(e){if(window.__booperTurned)return;var m=/rgba?\\((\\d+), (\\d+), (\\d+)(?:, ([\\d.]+))?/.exec(getComputedStyle(e).backgroundColor);" +
     "if(m&&(m[4]===undefined||+m[4]>0.9)&&Math.max(+m[1],+m[2],+m[3])<=52)e.style.setProperty('background-color','#000','important')}" +
     "function all(r,n){if(r.nodeType!==1)return;f(r);var l=r.getElementsByTagName('*');for(var i=0;i<l.length&&i<n;i++)f(l[i])}" +
     "var q=[],t=0;new MutationObserver(function(a){a.forEach(function(m){[].forEach.call(m.addedNodes,function(n){q.push(n)})});" +
@@ -16,7 +19,6 @@ private const val BLACK = "(function(){if(window.__booperBlack||!document.docume
     "document.documentElement.style.colorScheme='dark';all(document.documentElement,2500)})()"
 
 internal fun WebView.blacken() {
-    if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) runCatching { WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, true) }
     setBackgroundColor(android.graphics.Color.BLACK)
     evaluateJavascript(BLACK, null)
 }

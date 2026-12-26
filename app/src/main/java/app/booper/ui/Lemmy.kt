@@ -91,11 +91,15 @@ internal object Lemmy {
     var guest: String get() = Extra.text("lemmy_guest").ifBlank { "lemmy.world" }; set(v) = Extra.put("lemmy_guest", v)
     /** What its first page shows: "Subscribed", "All" or "Local". */
     var view: String get() = Extra.text("lemmy_view").takeIf { it.isNotBlank() && (on || local.isNotEmpty() || it != "Subscribed") } ?: if (on) "Subscribed" else "All"; set(v) = Extra.put("lemmy_view", v)
+    /** Whether adult communities are shown: on by itself for a signed-in account, so what it joined is all there. */
+    var adult: Boolean get() = Extra.text("lemmy_nsfw").let { if (it.isBlank()) on else it == "1" }; set(v) = Extra.put("lemmy_nsfw", if (v) "1" else "0")
+    /** The account is told too: a server's search goes by what the account says. */
+    suspend fun tellAdult(v: Boolean) { if (on) withContext(Dispatchers.IO) { runCatching { call("PUT", "user/save_user_settings", JSONObject().put("show_nsfw", v)) } } }
     /** Communities joined on this phone only, "c/name@server"; used while there is no account. */
     val local: List<String> get() = Extra.text("lemmy_local").split('\n').filter { it.isNotBlank() }
     fun joined(c: String) = !on && local.any { it.equals(c, true) }
     /** Whose lists these are: post numbers of one server mean nothing on another. */
-    val whose: String get() = user.ifBlank { "@$guest" } + "|" + view + if (!on && view == "Subscribed") local.sorted().joinToString(",") else ""
+    val whose: String get() = user.ifBlank { "@$guest" } + "|" + view + if (!on && view == "Subscribed") local.sorted().joinToString(",") else "" + if (adult) "|18" else ""
     private fun load(): List<Account> {
         val a = runCatching { JSONArray(sp().getString("lemmyAccounts", "[]")) }.getOrDefault(JSONArray())
         val l = (0 until a.length()).map { a.getJSONObject(it) }.map { Account(it.getString("u"), it.getString("h"), Safe.unlock(it.getString("t")), it.optBoolean("s")) }
@@ -237,6 +241,7 @@ internal object Lemmy {
     suspend fun page(after: String, sort: String, word: String, nsfw: Boolean): Pair<List<FeedPost>, String> = withContext(Dispatchers.IO) {
         val order = when (sort.substringBefore(':')) { "new" -> "New"; "old" -> "Old"; "top" -> when (sort.substringAfter(':', topSpan(if (word.isBlank()) "week" else "all"))) { "day" -> "TopDay"; "week" -> "TopWeek"; "month" -> "TopMonth"; "year" -> "TopYear"; else -> "TopAll" }; "hot" -> "Hot"; "rising" -> "Scaled"; else -> "Active" }
         val nr = after.toIntOrNull() ?: 1
+        @Suppress("NAME_SHADOWING") val nsfw = nsfw || adult
         val home = "c/" + word.drop(2).substringBefore(' '); val inside = if (word.startsWith("c/", true)) word.substringAfter(' ', "").trim() else ""
         when {
             // the communities joined on this phone, asked together and taken in turns

@@ -379,6 +379,7 @@ fun GalleryScreen(items: List<GalleryItem>, start: Int) {
     var controls by remember { mutableStateOf(true) }
     var comments by remember { mutableStateOf(false) }
     val zs = rememberZoom()
+    val whole by remember { androidx.compose.runtime.derivedStateOf { zs.zoom <= 1.01f } }
     var dragY by remember { mutableFloatStateOf(0f) }
     // the page going back to its place
     var back by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
@@ -394,7 +395,7 @@ fun GalleryScreen(items: List<GalleryItem>, start: Int) {
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         HorizontalPager(pager, Modifier.fillMaxSize().graphicsLayer { translationY = dragY; alpha = 1f - (dragY / 1200f).coerceIn(0f, 0.6f) },
-            userScrollEnabled = zs.zoom <= 1.01f, beyondViewportPageCount = 1) { page ->
+            userScrollEnabled = whole, beyondViewportPageCount = 1) { page ->
             val it0 = items[page]
             val current = page == pager.settledPage
             Box(Modifier.fillMaxSize()

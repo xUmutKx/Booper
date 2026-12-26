@@ -1037,7 +1037,7 @@ fun FeedScreen() {
     val person = asked.startsWith("u/", true)
     val sub = asked.startsWith("r/", true) || asked.startsWith("c/", true)
     val opened = person || sub
-    fun fits(p: FeedPost) = (opened || if (nsfwOnly) p.nsfw else s.feedNsfwMix || !p.nsfw) && ((if (p.net == Network.INSTAGRAM) igSuggest else suggest) || !p.suggested) && (person || !RedditFilter.hides(p)) && (opened || !board || !Places.closed(p.user)) &&
+    fun fits(p: FeedPost) = (opened || if (nsfwOnly) p.nsfw else s.feedNsfwMix || !p.nsfw || (Lemmy.adult && Lemmy.mine(p.user))) && ((if (p.net == Network.INSTAGRAM) igSuggest else suggest) || !p.suggested) && (person || !RedditFilter.hides(p)) && (opened || !board || !Places.closed(p.user)) &&
         when (src) { "ig" -> p.net == Network.INSTAGRAM; "rd" -> p.net == Network.REDDIT && p.lemmy == 0L; "lm" -> p.lemmy != 0L; else -> true } &&
         when (kind) { "pic" -> p.media.any { !it.video }; "video" -> p.media.any { it.video }; "text" -> p.media.isEmpty(); else -> true }
     fun visible(p: FeedPost) = p.id !in cache.hiddenSeen.value && fits(p)
@@ -1193,6 +1193,8 @@ fun FeedScreen() {
             }
             if (src == "lm") {
                 Header("Lemmy")
+                var adult by remember { mutableStateOf(Lemmy.adult) }
+                SwitchRow(Icons.Outlined.NoAdultContent, L("Show NSFW"), L("Adult communities you joined are shown too"), adult) { v -> adult = v; Lemmy.adult = v; revealed.clear(); scope.launch { Lemmy.tellAdult(v) } }
                 // several accounts: one tap changes between them
                 if (Lemmy.accounts.size > 1) Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Lemmy.accounts.sortedBy { it.user }.forEach { a -> FilterChip(a.user == Lemmy.user, { Lemmy.use(a.user) }, { Text(a.user) }, colors = orange) }
@@ -1294,6 +1296,9 @@ fun FeedScreen() {
         LazyColumn(Modifier.fillMaxSize(), state = state) {
             // stories belong to Instagram and WhatsApp, so they step aside on the Reddit filters
             // Instagram and WhatsApp stories; without an Instagram account the WhatsApp ones are still there
+            if (board && query.isBlank()) item(key = "order") {
+                FeedOrder(sort, top, { sort = it; rsp().edit().putString("redditSort", it).apply() }) { top = it; rsp().edit().putString("feedTop", it).apply() }
+            }
             if ((src == "ig" || ig == null) && !nsfwOnly && query.isBlank()) item(key = "stories") { Column { StoriesRow(instagram = src == "ig" && ig != null) } }
             itemsIndexed(shown, key = { _, p -> p.id }, contentType = { _, p -> p.media.size.coerceAtMost(2) + if (p.net == Network.REDDIT) 10 else 0 }) { _, p ->
                 PostCard(p, covered(p), { revealed.add(p.id) }, { sub -> goTo(sub) }, hide = { SeenPosts.done(p.id); cache.hiddenSeen.value += p.id },
@@ -1347,6 +1352,27 @@ internal fun Amoled(content: @Composable () -> Unit) {
 }
 
 private val spans = listOf("all" to "All time", "year" to "This year", "month" to "This month", "week" to "This week", "day" to "Today")
+
+/** The order of the whole page, in one row at its top; with "Top" stands over which time. */
+@Composable
+private fun FeedOrder(order: String, span: String, pickOrder: (String) -> Unit, pickSpan: (String) -> Unit) {
+    var times by remember { mutableStateOf(false) }
+    val all = listOf("" to "Automatic", "day" to "Today", "week" to "This week", "month" to "This month", "year" to "This year", "all" to "All time")
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        listOf("best" to "Best", "hot" to "Hot", "new" to "New", "top" to "Top", "rising" to "Rising").forEach { (k, n) ->
+            LowChip(order == k, { pickOrder(k) }) { Text(n, color = Color.White, fontSize = 13.sp) }
+            if (k == "top" && order == "top") Box {
+                LowChip(false, { times = true }) {
+                    Text(L(all.firstOrNull { it.first == span }?.second ?: "Automatic"), color = Color.White, fontSize = 13.sp)
+                    Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.size(16.dp), tint = Color.White)
+                }
+                androidx.compose.material3.DropdownMenu(times, { times = false }, containerColor = Color.Black, border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.25f))) {
+                    all.forEach { (s, name) -> DropdownMenuItem({ Text(L(name), color = if (s == span) Color(0xFFFF4500) else Color.White) }, { times = false; pickSpan(s) }) }
+                }
+            }
+        }
+    }
+}
 
 /** Under the line of an opened subreddit, in one row: its order and its flairs. "Top" pressed again asks over which time. */
 @Composable
