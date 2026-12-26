@@ -520,7 +520,7 @@ object Native : Listener {
     fun leave(key: String) = io.launch { runCatching { Mobile.leaveChat(key.substringBefore('|'), net(key), chatId(key)) } }
     fun deleteMsg(key: String, id: String, remote: Boolean) = io.launch {
         if (remote) runCatching { Mobile.deleteMessage(key.substringBefore('|'), net(key), chatId(key), id) }
-        Store.removeMessage(key, id)
+        Store.erase(key, id)
     }
     fun editMsg(key: String, id: String, text: String) = io.launch {
         runCatching { Mobile.editMessage(key.substringBefore('|'), net(key), chatId(key), id, text) }

@@ -188,7 +188,21 @@ object Store {
             c.copy(unread = minOf(c.unread, all.filter { !it.out && it.ts > mine }.distinctBy { it.id }.size))
         } }
     }
-    fun setMessages(key: String, list: List<Message>) {
+    // ---------- messages deleted on this phone only: the network still has them and hands them out again with every fetch
+    private val erased by lazy { java.util.concurrent.ConcurrentHashMap.newKeySet<String>().apply { addAll(flags().getString("erasedMsgs", "").orEmpty().split(',').filter { it.isNotEmpty() }) } }
+    private fun marks(key: String, m: Message) = listOfNotNull(app.booper.engine.Engine.hash("$key|${m.id}"),
+        // read off a page, an id may only be a place in the list ("h…"): long words are told by themselves
+        if (m.id.startsWith("h") && m.text.length >= 40) app.booper.engine.Engine.hash("$key|${m.out}|${m.text}") else null)
+    private fun kept(key: String, l: List<Message>) = if (erased.isEmpty()) l else l.filterNot { m -> marks(key, m).any { it in erased } }
+    /** Takes a message away here for good, whoever wrote it. */
+    @Synchronized fun erase(key: String, id: String) {
+        val m = messages.value[key]?.firstOrNull { it.id == id } ?: Message(id, false, "")
+        val all = (flags().getString("erasedMsgs", "").orEmpty().split(',').filter { it.isNotEmpty() } + marks(key, m)).takeLast(5000)
+        erased.addAll(marks(key, m)); flags().edit().putString("erasedMsgs", all.joinToString(",")).apply()
+        removeMessage(key, id)
+    }
+    fun setMessages(key: String, got: List<Message>) {
+        val list = kept(key, got)
         val old = messages.value[key].orEmpty()
         // merge: keep older history we already have, append/replace newer
         if (list.isEmpty()) return
@@ -198,7 +212,8 @@ object Store {
         messages.value = messages.value + (key to merged); save()
     }
     /** Native core: union by id, ordered by timestamp. */
-    fun mergeMessages(key: String, list: List<Message>) {
+    fun mergeMessages(key: String, got: List<Message>) {
+        val list = kept(key, got); if (list.isEmpty() && got.isNotEmpty()) return
         val old = messages.value[key].orEmpty()
         val ids = list.map { it.id }.toHashSet()
         val had = old.filter { it.id in ids }.associateBy { it.id }
