@@ -1,5 +1,8 @@
 package app.booper.ui
 
+import androidx.compose.material3.TextButton
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.runtime.LaunchedEffect
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -147,7 +150,7 @@ private fun IssueRow(o: JSONObject, repo: String, showRepo: Boolean) {
 /** The GitHub page of Social. */
 @Composable
 internal fun GitPane(modifier: Modifier) {
-    var tab by rememberSaveable { mutableStateOf("repos") }
+    var tab by rememberSaveable { mutableStateOf("home") }
     var typed by rememberSaveable { mutableStateOf("") }
     var find by rememberSaveable { mutableStateOf("") }
     var people by remember { mutableStateOf(false) }
@@ -164,13 +167,14 @@ internal fun GitPane(modifier: Modifier) {
                 leadingIcon = { Icon(Icons.Outlined.Search, null) }, trailingIcon = { IconButton({ typed = ""; find = ""; asking = false }) { Icon(Icons.Outlined.Close, L("Close")) } },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { find = typed.trim() }))
         } else Row(Modifier.fillMaxWidth().padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) { Chips(listOf("repos" to L("Repositories"), "bell" to L("Notifications"), "mine" to L("Issues & pull requests"), "star" to L("Starred")), tab) { tab = it } }
+            Box(Modifier.weight(1f)) { Chips(listOf("home" to L("Overview"), "repos" to L("Repositories"), "bell" to L("Notifications"), "mine" to L("Issues & pull requests"), "star" to L("Starred")), tab) { tab = it } }
             IconButton({ asking = true }, Modifier.size(42.dp)) { Icon(Icons.Outlined.Search, L("Search GitHub")) }
             Box(Modifier.clip(CircleShape).clickable { people = true }) { Face(me.pic, 32) }
         }
         key(me.user) {
             when {
                 find.isNotBlank() -> RepoList("search/repositories?per_page=40&q=" + GitHub.ref(find), tick)
+                tab == "home" -> Overview(tick) { tab = it }
                 tab == "repos" -> RepoList("user/repos?sort=pushed&per_page=100", tick)
                 tab == "star" -> RepoList("user/starred?per_page=100", tick)
                 tab == "mine" -> {
@@ -183,15 +187,7 @@ internal fun GitPane(modifier: Modifier) {
                 else -> {
                     val d = gitData("notifications?all=true&per_page=50", tick) { 60 }; val l = remember(d.arr) { list(d.arr) }
                     LazyColumn(Modifier.fillMaxSize()) {
-                        items(l, key = { it.str("id") }) { o ->
-                            val s = o.optJSONObject("subject") ?: JSONObject(); val repo = o.optJSONObject("repository")?.str("full_name").orEmpty(); val kind = s.str("type")
-                            Entry({ Mark(when (kind) { "Issue" -> Icons.Outlined.Adjust; "PullRequest" -> Icons.AutoMirrored.Outlined.CallMerge; "Release" -> Icons.Outlined.NewReleases; "CheckSuite" -> Icons.Outlined.Build; else -> Icons.Outlined.Notifications }, if (o.optBoolean("unread")) Color.White else Dim) },
-                                s.str("title"), repo + " · " + ago(o.str("updated_at")), o.optBoolean("unread")) {
-                                if (o.optBoolean("unread")) scope.act({ tick++ }) { GitHub.send("PATCH", "notifications/threads/" + o.str("id")) }
-                                val n = s.str("url").substringAfterLast('/').toIntOrNull()
-                                Nav.push(if ((kind == "Issue" || kind == "PullRequest") && n != null) Screen.GitTalk(repo, n) else Screen.GitRepo(repo, when (kind) { "CheckSuite" -> "builds"; "Release" -> "releases"; else -> "code" }))
-                            }
-                        }
+                        items(l, key = { it.str("id") }) { o -> NoteRow(o) { tick++ } }
                         status(d, l.isEmpty())
                     }
                 }
@@ -199,6 +195,72 @@ internal fun GitPane(modifier: Modifier) {
         }
     }
     if (people) GitAccounts { people = false }
+}
+
+@Composable
+private fun RepoRow(o: JSONObject) = Entry({ Face(o.optJSONObject("owner")?.str("avatar_url").orEmpty()) }, o.str("full_name"),
+    listOf(o.str("description"), listOf(o.str("language"), ago(o.str("pushed_at"))).filter { it.isNotBlank() }.joinToString(" · ")).filter { it.isNotBlank() }.joinToString("\n"), end = {
+        if (o.optBoolean("private")) Icon(Icons.Outlined.Lock, null, Modifier.padding(end = 8.dp).size(15.dp), tint = Dim)
+        if (o.optInt("stargazers_count") > 0) { Icon(Icons.Outlined.StarBorder, null, Modifier.size(15.dp), tint = Dim); Text(" " + count(o.optInt("stargazers_count")), color = Dim, fontSize = 13.sp) }
+    }) { GitPlace.forget(o.str("full_name")); Nav.push(Screen.GitRepo(o.str("full_name"))) }
+
+@Composable
+private fun NoteRow(o: JSONObject, seen: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val s = o.optJSONObject("subject") ?: JSONObject(); val repo = o.optJSONObject("repository")?.str("full_name").orEmpty(); val kind = s.str("type")
+    Entry({ Mark(when (kind) { "Issue" -> Icons.Outlined.Adjust; "PullRequest" -> Icons.AutoMirrored.Outlined.CallMerge; "Release" -> Icons.Outlined.NewReleases; "CheckSuite" -> Icons.Outlined.Build; else -> Icons.Outlined.Notifications }, if (o.optBoolean("unread")) Color.White else Dim) },
+        s.str("title"), repo + " · " + ago(o.str("updated_at")), o.optBoolean("unread")) {
+        if (o.optBoolean("unread")) scope.act(seen) { GitHub.send("PATCH", "notifications/threads/" + o.str("id")) }
+        val n = s.str("url").substringAfterLast('/').toIntOrNull()
+        Nav.push(if ((kind == "Issue" || kind == "PullRequest") && n != null) Screen.GitTalk(repo, n) else Screen.GitRepo(repo, when (kind) { "CheckSuite" -> "builds"; "Release" -> "releases"; else -> "code" }))
+    }
+}
+
+/** What is being built right now in any repository, and under it each list folded away, seven of it when opened. */
+@Composable
+private fun Overview(tick: Int, all: (String) -> Unit) {
+    // GitHub has no one address for this: the repositories pushed to last are asked one by one
+    val recent = gitData("user/repos?sort=pushed&per_page=12", tick)
+    val running = remember { mutableStateListOf<Pair<String, JSONObject>>() }
+    var looked by remember { mutableStateOf(false) }
+    LaunchedEffect(recent.text, tick) {
+        val names = list(recent.arr).map { it.str("full_name") }
+        while (names.isNotEmpty()) {
+            Engine.front.first { it > 0 }
+            val found = ArrayList<Pair<String, JSONObject>>()
+            names.forEach { n ->
+                try { found += list(JSONObject(GitHub.get("repos/$n/actions/runs?per_page=10")).optJSONArray("workflow_runs")).filter { it.str("status") != "completed" }.map { n to it } }
+                catch (e: CancellationException) { throw e } catch (e: Exception) { }
+            }
+            running.clear(); running.addAll(found); looked = true
+            delay(if (found.isEmpty()) 60_000L else 20_000L)
+        }
+    }
+    var open by rememberSaveable { mutableStateOf("") }
+    val d = gitData(when (open) { "repos" -> "user/repos?sort=pushed&per_page=100"; "bell" -> "notifications?all=true&per_page=50"; "mine" -> "issues?filter=all&state=open&sort=updated&per_page=100"; "star" -> "user/starred?per_page=100"; else -> "" }, tick)
+    val l = remember(d.text) { list(d.arr) }
+    LazyColumn(Modifier.fillMaxSize()) {
+        item { Text(L("Running now"), Modifier.padding(start = 18.dp, top = 8.dp, bottom = 4.dp), color = Dim, fontSize = 13.sp, fontWeight = FontWeight.Bold) }
+        if (running.isEmpty()) item { if (!looked && recent.err.isBlank()) Wheel() else Note(recent.err.ifBlank { L("Nothing is being built") }, recent.err.isNotBlank()) }
+        items(running, key = { "run" + it.second.optLong("id") }) { (repo, r) ->
+            Entry({ RunIcon(r) }, r.str("display_title"), "$repo · ${r.str("name")} #${r.optInt("run_number")} · ${ago(r.str("created_at"))}") { Nav.push(Screen.GitRun(repo, r.optLong("id"))) }
+        }
+        listOf("repos" to L("Repositories"), "bell" to L("Notifications"), "mine" to L("Issues & pull requests"), "star" to L("Starred")).forEach { (k, name) ->
+            item(key = "head$k") { Row(Modifier.fillMaxWidth().clickable { open = if (open == k) "" else k }.padding(horizontal = 18.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(name, Modifier.weight(1f), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Icon(if (open == k) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null, tint = Dim)
+            } }
+            if (open == k) {
+                items(l.take(7), key = { k + it.str("id") }) { o -> when (k) {
+                    "bell" -> NoteRow(o) { }
+                    "mine" -> IssueRow(o, o.optJSONObject("repository")?.str("full_name").orEmpty(), true)
+                    else -> RepoRow(o)
+                } }
+                status(d, l.isEmpty())
+                if (l.size > 7) item(key = "all$k") { TextButton({ all(k) }, Modifier.padding(start = 8.dp)) { Text(L("Show all"), color = Color.White) } }
+            }
+        }
+    }
 }
 
 @Composable
@@ -217,13 +279,7 @@ private fun RepoList(path: String, tick: Int) {
         }
     }
     LazyColumn(Modifier.fillMaxSize(), state) {
-        items(l + more, key = { it.str("full_name") }) { o ->
-            Entry({ Face(o.optJSONObject("owner")?.str("avatar_url").orEmpty()) }, o.str("full_name"),
-                listOf(o.str("description"), listOf(o.str("language"), ago(o.str("pushed_at"))).filter { it.isNotBlank() }.joinToString(" · ")).filter { it.isNotBlank() }.joinToString("\n"), end = {
-                    if (o.optBoolean("private")) Icon(Icons.Outlined.Lock, null, Modifier.padding(end = 8.dp).size(15.dp), tint = Dim)
-                    if (o.optInt("stargazers_count") > 0) { Icon(Icons.Outlined.StarBorder, null, Modifier.size(15.dp), tint = Dim); Text(" " + count(o.optInt("stargazers_count")), color = Dim, fontSize = 13.sp) }
-                }) { GitPlace.forget(o.str("full_name")); Nav.push(Screen.GitRepo(o.str("full_name"))) }
-        }
+        items(l + more, key = { it.str("full_name") }) { RepoRow(it) }
         status(d, l.isEmpty())
     }
 }
@@ -325,7 +381,7 @@ private fun GitSignIn(close: () -> Unit) = androidx.compose.ui.window.Dialog(clo
 
 /** Where one is in a repository, kept while the app runs: a file that is closed again leads back to its folder. */
 /** An address of a repository on GitHub, opened on Booper's own pages; false when it is none of them. */
-private fun gitOpen(url: String): Boolean {
+internal fun gitOpen(url: String): Boolean {
     val u = android.net.Uri.parse(url); if (!GitHub.on || u.host?.removePrefix("www.") != "github.com") return false
     val p = u.pathSegments
     if (p.size < 2 || p[0] in listOf("about", "apps", "collections", "features", "login", "marketplace", "orgs", "settings", "sponsors", "topics")) return false

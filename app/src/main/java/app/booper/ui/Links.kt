@@ -59,6 +59,8 @@ internal fun openLink(link: String): Boolean {
         u.getQueryParameter("text")?.let { if (Ui.drafts[key].isNullOrBlank()) Ui.setDraft(key, it) }
         Nav.home(); Nav.openChat(key); return true
     }
+    // GitHub opens on Booper's own pages when an account is signed in there
+    if (on("github.com") && gitOpen(link)) return true
     if (inviteNetwork(link) != null) { Nav.home(); Ui.joinLink = link; return true }
     if (on("reddit.com", "redd.it")) { Nav.home(); Nav.push(Screen.Look((u.encodedPath.orEmpty()).trimStart('/'))); return true }
     val net = when { on("instagram.com") -> Network.INSTAGRAM; on("tiktok.com") -> Network.TIKTOK; on("discord.com", "discordapp.com") -> Network.DISCORD; else -> return false }
