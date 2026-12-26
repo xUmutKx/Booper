@@ -22,6 +22,15 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.outlined.Computer
+import androidx.compose.material.icons.outlined.PhoneAndroid
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -72,17 +81,34 @@ fun LinkScreen(url: String, accId: String) {
                 override fun onReceivedError(v: WebView, r: android.webkit.WebResourceRequest, e: android.webkit.WebResourceError) = v.trouble(r, e)
                 // the sites send to their own apps with addresses of their own: the page stays here
                 override fun shouldOverrideUrlLoading(v: WebView, r: android.webkit.WebResourceRequest) = r.url.scheme != "https" && r.url.scheme != "http"
+                override fun onPageFinished(v: WebView, u: String) { v.blacken() }
             }
+            blacken()
             holdLinks()
             loadUrl(url)
         }
     }
     DisposableEffect(web) { onDispose { web.destroy() } }
+    var computer by remember(url) { mutableStateOf(false) }
+    var typing by remember(url) { mutableStateOf(false) }
+    if (typing) {
+        var to by remember { mutableStateOf(web.url ?: url) }
+        fun go() { val t = to.trim(); if (t.isNotEmpty()) web.loadUrl(if ("://" in t) t.replace("http://", "https://") else "https://$t"); typing = false }
+        AlertDialog({ typing = false }, containerColor = Color.Black, title = { Text(L("Address")) },
+            text = { OutlinedTextField(to, { to = it }, singleLine = true, keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Go),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = { go() })) },
+            confirmButton = { TextButton({ go() }) { Text(L("OK")) } }, dismissButton = { TextButton({ typing = false }) { Text(L("Cancel")) } })
+    }
     BackHandler { if (web.canGoBack()) web.goBack() else Nav.pop() }
     Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding().imePadding()) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, L("Back"), tint = Color.White) }
-            Text(url.substringAfter("://"), Modifier.weight(1f), color = Color.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(url.substringAfter("://"), Modifier.weight(1f).clickable { typing = true }, color = Color.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            IconButton({
+                computer = !computer
+                web.settings.userAgentString = if (computer) Engine.DESKTOP_UA else Engine.MOBILE_UA
+                web.reload()
+            }) { Icon(if (computer) Icons.Outlined.PhoneAndroid else Icons.Outlined.Computer, if (computer) L("Phone page") else L("Computer page"), tint = Color.White) }
             IconButton({ copyLink(ctx, web.url ?: url) }) { Icon(Icons.Outlined.ContentCopy, L("Copy link"), tint = Color.White) }
             IconButton({ shareLink(ctx, web.url ?: url) }) { Icon(Icons.Outlined.Share, L("Share"), tint = Color.White) }
         }

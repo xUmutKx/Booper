@@ -65,6 +65,7 @@ class ClaudeApp private constructor(val accId: String) {
             "if(i)add(i,(e.getAttribute('aria-label')||e.innerText||'').split('\\n')[0].replace(/ channel$/,'').trim())});" +
             "performance.getEntriesByType('resource').forEach(function(r){var m=/\\/channels\\/(chan_[0-9A-Za-z]+)/.exec(r.name);if(m)add(m[1],'')});" +
             "return JSON.stringify(Object.keys(o).map(function(k){return o[k]}))})()"
+        private const val UNSENT = "unsent"
         const val ROOT = "00000000-0000-4000-8000-000000000000"
         // The saved limit reset has no address of its own that is known: the usage page's button is looked for and pressed.
         private const val FIND = "var re=/^(reset for free|reset (my |your )?(usage|limits?|usage limits?)( now| for free)?|use (my |your )?(free |one-time )?(limit )?reset( now)?|reset now)$/i;" +
@@ -140,7 +141,25 @@ class ClaudeApp private constructor(val accId: String) {
         return withTimeoutOrNull(8000) { d.await() }?.trim('"').orEmpty()
     }
 
+    /** Looks in a row that nothing came of. */
+    @Volatile private var silent = 0
+    /** The hidden page may be alive and yet not answer any more: it is loaded anew then, unless something else still comes through it. */
+    private suspend fun renew() {
+        if (waits.isNotEmpty() && ++silent < 3) return
+        silent = 0
+        dropped()
+        Engine.reload(accId)
+        delay(3000)
+    }
     private suspend fun raw(method: String, path: String, body: JSONObject?, org: String, caps: String, file: JSONObject?, data: ((String) -> Unit)?): Pair<Int, String> {
+        var r = once(method, path, body, org, caps, file, data)
+        if (r.first != 0) { silent = 0; return r }
+        // what never left the phone, and what only reads, is asked again on a fresh page; what changes something is not sent twice
+        val unsent = r.second == UNSENT
+        if (data == null && file == null) { renew(); if (unsent || method == "GET") r = once(method, path, body, org, caps, file, data) }
+        return if (r.first == 0) 0 to L("No answer") else r
+    }
+    private suspend fun once(method: String, path: String, body: JSONObject?, org: String, caps: String, file: JSONObject?, data: ((String) -> Unit)?): Pair<Int, String> {
         ready()
         val acc = Store.account(accId) ?: throw Failed(0, L("Account not connected"))
         val id = UUID.randomUUID().toString()
@@ -148,9 +167,9 @@ class ClaudeApp private constructor(val accId: String) {
         if (path.startsWith("/v1/")) { h.put("anthropic-version", "2023-06-01").put("anthropic-beta", "ccr-byoc-2025-07-29").put("anthropic-client-feature", "ccr").put("x-organization-uuid", org); if (caps.isNotEmpty()) h.put("anthropic-client-capabilities", caps) }
         val w = Wait(CompletableDeferred(), data); waits[id] = w
         fun q(s: String) = JSONObject.quote(s)
-        Engine.eval(acc, "window.__booperAsk?(__booperAsk.ask(${q(id)},${q(method)},${q(path)},$h,${if (body == null) "null" else q(body.toString())},${data != null},${file ?: "null"}),'y'):''") { r -> if (r != "\"y\"") { waits.remove(id); w.done.complete(0 to "") } }
+        Engine.eval(acc, "window.__booperAsk?(__booperAsk.ask(${q(id)},${q(method)},${q(path)},$h,${if (body == null) "null" else q(body.toString())},${data != null},${file ?: "null"}),'y'):''") { r -> if (r != "\"y\"") { waits.remove(id); w.done.complete(0 to UNSENT) } }
         try {
-            return if (data != null) w.done.await() else withTimeoutOrNull(if (file != null) 15 * 60_000L else 60_000L) { w.done.await() }?.also { if (it.first in setOf(403, 503) && it.second.trimStart().startsWith("<")) Engine.wholePage(accId) } ?: (0 to L("No answer"))
+            return if (data != null) w.done.await() else withTimeoutOrNull(if (file != null) 15 * 60_000L else if (method == "GET") 30_000L else 60_000L) { w.done.await() }?.also { if (it.first in setOf(403, 503) && it.second.trimStart().startsWith("<")) Engine.wholePage(accId) } ?: (0 to L("No answer"))
         } finally {
             if (waits.remove(id) != null) Engine.eval(acc, "window.__booperAsk&&__booperAsk.stop(${q(id)})") {}
         }
@@ -649,10 +668,20 @@ class ClaudeApp private constructor(val accId: String) {
     }
     suspend fun unarchive(r: ClaudeRow) {
         val id = if (r.id.startsWith("session_")) "cse_" + r.id.removePrefix("session_") else r.id
-        ask("POST", "/v1/code/sessions/$id/unarchive", JSONObject())
-        sp.edit().putStringSet("archived", sp.getStringSet("archived", emptySet()).orEmpty() - id - r.id).apply()
-        loadSessions()
+        try { ask("POST", "/v1/code/sessions/$id/unarchive", JSONObject()) }
+        catch (e: Failed) {
+            // the other address of the same session
+            runCatching { ask("POST", "/v1/sessions/session_" + bare(id) + "/unarchive", JSONObject()) }.getOrElse { throw e }
+        }
+        val names = sp.getStringSet("archived", emptySet()).orEmpty()
+        sp.edit().putStringSet("archived", names.filter { bare(it) != bare(id) }.toSet()).apply()
+        shelved = shelved.filter { bare(it.id) != bare(id) }
+        if (sessions.none { bare(it.id) == bare(id) }) sessions = listOf(r) + sessions
+        runCatching { loadSessions() }
     }
+    fun isShelved(id: String) = shelved.any { bare(it.id) == bare(id) } || sp.getStringSet("archived", emptySet()).orEmpty().any { bare(it) == bare(id) }
+    /** What is written into an archived session brings it back first. */
+    suspend fun wakeSession(r: ClaudeRow): Boolean = runCatching { unarchive(r) }.isSuccess
     private val talks = ConcurrentHashMap<String, ClaudeTalk>()
     /** New ones by their screen: looking at a picture in between must not lose them. */
     private val begun = LinkedHashMap<Long, ClaudeTalk>()

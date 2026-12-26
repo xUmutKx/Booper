@@ -271,6 +271,7 @@ fun ClaudeHome(accId: String) {
         val all = when (tab) { "chat" -> fresh(app.chats); "code" -> fresh(app.sessions); "duet" -> app.spaces; else -> emptyList() }
         // each tab has its own archive: Code's is the one of the account, the others are kept on this phone
         val putAway = if (tab == "code") app.shelved else all.filter { it.id in app.away }
+        val shelfCtx = LocalContext.current
         val rows = (if (shelf) putAway else if (tab == "code") all else all.filter { it.id !in app.away }).filter { r -> find.isNullOrBlank() || r.title.contains(find!!, true) || r.sub.contains(find!!, true) }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {
             if (tab == "projects") {
@@ -283,7 +284,7 @@ fun ClaudeHome(accId: String) {
                 if (tab == "duet") TextButton({ load() }) { Text(L("Try again"), color = Color.White) }
             } } }
             val pinned = rows.filter { it.star }
-            fun shelve(r: ClaudeRow) { if (tab == "code") app.run { if (shelf) app.unarchive(r) else app.archive(r) } else app.putAway(r.id, !shelf) }
+            fun shelve(r: ClaudeRow) { if (tab == "code") app.run { runCatching { if (shelf) app.unarchive(r) else app.archive(r) }.onFailure { e -> withContext(Dispatchers.Main) { Toast.makeText(shelfCtx, e.message ?: L("Did not work"), Toast.LENGTH_LONG).show() } }.getOrThrow() } else app.putAway(r.id, !shelf) }
             @Composable fun Entry(r: ClaudeRow) = SwipeAway(r.id, if (shelf) Icons.Outlined.Unarchive else Icons.Outlined.Archive, menu == null, { shelve(r) }) { LiftRow(menu?.id == r.id, menu != null && menu?.id != r.id, { menu = null }, {
                 LiftAction(Icons.Outlined.Edit, L("Rename")) { acting = r to "rename"; menu = null }
                 LiftAction(if (shelf) Icons.Outlined.Unarchive else Icons.Outlined.Archive, L(if (shelf) "Unarchive" else "Archive")) { shelve(r); menu = null }
@@ -826,6 +827,11 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                 Round(Icons.Outlined.MoreVert, L("Info")) { if (kind != "duet") menu = true else sheet = "info" }
                 androidx.compose.material3.DropdownMenu(menu, { menu = false }, containerColor = Color.Black) {
                     if (kind == "code") androidx.compose.material3.DropdownMenuItem({ Text(L("Changes"), color = Color.White) }, { menu = false; sheet = "changes" })
+                    // what only Claude's own page has stands one tap away
+                    if (t.id.isNotEmpty() && kind != "duet") androidx.compose.material3.DropdownMenuItem({ Text(L("Open on the web"), color = Color.White) }, {
+                        menu = false
+                        Nav.push(Screen.Link(if (kind == "code") "https://claude.ai/code/session_" + t.id.removePrefix("cse_").removePrefix("session_") else "https://claude.ai/chat/" + t.id, accId))
+                    })
                     if (t.id.isNotEmpty()) androidx.compose.material3.DropdownMenuItem({ Text(L(if (AiInbox.inInbox(accId, kind, t.id)) "Remove from inbox" else "Show in inbox"), color = Color.White) }, { menu = false; AiInbox.flip(accId, kind, t.id, t.title.ifBlank { row.title }) })
                     androidx.compose.material3.DropdownMenuItem({ Text(L("Info"), color = Color.White) }, { menu = false; sheet = "info" })
                     // merging and taking apart stand here, where no finger slips onto them
@@ -834,7 +840,8 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                         ClaudeJoin.others(accId).filter { it.id != join?.acc }.forEach { a -> androidx.compose.material3.DropdownMenuItem({ Text(L("Merge with %s").format(ClaudeJoin.name(a.id)), color = Color.White) }, { menu = false; joining = a.id }) }
                     }
                     androidx.compose.material3.DropdownMenuItem({ Text(L("Moving background") + if (Extra.flag("ai_bg")) " ✓" else "", color = Color.White) }, { menu = false; Extra.set("ai_bg", !Extra.flag("ai_bg")) })
-                    if (kind == "code") androidx.compose.material3.DropdownMenuItem({ Text(L("Archive"), color = Color.White) }, { menu = false; app.run { app.archive(row); withContext(Dispatchers.Main) { Nav.pop() } } })
+                    if (kind == "code" && app.isShelved(t.id)) androidx.compose.material3.DropdownMenuItem({ Text(L("Unarchive"), color = Color.White) }, { menu = false; app.run { runCatching { app.unarchive(row) }.onFailure { e -> withContext(Dispatchers.Main) { Toast.makeText(ctx, e.message ?: L("Did not work"), Toast.LENGTH_LONG).show() } }.getOrThrow() } })
+                    else if (kind == "code") androidx.compose.material3.DropdownMenuItem({ Text(L("Archive"), color = Color.White) }, { menu = false; app.run { app.archive(row); withContext(Dispatchers.Main) { Nav.pop() } } })
                     androidx.compose.material3.DropdownMenuItem({ Text(L(if (Extra.flag("claude_who")) "Hide who wrote each message" else "Show who wrote each message"), color = Color.White) }, { menu = false; Extra.set("claude_who", !Extra.flag("claude_who")) })
                 }
             }

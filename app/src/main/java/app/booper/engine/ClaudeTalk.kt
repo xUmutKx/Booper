@@ -772,7 +772,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
     fun send(text: String, files: List<ClaudeFile> = emptyList(), env: String = "", at: ClaudeRepo? = null, onBranch: String = ""): Boolean {
         problem = ""
         when (kind) {
-            "chat" -> { if (answer?.isActive == true) return false; sendChat(text, files) }
+            "chat" -> { if (answer?.isActive == true) return false; if (id in app.away) app.putAway(id, false); sendChat(text, files) }
             "duet" -> sendDuet(text)
             else -> if (id.isEmpty()) {
                 if (loading) return false
@@ -789,7 +789,11 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
                 items = items + said
                 act { try {
                     if (big.isNotEmpty()) { uploading = u; try { attach(e, big) } finally { uploading = "" } }
-                    post(e); keepMine(said); ClaudeWatch.poke()
+                    val me = ClaudeRow(cse(), "code", title.ifBlank { L("New session") }, "", System.currentTimeMillis(), "", false, model, org)
+                    if (app.isShelved(id)) app.wakeSession(me)
+                    // refused: an archived session nobody here knew of takes it once it is back
+                    try { post(e) } catch (x: ClaudeApp.Failed) { if (x.code !in 400..499 || x.code == 401 || x.code == 429 || !app.wakeSession(me)) throw x; post(e) }
+                    keepMine(said); ClaudeWatch.poke()
                     synchronized(waiting) { waiting[u]?.let { waiting[u] = it.copy(sent = true) } }; draw()
                     delay(2000); runCatching { about() }; draw()
                 } catch (x: Throwable) { synchronized(waiting) { waiting[u]?.let { waiting[u] = it.copy(waiting = false, failed = true) } }; draw(); throw x } }
