@@ -146,6 +146,8 @@ internal object AiInbox {
     var show: Boolean
         get() = held ?: aiPrefs().getBoolean("aiInbox", false)
         set(v) { held = v; aiPrefs().edit().putBoolean("aiInbox", v).apply() }
+    /** The list of all assistants stands in one part for each. */
+    var parts: Boolean get() = app.booper.data.Extra.flag("ai_parts", true); set(v) = app.booper.data.Extra.set("ai_parts", v)
     private var pinned by mutableStateOf<Set<String>?>(null)
     /** Single conversations that stand in the inbox although the others stay on their own screens. */
     var kept: Set<String>

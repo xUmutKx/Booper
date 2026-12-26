@@ -45,6 +45,29 @@ private suspend fun http(url: String, head: Map<String, String> = emptyMap(), me
     } finally { cn.disconnect() }
 }
 
+/** Who is followed on this phone only, without an account there: the id of each (a name, a number, a subreddit) with the name to show. */
+internal object Follow {
+    fun of(src: String): List<Pair<String, String>> = if (src == "tb") Tumblr.blogs.map { it to it } else Extra.text("follow_$src").split('\n').filter { it.isNotBlank() }.map { it.substringBefore('\t') to it.substringAfter('\t') }
+    fun has(src: String, id: String) = of(src).any { it.first.equals(id, true) }
+    fun set(src: String, id: String, name: String, on: Boolean) {
+        if (id.isBlank()) return
+        if (src == "tb") return Tumblr.follow(id, on)
+        val l = of(src).filter { !it.first.equals(id, true) } + if (on) listOf(id to name.replace('\n', ' ').replace('\t', ' ').ifBlank { id }) else emptyList()
+        Extra.put("follow_$src", l.joinToString("\n") { it.first + "\t" + it.second })
+    }
+    /** The next posts of everyone followed, newest first; each has a place of its own to go on from. */
+    suspend fun page(src: String, after: String, one: suspend (String, String) -> Pair<List<Post>, String>): Pair<List<Post>, String> = coroutineScope {
+        val at = if (after.isBlank()) null else JSONObject(after)
+        val who = of(src).map { it.first }.filter { at == null || at.has(it) }
+        val gate = kotlinx.coroutines.sync.Semaphore(6)
+        val got = who.map { w -> async { gate.acquire(); try { Result.success(one(w, at?.optString(w).orEmpty())) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { Result.failure(e) } finally { gate.release() } } }.awaitAll()
+        if (got.isNotEmpty() && got.all { it.isFailure }) throw got[0].exceptionOrNull()!!
+        val next = JSONObject()
+        who.forEachIndexed { i, w -> got[i].getOrNull()?.let { (l, n) -> if (l.isNotEmpty() && n.isNotBlank()) next.put(w, n) } }
+        got.flatMap { it.getOrNull()?.first.orEmpty() }.sortedByDescending { it.ts } to if (next.length() == 0) "" else next.toString()
+    }
+}
+
 /** Bluesky by its open interface: read without an account, or as one of the accounts signed in with an app password. */
 internal object Bsky {
     /** The password is not kept, only what the server gave for it. */
@@ -103,6 +126,9 @@ internal object Bsky {
             p.optJSONArray("labels").all().any { it.str("val") in mature }, p.optJSONObject("viewer")?.str("like").orEmpty(), p.str("cid"), by)
     }
     suspend fun page(tab: String, word: String, after: String): Pair<List<Post>, String> {
+        if (tab == "mine" && word.isBlank()) return Follow.page("bs", after) { w, at -> page("", "@$w", at) }
+        // what its people marked as adult themselves; open for everyone
+        if (tab == "adult" && word.isBlank()) return page("home", "#nsfw", after).let { (l, n) -> l.filter { it.adult } to n }
         val more = "&limit=50" + if (after.isBlank()) "" else "&cursor=" + enc(after)
         val o = call(when {
             word.startsWith("@") -> "app.bsky.feed.getAuthorFeed?filter=posts_no_replies&actor=" + enc(word.drop(1).trim()) + more
@@ -147,6 +173,7 @@ internal object Pixiv {
     private fun works(o: JSONObject) = o.optJSONObject("thumbnails")?.optJSONArray("illust").all().mapNotNull { work(it) }
 
     suspend fun page(tab: String, word: String, after: String, adult: Boolean): Pair<List<Post>, String> {
+        if (tab == "mine" && word.isBlank()) return Follow.page("px", after) { w, at -> page("", "@$w", at, adult) }
         val nr = after.toIntOrNull() ?: 1
         return when {
             word.startsWith("@") -> {
@@ -246,6 +273,8 @@ internal class PostList {
     companion object {
         private val kept = object : LinkedHashMap<String, PostList>(8, 0.75f, true) { override fun removeEldestEntry(e: MutableMap.MutableEntry<String, PostList>?) = size > 10 }
         fun of(k: String) = kept.getOrPut(k) { PostList() }
+        /** The name behind an id, from the lists read last. */
+        fun nameOf(src: String, id: String) = Follow.of(src).firstOrNull { it.first.equals(id, true) }?.second ?: kept.values.firstNotNullOfOrNull { l -> l.posts.firstOrNull { it.src == src && it.who.equals(id, true) }?.name } ?: id
         var adult: Boolean get() = Extra.flag("posts_adult"); set(v) = Extra.set("posts_adult", v)
     }
 }

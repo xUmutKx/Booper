@@ -57,14 +57,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.booper.data.Extra
+import app.booper.data.glyph
 import app.booper.engine.Engine
 import coil.compose.AsyncImage
 import kotlinx.coroutines.launch
 
 private val Dim = Color(0xFF9A9AA0)
 /** The networks whose posts stand on a page of their own in Social: id to name. */
-internal val postNets = listOf("bs" to "Bluesky", "tw" to "X", "tb" to "Tumblr", "px" to "Pixiv")
-internal fun postMark(k: String) = when (k) { "bs" -> app.booper.R.drawable.ic_net_bluesky; "tb" -> app.booper.R.drawable.ic_net_tumblr; "px" -> app.booper.R.drawable.ic_net_pixiv; else -> app.booper.R.drawable.ic_net_x }
+internal val postNets = listOf("bs" to "Bluesky", "tw" to "X", "tb" to "Tumblr", "px" to "Pixiv", "rs" to "Reddit web")
+internal fun postMark(k: String) = when (k) { "bs" -> app.booper.R.drawable.ic_net_bluesky; "tb" -> app.booper.R.drawable.ic_net_tumblr; "px" -> app.booper.R.drawable.ic_net_pixiv; "rs" -> app.booper.data.Network.REDDIT.glyph; else -> app.booper.R.drawable.ic_net_x }
 
 private val address = Regex("https?://[^\\s<>\"]+")
 private fun linked(t: String): AnnotatedString = buildAnnotatedString {
@@ -119,8 +120,10 @@ internal fun PostsPane(src: String, tapped: Int, modifier: Modifier, gone: () ->
         confirmButton = { TextButton({ if (src == "tb") Tumblr.key = o else Extra.put("nitter", if (o.isBlank()) "" else "https://" + o.substringAfter("://").trimEnd('/')); own = null }) { Text(L("OK"), color = Color.White) } }) }
     val adult = PostList.adult
     val xAcc = if (src == "tw") socialAcc(app.booper.data.Network.TWITTER)?.id.orEmpty() else ""
-    val tabs = when (src) {
-        "bs" -> listOfNotNull(if (inside) "home" to L("Following") else null, "hot" to L("Popular"))
+    val mine = Follow.of(src)
+    val tabs = (if (mine.isNotEmpty() && src != "tb") listOf("mine" to L("My list")) else emptyList()) + when (src) {
+        "bs" -> listOfNotNull(if (inside) "home" to L("Following") else null, "hot" to L("Popular"), if (adult) "adult" to "18+" else null)
+        "rs" -> listOf("home" to L("Popular"), "all" to L("All"))
         "px" -> (if (inside) listOf("home" to L("Following"), "tips" to L("Suggested")) else emptyList()) + listOf("daily" to L("Today"), "weekly" to L("This week"), "monthly" to L("This month")) + if (inside && adult) listOf("daily_r18" to "R-18") else emptyList()
         "tb" -> listOf("blogs" to L("Blogs"), "site" to L("My feed"))
         // Nitter shows X without an account; which server does is up to the person, they come and go
@@ -131,10 +134,11 @@ internal fun PostsPane(src: String, tapped: Int, modifier: Modifier, gone: () ->
     Column(modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (word.isNotBlank()) LowChip(true, { word = ""; typed = ""; asking = false }) { Text(word, color = Color.White, fontSize = 13.sp, maxLines = 1); Icon(Icons.Outlined.Close, L("Close"), Modifier.padding(start = 4.dp).size(14.dp), tint = Color.White) }
+                if (word.isNotBlank()) LowChip(true, { word = ""; typed = ""; asking = false }) { Text(if (src == "px" && word.startsWith("@")) PostList.nameOf(src, word.drop(1)) else if (src == "rs") word.replace("@", "r/") else word, color = Color.White, fontSize = 13.sp, maxLines = 1); Icon(Icons.Outlined.Close, L("Close"), Modifier.padding(start = 4.dp).size(14.dp), tint = Color.White) }
                 tabs.forEach { (k, n) -> LowChip(tab == k && (word.isBlank() || src == "tw"), { picked = k; if (src != "tw") { word = ""; typed = "" } }) { Text(n, color = Color.White, fontSize = 13.sp) } }
-                if (src == "px" || src == "bs") LowChip(adult, { PostList.adult = !adult }) { Text("NSFW", color = Color.White, fontSize = 13.sp) }
-                if (src == "tb" && word.startsWith("@")) Tumblr.name(word).let { b -> val on = b in Tumblr.blogs; LowChip(false, { Tumblr.follow(b, !on) }) { Text(if (on) L("Remove") else L("Add"), color = Color.White, fontSize = 13.sp) } }
+                if (src == "px" || src == "bs") LowChip(adult, { PostList.adult = !adult; if (src == "px" && !adult && !inside) Toast.makeText(ctx, L("Pixiv shows R-18 only to people who are signed in."), Toast.LENGTH_LONG).show() }) { Text("NSFW", color = Color.White, fontSize = 13.sp) }
+                if (word.startsWith("@")) word.drop(1).trim().let { w -> val on = Follow.has(src, w)
+                    LowChip(on, { Follow.set(src, w, PostList.nameOf(src, w), !on) }) { Text(if (on) L("Following") else L("Follow"), color = Color.White, fontSize = 13.sp) } }
             }
             IconButton({ asking = !asking }, Modifier.size(42.dp)) { Icon(Icons.Outlined.Search, L("Search"), tint = Color.White) }
             Box {
@@ -149,7 +153,7 @@ internal fun PostsPane(src: String, tapped: Int, modifier: Modifier, gone: () ->
                     if (src == "px" && !inside) entry(L("Sign in")) { Nav.push(Screen.Link("https://accounts.pixiv.net/login?return_to=https%3A%2F%2Fwww.pixiv.net%2F&lang=en", "")) }
                     if (src == "tb") entry(L("API key")) { own = Tumblr.key }
                     if (src == "tw") entry(L("Address") + ": Nitter") { own = nitter }
-                    if (src == "tb") Tumblr.blogs.forEach { b -> entry(b) { word = "@$b" } }
+                    mine.forEach { (id, n) -> entry(n) { word = "@$id" } }
                     entry(L("Hide this page")) { Extra.set("page_$src", false); gone() }
                 }
             }
@@ -158,15 +162,28 @@ internal fun PostsPane(src: String, tapped: Int, modifier: Modifier, gone: () ->
             val focus = remember { androidx.compose.ui.focus.FocusRequester() }
             LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
             OutlinedTextField(typed, { typed = it }, Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).focusRequester(focus), singleLine = true, shape = CircleShape,
-                placeholder = { Text(if (src == "tb") L("Name of a blog, or #tag") else if (src == "bs") L("Search, or @name") else L("Search")) }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { word = typed.trim().let { if (src == "tb" && it.isNotBlank() && !it.startsWith("#")) "@" + Tumblr.name(it) else it }; asking = false }))
+                placeholder = { Text(if (src == "tb") L("Name of a blog, or #tag") else if (src == "bs") L("Search, or @name") else if (src == "tw") L("Search, or @name") else if (src == "rs") L("Search, or r/name") else L("Search")) }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { word = typed.trim().let { if (src == "tb" && it.isNotBlank() && !it.startsWith("#")) "@" + Tumblr.name(it) else if (src == "rs" && it.startsWith("r/", true)) "@" + it.drop(2).trim('/') else it }; asking = false }))
         }
-        if (src == "tw" || (src == "tb" && tab == "site" && word.isBlank())) {
-            SitePane(if (src == "tb") "https://www.tumblr.com/dashboard" else if (tab == "open") nitter + (if (word.startsWith("@")) "/" + word.drop(1) else if (word.isNotBlank()) "/search?q=" + android.net.Uri.encode(word) else "") else if (word.isNotBlank()) "https://x.com/search?q=" + android.net.Uri.encode(word) else if (tab == "explore") "https://x.com/explore" else "https://x.com/home", if (tab == "open") "" else xAcc, Modifier.weight(1f))
+        if (src == "tw" || src == "rs" || (src == "tb" && tab == "site" && word.isBlank())) {
+            fun q(t: String) = android.net.Uri.encode(t)
+            val names = mine.map { it.first }
+            // the list of this phone: with an account by X's own search, without one by Nitter, which takes several names at once
+            val open = src == "tw" && (tab == "open" || (tab == "mine" && word.isBlank() && xAcc.isEmpty()))
+            SitePane(when {
+                src == "tb" -> "https://www.tumblr.com/dashboard"
+                src == "rs" -> "https://www.reddit.com/" + if (word.startsWith("@")) "r/" + q(word.drop(1)) + "/" else if (word.isNotBlank()) "search/?q=" + q(word) else if (tab == "mine") "r/" + names.joinToString("+") { q(it) } + "/" else if (tab == "all") "r/all/" else "r/popular/"
+                open -> nitter + if (word.startsWith("@")) "/" + q(word.drop(1)) else if (word.isNotBlank()) "/search?q=" + q(word) else if (tab == "mine") "/" + names.joinToString(",") { q(it) } else ""
+                word.startsWith("@") -> "https://x.com/" + q(word.drop(1))
+                word.isNotBlank() -> "https://x.com/search?q=" + q(word)
+                tab == "mine" -> "https://x.com/search?f=live&q=" + q(names.joinToString(" OR ") { "from:$it" })
+                tab == "explore" -> "https://x.com/explore"
+                else -> "https://x.com/home"
+            }, if (src == "tw" && !open) xAcc else "", Modifier.weight(1f))
             return@Column
         }
-        val list = remember(src, tab, word, adult && src == "px", if (src == "bs") Bsky.me?.did else inside.toString(), if (src == "tb" && word.isBlank()) Tumblr.blogs.joinToString() else "") {
-            PostList.of(listOf(src, if (word.isBlank()) tab else "", word, adult && src == "px", Bsky.me?.did, inside, if (word.isBlank() && src == "tb") Tumblr.blogs.joinToString() else "").joinToString("|")) }
+        val list = remember(src, tab, word, adult && src == "px", if (src == "bs") Bsky.me?.did else inside.toString(), if (word.isBlank() && (src == "tb" || tab == "mine")) mine.joinToString { it.first } else "") {
+            PostList.of(listOf(src, if (word.isBlank()) tab else "", word, adult && src == "px", Bsky.me?.did, inside, if (word.isBlank() && (src == "tb" || tab == "mine")) mine.joinToString { it.first } else "").joinToString("|")) }
         LaunchedEffect(list) { if (list.posts.isEmpty() || System.currentTimeMillis() - list.at > 20 * 60_000L) list.load(src, tab, word, true) }
         var was by remember { mutableIntStateOf(tapped) }
         LaunchedEffect(tapped) { if (was != tapped) { was = tapped; word = ""; list.state.scrollToItem(0) } }
@@ -207,6 +224,8 @@ private fun PostView(p: Post, whole: Boolean = false, find: ((String) -> Unit)? 
                 Text(p.name, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(listOf(if (p.src == "bs") "@" + p.who else "", stamp(p.ts), if (p.by.isNotBlank()) L("shared") + ": " + p.by else "").filter { it.isNotBlank() }.joinToString(" · "), color = Dim, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+            val on = Follow.has(p.src, p.who)
+            IconButton({ Follow.set(p.src, p.who, p.name, !on) }, Modifier.size(38.dp)) { Icon(if (on) Icons.Outlined.Check else Icons.Outlined.PersonAdd, if (on) L("Following") else L("Follow"), Modifier.size(19.dp), tint = if (on) Color.White else Dim) }
         }
         if (p.text.isNotBlank()) Text(remember(p.text) { linked(p.text) }, Modifier.fillMaxWidth().clickable { full = !full }.padding(horizontal = 14.dp, vertical = 6.dp), color = Color.White, fontSize = 15.sp, lineHeight = 21.sp, maxLines = if (full) Int.MAX_VALUE else 8, overflow = TextOverflow.Ellipsis)
         fun open(i: Int) { if (covered) clear = true else Nav.push(Screen.Gallery(p.media.map { GalleryItem(it.url, it.video, link = p.link) }, i)) }

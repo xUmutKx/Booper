@@ -1,6 +1,8 @@
 package app.booper.ui
 
 import androidx.compose.material.icons.outlined.Inbox
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.ui.text.TextStyle
@@ -148,7 +150,25 @@ fun AiAllScreen() {
             }, key = { "why" + it.first.id }) { (a, why) ->
                 Text(a.name + ": " + why, Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { Nav.push(Screen.Login(a.id)) }.padding(14.dp), color = Color(0xFFFFB4B4), fontSize = 13.sp)
             }
-            items(all, key = { it.key }) { c ->
+            // one part for each assistant, closed until it is tapped; a search or a chosen assistant shows everything at once
+            val rows = ArrayList<Any>()
+            if (only.isEmpty() && find.isNullOrBlank() && ai.size > 1 && AiInbox.parts) ai.forEach { a -> val l = all.filter { it.acc.id == a.id }
+                if (l.isNotEmpty()) { rows.add(a to l); if (app.booper.data.Extra.flag("ai_open_" + a.id)) rows.addAll(l) } } else rows.addAll(all)
+            items(rows, key = { r -> if (r is AnyChat) r.key else "part" + ((r as Pair<*, *>).first as Account).id }) { r ->
+                if (r !is AnyChat) {
+                    val a = (r as Pair<*, *>).first as Account; val l = r.second as List<*>; val flag = "ai_open_" + a.id; val open = app.booper.data.Extra.flag(flag)
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable { app.booper.data.Extra.set(flag, !open) }.padding(horizontal = 14.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        NetTile(a.network, 26.dp, a.id); Spacer(Modifier.width(14.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(aiName(a.network) + if (ai.count { it.network == a.network } > 1) " · " + a.name.substringAfter("· ") else "", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (!open) Text((l.firstOrNull() as? AnyChat)?.title.orEmpty(), color = Color(0xFF9A9A9E), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Text("${l.size}", Modifier.padding(horizontal = 8.dp), color = Color(0xFF9A9A9E), fontSize = 13.sp)
+                        Icon(if (open) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null, tint = Color(0xFF9A9A9E))
+                    }
+                    return@items
+                }
+                val c: AnyChat = r
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable { c.open() }.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     NetTile(c.acc.network, 22.dp, c.acc.id); Spacer(Modifier.width(16.dp))
                     Column(Modifier.weight(1f)) {
@@ -185,6 +205,7 @@ fun AiAllScreen() {
                     }
                 }
             }
+            SwitchRow(Icons.Outlined.ExpandLess, L("One part for each assistant"), L("Off: all chats in one list, newest first"), AiInbox.parts) { v -> AiInbox.parts = v }
             SwitchRow(Icons.Outlined.Inbox, L("Show AI chats in the inbox too"), null, AiInbox.show) { v -> AiInbox.show = v }
             aiSites.forEach { n -> MenuRow(Icons.Outlined.PersonAdd, L("Add account") + ": " + aiName(n)) { settings = false; addAi(n, ctx) } }
             MenuRow(Icons.Outlined.PersonAdd, L("All accounts")) { settings = false; Nav.push(Screen.Accounts) }
