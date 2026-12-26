@@ -497,7 +497,7 @@ object Engine {
     /** Toolbar toggle in the web screen. */
     fun toggleMobile(accId: String) = main.post {
         val s = sessions[accId] ?: return@post
-        setMobile(s, !s.mobile, if (!s.mobile) s.account.network.loginUrl else s.account.network.url)
+        setMobile(s, !s.mobile, if (s.mobile) s.account.network.url else if (s.account.network == Network.TIKTOK && Store.account(accId)?.loggedIn == true) "https://www.tiktok.com/" else s.account.network.loginUrl)
     }
     fun isMobile(accId: String) = sessions[accId]?.mobile == true
     fun goLogin(accId: String) = main.post { sessions[accId]?.let { setMobile(it, it.account.network.mobileLogin, it.account.network.loginUrl) } }

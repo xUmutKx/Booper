@@ -102,16 +102,20 @@ internal fun Modifier.zoomGestures(z: ZoomState, key: Any?): Modifier = pointerI
         val speed = VelocityTracker()
         // the slight shake of a tap is not a drag: taking it would cancel the double tap that zooms out
         var moved = false
+        // from the second finger on it is a zoom until the last one is lifted, whatever pages or slides away around it
+        var pinch = false
         var way = Offset.Zero
         do {
-            val ev = awaitPointerEvent()
+            // asked before anything around or on the picture, so that a swipe cannot begin in the middle of a zoom
+            val ev = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
             val down = ev.changes.count { it.pressed }
             way += ev.calculatePan()
-            if (down >= 2 || way.getDistance() > viewConfiguration.touchSlop) moved = true
-            if (moved && (down >= 2 || z.zoom > 1.01f)) {
+            if (down >= 2) pinch = true
+            if (pinch || way.getDistance() > viewConfiguration.touchSlop) moved = true
+            if (moved && (pinch || z.zoom > 1.01f)) {
                 val mid = if (down >= 2) ev.calculateCentroid(useCurrent = false).takeIf { it != Offset.Unspecified }?.minus(Offset(size.width / 2f, size.height / 2f)) ?: Offset.Zero else Offset.Zero
-                z.move(if (down >= 2) ev.calculateZoom() else 1f, mid, ev.calculatePan(), size.width, size.height)
-                ev.changes.forEach { if (it.positionChanged()) it.consume() }
+                if (down >= 2 || z.zoom > 1.01f) z.move(if (down >= 2) ev.calculateZoom() else 1f, mid, ev.calculatePan(), size.width, size.height)
+                ev.changes.forEach { if (pinch || it.positionChanged()) it.consume() }
             }
             if (down == 1) ev.changes.firstOrNull { it.pressed }?.let { speed.addPosition(it.uptimeMillis, it.position) } else if (down > 1) speed.resetTracking()
         } while (ev.changes.any { it.pressed })

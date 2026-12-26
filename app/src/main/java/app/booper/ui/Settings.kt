@@ -1,5 +1,7 @@
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.Computer
+import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.SpaceBar
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Sell
@@ -668,6 +670,9 @@ fun WebScreen(accId: String, title: String = "") {
             }
             // the mail, for a code or a link, without leaving the page
             IconButton({ box = !box }) { Icon(Icons.Outlined.Mail, L("Mail"), tint = if (box) MaterialTheme.colorScheme.primary else androidx.compose.material3.LocalContentColor.current) }
+            // its messages exist only on the computer's page, everything else is easier to use on the phone's
+            if (acc.network == Network.TIKTOK) { var phone by remember(accId, loggedIn) { mutableStateOf(!loggedIn) }
+                IconButton({ phone = !phone; Engine.toggleMobile(accId) }) { Icon(if (phone) Icons.Outlined.Computer else Icons.Outlined.PhoneAndroid, if (phone) L("Computer page (messages)") else L("Phone page")) } }
             IconButton({ Engine.reload(accId) }) { Icon(Icons.Outlined.Refresh, null) }
         }
         if (loggedIn && title.isBlank()) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFF16C47F)).clickable { if (acc.network in aiSites) Nav.replace(aiHome(acc.network, accId)) else Nav.home() }.padding(14.dp)) {

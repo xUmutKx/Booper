@@ -46,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -57,6 +58,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.booper.R
+import app.booper.data.Extra
 import app.booper.data.Network
 import app.booper.engine.Engine
 import app.booper.engine.Safe
@@ -70,7 +72,7 @@ import java.net.URL
 import java.net.URLEncoder
 
 /**
- * Lemmy over its open API. Its posts have the same shape as Reddit's and share one feed with them.
+ * Lemmy over its open API, a page of its own in Social. It is read without an account; one is only needed for joining.
  * Communities are written "c/name@server" and people "u/name@server"; Reddit names never hold an "@".
  */
 internal object Lemmy {
@@ -82,6 +84,14 @@ internal object Lemmy {
     val accounts: List<Account> get() = list.value ?: load().also { list.value = it }
     val user: String get() = accounts.firstOrNull()?.user.orEmpty()
     val on: Boolean get() = accounts.isNotEmpty()
+    /** Its page in Social, also without an account. */
+    var shown: Boolean get() = Extra.flag("lemmy_page", true); set(v) = Extra.set("lemmy_page", v)
+    /** The server that is read without an account. */
+    var guest: String get() = Extra.text("lemmy_guest").ifBlank { "lemmy.world" }; set(v) = Extra.put("lemmy_guest", v)
+    /** What its first page shows: "Subscribed", "All" or "Local". */
+    var view: String get() = Extra.text("lemmy_view").takeIf { it.isNotBlank() && (on || it != "Subscribed") } ?: if (on) "Subscribed" else "All"; set(v) = Extra.put("lemmy_view", v)
+    /** Whose lists these are: post numbers of one server mean nothing on another. */
+    val whose: String get() = user.ifBlank { "@$guest" } + "|" + view
     private fun load(): List<Account> {
         val a = runCatching { JSONArray(sp().getString("lemmyAccounts", "[]")) }.getOrDefault(JSONArray())
         val l = (0 until a.length()).map { a.getJSONObject(it) }.map { Account(it.getString("u"), it.getString("h"), Safe.unlock(it.getString("t")), it.optBoolean("s")) }
@@ -110,7 +120,7 @@ internal object Lemmy {
 
     /** Asks the server of the account in use. */
     private fun call(method: String, path: String, body: JSONObject? = null): JSONObject {
-        val a = accounts.firstOrNull() ?: error(L("Sign in again"))
+        val a = accounts.firstOrNull() ?: return if (method == "GET") ask(method, path, body, guest, "") else error(L("This needs a Lemmy account"))
         return try { ask(method, path, body, a.host, a.token) }
         catch (e: Refused) { save(accounts.map { if (it.user == a.user) it.copy(stale = true) else it }); error("Lemmy (${a.user}): " + e.message) }
     }
@@ -131,6 +141,15 @@ internal object Lemmy {
                 "not_logged_in" -> throw Refused()
                 "email_not_verified" -> L("Confirm your e-mail address on the server first")
                 "registration_application_is_pending", "registration_application_pending", "registration_denied" -> L("This account still waits for its server's approval or e-mail check")
+                "captcha_incorrect" -> L("The letters of the picture are wrong")
+                "user_already_exists", "username_already_exists" -> L("This user name is taken")
+                "email_already_exists" -> L("There already is an account with this e-mail address")
+                "invalid_name" -> L("This user name is not allowed: only letters, digits and _")
+                "invalid_password" -> L("The password must have 10 to 60 characters")
+                "passwords_dont_match", "passwords_do_not_match" -> L("The passwords are not the same")
+                "email_required", "invalid_email", "invalid_email_address" -> L("Enter a valid e-mail address")
+                "registration_closed" -> L("This server takes no new members at the moment")
+                "registration_application_answer_required" -> L("Answer the server's question")
                 "rate_limit_error", "too_many_requests" -> L("Too many attempts. Wait a few minutes.")
                 "site_ban", "deleted" -> L("The server has closed this account")
                 "" -> cn.responseCode.toString()
@@ -169,6 +188,27 @@ internal object Lemmy {
         withContext(Dispatchers.Main) { val u = "$real@$h"; save(listOf(Account(u, h, jwt)) + accounts.filterNot { it.user.equals(u, true) }) }
     }
 
+    /** What a server asks of someone who wants to become a member. */
+    class Terms(val closed: Boolean, val mail: Boolean, val question: String, val captcha: Boolean)
+    suspend fun terms(h: String): Terms = withContext(Dispatchers.IO) {
+        val s = ask("GET", "site", null, h, "").getJSONObject("site_view").getJSONObject("local_site"); val mode = s.str("registration_mode")
+        Terms(mode.equals("closed", true), s.optBoolean("require_email_verification"), if (mode.equals("RequireApplication", true)) s.str("application_question").ifBlank { "?" } else "", s.optBoolean("captcha_enabled"))
+    }
+    /** The picture with letters, and the number it goes by; null where there is none. */
+    suspend fun letters(h: String): Pair<ByteArray, String>? = withContext(Dispatchers.IO) {
+        ask("GET", "user/get_captcha", null, h, "").optJSONObject("ok")?.let { android.util.Base64.decode(it.getString("png"), android.util.Base64.DEFAULT) to it.getString("uuid") }
+    }
+    /** Makes an account. True: signed in; false: the server first wants the address confirmed, or looks at the application. */
+    suspend fun register(h: String, name: String, mail: String, pw: String, answer: String, uuid: String, letters: String): Boolean = withContext(Dispatchers.IO) {
+        val o = ask("POST", "user/register", JSONObject().put("username", name).put("password", pw).put("password_verify", pw).put("show_nsfw", false).apply {
+            if (mail.isNotBlank()) put("email", mail); if (answer.isNotBlank()) put("answer", answer); if (uuid.isNotBlank()) put("captcha_uuid", uuid).put("captcha_answer", letters) }, h, "")
+        val jwt = o.str("jwt"); if (jwt.isBlank()) return@withContext false
+        withContext(Dispatchers.Main) { val u = "$name@$h"; save(listOf(Account(u, h, jwt)) + accounts.filterNot { it.user.equals(u, true) }) }
+        true
+    }
+    /** The server sends a link for a new password. */
+    suspend fun forgot(h: String, mail: String) { withContext(Dispatchers.IO) { ask("POST", "user/password_reset", JSONObject().put("email", mail), h, "") } }
+
     private fun full(name: String, actor: String) = name + "@" + actor.substringAfter("://").substringBefore('/')
     private fun JSONObject.str(k: String) = if (isNull(k)) "" else optString(k)
     private fun time(s: String) = runCatching { java.time.Instant.parse(if (s.endsWith("Z")) s else s + "Z").toEpochMilli() }.getOrDefault(0L)
@@ -203,7 +243,7 @@ internal object Lemmy {
                 l to if (l.isEmpty()) "" else "${nr + 1}"
             }
             else -> {
-                val o = call("GET", "post/list?limit=50&sort=$order&show_nsfw=$nsfw" + (if (word.isBlank()) "&type_=Subscribed" else "&type_=All&community_name=" + enc(word.substring(2))) + if (after.isBlank()) "" else "&page_cursor=" + enc(after))
+                val o = call("GET", "post/list?limit=50&sort=$order&show_nsfw=$nsfw" + (if (word.isBlank()) "&type_=$view" else "&type_=All&community_name=" + enc(word.substring(2))) + if (after.isBlank()) "" else "&page_cursor=" + enc(after))
                 posts(o.optJSONArray("posts")) to o.str("next_page")
             }
         }
@@ -311,7 +351,11 @@ private fun LemmyForm(again: String, back: () -> Unit, done: () -> Unit) {
             busy = false
         }
     }
-    Text(L("Its communities appear together with Reddit in Social. The password goes only to your server and is not kept."), Modifier.padding(top = 6.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    var join by remember { mutableStateOf(false) }
+    if (join) { LemmyJoin(server.ifBlank { Lemmy.guest }, { join = false }, { h, n -> server = h; name = n; join = false }, done); return }
+    var forgot by remember { mutableStateOf(false) }
+    if (forgot) LemmyForgot(Lemmy.serverOf(server, name).ifBlank { Lemmy.guest }) { forgot = false }
+    Text(L("Lemmy can be read without an account; with one you see and join your own communities. The password goes only to your server and is not kept."), Modifier.padding(top = 6.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     val shape = RoundedCornerShape(16.dp)
     // no capitals and no corrections: they would spoil names and passwords
     OutlinedTextField(name, { name = it.trim() }, Modifier.fillMaxWidth().padding(top = 12.dp), label = { Text(L("User name or e-mail")) }, singleLine = true, shape = shape,
@@ -335,7 +379,106 @@ private fun LemmyForm(again: String, back: () -> Unit, done: () -> Unit) {
     Box(Modifier.padding(top = 14.dp).fillMaxWidth().clip(shape).background(if (ready || busy) Color.White else Color(0xFF2B2B2E)).clickable(enabled = ready) { go() }.padding(15.dp), contentAlignment = Alignment.Center) {
         Text(if (busy) L("Working…") else L("Sign in"), color = if (ready || busy) Color.Black else Color.Gray, fontWeight = FontWeight.SemiBold)
     }
-    TextButton(back, Modifier.fillMaxWidth().padding(top = 4.dp)) { Text(L("Cancel")) }
+    Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+        TextButton({ join = true }) { Text(L("Create an account")) }
+        TextButton({ forgot = true }) { Text(L("Forgot password?")) }
+    }
+    TextButton(back, Modifier.fillMaxWidth()) { Text(L("Cancel")) }
+}
+
+/** A new account on a server, made here: the server's question and its picture with letters are shown as they come. */
+@Composable
+private fun LemmyJoin(first: String, back: () -> Unit, wait: (String, String) -> Unit, done: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var host by remember { mutableStateOf(first) }
+    var terms by remember { mutableStateOf<Lemmy.Terms?>(null) }
+    var pic by remember { mutableStateOf<Pair<ByteArray, String>?>(null) }
+    var turn by remember { mutableStateOf(0) }
+    var name by remember { mutableStateOf("") }
+    var mail by remember { mutableStateOf("") }
+    var pw by remember { mutableStateOf("") }
+    var show by remember { mutableStateOf(false) }
+    var answer by remember { mutableStateOf("") }
+    var letters by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var err by remember { mutableStateOf("") }
+    val h = Lemmy.serverOf(host, "")
+    androidx.compose.runtime.LaunchedEffect(h, turn) {
+        pic = null; letters = ""; if (turn == 0) terms = null
+        if (h.isBlank()) return@LaunchedEffect
+        kotlinx.coroutines.delay(if (turn == 0) 500 else 0)
+        try { val t = terms ?: Lemmy.terms(h).also { terms = it; err = "" }; if (t.captcha) pic = Lemmy.letters(h) }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: Exception) { err = L("The server does not answer") + ": " + h }
+    }
+    val t = terms
+    val ready = !busy && t != null && !t.closed && name.length >= 3 && pw.length >= 10 && (!t.mail || "@" in mail) && (t.question.isBlank() || answer.isNotBlank()) && (pic == null || letters.isNotBlank())
+    fun go() {
+        if (!ready) return
+        busy = true; err = ""
+        scope.launch {
+            try {
+                if (Lemmy.register(h, name, mail, pw, answer.trim(), pic?.second.orEmpty(), letters.trim())) { Toast.makeText(Engine.appContext(), L("Connected"), Toast.LENGTH_SHORT).show(); done() }
+                else { Toast.makeText(Engine.appContext(), L("The account was made. Confirm the e-mail you were sent; some servers also look at new accounts first. Then sign in here."), Toast.LENGTH_LONG).show(); wait(h, name) }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            // the letters are good for one try only
+            catch (e: Exception) { err = e.message ?: "Lemmy"; turn++ }
+            busy = false
+        }
+    }
+    val shape = RoundedCornerShape(16.dp); val plain = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, imeAction = ImeAction.Next)
+    @Composable fun line(v: String, label: String, kb: KeyboardOptions = plain, one: Boolean = true, set: (String) -> Unit) = OutlinedTextField(v, set, Modifier.fillMaxWidth().padding(top = 8.dp), label = { Text(label) }, singleLine = one, shape = shape, keyboardOptions = kb)
+    Text(L("Create an account"), Modifier.padding(top = 8.dp), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+    line(host, L("Server, for example lemmy.world")) { host = it.trim(); turn = 0 }
+    Row(Modifier.padding(top = 8.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Lemmy.known.forEach { k -> Text(k, Modifier.clip(CircleShape).background(if (k == h) Color.White else Color.Black).border(1.dp, Color(0xFF444444), CircleShape).clickable { host = k; turn = 0 }.padding(horizontal = 14.dp, vertical = 8.dp), fontSize = 14.sp, color = if (k == h) Color.Black else Color.White) }
+    }
+    if (t?.closed == true) Text(L("This server takes no new members at the moment"), Modifier.padding(top = 10.dp), color = MaterialTheme.colorScheme.error)
+    line(name, L("User name")) { name = it.trim() }
+    line(mail, L("E-mail") + if (t?.mail == true) "" else " (" + L("optional") + ")", plain.copy(keyboardType = KeyboardType.Email)) { mail = it.trim() }
+    OutlinedTextField(pw, { pw = it }, Modifier.fillMaxWidth().padding(top = 8.dp), label = { Text(L("Password, at least 10 characters")) }, singleLine = true, shape = shape, keyboardOptions = plain.copy(keyboardType = KeyboardType.Password),
+        visualTransformation = if (show) VisualTransformation.None else PasswordVisualTransformation(), trailingIcon = { IconButton({ show = !show }) { Icon(if (show) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, null) } })
+    if (!t?.question.isNullOrBlank()) {
+        Text(L("The server asks:"), Modifier.padding(top = 12.dp), fontWeight = FontWeight.SemiBold)
+        Text(redditText(t!!.question, MaterialTheme.colorScheme.primary), Modifier.padding(top = 4.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        line(answer, L("Your answer"), KeyboardOptions.Default, one = false) { answer = it }
+    }
+    pic?.let { p ->
+        val bmp = remember(p) { android.graphics.BitmapFactory.decodeByteArray(p.first, 0, p.first.size) }
+        if (bmp != null) Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            androidx.compose.foundation.Image(bmp.asImageBitmap(), L("Picture with letters"), Modifier.size(220.dp, 120.dp).clip(shape).background(Color.White))
+            TextButton({ turn++ }) { Text(L("Another one")) }
+        }
+        line(letters, L("The letters in the picture")) { letters = it }
+    }
+    if (err.isNotBlank()) Text(err, Modifier.padding(top = 10.dp), color = MaterialTheme.colorScheme.error)
+    Box(Modifier.padding(top = 14.dp).fillMaxWidth().clip(shape).background(if (ready || busy) Color.White else Color(0xFF2B2B2E)).clickable(enabled = ready) { go() }.padding(15.dp), contentAlignment = Alignment.Center) {
+        Text(if (busy) L("Working…") else L("Create an account"), color = if (ready || busy) Color.Black else Color.Gray, fontWeight = FontWeight.SemiBold)
+    }
+    TextButton(back, Modifier.fillMaxWidth().padding(top = 4.dp)) { Text(L("I already have an account")) }
+}
+
+/** A new password for a lost one: the server sends the link. */
+@Composable
+private fun LemmyForgot(first: String, close: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var host by remember { mutableStateOf(first) }
+    var mail by remember { mutableStateOf("") }
+    var err by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    AlertDialog(onDismissRequest = close, title = { Text(L("Forgot password?")) }, text = { Column {
+        Text(L("The server sends a link for a new password to the e-mail address of the account."), fontSize = 14.sp)
+        OutlinedTextField(host, { host = it.trim() }, Modifier.fillMaxWidth().padding(top = 8.dp), label = { Text(L("Server, for example lemmy.world")) }, singleLine = true)
+        OutlinedTextField(mail, { mail = it.trim() }, Modifier.fillMaxWidth().padding(top = 8.dp), label = { Text(L("E-mail")) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
+        if (err.isNotBlank()) Text(err, Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.error)
+    } }, confirmButton = { TextButton({
+        busy = true; err = ""
+        scope.launch {
+            try { Lemmy.forgot(Lemmy.serverOf(host, ""), mail); Toast.makeText(Engine.appContext(), L("Look into your mail for the link"), Toast.LENGTH_LONG).show(); close() }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { err = e.message ?: "Lemmy" }
+            busy = false
+        }
+    }, enabled = !busy && "@" in mail && Lemmy.serverOf(host, "").isNotBlank()) { Text(L("Send")) } }, dismissButton = { TextButton(close) { Text(L("Cancel")) } })
 }
 
 /** Subreddits, communities, Discord servers or whole pages of Social that open only with the phone's lock. */

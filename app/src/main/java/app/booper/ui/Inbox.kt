@@ -845,6 +845,13 @@ private fun BottomBar(unreadOnly: Boolean, here: String = "") {
         "settings" -> Nav.pushFrom(Screen.Settings, way)
         else -> goShortcut(id, swipeCtx) { Nav.pushFrom(it, way) }
     }
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+    // in a narrow column the last two step aside instead of all of them becoming tiny; made wider, they come back
+    val order = barOrder()
+    val room = (maxWidth.value - 16f).coerceAtLeast(1f)
+    val fit = if (room / order.size.coerceAtLeast(1) >= 40f || order.size <= 3) order.size else minOf(order.size - 2, (room / 40f).toInt()).coerceAtLeast(1)
+    val pad by androidx.compose.animation.core.animateDpAsState((room / fit.coerceAtLeast(1) / 2 - 14).coerceIn(2f, 13f).dp, label = "bar")
+    androidx.compose.runtime.CompositionLocalProvider(LocalBarPad provides pad) {
     Row(Modifier.fillMaxWidth().navigationBarsPadding().pointerInput(here) {
         sideways(onStart = { moved = 0f }, onEnd = {
             if (kotlin.math.abs(moved) > 48.dp.toPx()) go(barSwipe(if (moved < 0) "swipeL" else "swipeR"), if (moved < 0) 1 else -1)
@@ -860,7 +867,9 @@ private fun BottomBar(unreadOnly: Boolean, here: String = "") {
         if (choose) BarDialog { choose = false }
         val ctx = androidx.compose.ui.platform.LocalContext.current
         if (social) SocialSheet({ social = false }) { tab("feed", Screen.Feed) }
-        barOrder().forEach { id -> when (id) {
+        order.forEachIndexed { at, id -> androidx.compose.animation.AnimatedVisibility(at < fit,
+            enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.expandHorizontally() + androidx.compose.animation.scaleIn(),
+            exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.shrinkHorizontally() + androidx.compose.animation.scaleOut()) { when (id) {
             "filter" -> Box {
                 BarBtn(Icons.Outlined.FilterList, unreadOnly) { fm = true }
                 DropdownMenu(fm, { fm = false }, containerColor = Color.Black, shape = RoundedCornerShape(22.dp)) {
@@ -884,8 +893,9 @@ private fun BottomBar(unreadOnly: Boolean, here: String = "") {
             }
             "claude" -> Box(Modifier.clip(RoundedCornerShape(26.dp)).combinedClickable(onLongClick = { choose = true }) { goShortcut("claude", ctx) { Nav.push(it) } }.padding(horizontal = barPad(), vertical = 12.dp)) { NetBadge(app.booper.data.Network.CLAUDE_WEB, size = 28.dp) }
             "settings" -> BarBtn(Icons.Outlined.Settings, false, onLong = { goShortcut("claude", ctx) { Nav.push(it) } }) { Nav.push(Screen.Settings) }
-        } }
+        } } }
     }
+    } }
 }
 
 /** Mail and Social with the inbox's bar below them, so one is a tap away from the other. It steps aside for the keyboard. */
@@ -893,7 +903,7 @@ private fun BottomBar(unreadOnly: Boolean, here: String = "") {
 internal fun Tabbed(here: String, content: @Composable () -> Unit) {
     val typing = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
     // beside the inbox, or in a window of its own, there already is one, or none is wanted
-    val bar = !Nav.wide && !Nav.inBubble && !typing
+    val bar = !Panes.on && !Nav.wide && !Nav.inBubble && !typing
     Column(Modifier.fillMaxSize().background(Color.Black).imePadding()) {
         Box(Modifier.weight(1f).fillMaxWidth().let { if (bar) it.consumeWindowInsets(WindowInsets.navigationBars) else it }.turnsPages(here)) { content() }
         if (bar) BottomBar(Ui.filter != "all", here)
@@ -917,8 +927,9 @@ private fun BarBtn(icon: ImageVector, selected: Boolean, dashed: Boolean = false
         .combinedClickable(onLongClick = onLong, onClick = onClick).padding(horizontal = wide, vertical = 12.dp)) { Icon(icon, null, Modifier.size(28.dp)) }
 }
 /** The room beside each sign of the bar: less when there are many, so that all of them fit. */
+private val LocalBarPad = androidx.compose.runtime.compositionLocalOf { 13.dp }
 @Composable
-private fun barPad(): androidx.compose.ui.unit.Dp = ((androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp - 16f) / barOrder().size.coerceAtLeast(1) / 2 - 14).coerceIn(2f, 13f).dp
+private fun barPad(): androidx.compose.ui.unit.Dp = LocalBarPad.current
 
 fun snoozeOptions(): List<Pair<String, Long>> {
     val now = System.currentTimeMillis()

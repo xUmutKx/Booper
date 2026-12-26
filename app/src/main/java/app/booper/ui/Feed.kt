@@ -135,7 +135,7 @@ internal fun SocialSheet(close: () -> Unit, open: () -> Unit) {
         }
     }
     if (form == "gh") { val had = app.booper.engine.GitHub.accounts.size; app.booper.ui.GitAccounts { if (app.booper.engine.GitHub.on && had == 0) show("gh") else close() }; return }
-    if (form == "lemmy") { LemmyDialog { if (Lemmy.on) show("rd") else close() }; return }
+    if (form == "lemmy") { LemmyDialog { Lemmy.shown = true; if (Lemmy.on) show("lm") else close() }; return }
     val accounts by Store.accounts.collectAsState()
     val ctx = androidx.compose.ui.platform.LocalContext.current
     fun add(n: Network, page: String) {
@@ -169,7 +169,7 @@ internal fun SocialSheet(close: () -> Unit, open: () -> Unit) {
                 Text(L("Social"), Modifier.padding(start = 8.dp, bottom = 6.dp), fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
                 Net(Network.INSTAGRAM, "ig"); Net(Network.REDDIT, "rd"); Net(Network.DISCORD, "dc")
                 if (rsp().getBoolean("socialTiktok", false)) Net(Network.TIKTOK, "tt")
-                Line({ Mark(app.booper.R.drawable.ic_net_lemmy) }, "Lemmy", Lemmy.accounts.map { a -> Triple(a.user, a.user == Lemmy.user, { if (a.user == Lemmy.user && !a.stale) show("rd") else form = "lemmy" }) }) { form = "lemmy" }
+                Line({ Mark(app.booper.R.drawable.ic_net_lemmy) }, "Lemmy", if (!Lemmy.on) listOf(Triple(Lemmy.guest + " · " + L("without an account"), true, { Lemmy.shown = true; show("lm") })) else Lemmy.accounts.map { a -> Triple(a.user, a.user == Lemmy.user, { if (a.stale) form = "lemmy" else { Lemmy.use(a.user); Lemmy.shown = true; show("lm") } }) }) { form = "lemmy" }
                 Line({ Mark(app.booper.R.drawable.ic_net_github) }, "GitHub", app.booper.engine.GitHub.accounts.map { a -> Triple(a.user, a.user == app.booper.engine.GitHub.me?.user, { app.booper.engine.GitHub.use(a.user); show("gh") }) }) { form = "gh" }
             }
         }
@@ -262,6 +262,7 @@ internal suspend fun redditJoin(sub: String, on: Boolean): Boolean {
 /** Joins or leaves a subreddit. */
 @Composable
 internal fun JoinButton(sub: String, joined: Boolean) {
+    if (Lemmy.mine(sub) && !Lemmy.on) return
     val on = joinedNow[sub.removePrefix("r/").lowercase()] ?: joined
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var busy by remember(sub) { mutableStateOf(false) }
@@ -754,7 +755,7 @@ private val feedScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Sup
 private class FeedAsk(val src: String, val sort: String, val query: String, val nsfwOnly: Boolean, val suggest: Boolean, val mix: Boolean) {
     val ig = socialAcc(Network.INSTAGRAM)?.id
     val rd = redditAcc()
-    val name = if (src == "ig") "ig|$ig" else "$src|$rd|${Lemmy.user}|$sort|$nsfwOnly|${query.trim().lowercase()}" + (if (sort == "top" && rp("feedTop").isNotBlank()) "|" + rp("feedTop") else "")
+    val name = if (src == "ig") "ig|$ig" else "$src|${if (src == "lm") Lemmy.whose else rd.toString()}|$sort|$nsfwOnly|${query.trim().lowercase()}" + (if (sort == "top" && rp("feedTop").isNotBlank()) "|" + rp("feedTop") else "")
 }
 
 /**
@@ -763,7 +764,7 @@ private class FeedAsk(val src: String, val sort: String, val query: String, val 
  */
 private suspend fun fill(cache: FeedState, q: FeedAsk, reset: Boolean, quiet: Boolean = false) {
     val posts = cache.posts
-    if ((cache.loading.value && (!reset || quiet)) || (q.ig == null && q.rd == null && !Lemmy.on)) return
+    if ((cache.loading.value && (!reset || quiet)) || (q.ig == null && q.rd == null && q.src != "lm")) return
     // a new order or search replaces a load that is still running
     if (reset) cache.turn++
     val mine = cache.turn
@@ -778,7 +779,7 @@ private suspend fun fill(cache: FeedState, q: FeedAsk, reset: Boolean, quiet: Bo
         val hideSeen = app.booper.data.Prefs.v.feedHideSeen
         val wantIg = q.ig != null && q.src == "ig" && (reset || cache.igMore.value)
         val wantRd = q.rd != null && q.src == "rd" && (reset || cache.rdMore.value) && !Lemmy.mine(word)
-        val wantLm = Lemmy.on && q.src == "rd" && (reset || cache.lmMore.value) && !word.startsWith("r/", true) && (!word.startsWith("u/", true) || Lemmy.mine(word))
+        val wantLm = q.src == "lm" && (reset || cache.lmMore.value) && !word.startsWith("r/", true) && (!word.startsWith("u/", true) || Lemmy.mine(word))
         // everything is asked at the same time, so the page is there as soon as the slowest answer
         kotlinx.coroutines.coroutineScope {
             val igJob = if (wantIg) async(Dispatchers.IO) { runCatching { JSONObject(Native.igFeed(q.ig!!, if (reset) "" else cache.igNext.value)) } } else null
@@ -849,9 +850,10 @@ internal fun warmFeeds() {
     feedScope.launch {
         kotlinx.coroutines.delay(5000)
         val s = app.booper.data.Prefs.v; val sp = rsp()
-        listOf("ig", "rd").sortedByDescending { it == FeedCache.src.value }.forEach { src ->
+        listOf("ig", "rd", "lm").sortedByDescending { it == FeedCache.src.value }.forEach { src ->
             val q = FeedAsk(src, rp("redditSort").ifBlank { "best" }, "", src == "rd" && sp.getBoolean("feedNsfwOnly", false), sp.getBoolean("feedSuggest", true), s.feedNsfwMix)
-            if (if (src == "ig") q.ig == null else q.rd == null && !Lemmy.on) return@forEach
+            // a server nobody chose is not asked before its page is opened
+            if (when (src) { "ig" -> q.ig == null; "lm" -> !Lemmy.shown || !(Lemmy.on || FeedCache.src.value == "lm"); else -> q.rd == null }) return@forEach
             val c = FeedCache.of(q.name)
             if (c.at == 0L) FeedCache.restore(c)
             app.booper.engine.Engine.front.first { it > 0 }
@@ -957,8 +959,7 @@ fun FeedScreen() {
     val rd = socialAcc(Network.REDDIT)
     val s by app.booper.data.Prefs.s.collectAsState()
     val dc = socialAcc(Network.DISCORD)
-    // Reddit and Lemmy are one page: the same kind of posts
-    val talk = rd != null || Lemmy.on
+    val talk = rd != null
     var picked by FeedCache.src
     var sort by remember { mutableStateOf(rp("redditSort").ifBlank { "best" }) }
     var typed by FeedCache.typed
@@ -978,9 +979,10 @@ fun FeedScreen() {
     fun setNsfw(on: Boolean) { nsfwPicked = on; sp.edit().putBoolean("feedNsfwOnly", on).apply() }
     // one network at a time
     val tt = socialAcc(Network.TIKTOK)?.takeIf { sp.getBoolean("socialTiktok", false) }
-    val pages = listOfNotNull(if (ig != null) "ig" to Network.INSTAGRAM else null, if (talk) "rd" to Network.REDDIT else null, if (dc != null) "dc" to Network.DISCORD else null, if (app.booper.engine.GitHub.on) "gh" to null else null, if (tt != null) "tt" to Network.TIKTOK else null, "fo" to null)
+    val pages = listOfNotNull(if (ig != null) "ig" to Network.INSTAGRAM else null, if (talk) "rd" to Network.REDDIT else null, if (Lemmy.shown) "lm" to null else null, if (dc != null) "dc" to Network.DISCORD else null, if (app.booper.engine.GitHub.on) "gh" to null else null, if (tt != null) "tt" to Network.TIKTOK else null, "fo" to null)
     val src = pages.firstOrNull { it.first == picked }?.first ?: pages.firstOrNull()?.first ?: "ig"
     val nsfwOnly = nsfwPicked && src == "rd"
+    val board = src == "rd" || src == "lm"
     fun pick(k: String) { picked = k; rsp().edit().putString("feedSrc", k).apply() }
     // posts from subreddits you do not follow, mixed in like on Reddit's own home page
     var suggest by remember { mutableStateOf(sp.getBoolean("feedSuggest", true)) }
@@ -1000,7 +1002,7 @@ fun FeedScreen() {
     var words by remember(query) { mutableStateOf("") }
     var seek by remember(query) { mutableStateOf("") }
     val find = if (flairOn.isBlank()) words else "flair:" + flairOn + if (words.isBlank()) "" else BOTH + words
-    val ask = remember(src, ig?.id, rd?.id, Lemmy.user, sort, subSort, find, top, nsfwOnly, query, suggest, s.feedNsfwMix) {
+    val ask = remember(src, ig?.id, rd?.id, Lemmy.whose, sort, subSort, find, top, nsfwOnly, query, suggest, s.feedNsfwMix) {
         FeedAsk(src, if (inR) subSort else sort, if (inR && find.isNotBlank()) query.trim() + " " + find else query, nsfwOnly, suggest, s.feedNsfwMix) }
     val key = ask.name
     val cache = remember(key) { FeedCache.of(key) }
@@ -1015,14 +1017,14 @@ fun FeedScreen() {
         val to = cache; val what = ask
         try { feedScope.async { fill(to, what, reset, quiet) }.await() } finally { if (reset && !quiet) refreshing = false }
     }
-    fun more() = when (src) { "ig" -> igMore; "rd" -> (rdMore && rd != null) || (lmMore && Lemmy.on); else -> false }
+    fun more() = when (src) { "ig" -> igMore; "rd" -> rdMore && rd != null; "lm" -> lmMore; else -> false }
     // a person or a subreddit opened on purpose shows all it has; a person's page leaves nothing out, not even by the word filter
     val asked = query.trim().removePrefix("/")
     val person = asked.startsWith("u/", true)
     val sub = asked.startsWith("r/", true) || asked.startsWith("c/", true)
     val opened = person || sub
-    fun fits(p: FeedPost) = (opened || if (nsfwOnly) p.nsfw else s.feedNsfwMix || !p.nsfw) && ((if (p.net == Network.INSTAGRAM) igSuggest else suggest) || !p.suggested) && (person || !RedditFilter.hides(p)) && (opened || src != "rd" || !Places.closed(p.user)) &&
-        when (src) { "ig" -> p.net == Network.INSTAGRAM; "rd" -> p.net == Network.REDDIT; else -> true } &&
+    fun fits(p: FeedPost) = (opened || if (nsfwOnly) p.nsfw else s.feedNsfwMix || !p.nsfw) && ((if (p.net == Network.INSTAGRAM) igSuggest else suggest) || !p.suggested) && (person || !RedditFilter.hides(p)) && (opened || !board || !Places.closed(p.user)) &&
+        when (src) { "ig" -> p.net == Network.INSTAGRAM; "rd" -> p.net == Network.REDDIT && p.lemmy == 0L; "lm" -> p.lemmy != 0L; else -> true } &&
         when (kind) { "pic" -> p.media.any { !it.video }; "video" -> p.media.any { it.video }; "text" -> p.media.isEmpty(); else -> true }
     fun visible(p: FeedPost) = p.id !in cache.hiddenSeen.value && fits(p)
     LaunchedEffect(key) {
@@ -1097,7 +1099,7 @@ fun FeedScreen() {
     androidx.activity.compose.BackHandler(searching || query.isNotBlank()) { typed = ""; query = ""; searching = false }
     // in an opened subreddit the search is left first, then the subreddit
     androidx.activity.compose.BackHandler(inR && find.isNotBlank()) { flairOn = ""; words = ""; seek = "" }
-    val bar = sub && src == "rd" && !savedOpen && !app.booper.data.Extra.flag("reddit_web")
+    val bar = sub && board && !savedOpen && (src == "lm" || !app.booper.data.Extra.flag("reddit_web"))
     // the page's own beginning; from there, its first post
     fun goHome() {
         val away = query.isNotBlank() || searching || savedOpen
@@ -1115,20 +1117,21 @@ fun FeedScreen() {
         if (bar) SubBar(asked, posts.firstOrNull { it.user.equals(asked, true) }?.joined ?: (subName in keptSubs()), seek, { seek = it; if (it.isBlank()) words = "" }, { if (inR) words = it else if (it.isNotBlank()) { typed = it; query = it } },
             { typed = ""; query = ""; searching = true }, { typed = ""; query = ""; searching = false }, { settings = true })
         else Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
             pages.forEach { (k, n) ->
                 Box(Modifier.padding(end = 6.dp).size(44.dp).clip(CircleShape)
                     // held: the whole page gets a lock, or loses it
-                    .combinedClickable(onLongClick = { Places.flip("page:$k") }) { if (src != k) Places.enter("page:$k") { query = ""; typed = ""; searching = false; pick(k) } else if (k == "rd" || k == "ig") goHome() else FeedCache.home.intValue++ }, contentAlignment = Alignment.Center) {
-                    val mark = if (k == "rd" && rd == null) app.booper.R.drawable.ic_net_lemmy else n?.glyph ?: app.booper.R.drawable.ic_net_github
+                    .combinedClickable(onLongClick = { Places.flip("page:$k") }) { if (src != k) Places.enter("page:$k") { query = ""; typed = ""; searching = false; pick(k) } else if (k == "rd" || k == "lm" || k == "ig") goHome() else FeedCache.home.intValue++ }, contentAlignment = Alignment.Center) {
+                    val mark = if (k == "lm") app.booper.R.drawable.ic_net_lemmy else n?.glyph ?: app.booper.R.drawable.ic_net_github
                     if (k == "fo") Icon(Icons.Outlined.Forum, L("Forums"), Modifier.size(26.dp).graphicsLayer { alpha = if (src == k) 1f else 0.45f }, tint = Color.White)
-                    else Icon(androidx.compose.ui.res.painterResource(mark), if (k == "rd" && rd == null) "Lemmy" else n?.title ?: "GitHub", Modifier.size(26.dp).graphicsLayer { alpha = if (src == k) 1f else 0.45f }, tint = Color.White)
+                    else Icon(androidx.compose.ui.res.painterResource(mark), if (k == "lm") "Lemmy" else n?.title ?: "GitHub", Modifier.size(26.dp).graphicsLayer { alpha = if (src == k) 1f else 0.45f }, tint = Color.White)
                     if (Places.locked("page:$k")) Icon(Icons.Outlined.Lock, L("Locked"), Modifier.align(Alignment.BottomEnd).padding(2.dp).size(14.dp).clip(CircleShape).background(Color.Black), tint = Color.White)
                 }
             }
             Box(Modifier.size(44.dp).clip(CircleShape).clickable { adding = true }, contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Add, L("Add account"), Modifier.graphicsLayer { alpha = 0.7f }) }
-            Box(Modifier.weight(1f))
+            }
             if ((src == "ig" && ig != null) || (src == "rd" && rd != null)) IconButton({ savedOpen = !savedOpen }) { Icon(if (savedOpen) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder, L("Bookmarks")) }
-            if (src != "dc" && src != "gh" && src != "fo" && (talk || ig != null)) IconButton({
+            if (src != "dc" && src != "gh" && src != "fo" && (talk || ig != null || src == "lm")) IconButton({
                 searching = !searching
                 if (!searching) { typed = ""; query = "" } else scope.launch { cache.list.scrollToItem(0) }
             }) { Icon(if (searching) Icons.Outlined.Close else Icons.Outlined.Search, L("Search")) }
@@ -1142,23 +1145,23 @@ fun FeedScreen() {
         if (redditDlg) RedditKeyDialog { redditDlg = false; if (it) { rToken = ""; mySubs = null; scope.launch { load(true) } } }
         if (settings) FeedSettings({ settings = false }) {
             if (src == "ig") SwitchRow(Icons.Outlined.AutoAwesome, L("Suggested posts (Explore)"), null, igSuggest) { igSuggest = it; sp.edit().putBoolean("igSuggest", it).apply() }
-            if (talk && src == "rd") {
-                SwitchRow(Icons.Outlined.NoAdultContent, L("Only NSFW"), L("Reddit shows only the NSFW subreddits you joined"), nsfwPicked) { revealed.clear(); setNsfw(it) }
+            if (board) {
+                if (src == "rd") SwitchRow(Icons.Outlined.NoAdultContent, L("Only NSFW"), L("Reddit shows only the NSFW subreddits you joined"), nsfwPicked) { revealed.clear(); setNsfw(it) }
                 SwitchRow(Icons.Outlined.BlurOn, L("Blur NSFW"), null, blur) { blur = it; revealed.clear(); sp.edit().putBoolean("feedBlur", it).apply() }
                 SwitchRow(Icons.Outlined.Visibility, L("Show spoilers"), null, spoilers) { spoilers = it; revealed.clear(); sp.edit().putBoolean("feedSpoilers", it).apply() }
                 SwitchRow(Icons.Outlined.NoAdultContent, L("NSFW in the normal feed"), null, s.feedNsfwMix) { v -> app.booper.data.Prefs.update { it.copy(feedNsfwMix = v) } }
-                SwitchRow(Icons.Outlined.AutoAwesome, L("Suggested posts"), null, suggest) { suggest = it; sp.edit().putBoolean("feedSuggest", it).apply(); if (it) scope.launch { load(true) } }
+                if (src == "rd") SwitchRow(Icons.Outlined.AutoAwesome, L("Suggested posts"), null, suggest) { suggest = it; sp.edit().putBoolean("feedSuggest", it).apply(); if (it) scope.launch { load(true) } }
             }
             if (sub) MenuRow(if (Places.locked(asked)) Icons.Outlined.Lock else Icons.Outlined.LockOpen, (if (Places.locked(asked)) L("Unlock") else L("Lock")) + " " + asked) { settings = false; Places.flip(asked) }
             Header(L("Kind of posts"))
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("" to L("All"), "pic" to L("Photos"), "video" to L("Videos"), "text" to L("Only text")).forEach { (k, name) ->
-                    if (k != "text" || src == "rd") FilterChip(kind == k, { kind = k; rsp().edit().putString("feedKind", k).apply() }, { Text(name) }, colors = orange)
+                    if (k != "text" || board) FilterChip(kind == k, { kind = k; rsp().edit().putString("feedKind", k).apply() }, { Text(name) }, colors = orange)
                 }
             }
             SwitchRow(Icons.Outlined.VisibilityOff, L("Don't show seen posts again"), null, s.feedHideSeen) { v -> app.booper.data.Prefs.update { it.copy(feedHideSeen = v) }; cache.hiddenSeen.value = if (v) SeenPosts.all() else emptySet() }
-            if (talk && src == "rd") {
-                Header(L("Reddit order"))
+            if (board) {
+                Header(if (src == "lm") L("Order") else L("Reddit order"))
                 Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("best" to "Best", "hot" to "Hot", "new" to "New", "top" to "Top", "rising" to "Rising").forEach { (k, name) ->
                         FilterChip(sort == k, { sort = k; rsp().edit().putString("redditSort", k).apply() }, { Text(name) }, colors = orange)
@@ -1171,15 +1174,30 @@ fun FeedScreen() {
                 }
                 MenuRow(Icons.Outlined.Block, L("Reddit filter"), sub = L("Blocked words and people; opens with your lock")) { settings = false; Nav.auth(L("Reddit filter")) { Nav.push(Screen.RedditFilter) } }
             }
-            // several Lemmy accounts: one tap changes between them
-            if (src == "rd" && Lemmy.accounts.size > 1) {
+            if (src == "lm") {
                 Header("Lemmy")
-                Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // several accounts: one tap changes between them
+                if (Lemmy.accounts.size > 1) Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Lemmy.accounts.sortedBy { it.user }.forEach { a -> FilterChip(a.user == Lemmy.user, { Lemmy.use(a.user) }, { Text(a.user) }, colors = orange) }
                 }
+                Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("Subscribed" to L("My communities"), "All" to L("Everything"), "Local" to L("Only this server")).forEach { (k, name) -> if (k != "Subscribed" || Lemmy.on) FilterChip(Lemmy.view == k, { Lemmy.view = k }, { Text(name) }, colors = orange) }
+                }
+                if (!Lemmy.on) {
+                    var own by remember { mutableStateOf("") }
+                    Text(L("Server read without an account"), Modifier.padding(start = 26.dp, top = 8.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        (listOf(Lemmy.guest) + (Lemmy.known - Lemmy.guest)).forEach { h -> FilterChip(h == Lemmy.guest, { Lemmy.guest = h }, { Text(h) }, colors = orange) }
+                    }
+                    val typedHost = Lemmy.serverOf(own, "")
+                    androidx.compose.material3.OutlinedTextField(own, { own = it.trim() }, Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp), singleLine = true, shape = CircleShape, placeholder = { Text(L("Another server")) },
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(autoCorrectEnabled = false, keyboardType = androidx.compose.ui.text.input.KeyboardType.Uri, imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { if (typedHost.isNotBlank()) { Lemmy.guest = typedHost; own = "" } }))
+                }
+                MenuRow(androidx.compose.ui.graphics.vector.ImageVector.vectorResource(app.booper.R.drawable.ic_net_lemmy), if (Lemmy.on) L("Accounts") else L("Sign in or create an account"), sub = Lemmy.user.ifBlank { L("Not needed for reading") }) { settings = false; lemmyDlg = true }
             }
+            if (board || src == "ig") SwitchRow(androidx.compose.ui.graphics.vector.ImageVector.vectorResource(app.booper.R.drawable.ic_net_lemmy), L("Lemmy page in Social"), null, Lemmy.shown) { Lemmy.shown = it }
             if (src == "rd") {
-            MenuRow(androidx.compose.ui.graphics.vector.ImageVector.vectorResource(app.booper.R.drawable.ic_net_lemmy), "Lemmy", sub = Lemmy.user.ifBlank { L("Sign in; its posts appear together with Reddit") }) { settings = false; lemmyDlg = true }
             MenuRow(Icons.Outlined.Key, "Reddit API") { settings = false; redditDlg = true }
             SwitchRow(Icons.Outlined.Public, L("Reddit as a web page"), L("Works without an account; the source is chosen at the top of it"), app.booper.data.Extra.flag("reddit_web")) { app.booper.data.Extra.set("reddit_web", it) }
             MenuRow(Icons.Outlined.Public, L("My subreddits and other viewers")) { settings = false; Nav.push(Screen.Look()) }
@@ -1202,12 +1220,12 @@ fun FeedScreen() {
         if (src == "rd" && app.booper.data.Extra.flag("reddit_web")) { LookPane(if (query.isBlank()) "" else "r/" + query.removePrefix("/").removePrefix("r/"), Modifier.weight(1f).fillMaxWidth(), null); return@Column }
         if (src == "tt" && tt != null) { AccountChips(Network.TIKTOK); androidx.compose.runtime.key(tt.id, tapped) { TikTokPane(tt.id, Modifier.weight(1f)) }; return@Column }
         if (src == "dc" && dc != null) { AccountChips(Network.DISCORD); androidx.compose.runtime.key(dc.id, tapped) { DiscordPane(dc.id, Modifier.weight(1f)) }; return@Column }
-        if (query.isBlank() && !searching) AccountChips(if (src == "ig") Network.INSTAGRAM else Network.REDDIT)
+        if (query.isBlank() && !searching && src != "lm") AccountChips(if (src == "ig") Network.INSTAGRAM else Network.REDDIT)
         if (err.isNotBlank()) Text(err, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
         // over another connection a list that failed is asked for again by itself
         val net by netTurn.collectAsState()
         var netWas by remember { mutableStateOf(net) }
-        LaunchedEffect(net) { if (net != netWas) { netWas = net; if (src == "rd" && (err.isNotBlank() || posts.isEmpty())) { kotlinx.coroutines.delay(1500); load(true) } } }
+        LaunchedEffect(net) { if (net != netWas) { netWas = net; if (board && (err.isNotBlank() || posts.isEmpty())) { kotlinx.coroutines.delay(1500); load(true) } } }
         if (src == "rd" && redditAcc() != null && !loading && (err.isNotBlank() || posts.isEmpty())) {
             var page by remember { mutableStateOf(false) }
             var signIn by remember { mutableStateOf(false) }
@@ -1222,18 +1240,18 @@ fun FeedScreen() {
             if (page) RedditPage(signIn) { page = false; plainOff = 0L; scope.launch { load(true) } }
         }
         // what is typed looks for accounts on Instagram and for subreddits, people and posts on Reddit, whichever is chosen above
-        val goTo = { q: String -> val open = { query = q; typed = q; if (q.isNotBlank() && src == "ig" && talk) pick("rd") }
+        val goTo = { q: String -> val open = { query = q; typed = q; if (q.isNotBlank()) { val w = q.trim().removePrefix("/"); if (Lemmy.mine(w)) { if (src != "lm") { Lemmy.shown = true; pick("lm") } } else if (talk && (src == "ig" || (src == "lm" && w.startsWith("r/", true)))) pick("rd") } }
             // a locked subreddit or community asks for the lock
             if (Places.closed(q.trim().removePrefix("/"))) Places.enter(q.trim().removePrefix("/")) { open() } else open() }
         if (!bar && (searching || query.isNotBlank())) {
             val focus = remember { androidx.compose.ui.focus.FocusRequester() }
             LaunchedEffect(Unit) { if (query.isBlank()) runCatching { focus.requestFocus() } }
             androidx.compose.material3.OutlinedTextField(typed, { typed = it; if (it.isBlank()) query = "" }, Modifier.fillMaxWidth().padding(horizontal = 12.dp).focusRequester(focus), singleLine = true, shape = CircleShape,
-                placeholder = { Text(if (src == "ig") L("Search Instagram accounts") else L("Search, or r/subreddit")) },
+                placeholder = { Text(if (src == "ig") L("Search Instagram accounts") else if (src == "lm") L("Search, or c/community") else L("Search, or r/subreddit")) },
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
                 keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { if (src != "ig") goTo(typed.trim()) }))
             if (typed.isNotBlank() && typed.trim() != query) {
-                SearchResults(typed.trim(), if (src == "ig") ig?.id else null, src != "ig" && rd != null, src != "ig" && Lemmy.on, Modifier.weight(1f).navigationBarsPadding(), goTo)
+                SearchResults(typed.trim(), if (src == "ig") ig?.id else null, src == "rd" && rd != null, src == "lm", Modifier.weight(1f).navigationBarsPadding(), goTo)
                 return@Column
             }
         }
