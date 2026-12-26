@@ -1,5 +1,7 @@
 package app.booper.ui
 
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.input.pointer.pointerInput
@@ -1043,16 +1045,60 @@ private fun stepIcon(tool: String) = when (tool) { "Bash" -> Icons.Outlined.Term
 @Composable
 private fun Counts(p: Int, m: Int) { if (p > 0) Text("+$p", color = Plus, fontSize = 13.sp); if (m > 0) { Spacer(Modifier.width(6.dp)); Text("−$m", color = Minus, fontSize = 13.sp) } }
 
+/** What is long stays in a box of its own height and is moved inside it; a bar at the side shows where one is. */
 @Composable
-internal fun DiffView(lines: List<String>, most: Int = 60) {
-    var all by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color.Black).border(1.dp, Line, RoundedCornerShape(12.dp)).padding(vertical = 6.dp)) {
-        Column(Modifier.horizontalScroll(rememberScrollState())) {
-            (if (all) lines else lines.take(most)).forEach { l ->
-                val c = l.firstOrNull()
-                Text(l.ifEmpty { " " }, Modifier.widthIn(min = 360.dp).background(when (c) { '+' -> Color(0xFF0B2A15); '-' -> Color(0xFF2E0E13); else -> Color.Transparent }).padding(horizontal = 12.dp), color = when (c) { '+' -> Color(0xFF9BE8B0); '-' -> Color(0xFFFFAAB4); '@' -> Blue; else -> Color(0xFFB8B8BC) }, fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, lineHeight = 17.sp, softWrap = false)
+private fun Boxed(most: Int, content: @Composable ColumnScope.() -> Unit) {
+    val at = rememberScrollState()
+    Column(Modifier.fillMaxWidth().heightIn(max = most.dp).drawWithContent {
+        drawContent()
+        if (at.maxValue in 1 until Int.MAX_VALUE) {
+            val all = size.height + at.maxValue; val h = (size.height * size.height / all).coerceAtLeast(28.dp.toPx())
+            val y = (size.height - h) * at.value / at.maxValue
+            drawRoundRect(Color(0xFF8A8A90), androidx.compose.ui.geometry.Offset(size.width - 4.dp.toPx(), y), androidx.compose.ui.geometry.Size(4.dp.toPx(), h), androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()))
+        }
+    }.verticalScroll(at).padding(end = 8.dp), content = content)
+}
+
+/** The files these steps changed, each with what was added and taken out; folded away, and so is every file in it. */
+@Composable
+private fun Edited(id: String, edits: List<ClaudeStep>) {
+    var open by rememberSaveable(id + "edited") { mutableStateOf(false) }
+    var shown by rememberSaveable(id + "file") { mutableStateOf("") }
+    val files = edits.groupBy { it.file }
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(16.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(16.dp)).animateContentSize()) {
+        Row(Modifier.fillMaxWidth().clickable { open = !open }.padding(horizontal = 14.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(L("Edited %d files").format(files.size), Modifier.weight(1f), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Counts(edits.sumOf { it.plus }, edits.sumOf { it.minus }); Spacer(Modifier.width(6.dp))
+            Icon(if (open) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null, Modifier.size(18.dp), tint = Dim)
+        }
+        if (open) Boxed(360) {
+            files.forEach { (path, l) ->
+                Row(Modifier.fillMaxWidth().clickable { shown = if (shown == path) "" else path }.padding(horizontal = 14.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(path.substringAfterLast('/'), Modifier.weight(1f), color = Color(0xFFD5D5D8), fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis); Spacer(Modifier.width(8.dp))
+                    Counts(l.sumOf { it.plus }, l.sumOf { it.minus })
+                }
+                if (shown == path) Column(Modifier.padding(horizontal = 10.dp).padding(bottom = 8.dp)) {
+                    Text(path, color = Dim, fontSize = 12.sp, modifier = Modifier.padding(bottom = 4.dp))
+                    DiffView(l.flatMapIndexed { i, x -> (if (i > 0) listOf("@@") else emptyList()) + x.diff }, 600, 300)
+                }
             }
         }
+    }
+}
+
+@Composable
+internal fun DiffView(lines: List<String>, most: Int = 60, tall: Int = 0) {
+    var all by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color.Black).border(1.dp, Line, RoundedCornerShape(12.dp)).padding(vertical = 6.dp)) {
+        val rows: @Composable ColumnScope.() -> Unit = {
+        Column(Modifier.horizontalScroll(rememberScrollState())) {
+                    (if (all) lines else lines.take(most)).forEach { l ->
+                        val c = l.firstOrNull()
+                        Text(l.ifEmpty { " " }, Modifier.widthIn(min = 360.dp).background(when (c) { '+' -> Color(0xFF0B2A15); '-' -> Color(0xFF2E0E13); else -> Color.Transparent }).padding(horizontal = 12.dp), color = when (c) { '+' -> Color(0xFF9BE8B0); '-' -> Color(0xFFFFAAB4); '@' -> Blue; else -> Color(0xFFB8B8BC) }, fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, lineHeight = 17.sp, softWrap = false)
+                    }
+                }
+        }
+        if (tall > 0) Boxed(tall, rows) else Column(content = rows)
         if (!all && lines.size > most) TextButton({ all = true }) { Text(L("Show more") + " (${lines.size - most})", color = Dim) }
     }
 }
@@ -1071,7 +1117,7 @@ private fun StepView(s: ClaudeStep, live: Boolean) {
         if (open) Column(Modifier.padding(start = 26.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (s.file.isNotBlank()) androidx.compose.foundation.text.selection.SelectionContainer { Text(s.file, color = Dim, fontSize = 12.5.sp) }
             if (all && s.diff.isNotEmpty() && s.input.isNotBlank()) CodeBlock(s.input, s.tool)
-            if (s.diff.isNotEmpty()) DiffView(s.diff) else if (s.input.isNotBlank()) CodeBlock(s.input, s.tool)
+            if (s.diff.isNotEmpty()) DiffView(s.diff, 600, 300) else if (s.input.isNotBlank()) CodeBlock(s.input, s.tool)
             if (s.output.isNotBlank() && s.diff.isEmpty()) CodeBlock(s.output, L("Result"))
         }
     }
@@ -1112,8 +1158,10 @@ private fun WorkView(w: ClaudeItem.Work, live: Boolean) {
             Text(what, Modifier.weight(1f, false), color = Dim, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis); Spacer(Modifier.width(8.dp)); Counts(p, m)
             Icon(if (open) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null, Modifier.size(18.dp), tint = Dim)
         }
+        val edits = w.steps.filter { it.diff.isNotEmpty() && !it.failed && it.file.isNotBlank() }
         if (open && files) w.steps.map { it.file }.filter { it.isNotBlank() }.distinct().forEach { Text(it, Modifier.padding(start = 26.dp, bottom = 2.dp), color = Dim, fontSize = 12.5.sp) }
-        if (open) w.steps.forEach { StepView(it, live) } else if (live) w.steps.lastOrNull { !it.done }?.let { StepView(it, true) }
+        if (open) Boxed(420) { w.steps.forEach { StepView(it, live) } } else if (live) w.steps.lastOrNull { !it.done }?.let { StepView(it, true) }
+        if (edits.isNotEmpty()) Edited(w.id, edits)
     }
 }
 

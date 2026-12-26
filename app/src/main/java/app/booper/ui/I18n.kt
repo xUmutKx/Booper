@@ -781,6 +781,7 @@ private val TR: Map<String, String> = hashMapOf(
     "Overview" to "Genel",
     "Running now" to "Şu an çalışanlar",
     "Nothing is being built" to "Çalışan derleme yok",
+    "Edited %d files" to "%d dosya değişti",
     "Votes" to "Oylar",
     "Votes are anonymous" to "Oylar gizli",
     "Color by sender" to "Gönderene göre renk",
