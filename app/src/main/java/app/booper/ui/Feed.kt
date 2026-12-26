@@ -262,8 +262,7 @@ internal suspend fun redditJoin(sub: String, on: Boolean): Boolean {
 /** Joins or leaves a subreddit. */
 @Composable
 internal fun JoinButton(sub: String, joined: Boolean) {
-    if (Lemmy.mine(sub) && !Lemmy.on) return
-    val on = joinedNow[sub.removePrefix("r/").lowercase()] ?: joined
+    val on = if (Lemmy.mine(sub) && !Lemmy.on) Lemmy.joined(sub) else joinedNow[sub.removePrefix("r/").lowercase()] ?: joined
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var busy by remember(sub) { mutableStateOf(false) }
     Text(if (busy) "…" else if (on) L("Joined") else L("Join"), Modifier.padding(end = 8.dp).clip(CircleShape).background(if (on) Color.Black else Color.White).border(1.dp, Color.White.copy(alpha = 0.5f), CircleShape)
@@ -432,6 +431,8 @@ private suspend fun webAll(paths: List<String>): List<String?> = withContext(Dis
     out.toList()
 }
 
+/** There is somebody Reddit would know: a signed-in page, or an own key. */
+internal suspend fun redditSigned() = "reddit_session" in redditCookie() || (rp("redditId").isNotBlank() && (rp("redditRefresh").isNotBlank() || rp("redditPass").isNotBlank()))
 /** One Reddit JSON page: the web session first when there is one (it shows what the site shows), else the official API. */
 internal suspend fun redditGet(path: String): String {
     val session = "reddit_session" in redditCookie()
@@ -443,6 +444,8 @@ internal suspend fun redditGet(path: String): String {
         RedditWeb.get(path)?.let { return it }
         if (!session || RedditWeb.lost.isNotEmpty()) error(RedditWeb.lost.ifEmpty { L("Reddit did not answer") })
     }
+    // asked by the site's own page: Reddit refuses less there
+    if (session && !RedditWeb.knows(path)) RedditWeb.raw(path)?.let { return it }
     if (session) runCatching { val t = webJson("https://old.reddit.com/$path"); if (t.startsWith("[") || "\"data\"" in t) return t }
     return withContext(Dispatchers.IO) {
         val tok = redditToken()
@@ -454,6 +457,7 @@ internal suspend fun redditGet(path: String): String {
             else { setRequestProperty("Cookie", "$c; over18=1"); setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14; SM-S911B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36") }
             setRequestProperty("Accept", "application/json")
         }
+        if (session && (cn.responseCode == 403 || cn.responseCode == 429)) error(L("Reddit does not let Booper read this at the moment."))
         if (cn.responseCode != 200) error("Reddit " + cn.responseCode + if (tok == null) " – " + L("set a Reddit API key (gear icon)") else "")
         cn.inputStream.bufferedReader().readText()
     }
@@ -575,6 +579,7 @@ private const val BOTH = "\u0001"
 /** The order a subreddit opens with: where one is a member what was chosen there last, else (and the first time) the best of all time. */
 private fun orderOf(name: String): String {
     val member = joinedNow[name] ?: (name in (mySubs?.second ?: keptSubs()))
+    if (name.startsWith("c/")) return rsp().getString("subOrder:$name", null) ?: "hot"
     return (if (member) rsp().getString("subOrder:$name", null) else null) ?: "top:all"
 }
 
@@ -737,6 +742,11 @@ internal class FeedState(val name: String) {
     val loading = mutableStateOf(false)
     val err = mutableStateOf("")
     var turn = 0
+    /** Seen before and left out here: shown when asked for, once nothing new is left. */
+    val spare = ArrayList<FeedPost>()
+    /** Nothing new was found: it is not looked for again until then. */
+    var restUntil = 0L
+    val caught = mutableStateOf(false)
     val list = androidx.compose.foundation.lazy.LazyListState()
     /** When the first page came; 0 when there is nothing yet. */
     var at = 0L
@@ -828,6 +838,8 @@ private suspend fun fill(cache: FeedState, q: FeedAsk, reset: Boolean, quiet: Bo
         val have = posts.mapTo(HashSet()) { it.id }
         // one that was seen meanwhile in another list or order does not come back in this one
         val new = page.filter { it.id !in old && have.add(it.id) }
+        if (reset) { cache.restUntil = 0L; cache.caught.value = false; if (!quiet) cache.spare.clear() }
+        if (cache.spare.size < 150) { val kept = cache.spare.mapTo(HashSet()) { it.id }; cache.spare.addAll(page.filter { it.id in old && it.id !in have && kept.add(it.id) }) }
         if (reset && quiet) {
             // right below what is on the screen, so nothing moves under the finger
             val on = cache.list.layoutInfo.visibleItemsInfo.mapNotNullTo(HashSet()) { it.key as? String }
@@ -996,14 +1008,16 @@ fun FeedScreen() {
     var top by remember { mutableStateOf(rp("feedTop")) }
     // an opened subreddit has an order of its own, and can be searched by words or by flair
     val inR = src == "rd" && query.trim().removePrefix("/").startsWith("r/", true)
-    val subName = if (inR) query.trim().removePrefix("/").substring(2).trim('/').lowercase() else ""
+    val inC = src == "lm" && query.trim().removePrefix("/").startsWith("c/", true)
+    val inside = inR || inC
+    val subName = if (inC) query.trim().removePrefix("/").lowercase() else if (inR) query.trim().removePrefix("/").substring(2).trim('/').lowercase() else ""
     var subSort by remember(subName) { mutableStateOf(orderOf(subName)) }
     var flairOn by remember(query) { mutableStateOf("") }
     var words by remember(query) { mutableStateOf("") }
     var seek by remember(query) { mutableStateOf("") }
     val find = if (flairOn.isBlank()) words else "flair:" + flairOn + if (words.isBlank()) "" else BOTH + words
     val ask = remember(src, ig?.id, rd?.id, Lemmy.whose, sort, subSort, find, top, nsfwOnly, query, suggest, s.feedNsfwMix) {
-        FeedAsk(src, if (inR) subSort else sort, if (inR && find.isNotBlank()) query.trim() + " " + find else query, nsfwOnly, suggest, s.feedNsfwMix) }
+        FeedAsk(src, if (inside) subSort else sort, if (inside && find.isNotBlank()) query.trim() + " " + find else query, nsfwOnly, suggest, s.feedNsfwMix) }
     val key = ask.name
     val cache = remember(key) { FeedCache.of(key) }
     val posts = cache.posts
@@ -1070,19 +1084,22 @@ fun FeedScreen() {
     LaunchedEffect(state, key, src, suggest, s.feedNsfwMix, kind) {
         snapshotFlow { (state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) to state.layoutInfo.totalItemsCount }.collect { (at, total) ->
             // well before the end, so the end is not reached
-            if (at < total - 40) return@collect
+            if (at < total - 40 || System.currentTimeMillis() < cache.restUntil) return@collect
             fun count() = posts.count { visible(it) }
             val enough = count() + 30
             var failed = 0
             // a feed that only repeats seen posts is given up after a while instead of being read to its end
             var dry = 0
-            while (more() && count() < enough && failed < 3 && dry < 15) {
+            while (more() && count() < enough && failed < 3 && dry < (if (src == "ig") 4 else 8)) {
                 if (loading) { kotlinx.coroutines.delay(150); continue }
                 app.booper.engine.Engine.front.first { it > 0 }
                 val before = count()
                 load(false)
                 if (err.isNotBlank()) { failed++; kotlinx.coroutines.delay(2000L * failed) } else { failed = 0; dry = if (count() > before) 0 else dry + 1; kotlinx.coroutines.delay(150) }
             }
+            // without a pause the wheel's coming and going alone would begin it all over again, for ever
+            if (failed >= 3) cache.restUntil = System.currentTimeMillis() + 60_000
+            else if (count() < enough) { cache.restUntil = System.currentTimeMillis() + 5 * 60_000; cache.caught.value = true }
         }
     }
     // what is on the screen counts as seen; not while the scroll bar is flying past
@@ -1098,7 +1115,7 @@ fun FeedScreen() {
     val orange = androidx.compose.material3.FilterChipDefaults.filterChipColors(selectedContainerColor = Color(0xFFFF4500), selectedLabelColor = Color.White, selectedLeadingIconColor = Color.White)
     androidx.activity.compose.BackHandler(searching || query.isNotBlank()) { typed = ""; query = ""; searching = false }
     // in an opened subreddit the search is left first, then the subreddit
-    androidx.activity.compose.BackHandler(inR && find.isNotBlank()) { flairOn = ""; words = ""; seek = "" }
+    androidx.activity.compose.BackHandler(inside && find.isNotBlank()) { flairOn = ""; words = ""; seek = "" }
     val bar = sub && board && !savedOpen && (src == "lm" || !app.booper.data.Extra.flag("reddit_web"))
     // the page's own beginning; from there, its first post
     fun goHome() {
@@ -1114,7 +1131,7 @@ fun FeedScreen() {
     Tabbed("feed") {
     Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding()) {
         // an opened subreddit takes a single line, the rest of the screen belongs to its posts
-        if (bar) SubBar(asked, posts.firstOrNull { it.user.equals(asked, true) }?.joined ?: (subName in keptSubs()), seek, { seek = it; if (it.isBlank()) words = "" }, { if (inR) words = it else if (it.isNotBlank()) { typed = it; query = it } },
+        if (bar) SubBar(asked, posts.firstOrNull { it.user.equals(asked, true) }?.joined ?: (subName in keptSubs()), seek, { seek = it; if (it.isBlank()) words = "" }, { if (inside) words = it else if (it.isNotBlank()) { typed = it; query = it } },
             { typed = ""; query = ""; searching = true }, { typed = ""; query = ""; searching = false }, { settings = true })
         else Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
@@ -1181,7 +1198,7 @@ fun FeedScreen() {
                     Lemmy.accounts.sortedBy { it.user }.forEach { a -> FilterChip(a.user == Lemmy.user, { Lemmy.use(a.user) }, { Text(a.user) }, colors = orange) }
                 }
                 Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("Subscribed" to L("My communities"), "All" to L("Everything"), "Local" to L("Only this server")).forEach { (k, name) -> if (k != "Subscribed" || Lemmy.on) FilterChip(Lemmy.view == k, { Lemmy.view = k }, { Text(name) }, colors = orange) }
+                    listOf("Subscribed" to L("My communities"), "All" to L("Everything"), "Local" to L("Only this server")).forEach { (k, name) -> if (k != "Subscribed" || Lemmy.on || Lemmy.local.isNotEmpty()) FilterChip(Lemmy.view == k, { Lemmy.view = k }, { Text(name) }, colors = orange) }
                 }
                 if (!Lemmy.on) {
                     var own by remember { mutableStateOf("") }
@@ -1239,6 +1256,15 @@ fun FeedScreen() {
             }
             if (page) RedditPage(signIn) { page = false; plainOff = 0L; scope.launch { load(true) } }
         }
+        // Reddit gave no list: its page stands in, so that there is something to read
+        if (src == "rd" && !searching && !loading && posts.isEmpty() && err.isNotBlank() && query.trim().removePrefix("/").let { it.isEmpty() || it.startsWith("r/", true) || it.startsWith("u/", true) }) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(L("Reddit's own page, until the list comes again"), Modifier.weight(1f), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                androidx.compose.material3.TextButton({ scope.launch { load(true) } }) { Text(L("Try again")) }
+            }
+            androidx.compose.runtime.key(query) { LookPane(query.trim().removePrefix("/").substringBefore(' ').let { if (it.startsWith("u/", true)) "user/" + it.substring(2) else it }, Modifier.weight(1f).fillMaxWidth(), null) }
+            return@Column
+        }
         // what is typed looks for accounts on Instagram and for subreddits, people and posts on Reddit, whichever is chosen above
         val goTo = { q: String -> val open = { query = q; typed = q; if (q.isNotBlank()) { val w = q.trim().removePrefix("/"); if (Lemmy.mine(w)) { if (src != "lm") { Lemmy.shown = true; pick("lm") } } else if (talk && (src == "ig" || (src == "lm" && w.startsWith("r/", true)))) pick("rd") } }
             // a locked subreddit or community asks for the lock
@@ -1257,7 +1283,13 @@ fun FeedScreen() {
         }
         // pinned people stand in front
         val shown = posts.filter { visible(it) }.let { l -> if (query.isBlank()) l.sortedByDescending { isPinnedPerson(it.user) } else l }
-        if (bar) SubTools(asked, inR, posts, subSort, { subSort = it; rsp().edit().putString("subOrder:$subName", it).apply() }, flairOn) { flairOn = it }
+        // whose posts, and in which order: a tap each
+        if (src == "lm" && query.isBlank() && !searching) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            listOf("Subscribed" to L("My communities"), "All" to L("Everything"), "Local" to L("Only this server")).forEach { (k, n) -> if (k != "Subscribed" || Lemmy.on || Lemmy.local.isNotEmpty()) LowChip(Lemmy.view == k, { Lemmy.view = k }) { Text(n, color = Color.White, fontSize = 13.sp) } }
+            Box(Modifier.size(1.dp, 20.dp).background(Color.White.copy(alpha = 0.3f)))
+            listOf("best" to "Best", "hot" to "Hot", "new" to "New", "top" to "Top").forEach { (k, n) -> LowChip(sort == k, { sort = k; rsp().edit().putString("redditSort", k).apply() }) { Text(n, color = Color.White, fontSize = 13.sp) } }
+        }
+        if (bar) SubTools(asked, inside, posts, subSort, { subSort = it; rsp().edit().putString("subOrder:$subName", it).apply() }, flairOn) { flairOn = it }
         androidx.compose.material3.pulltorefresh.PullToRefreshBox(refreshing, { refreshing = true; scope.launch { load(true) } }, Modifier.weight(1f)) {
         LazyColumn(Modifier.fillMaxSize(), state = state) {
             // stories belong to Instagram and WhatsApp, so they step aside on the Reddit filters
@@ -1277,6 +1309,16 @@ fun FeedScreen() {
                 }
             }
             if (loading && (!cache.quiet.value || shown.isEmpty())) item { Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.dp) } }
+            else if (cache.caught.value) item {
+                Column(Modifier.fillMaxWidth().padding(vertical = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(L("There are no new posts at the moment"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (cache.spare.any { fits(it) }) androidx.compose.material3.TextButton({
+                        val have = posts.mapTo(HashSet()) { it.id }; val back = cache.spare.filter { have.add(it.id) }
+                        cache.spare.clear(); cache.hiddenSeen.value -= back.mapTo(HashSet()) { it.id }; posts.addAll(back); cache.caught.value = false
+                    }) { Text(L("Show the ones already seen")) }
+                    androidx.compose.material3.TextButton({ refreshing = true; scope.launch { load(true) } }) { Text(L("Look again")) }
+                }
+            }
             else if (shown.isEmpty() && err.isBlank() && pages.isNotEmpty()) item {
                 Text(if (nsfwOnly && posts.isEmpty()) L("No NSFW posts from your subreddits. Join some, and switch mature content on in your Reddit account.") else if (query.isNotBlank()) L("Nothing here") else L("No new posts. Pull down to try again."),
                     Modifier.fillMaxWidth().padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1315,7 +1357,7 @@ private fun SubTools(sub: String, sorts: Boolean, posts: List<FeedPost>, order: 
     // a flair may be made of nothing that can be seen
     fun add(l: List<String>) { l.forEach { x -> if (x !in flairs && x.any { c -> !c.isWhitespace() && c.category != CharCategory.FORMAT }) flairs.add(x) } }
     // the subreddit's own list where Reddit hands it out, and whatever the posts carry
-    if (sorts) LaunchedEffect(sub) {
+    if (sorts && sub.startsWith("r/", true)) LaunchedEffect(sub) {
         runCatching { val a = org.json.JSONArray(redditGet("r/" + enc(name) + "/api/link_flair_v2.json?raw_json=1")); (0 until a.length()).map { a.getJSONObject(it) }.let { l ->
             l.forEach { o -> flairMarks(o.optJSONArray("richtext"), o.optString("background_color")).let { if (it.isNotBlank()) marks[o.optString("text").trim()] = it } }; add(l.map { it.optString("text").trim() }) } }
     }

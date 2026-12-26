@@ -300,7 +300,60 @@ func TelegramSendCode(acc, phone string) error {
 		a.onAuthorized(a.ctx)
 		return nil
 	}
+	if _, paid := sent.(*tg.AuthSentCodePaymentRequired); paid {
+		return errors.New("Telegram sends this number its first code only through its own app. Make the account there, then sign in here.")
+	}
 	return fmt.Errorf("unexpected response %T", sent)
+}
+
+// tgOwnApp says in words what Telegram answers when it wants its own app.
+func tgOwnApp(err error) error {
+	if tgerr.Is(err, "UPDATE_APP_TO_LOGIN", "API_ID_PUBLISHED_FLOOD", "PHONE_NUMBER_APP_SIGNUP_FORBIDDEN") {
+		return errors.New("Telegram makes new accounts only in its own app. Make the account there, then sign in here.")
+	}
+	return err
+}
+
+// TelegramSignUp makes an account for the number whose code was just confirmed.
+func TelegramSignUp(acc, first, last string) error {
+	a := tgEnsure(acc)
+	if err := a.waitReady(); err != nil {
+		return err
+	}
+	if _, err := a.client.Auth().SignUp(a.ctx, auth.SignUp{PhoneNumber: a.phone, PhoneCodeHash: a.codeHash, FirstName: first, LastName: last}); err != nil {
+		return tgOwnApp(err)
+	}
+	go a.onAuthorized(a.ctx)
+	return nil
+}
+
+// TelegramForgot sends a code to the recovery address of a lost second password and returns what of the address may be shown.
+func TelegramForgot(acc string) (string, error) {
+	a := tgEnsure(acc)
+	if err := a.waitReady(); err != nil {
+		return "", err
+	}
+	r, err := a.client.API().AuthRequestPasswordRecovery(a.ctx)
+	if tgerr.Is(err, "PASSWORD_RECOVERY_NA") {
+		return "", errors.New("This account has no recovery e-mail address. Telegram's own app can reset the password after a waiting time of seven days.")
+	}
+	if err != nil {
+		return "", err
+	}
+	return r.EmailPattern, nil
+}
+
+// TelegramRecover signs in with that code; the second password is gone then.
+func TelegramRecover(acc, code string) error {
+	a := tgEnsure(acc)
+	if err := a.waitReady(); err != nil {
+		return err
+	}
+	if _, err := a.client.API().AuthRecoverPassword(a.ctx, &tg.AuthRecoverPasswordRequest{Code: strings.TrimSpace(code)}); err != nil {
+		return err
+	}
+	go a.onAuthorized(a.ctx)
+	return nil
 }
 
 // TGSignIn finishes login with the code. Returns "password" when 2FA is needed, "ok" when done.
@@ -312,6 +365,11 @@ func TelegramSignIn(acc, code string) (string, error) {
 	_, err := a.client.Auth().SignIn(a.ctx, a.phone, strings.TrimSpace(code), a.codeHash)
 	if errors.Is(err, auth.ErrPasswordAuthNeeded) {
 		return "password", nil
+	}
+	// a number nobody uses yet: with a name an account is made for it
+	var none *auth.SignUpRequired
+	if errors.As(err, &none) {
+		return "name", nil
 	}
 	if err != nil {
 		return "", err

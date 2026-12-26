@@ -334,6 +334,7 @@ fun AccountsScreen() {
             }) { Text(L("Save")) } },
             dismissButton = { TextButton({ rename = null }) { Text(L("Cancel")) } })
     }
+    var help by remember { mutableStateOf(false) }
     val isMain = { a: app.booper.data.Account -> a.network.kind == Kind.NATIVE || a.network == Network.TIKTOK }
     val extra = accounts.count { !isMain(it) }
     SubPage(L("Accounts"), actions = { IconButton({ add = true }) { Icon(Icons.Outlined.PersonAdd, null) } }) {
@@ -390,6 +391,7 @@ fun AccountsScreen() {
             }
         }
         item { MenuRow(Icons.Outlined.PersonAdd, L("Add account")) { add = true } }
+        item { MenuRow(Icons.Outlined.Key, L("Create or get back an account"), sub = "WhatsApp, Telegram, Discord, Instagram, TikTok, Snapchat, Reddit, Lemmy") { help = true } }
         item {
             MenuRow(Icons.Outlined.BatteryAlert, L("Disable battery optimisation"), sub = L("Recommended to stay connected in the background")) {
                 runCatching { ctx.startActivity(Intent(SysSettings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${ctx.packageName}"))) }
@@ -397,6 +399,7 @@ fun AccountsScreen() {
         }
     }
     if (lemmy) LemmyDialog { lemmy = false; add = false }
+    if (help) AccountHelpDialog { help = false }
     if (git) GitAccounts { git = false; add = false }
     if (add) AlertDialog(onDismissRequest = { add = false }, confirmButton = { TextButton({ add = false }) { Text(L("Close")) } }, title = { Text(L("Choose network")) }, text = {
         var more by remember { mutableStateOf(true) }
@@ -484,8 +487,12 @@ private fun NativeLogin(accId: String) {
     var apiId by remember { mutableStateOf("") }
     var apiHash by remember { mutableStateOf("") }
     var advanced by remember { mutableStateOf(false) }
-    var igWeb by remember { mutableStateOf(false) }
-    if (igWeb) { if (acc.network == Network.DISCORD) DiscordLoginPage(accId) { igWeb = false } else IgWebLogin(accId) { igWeb = false }; return }
+    // it may have been opened to make an account, or to get one back
+    var startAt by remember { mutableStateOf(AccountHelp.take()) }
+    var igWeb by remember { mutableStateOf(startAt.isNotBlank()) }
+    var first by remember { mutableStateOf("") }
+    var last by remember { mutableStateOf("") }
+    if (igWeb) { if (acc.network == Network.DISCORD) DiscordLoginPage(accId, startAt.ifBlank { "https://discord.com/login" }) { igWeb = false; startAt = "" } else IgWebLogin(accId, startAt.ifBlank { "https://www.instagram.com/accounts/login/" }) { igWeb = false; startAt = "" }; return }
     val ctx = LocalContext.current
     LaunchedEffect(ev.type) { if (ev.type == "done") { Toast.makeText(ctx, L("Connected") + " ✓", Toast.LENGTH_SHORT).show(); Nav.home() } }
     SubPage(acc.network.title) {
@@ -520,9 +527,20 @@ private fun NativeLogin(accId: String) {
                         item { Field(code, L("Code"), KeyboardType.Number) { code = it } }
                         item { Button({ Native.telegramCode(accId, code) }, Modifier.padding(horizontal = 24.dp, vertical = 10.dp).fillMaxWidth()) { Text(L("Sign in")) } }
                     }
+                    "need_name" -> {
+                        item { Hint(L("There is no Telegram account with this number yet. With a name it is made now; Telegram's terms of service apply.")) }
+                        item { Field(first, L("First name")) { first = it } }
+                        item { Field(last, L("Last name (optional)")) { last = it } }
+                        item { Button({ Native.telegramSignUp(accId, first.trim(), last.trim()) }, Modifier.padding(horizontal = 24.dp, vertical = 10.dp).fillMaxWidth(), enabled = first.isNotBlank()) { Text(L("Create an account")) } }
+                    }
+                    "need_recovery" -> {
+                        item { Hint(L("Telegram sent a code to your recovery e-mail address") + ": " + ev.text + "\n" + L("With it the password is taken away and you are signed in; set a new one afterwards.")) }
+                        item { Field(code, L("Code")) { code = it } }
+                        item { Button({ Native.telegramRecover(accId, code.trim()) }, Modifier.padding(horizontal = 24.dp, vertical = 10.dp).fillMaxWidth(), enabled = code.isNotBlank()) { Text(L("Confirm")) } }
+                    }
                     "need_password" -> {
                         item { Hint(L("Two-step verification is on. Enter your Telegram cloud password.")) }
-                        item { TextButton({ ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://telegram.org/faq#q-i-forgot-my-password-what-do-i-do"))) }, Modifier.padding(horizontal = 16.dp)) { Text(L("Forgot password?")) } }
+                        item { TextButton({ code = ""; Native.telegramForgot(accId) }, Modifier.padding(horizontal = 16.dp)) { Text(L("Forgot password?")) } }
                         item { Field(pw, L("Password"), KeyboardType.Password, true) { pw = it } }
                         item { Button({ Native.telegramPassword(accId, pw) }, Modifier.padding(horizontal = 24.dp, vertical = 10.dp).fillMaxWidth()) { Text(L("Sign in")) } }
                     }
@@ -560,7 +578,8 @@ private fun NativeLogin(accId: String) {
                         item { Button({ Native.instagram(accId, user.trim(), pw) }, Modifier.padding(horizontal = 24.dp, vertical = 10.dp).fillMaxWidth()) { Text(L("Log in")) } }
                         item {
                             Row(Modifier.padding(horizontal = 16.dp)) {
-                                TextButton({ ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.instagram.com/accounts/password/reset/"))) }) { Text(L("Forgot password?")) }
+                                TextButton({ startAt = AccountHelp.of("instagram")!!.lost; igWeb = true }) { Text(L("Forgot password?")) }
+                                TextButton({ startAt = AccountHelp.of("instagram")!!.make; igWeb = true }) { Text(L("Create an account")) }
                                 TextButton({ advanced = !advanced }) { Text(L("Advanced")) }
                             }
                         }
@@ -575,6 +594,7 @@ private fun NativeLogin(accId: String) {
                 item { Hint(L("You sign in on Discord's own page; after that Booper talks to Discord by itself, without the page. It is made to connect without a VPN where Discord is blocked.")) }
                 item { Hint(L("Discord does not allow other apps for normal accounts and can close an account for it. It rarely does so for ordinary chatting, but use an account you could do without if that worries you.")) }
                 item { Button({ igWeb = true }, Modifier.padding(horizontal = 24.dp, vertical = 10.dp).fillMaxWidth()) { Text(if (acc.loggedIn) L("Sign in again") else L("Log in with Discord")) } }
+                if (!acc.loggedIn) item { TextButton({ startAt = AccountHelp.of("discord")!!.make; igWeb = true }, Modifier.padding(horizontal = 16.dp)) { Text(L("Create an account")) } }
                 if (acc.loggedIn) item { OutlinedButton({ Nav.push(Screen.Discord(accId)) }, Modifier.padding(horizontal = 24.dp).fillMaxWidth()) { Text(L("Friends and servers")) } }
             }
             Network.SIGNAL -> {
@@ -592,6 +612,8 @@ private fun NativeLogin(accId: String) {
             }
             else -> {}
         }
+        // these two are made on the phone's own app only, a linked device cannot do it
+        if (!acc.loggedIn && (acc.network == Network.WHATSAPP || acc.network == Network.SIGNAL)) item { TextButton({ AccountHelp.app(ctx, acc.network.id) }, Modifier.padding(horizontal = 16.dp)) { Text(L("No account yet, or lost it? Open the app") + ": " + acc.network.title) } }
     }
 }
 
@@ -677,6 +699,12 @@ fun WebScreen(accId: String, title: String = "") {
         }
         if (loggedIn && title.isBlank()) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFF16C47F)).clickable { if (acc.network in aiSites) Nav.replace(aiHome(acc.network, accId)) else Nav.home() }.padding(14.dp)) {
             Text(if (acc.network in aiSites) L("Connected") else L("Connected — tap to go to your inbox"), color = Color.Black, fontWeight = FontWeight.SemiBold)
+        }
+        val help = AccountHelp.of(acc.network.id)
+        LaunchedEffect(accId) { AccountHelp.take().let { if (it.isNotBlank()) { kotlinx.coroutines.delay(400); Engine.openSign(accId, it) } } }
+        if (!loggedIn && title.isBlank() && help != null) Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            TextButton({ Engine.openSign(accId, help.make) }) { Text(L("Create an account")) }
+            TextButton({ Engine.openSign(accId, help.lost) }) { Text(L("Get an account back")) }
         }
         if (refused && !google) Hint(L("Google does not allow this sign-in inside other apps. Go back and sign in with your e-mail address instead."))
         if (!loggedIn && google) {
@@ -1635,7 +1663,7 @@ fun CrashLogScreen() {
 
 /** Logs in on instagram.com in a normal WebView, then hands the sessionid cookie to the native core. */
 @Composable
-fun IgWebLogin(accId: String, onClose: () -> Unit) {
+fun IgWebLogin(accId: String, start: String, onClose: () -> Unit) {
     var wv by remember { mutableStateOf<android.webkit.WebView?>(null) }
     var done by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding().imePadding()) {
@@ -1674,7 +1702,7 @@ fun IgWebLogin(accId: String, onClose: () -> Unit) {
                     if (!sid.isNullOrBlank() && !done) { done = true; Native.instagramSession(accId, sid); onClose() }
                 }
             }
-            w.loadUrl("https://www.instagram.com/accounts/login/"); w.requestFocus(); wv = w
+            w.loadUrl(start); w.requestFocus(); wv = w
         } }, Modifier.fillMaxSize())
     }
 }

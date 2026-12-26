@@ -73,6 +73,10 @@ import androidx.lifecycle.LifecycleEventObserver
 import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.draw.clipToBounds
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
@@ -108,7 +112,7 @@ internal class PhoneCamera {
  * and then drawn, takes every one it passes. [chosen] are those taken, in their order; [change] adds and takes away.
  */
 @Composable
-internal fun RecentMedia(big: Boolean, chosen: List<Uri>, phone: PhoneCamera, camera: () -> Unit, change: (List<Pair<Uri, String>>, List<Uri>) -> Unit) {
+internal fun RecentMedia(big: Boolean, chosen: List<Uri>, phone: PhoneCamera, camera: () -> Unit, close: () -> Unit, change: (List<Pair<Uri, String>>, List<Uri>) -> Unit) {
     val ctx = LocalContext.current
     val perms = if (Build.VERSION.SDK_INT >= 33) arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO) else arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
     fun granted() = perms.any { ContextCompat.checkSelfPermission(ctx, it) == PackageManager.PERMISSION_GRANTED } ||
@@ -169,7 +173,48 @@ internal fun RecentMedia(big: Boolean, chosen: List<Uri>, phone: PhoneCamera, ca
     }
     LaunchedEffect(scrolling) { while (scrolling != 0f) { grid.scrollBy(scrolling); reach(); delay(16) } }
     val tall = (LocalConfiguration.current.screenHeightDp * 0.55f).dp
-    LazyVerticalGrid(GridCells.Fixed(3), Modifier.fillMaxWidth().navigationBarsPadding().height(if (big) tall else 330.dp)
+    val full = if (big) tall else 330.dp
+    val away by rememberUpdatedState(close)
+    var pulled by remember { mutableFloatStateOf(0f) }
+    var place by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    // drawn down from its first row (or by the small bar on top) it follows the finger, and goes when it is let go far enough
+    androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().navigationBarsPadding().height((full - with(LocalDensity.current) { pulled.toDp() }).coerceAtLeast(0.dp)).clipToBounds()
+        .onGloballyPositioned { place = it }
+        .pointerInput(full) {
+            val slop = viewConfiguration.touchSlop; val whole = full.toPx()
+            // the panel moves under the finger, so the finger is measured on the screen
+            fun y(o: Offset) = place?.takeIf { it.isAttached }?.localToWindow(o)?.y ?: o.y
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                val from = y(down.position); val speed = androidx.compose.ui.input.pointer.util.VelocityTracker()
+                val bar = down.position.y < 18.dp.toPx()
+                if (!bar && (grid.firstVisibleItemIndex > 0 || grid.firstVisibleItemScrollOffset > 0)) return@awaitEachGesture
+                var mine = false; var begin = 0f
+                while (true) {
+                    val c = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+                    val dy = y(c.position) - from
+                    if (!mine) {
+                        // held first, or sideways: that chooses pictures
+                        if (!c.pressed || (!bar && c.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis)) return@awaitEachGesture
+                        if (abs(c.position.x - down.position.x) > slop || dy < -slop) return@awaitEachGesture
+                        if (dy > slop) { mine = true; begin = dy }
+                    }
+                    if (mine) {
+                        c.consume(); speed.addPosition(c.uptimeMillis, Offset(0f, y(c.position)))
+                        pulled = (dy - begin).coerceIn(0f, whole)
+                        if (!c.pressed) break
+                    }
+                }
+                if (!mine) return@awaitEachGesture
+                val gone = pulled > whole * 0.3f || (pulled > 0f && speed.calculateVelocity().y > 1200f)
+                scope.launch {
+                    androidx.compose.animation.core.animate(pulled, if (gone) whole else 0f, animationSpec = androidx.compose.animation.core.tween(180)) { v, _ -> pulled = v }
+                    if (gone) away()
+                }
+            }
+        }) {
+    LazyVerticalGrid(GridCells.Fixed(3), Modifier.fillMaxWidth().padding(top = 12.dp).wrapContentHeight(Alignment.Top, unbounded = true).height(full - 12.dp)
         .pointerInput(media) {
             val slop = viewConfiguration.touchSlop
             val edge = 56.dp.toPx()
@@ -223,5 +268,7 @@ internal fun RecentMedia(big: Boolean, chosen: List<Uri>, phone: PhoneCamera, ca
                 }
             }
         }
+    }
+    androidx.compose.foundation.layout.Box(Modifier.align(Alignment.TopCenter).padding(top = 4.dp).size(38.dp, 4.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.4f)))
     }
 }

@@ -857,7 +857,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                 if (to.working) item(key = "doing") { Doing(to) }
                 // a message taken back returns to the box, with its files
                 val taken = { m: ClaudeItem.Said -> text = if (text.isBlank()) m.text else m.text + "\n" + text; files.addAll(m.data); Unit }
-                items(shown.asReversed(), key = { it.first.app.accId + "|" + it.second.id }) { (by, x) ->
+                items(shown.asReversed().filter { (by, x) -> when (x) { is ClaudeItem.Said -> x.waiting || !AiGone.has(by.app.accId + by.id, x.id, x.text); is ClaudeItem.Answer -> !AiGone.has(by.app.accId + by.id, x.id, x.text); else -> true } }, key = { it.first.app.accId + "|" + it.second.id }) { (by, x) ->
                     val mine = x is ClaudeItem.Said
                     // under every message whose it is, when asked for
                     if (Extra.flag("claude_who") && (mine || x is ClaudeItem.Answer)) Column(Modifier.fillMaxWidth()) {
@@ -984,7 +984,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                 }, contentAlignment = Alignment.Center) { Icon(Icons.Outlined.ArrowUpward, L("Send"), tint = if (can) Color.Black else Dim) }
             }
         }
-        if (plus) AttachPanel(files, taken, aside, scope, { u -> readFiles(ctx, u) }, { pick.launch("*/*") })
+        if (plus) AttachPanel(files, taken, aside, scope, { u -> readFiles(ctx, u) }, { pick.launch("*/*") }, { plus = false; aside.back() })
     }
     }
     if (later) AiScheduleSheet(AiTarget(to.app.accId, true, kind, to.id, to.org, to.title), text, files.toList(), { text = ""; files.clear() }) { later = false }
@@ -1114,7 +1114,7 @@ private fun ItemView(t: ClaudeTalk, x: ClaudeItem, app: ClaudeApp, back: (Claude
     when (x) {
         is ClaudeItem.Said -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
             val look = aiLook(true)
-            AiHold(x.text, app.accId + "|ai", quote, Modifier.widthIn(max = 320.dp).clip(look.shape).background(look.back).aiEdge(look).graphicsLayer { alpha = if (x.waiting) 0.6f else 1f }.padding(horizontal = 16.dp, vertical = 11.dp), mine = true) {
+            AiHold(x.text, app.accId + "|ai", quote, Modifier.widthIn(max = 320.dp).clip(look.shape).background(look.back).aiEdge(look).graphicsLayer { alpha = if (x.waiting) 0.6f else 1f }.padding(horizontal = 16.dp, vertical = 11.dp), mine = true, remove = { AiGone.add(app.accId + t.id, x.id, x.text) }) {
                 if (x.data.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { x.data.forEach { f -> FileThumb(f, 108, all = x.data) } }
                 x.files.filter { n -> x.data.none { it.name == n } }.forEach { f -> Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Outlined.Description, null, Modifier.size(15.dp), tint = Dim); Spacer(Modifier.width(6.dp)); Text(f, color = Dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) } }
                 var all by remember(x.id) { mutableStateOf(false) }; var cut by remember(x.id) { mutableStateOf(false) }
@@ -1128,7 +1128,7 @@ private fun ItemView(t: ClaudeTalk, x: ClaudeItem, app: ClaudeApp, back: (Claude
             if (x.failed) Row(verticalAlignment = Alignment.CenterVertically) { Text(L("Not sent"), color = Minus, fontSize = 13.sp); TextButton({ t.retry(x) }) { Text(L("Try again"), color = Color.White) } }
         }
         is ClaudeItem.Answer -> Column(Modifier.fillMaxWidth()) {
-            AiHold(x.text, app.accId + "|ai", quote) { AiAnswer(x.text) }
+            AiHold(x.text, app.accId + "|ai", quote, remove = { AiGone.add(app.accId + t.id, x.id, x.text) }) { AiAnswer(x.text) }
         }
         is ClaudeItem.Thought -> { var open by rememberSaveable(x.id) { mutableStateOf(false) }
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { open = !open }.animateContentSize()) {

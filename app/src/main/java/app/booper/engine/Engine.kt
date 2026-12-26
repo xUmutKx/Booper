@@ -541,6 +541,8 @@ object Engine {
         val a = Store.account(accId) ?: return
         main.post { runCatching { ensure(a).also { it.bare = false }.web.loadUrl(a.network.url.toUri().let { it.scheme + "://" + it.host } + path) } }
     }
+    /** Another page of the network, in the same sign-in: making an account, or getting one back. */
+    fun openSign(accId: String, url: String) { val a = Store.account(accId) ?: return; main.post { runCatching { ensure(a).also { it.bare = false }.web.loadUrl(url) } } }
     /** Accounts whose page did not come at all the last time. */
     val unreached: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     fun reload(accId: String) = main.post { unreached.remove(accId); wakeWeb(45_000); sessions[accId]?.bare = false; sessions[accId]?.web?.loadUrl(sessions[accId]!!.account.network.url) }

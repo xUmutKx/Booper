@@ -166,9 +166,18 @@ object Native : Listener {
     fun telegramCode(acc: String, code: String) = io.launch {
         setLogin(acc, LoginEvent("busy"))
         runCatching { Mobile.telegramSignIn(acc, code) }
-            .onSuccess { setLogin(acc, LoginEvent(if (it == "password") "need_password" else "done")) }
+            .onSuccess { setLogin(acc, LoginEvent(when (it) { "password" -> "need_password"; "name" -> "need_name"; else -> "done" })) }
             .onFailure { setLogin(acc, LoginEvent("error", it.message ?: "error")) }
     }
+    private fun telegramStep(acc: String, next: String, f: () -> String) = io.launch {
+        setLogin(acc, LoginEvent("busy"))
+        runCatching(f).onSuccess { setLogin(acc, LoginEvent(next, it)) }.onFailure { setLogin(acc, LoginEvent("error", it.message ?: "error")) }
+    }
+    /** Makes an account for a number that has none yet. */
+    fun telegramSignUp(acc: String, first: String, last: String) = telegramStep(acc, "done") { Mobile.telegramSignUp(acc, first, last); "" }
+    /** A lost second password: a code goes to the recovery address, whose beginning comes back. */
+    fun telegramForgot(acc: String) = telegramStep(acc, "need_recovery") { Mobile.telegramForgot(acc) }
+    fun telegramRecover(acc: String, code: String) = telegramStep(acc, "done") { Mobile.telegramRecover(acc, code); "" }
     fun telegramPassword(acc: String, pw: String) = io.launch {
         setLogin(acc, LoginEvent("busy"))
         runCatching { Mobile.telegramPassword(acc, pw) }

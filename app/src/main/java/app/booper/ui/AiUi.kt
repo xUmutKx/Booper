@@ -436,7 +436,7 @@ fun AiTalkScreen(accId: String, id: String, title: String, path: String = "", te
             sent = toEnd
             LazyColumn(Modifier.fillMaxSize().aiAnimation(), state = list, reverseLayout = true, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 if (t.working && shown.lastOrNull()?.let { it.me || (it.text.isBlank() && it.images.isEmpty()) } != false) item(key = "doing") { Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp); Spacer(Modifier.width(12.dp)); Text(L("Thinking…"), color = Dim, fontSize = 14.5.sp) } }
-                items(shown.indices.reversed().toList(), key = { it }) { i -> shown.getOrNull(i)?.let { TurnView(t, it) { q -> text = quoted(q, text) } } }
+                items(shown.indices.reversed().filter { i -> shown[i].let { it.waiting || !AiGone.has(accId + t.id, it.id, it.text) } }, key = { it }) { i -> shown.getOrNull(i)?.let { TurnView(t, it) { q -> text = quoted(q, text) } } }
                 if (app.gem && t.id.isNotEmpty() && shown.size >= 8) item(key = "older") { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { TextButton({ t.older() }, enabled = !t.loading && !t.working) { Text(L("Earlier messages"), color = Dim) } } }
                 if (shown.isEmpty()) item(key = "none") { Box(Modifier.fillMaxWidth().padding(vertical = 70.dp), contentAlignment = Alignment.Center) {
                     if (t.loading) CircularProgressIndicator(Modifier.size(26.dp), color = Color.White, strokeWidth = 2.dp) else if (t.problem.isBlank()) Text(if (temp) L("This chat stays out of your history") else L("What can I help with?"), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Medium)
@@ -470,7 +470,7 @@ fun AiTalkScreen(accId: String, id: String, title: String, path: String = "", te
                 }, contentAlignment = Alignment.Center) { Icon(Icons.Outlined.ArrowUpward, L("Send"), tint = if (can) Color.Black else Dim) }
             }
         }
-        if (plus) AttachPanel(files, taken, aside, scope, { u -> listOfNotNull(readFile(ctx, u)) }, { pick.launch("*/*") }) { sheet = "plus" }
+        if (plus) AttachPanel(files, taken, aside, scope, { u -> listOfNotNull(readFile(ctx, u)) }, { pick.launch("*/*") }, { plus = false; aside.back() }) { sheet = "plus" }
     }
     if (later) AiScheduleSheet(AiTarget(accId, false, "", t.id, "", t.title), text, files.toList(), { text = ""; files.clear() }) { later = false }
     when (sheet) {
@@ -519,7 +519,7 @@ private fun TurnView(t: AiTalk, x: AiTurn, quote: (String) -> Unit) {
         val own by produceState(emptyList<ClaudeFile>(), x.text, x.files) { value = withContext(Dispatchers.IO) { app.booper.engine.AiSent.of(t.app.accId, x.text, x.files) } }
         val shownFiles = if (x.images.isEmpty()) own else own.filter { !it.mime.startsWith("image/") }
         if (shownFiles.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { shownFiles.forEach { f -> FileThumb(f, 108) } }
-        AiHold(x.text, t.app.accId + "|ai", quote, Modifier.widthIn(max = 320.dp).clip(look.shape).background(look.back).aiEdge(look).graphicsLayer { alpha = if (x.waiting) 0.6f else 1f }.padding(horizontal = 16.dp, vertical = 11.dp), mine = true) {
+        AiHold(x.text, t.app.accId + "|ai", quote, Modifier.widthIn(max = 320.dp).clip(look.shape).background(look.back).aiEdge(look).graphicsLayer { alpha = if (x.waiting) 0.6f else 1f }.padding(horizontal = 16.dp, vertical = 11.dp), mine = true, remove = { AiGone.add(t.app.accId + t.id, x.id, x.text) }) {
             x.files.filter { n -> own.none { it.name == n } }.forEach { f -> Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Outlined.Description, null, Modifier.size(15.dp), tint = Dim); Spacer(Modifier.width(6.dp)); Text(f, color = Dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) } }
             var all by remember(x.id) { mutableStateOf(false) }; var cut by remember(x.id) { mutableStateOf(false) }
             if (x.text.isNotBlank()) Text(x.text, color = look.ink, fontSize = 16.sp, lineHeight = 22.sp, maxLines = if (all) Int.MAX_VALUE else 14, overflow = TextOverflow.Ellipsis, onTextLayout = { if (!all) cut = it.hasVisualOverflow })
@@ -527,7 +527,7 @@ private fun TurnView(t: AiTalk, x: AiTurn, quote: (String) -> Unit) {
         }
         if (x.failed) Row(verticalAlignment = Alignment.CenterVertically) { Text(L("Not sent"), color = Bad, fontSize = 13.sp); if (x.files.isEmpty()) TextButton({ t.again(x) }) { Text(L("Try again"), color = Color.White) } }
     } else Column(Modifier.fillMaxWidth()) {
-        if (x.text.isNotBlank()) AiHold(x.text, t.app.accId + "|ai", quote) { AiAnswer(x.text) }
+        if (x.text.isNotBlank()) AiHold(x.text, t.app.accId + "|ai", quote, remove = { AiGone.add(t.app.accId + t.id, x.id, x.text) }) { AiAnswer(x.text) }
         pictures(420.dp)
     }
 }

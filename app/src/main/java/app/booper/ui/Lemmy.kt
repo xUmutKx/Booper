@@ -63,6 +63,7 @@ import app.booper.data.Network
 import app.booper.engine.Engine
 import app.booper.engine.Safe
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -89,9 +90,12 @@ internal object Lemmy {
     /** The server that is read without an account. */
     var guest: String get() = Extra.text("lemmy_guest").ifBlank { "lemmy.world" }; set(v) = Extra.put("lemmy_guest", v)
     /** What its first page shows: "Subscribed", "All" or "Local". */
-    var view: String get() = Extra.text("lemmy_view").takeIf { it.isNotBlank() && (on || it != "Subscribed") } ?: if (on) "Subscribed" else "All"; set(v) = Extra.put("lemmy_view", v)
+    var view: String get() = Extra.text("lemmy_view").takeIf { it.isNotBlank() && (on || local.isNotEmpty() || it != "Subscribed") } ?: if (on) "Subscribed" else "All"; set(v) = Extra.put("lemmy_view", v)
+    /** Communities joined on this phone only, "c/name@server"; used while there is no account. */
+    val local: List<String> get() = Extra.text("lemmy_local").split('\n').filter { it.isNotBlank() }
+    fun joined(c: String) = !on && local.any { it.equals(c, true) }
     /** Whose lists these are: post numbers of one server mean nothing on another. */
-    val whose: String get() = user.ifBlank { "@$guest" } + "|" + view
+    val whose: String get() = user.ifBlank { "@$guest" } + "|" + view + if (!on && view == "Subscribed") local.sorted().joinToString(",") else ""
     private fun load(): List<Account> {
         val a = runCatching { JSONArray(sp().getString("lemmyAccounts", "[]")) }.getOrDefault(JSONArray())
         val l = (0 until a.length()).map { a.getJSONObject(it) }.map { Account(it.getString("u"), it.getString("h"), Safe.unlock(it.getString("t")), it.optBoolean("s")) }
@@ -226,14 +230,27 @@ internal object Lemmy {
         FeedPost("lm" + p.str("ap_id"), "c/" + full(c.str("name"), c.str("actor_id")), c.str("icon"),
             p.str("name") + (if (body.isNotBlank()) "\n\n$body" else "") + (if (url.isNotBlank() && media.none { it.url.endsWith(url) }) "\n\n$url" else ""),
             v.optJSONObject("counts")?.optLong("score") ?: 0L, time(p.str("published")), media, Network.REDDIT, "u/" + full(by.str("name"), by.str("actor_id")), p.str("ap_id"),
-            p.optBoolean("nsfw") || c.optBoolean("nsfw"), site = url.lowercase(), joined = v.str("subscribed").let { it == "Subscribed" || it == "Pending" }, lemmy = p.optLong("id"))
+            p.optBoolean("nsfw") || c.optBoolean("nsfw"), site = url.lowercase(), joined = v.str("subscribed").let { it == "Subscribed" || it == "Pending" } || joined("c/" + full(c.str("name"), c.str("actor_id"))), lemmy = p.optLong("id"))
     }
 
     /** One page of the joined communities (an empty [word]), of a community, a person or a search; [after] is what the page before returned. */
     suspend fun page(after: String, sort: String, word: String, nsfw: Boolean): Pair<List<FeedPost>, String> = withContext(Dispatchers.IO) {
-        val order = when (sort) { "new" -> "New"; "top" -> when (topSpan(if (word.isBlank()) "week" else "all")) { "day" -> "TopDay"; "week" -> "TopWeek"; "month" -> "TopMonth"; "year" -> "TopYear"; else -> "TopAll" }; "hot" -> "Hot"; "rising" -> "Scaled"; else -> "Active" }
+        val order = when (sort.substringBefore(':')) { "new" -> "New"; "old" -> "Old"; "top" -> when (sort.substringAfter(':', topSpan(if (word.isBlank()) "week" else "all"))) { "day" -> "TopDay"; "week" -> "TopWeek"; "month" -> "TopMonth"; "year" -> "TopYear"; else -> "TopAll" }; "hot" -> "Hot"; "rising" -> "Scaled"; else -> "Active" }
         val nr = after.toIntOrNull() ?: 1
+        val home = "c/" + word.drop(2).substringBefore(' '); val inside = if (word.startsWith("c/", true)) word.substringAfter(' ', "").trim() else ""
         when {
+            // the communities joined on this phone, asked together and taken in turns
+            word.isBlank() && !on && view == "Subscribed" -> {
+                val l = kotlinx.coroutines.coroutineScope { local.map { c -> async(Dispatchers.IO) { runCatching { posts(call("GET", "post/list?limit=20&sort=$order&show_nsfw=$nsfw&type_=All&page=$nr&community_name=" + enc(c.substring(2))).optJSONArray("posts")) } } }.map { it.await() } }
+                if (l.isNotEmpty() && l.all { it.isFailure }) throw l[0].exceptionOrNull()!!
+                val all = l.map { it.getOrDefault(emptyList()) }
+                val mixed = if (order == "New") all.flatten().sortedByDescending { it.ts } else (0 until (all.maxOfOrNull { it.size } ?: 0)).flatMap { i -> all.mapNotNull { it.getOrNull(i) } }
+                mixed to if (mixed.isEmpty()) "" else "${nr + 1}"
+            }
+            inside.isNotEmpty() -> {
+                val l = posts(call("GET", "search?q=${enc(inside)}&type_=Posts&sort=${if (order == "Active" || order == "Scaled") "TopAll" else order}&listing_type=All&limit=50&page=$nr&community_name=" + enc(home.substring(2))).optJSONArray("posts"))
+                l to if (l.isEmpty()) "" else "${nr + 1}"
+            }
             word.startsWith("u/", true) -> {
                 val l = posts(call("GET", "user?username=${enc(word.substring(2))}&sort=${if (order == "TopAll") order else "New"}&limit=50&page=$nr").optJSONArray("posts"))
                 l to if (l.isEmpty()) "" else "${nr + 1}"
@@ -243,13 +260,14 @@ internal object Lemmy {
                 l to if (l.isEmpty()) "" else "${nr + 1}"
             }
             else -> {
-                val o = call("GET", "post/list?limit=50&sort=$order&show_nsfw=$nsfw" + (if (word.isBlank()) "&type_=$view" else "&type_=All&community_name=" + enc(word.substring(2))) + if (after.isBlank()) "" else "&page_cursor=" + enc(after))
+                val o = call("GET", "post/list?limit=50&sort=$order&show_nsfw=$nsfw" + (if (word.isBlank()) "&type_=$view" else "&type_=All&community_name=" + enc(home.substring(2))) + if (after.isBlank()) "" else "&page_cursor=" + enc(after))
                 posts(o.optJSONArray("posts")) to o.str("next_page")
             }
         }
     }
 
     suspend fun join(community: String, on: Boolean): Boolean = withContext(Dispatchers.IO) { runCatching {
+        if (!this@Lemmy.on) { Extra.put("lemmy_local", (local.filterNot { it.equals(community, true) } + if (on) listOf(community) else emptyList()).joinToString("\n")); return@runCatching true }
         val id = call("GET", "community?name=" + enc(community.removePrefix("c/"))).getJSONObject("community_view").getJSONObject("community").getLong("id")
         call("POST", "community/follow", JSONObject().put("community_id", id).put("follow", on)); true
     }.getOrDefault(false) }
@@ -285,8 +303,8 @@ internal object Lemmy {
 /** The Lemmy accounts: one tap changes to another, and one more can always be added. */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-internal fun LemmyDialog(done: () -> Unit) {
-    var form by remember { mutableStateOf(if (Lemmy.on) null else "") }
+internal fun LemmyDialog(start: String = "", done: () -> Unit) {
+    var form by remember { mutableStateOf(if (Lemmy.on && start.isEmpty()) null else "") }
     var drop by remember { mutableStateOf<String?>(null) }
     Amoled {
         ModalBottomSheet(done, containerColor = Color.Black, contentColor = Color.White, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
@@ -296,7 +314,7 @@ internal fun LemmyDialog(done: () -> Unit) {
                     Text("Lemmy", Modifier.padding(start = 12.dp), fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
                 }
                 val f = form
-                if (f != null) LemmyForm(f, { if (Lemmy.on) form = null else done() }) { form = null }
+                if (f != null) LemmyForm(f, start, { if (Lemmy.on) form = null else done() }) { form = null }
                 else {
                     Text(L("Tap an account to see its communities in Social."), Modifier.padding(top = 6.dp, bottom = 8.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     // the order on the screen stays while another one is chosen
@@ -329,7 +347,7 @@ internal fun LemmyDialog(done: () -> Unit) {
 
 /** The sign-in; [again] is the account that has to sign in anew, "" for a new one. */
 @Composable
-private fun LemmyForm(again: String, back: () -> Unit, done: () -> Unit) {
+private fun LemmyForm(again: String, start: String, back: () -> Unit, done: () -> Unit) {
     val scope = rememberCoroutineScope()
     var server by remember { mutableStateOf(again.substringAfter('@', "")) }
     var name by remember { mutableStateOf(again.substringBefore('@')) }
@@ -351,9 +369,9 @@ private fun LemmyForm(again: String, back: () -> Unit, done: () -> Unit) {
             busy = false
         }
     }
-    var join by remember { mutableStateOf(false) }
+    var join by remember { mutableStateOf(start == "make") }
     if (join) { LemmyJoin(server.ifBlank { Lemmy.guest }, { join = false }, { h, n -> server = h; name = n; join = false }, done); return }
-    var forgot by remember { mutableStateOf(false) }
+    var forgot by remember { mutableStateOf(start == "lost") }
     if (forgot) LemmyForgot(Lemmy.serverOf(server, name).ifBlank { Lemmy.guest }) { forgot = false }
     Text(L("Lemmy can be read without an account; with one you see and join your own communities. The password goes only to your server and is not kept."), Modifier.padding(top = 6.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     val shape = RoundedCornerShape(16.dp)

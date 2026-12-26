@@ -83,9 +83,28 @@ internal object RedditWeb {
             override fun onRenderProcessGone(v: WebView, d: android.webkit.RenderProcessGoneDetail): Boolean { if (web === v) web = null; v.destroy(); return true }
         }
     }
+    /** Reddit's "blocked by network security" page: waiting for the site behind it is no use. */
+    private suspend fun shut(w: WebView): Boolean {
+        if (js(w, "document.readyState!='loading'&&/blocked by network security|network policy/i.test((document.body||{}).innerText||'')?1:0") != "1") return false
+        lost = L("Reddit blocks this connection. Another network, or signing in to Reddit again, usually helps."); lostAt = w; return true
+    }
+    /** An address that has no page of its own, asked from inside the site; null when it is refused there too. */
+    suspend fun raw(path: String): String? = withContext(Dispatchers.Main) {
+        idle?.cancel()
+        try {
+            val w = open(redditAcc()) ?: return@withContext null
+            val key = "r" + System.nanoTime()
+            js(w, "(function(){window.__raw=window.__raw||{};fetch('/'+${JSONObject.quote(path)},{credentials:'include',headers:{Accept:'application/json'}}).then(function(r){return r.ok?r.text():'E'}).then(function(t){__raw['$key']=t},function(){__raw['$key']='E'})})();1")
+            withTimeoutOrNull(12_000) {
+                var r = ""
+                while (r.isEmpty() && web === w) { delay(200); r = js(w, "(function(){var t=window.__raw&&__raw['$key']||'';if(t)delete __raw['$key'];return t})()") }
+                r.takeIf { "\"data\"" in it }
+            }
+        } finally { idle?.cancel(); idle = scope.launch { delay(180_000); web?.destroy(); web = null } }
+    }
     /** Waits until the site itself stands there: it may look at the browser first and then load once more. */
     private suspend fun stands(w: WebView): Boolean = withTimeoutOrNull(20_000) {
-        while (lostAt !== w && js(w, "location.host=='www.reddit.com'&&!!document.querySelector('shreddit-app,shreddit-post')&&document.readyState!='loading'?1:0") != "1") delay(300)
+        while (lostAt !== w && !shut(w) && js(w, "location.host=='www.reddit.com'&&!!document.querySelector('shreddit-app,shreddit-post')&&document.readyState!='loading'?1:0") != "1") delay(300)
         if (lostAt === w) { lostAt = null; false } else { lost = ""; true }
     } == true
 

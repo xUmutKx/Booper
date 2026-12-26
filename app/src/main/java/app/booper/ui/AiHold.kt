@@ -31,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Forward
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FormatQuote
 import androidx.compose.material.icons.outlined.Share
@@ -63,7 +64,7 @@ private fun shareText(ctx: android.content.Context, text: String) {
 /** A message of an AI conversation: a long press brings what can be done with it. [from]: the account it is forwarded out of. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun AiHold(text: String, from: String, quote: ((String) -> Unit)?, modifier: Modifier = Modifier, mine: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+internal fun AiHold(text: String, from: String, quote: ((String) -> Unit)?, modifier: Modifier = Modifier, mine: Boolean = false, remove: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
     var menu by remember { mutableStateOf(false) }
     var passOn by remember { mutableStateOf(false) }
     var pick by remember { mutableStateOf(false) }
@@ -106,9 +107,13 @@ internal fun AiHold(text: String, from: String, quote: ((String) -> Unit)?, modi
                     PopRow(Icons.Outlined.ContentCopy, L("Copy")) { clip.setText(AnnotatedString(text)); Toast.makeText(ctx, L("Copied"), Toast.LENGTH_SHORT).show(); done() }
                     PopRow(Icons.Outlined.TextFields, L("Select text")) { pick = true; done() }
                     if (quote != null) PopRow(Icons.Outlined.FormatQuote, L("Add to reply")) { quote(text); done() }
-                    PopRow(Icons.Outlined.Description, L("Save to my notes")) { Notes.add(text); Toast.makeText(ctx, L("Saved"), Toast.LENGTH_SHORT).show(); done() }
+                    if ("notes" !in MessageMenu.hidden()) PopRow(Icons.Outlined.Description, L("Save to my notes")) { Notes.add(text); Toast.makeText(ctx, L("Saved"), Toast.LENGTH_SHORT).show(); done() }
                     PopRow(Icons.AutoMirrored.Outlined.Forward, L("Forward")) { passOn = true; done() }
                     PopRow(Icons.Outlined.Share, L("Share")) { shareText(ctx, text); done() }
+                    if (remove != null) {
+                        var sure by remember { mutableStateOf(false) }
+                        PopRow(Icons.Outlined.Delete, if (sure) L("Delete on this phone") else L("Delete"), danger = true) { if (sure) { remove(); done() } else sure = true }
+                    }
                 }
             }
         }
@@ -118,6 +123,17 @@ internal fun AiHold(text: String, from: String, quote: ((String) -> Unit)?, modi
     if (passOn) ChatPicker(L("Forward"), L("Send"), sending = true, onDismiss = { passOn = false }) { to ->
         passOn = false; ForwardTo.run(from, app.booper.data.Message("ai" + System.nanoTime(), false, text), to)
     }
+}
+
+/** Messages of AI conversations that were deleted here, one's own and the answers; the assistant itself still has them. */
+internal object AiGone {
+    private val all by lazy { mutableStateOf(app.booper.data.Extra.text("ai_gone").split(',').filter { it.isNotEmpty() }.toSet()) }
+    private fun save(s: Set<String>) { all.value = s; app.booper.data.Extra.put("ai_gone", s.joinToString(",")) }
+    private fun marks(talk: String, id: String, text: String) = listOfNotNull(app.booper.engine.Engine.hash("$talk|$id"),
+        // a page may name the same message anew the next time; a short one ("yes") could be another one with the same words
+        if (text.length >= 40) app.booper.engine.Engine.hash("$talk|t|$text") else null)
+    fun add(talk: String, id: String, text: String) = save((all.value + marks(talk, id, text)).toList().takeLast(3000).toSet())
+    fun has(talk: String, id: String, text: String): Boolean = all.value.isNotEmpty() && marks(talk, id, text).any { it in all.value }
 }
 
 /** The quoted words as they are put into the box. */

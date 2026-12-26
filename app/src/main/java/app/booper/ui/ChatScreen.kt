@@ -1141,7 +1141,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
             item { AttachBtn(Icons.Outlined.EmojiEmotions, L("Emojis")) { attach = false; emojis = true } }
         }
         // the grid stays open: what is chosen stands above the text at once, a tap there opens it for changes
-        if (attach && !readOnly && aside.room) RecentMedia(bigGrid, pending.map { madeFrom[it.first] ?: it.first }, phone, { camera() }) { add, drop ->
+        if (attach && !readOnly && aside.room) RecentMedia(bigGrid, pending.map { madeFrom[it.first] ?: it.first }, phone, { camera() }, { attach = false; aside.back() }) { add, drop ->
             pending = pending.filter { (madeFrom[it.first] ?: it.first) !in drop } + add
         }
         if (stickers && !readOnly) Box(Modifier.navigationBarsPadding()) { StickerPanel(key) { stickers = false } }

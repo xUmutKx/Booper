@@ -69,7 +69,7 @@ import org.json.JSONObject
 
 /** Signs in on Discord's own page (password, QR, two-step and captcha all work there), then hands the session to the core. */
 @Composable
-fun DiscordLoginPage(accId: String, onClose: () -> Unit) {
+fun DiscordLoginPage(accId: String, start: String, onClose: () -> Unit) {
     var page by remember { mutableStateOf<WebView?>(null) }
     var done by remember { mutableStateOf(false) }
     val main = remember { Handler(Looper.getMainLooper()) }
@@ -114,7 +114,7 @@ fun DiscordLoginPage(accId: String, onClose: () -> Unit) {
                 override fun onPageFinished(view: WebView, url: String?) { if (url.orEmpty().contains("/channels/")) look() }
             }
             page = w
-            DiscordWeb.ready { if (page === w) { w.loadUrl("https://discord.com/login"); w.requestFocus() } }
+            DiscordWeb.ready { if (page === w) { w.loadUrl(start); w.requestFocus() } }
         } }, Modifier.fillMaxSize())
     }
 }

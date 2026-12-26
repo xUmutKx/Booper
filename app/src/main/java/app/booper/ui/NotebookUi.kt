@@ -152,10 +152,10 @@ fun NotebookScreen(accId: String, id: String, name: String) {
                 LaunchedEffect(n.msgs.size) { if (n.msgs.isNotEmpty()) list.scrollToItem(n.msgs.size) }
                 LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     item { if (n.summary.isNotBlank()) AiHold(n.summary, "$accId|ai", { q -> text = quoted(q, text) }) { Text(n.summary, color = Grey, fontSize = 14.5.sp, lineHeight = 20.sp) } }
-                    itemsIndexed(n.msgs) { _, m ->
+                    itemsIndexed(n.msgs.filter { !AiGone.has("$accId|$id", it.text, it.text) || it.text.isEmpty() }) { _, m ->
                         if (m.me) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                            AiHold(m.text, "$accId|ai", { q -> text = quoted(q, text) }, Modifier.widthIn(max = 320.dp).clip(RoundedCornerShape(20.dp)).background(Color(0xFF1E1E1E)).padding(horizontal = 16.dp, vertical = 11.dp), mine = true) { Text(m.text, color = Color.White, fontSize = 16.sp, lineHeight = 22.sp) }
-                        } else AiHold(m.text, "$accId|ai", { q -> text = quoted(q, text) }) { AiAnswer(m.text) }
+                            AiHold(m.text, "$accId|ai", { q -> text = quoted(q, text) }, Modifier.widthIn(max = 320.dp).clip(RoundedCornerShape(20.dp)).background(Color(0xFF1E1E1E)).padding(horizontal = 16.dp, vertical = 11.dp), mine = true, remove = { AiGone.add("$accId|$id", m.text, m.text) }) { Text(m.text, color = Color.White, fontSize = 16.sp, lineHeight = 22.sp) }
+                        } else AiHold(m.text, "$accId|ai", { q -> text = quoted(q, text) }, remove = { AiGone.add("$accId|$id", m.text, m.text) }) { AiAnswer(m.text) }
                     }
                     if (n.working) item { Text(L("Thinking…"), color = Grey, fontSize = 14.sp) }
                 }

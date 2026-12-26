@@ -75,7 +75,7 @@ internal class Taken {
 
 /** The attach menu of the assistants: the same as in a chat, the newest pictures under a row of buttons. */
 @Composable
-internal fun AttachPanel(files: MutableList<ClaudeFile>, taken: Taken, aside: KeyboardAside, scope: CoroutineScope, read: (Uri) -> List<ClaudeFile>, documents: () -> Unit, more: (() -> Unit)? = null) {
+internal fun AttachPanel(files: MutableList<ClaudeFile>, taken: Taken, aside: KeyboardAside, scope: CoroutineScope, read: (Uri) -> List<ClaudeFile>, documents: () -> Unit, close: () -> Unit, more: (() -> Unit)? = null) {
     val ctx = LocalContext.current
     var big by remember { mutableStateOf(false) }
     val phone = remember { PhoneCamera() }
@@ -109,7 +109,7 @@ internal fun AttachPanel(files: MutableList<ClaudeFile>, taken: Taken, aside: Ke
                 item { AttachBtn(Icons.Outlined.ContentPaste, L("Paste")) { clipFiles(ctx).let { if (it.isEmpty()) Toast.makeText(ctx, L("No photo or file is copied"), Toast.LENGTH_SHORT).show() else add(it) } } }
                 if (more != null) item { AttachBtn(Icons.Outlined.AutoAwesome, L("Tools")) { more() } }
             }
-            if (aside.room) RecentMedia(big, chosen, phone, { if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) shoot() else allow.launch(Manifest.permission.CAMERA) }) { add, drop ->
+            if (aside.room) RecentMedia(big, chosen, phone, { if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) shoot() else allow.launch(Manifest.permission.CAMERA) }, close) { add, drop ->
                 drop.forEach { u -> taken.order.remove(u); taken.made.remove(u)?.let { files.removeAll(it) } }
                 if (add.isNotEmpty()) add(add.map { it.first })
             }

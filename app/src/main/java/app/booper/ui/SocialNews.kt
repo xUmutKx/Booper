@@ -63,6 +63,10 @@ internal object SocialNews {
     var asks by mutableStateOf<List<IgPerson>>(emptyList()); private set
     var busy by mutableStateOf(false); private set
     var err by mutableStateOf(""); private set
+    /** The Reddit account is there but its sign-in has ended. */
+    var out by mutableStateOf(false); private set
+    /** Reddit's list could not be read. */
+    var refused by mutableStateOf(false); private set
     /** Something came since the list was last looked at. */
     var fresh by mutableStateOf(false); private set
     private var of = ""
@@ -75,7 +79,8 @@ internal object SocialNews {
         if (busy || (!force && System.currentTimeMillis() - at < 4 * 60_000L)) return
         busy = true
         try { coroutineScope {
-            val ig = socialAcc(Network.INSTAGRAM)?.id; val rd = redditAcc()
+            val ig = socialAcc(Network.INSTAGRAM)?.id; val rd = redditAcc()?.takeIf { redditSigned() }
+            out = rd == null && redditAcc() != null
             val a = async(Dispatchers.IO) { ig?.let { runCatching { JSONObject(Native.igNews(it)) } } }
             val b = async { rd?.let { runCatching { JSONObject(redditGet("message/inbox.json?limit=50&raw_json=1")) } } }
             val o = a.await(); val r = b.await()
@@ -85,6 +90,7 @@ internal object SocialNews {
             val l = (o?.getOrNull()?.let(::insta) ?: items.filter { it.net == Network.INSTAGRAM }) + (r?.getOrNull()?.let(::reddit) ?: items.filter { it.net == Network.REDDIT })
             items = l.sortedByDescending { it.ts }
             o?.getOrNull()?.optJSONArray("requests")?.let { q -> asks = (0 until q.length()).map { IgPerson(q.getJSONObject(it)) } }
+            refused = r?.isFailure == true
             err = listOfNotNull(o?.exceptionOrNull(), r?.exceptionOrNull()).onEach { if (it is CancellationException) throw it }.joinToString("\n") { it.message ?: "Error" }
             at = System.currentTimeMillis()
             val told = Extra.text("newsAsks_$me").split(',')
@@ -143,6 +149,13 @@ fun SocialNewsScreen() {
         val asks = SocialNews.asks; val items = SocialNews.items
         LazyColumn(Modifier.fillMaxSize().navigationBarsPadding()) {
             if (SocialNews.err.isNotBlank()) item { Text(SocialNews.err, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
+            if (SocialNews.refused || SocialNews.out) item {
+                val rd = redditAcc()
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (SocialNews.out && rd != null) { Text(L("You are signed out of Reddit"), Modifier.weight(1f), fontSize = 14.sp); androidx.compose.material3.TextButton({ Nav.push(Screen.Login(rd)) }) { Text(L("Sign in to Reddit")) } }
+                    else androidx.compose.material3.TextButton({ Nav.push(Screen.Link("https://www.reddit.com/notifications", rd.orEmpty())) }) { Text(L("Open Reddit's own notifications page")) }
+                }
+            }
             if (asks.isNotEmpty() && acc != null) {
                 item { Header(L("Follow requests")) }
                 items(asks.size, key = { "ask" + asks[it].id }) { i ->
