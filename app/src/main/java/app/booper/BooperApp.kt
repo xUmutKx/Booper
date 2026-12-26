@@ -21,6 +21,9 @@ class BooperApp : Application(), coil.ImageLoaderFactory {
         add(coil.decode.SvgDecoder.Factory())
         if (android.os.Build.VERSION.SDK_INT >= 28) add(coil.decode.ImageDecoderDecoder.Factory()) else add(coil.decode.GifDecoder.Factory())
     }
+        .okHttpClient { okhttp3.OkHttpClient.Builder().addInterceptor { c ->
+            val r = c.request(); c.proceed(if (r.url.host.endsWith("pximg.net")) r.newBuilder().header("Referer", "https://www.pixiv.net/").build() else r)
+        }.build() }
         // kept with the app's files: Android empties the cache folder when space runs low, and signed addresses can not be asked twice
         .diskCache { coil.disk.DiskCache.Builder().directory(java.io.File(filesDir, "image_cache")).maxSizeBytes(300L * 1024 * 1024).build() }
         .respectCacheHeaders(false)

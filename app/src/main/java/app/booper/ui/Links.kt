@@ -61,10 +61,11 @@ internal fun openLink(link: String): Boolean {
     }
     // GitHub opens on Booper's own pages when an account is signed in there
     if (on("github.com") && gitOpen(link)) return true
+    postOf(link)?.let { (src, id) -> Nav.home(); Nav.push(Screen.PostPage(src, id)); return true }
     if (inviteNetwork(link) != null) { Nav.home(); Ui.joinLink = link; return true }
     if (on("reddit.com", "redd.it")) { Nav.home(); Nav.push(Screen.Look((u.encodedPath.orEmpty()).trimStart('/'))); return true }
-    val net = when { on("instagram.com") -> Network.INSTAGRAM; on("tiktok.com") -> Network.TIKTOK; on("discord.com", "discordapp.com") -> Network.DISCORD; else -> return false }
-    Nav.home(); Nav.push(Screen.Link(link, Store.accounts.value.firstOrNull { it.network == net && it.enabled }?.id.orEmpty()))
+    val net = when { on("instagram.com") -> Network.INSTAGRAM; on("tiktok.com") -> Network.TIKTOK; on("x.com", "twitter.com", "bsky.app", "pixiv.net", "tumblr.com") -> Network.TWITTER; on("discord.com", "discordapp.com") -> Network.DISCORD; else -> return false }
+    Nav.home(); Nav.push(Screen.Link(link, if (net == Network.TWITTER && !on("x.com", "twitter.com")) "" else Store.accounts.value.firstOrNull { it.network == net && it.enabled }?.id.orEmpty()))
     return true
 }
 

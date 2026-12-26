@@ -76,6 +76,8 @@ import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import kotlinx.coroutines.launch
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.material.icons.outlined.Search
@@ -122,6 +124,7 @@ private fun useSocial(n: Network, id: String) {
     if (n == Network.REDDIT) { mySubs = null; joinedNow.clear() }
     picks[n] = id
 }
+private class SocialLine(val on: Boolean, val line: @Composable () -> Unit)
 /** What Social can show, with the accounts of each: a tap goes there, plus signs in one more. */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
@@ -136,7 +139,9 @@ internal fun SocialSheet(close: () -> Unit, open: () -> Unit) {
     }
     if (form == "gh") { val had = app.booper.engine.GitHub.accounts.size; app.booper.ui.GitAccounts { if (app.booper.engine.GitHub.on && had == 0) show("gh") else close() }; return }
     if (form == "lemmy") { LemmyDialog { Lemmy.shown = true; if (Lemmy.on) show("lm") else close() }; return }
+    if (form == "bs") { BskyLogin { if (Bsky.me != null) { app.booper.data.Extra.set("page_bs", true); show("bs") } else close() }; return }
     val accounts by Store.accounts.collectAsState()
+    val sheetScope = androidx.compose.runtime.rememberCoroutineScope()
     val ctx = androidx.compose.ui.platform.LocalContext.current
     fun add(n: Network, page: String) {
         close(); FeedCache.src.value = page; rsp().edit().putString("feedSrc", page).apply()
@@ -167,10 +172,23 @@ internal fun SocialSheet(close: () -> Unit, open: () -> Unit) {
         androidx.compose.material3.ModalBottomSheet(close, containerColor = Color.Black, contentColor = Color.White, sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
                 Text(L("Social"), Modifier.padding(start = 8.dp, bottom = 6.dp), fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
-                Net(Network.INSTAGRAM, "ig"); Net(Network.REDDIT, "rd"); Net(Network.DISCORD, "dc")
-                if (rsp().getBoolean("socialTiktok", false)) Net(Network.TIKTOK, "tt")
-                Line({ Mark(app.booper.R.drawable.ic_net_lemmy) }, "Lemmy", if (!Lemmy.on) listOf(Triple(Lemmy.guest + " · " + L("without an account"), true, { Lemmy.shown = true; show("lm") })) else Lemmy.accounts.map { a -> Triple(a.user, a.user == Lemmy.user, { if (a.stale) form = "lemmy" else { Lemmy.use(a.user); Lemmy.shown = true; show("lm") } }) }) { form = "lemmy" }
-                Line({ Mark(app.booper.R.drawable.ic_net_github) }, "GitHub", app.booper.engine.GitHub.accounts.map { a -> Triple(a.user, a.user == app.booper.engine.GitHub.me?.user, { app.booper.engine.GitHub.use(a.user); show("gh") }) }) { form = "gh" }
+                fun has(n: Network) = accounts.any { it.enabled && it.network == n }
+                fun page(k: String) = app.booper.data.Extra.flag("page_$k")
+                fun put(k: String) { app.booper.data.Extra.set("page_$k", true); show(k) }
+                val lines = listOf(
+                SocialLine(has(Network.INSTAGRAM)) { Net(Network.INSTAGRAM, "ig") }, SocialLine(has(Network.REDDIT)) { Net(Network.REDDIT, "rd") }, SocialLine(has(Network.DISCORD)) { Net(Network.DISCORD, "dc") },
+                SocialLine(has(Network.TIKTOK)) { if (rsp().getBoolean("socialTiktok", false)) Net(Network.TIKTOK, "tt") },
+                SocialLine(Lemmy.shown) { Line({ Mark(app.booper.R.drawable.ic_net_lemmy) }, "Lemmy", if (!Lemmy.on) listOf(Triple(Lemmy.guest + " · " + L("without an account"), true, { Lemmy.shown = true; show("lm") })) else Lemmy.accounts.map { a -> Triple(a.user, a.user == Lemmy.user, { if (a.stale) form = "lemmy" else { Lemmy.use(a.user); Lemmy.shown = true; show("lm") } }) }) { form = "lemmy" } },
+                SocialLine(page("bs")) { Line({ Mark(postMark("bs")) }, "Bluesky", if (Bsky.me == null) listOf(Triple(L("without an account"), true, { put("bs") })) else Bsky.accounts.map { a -> Triple(a.name, a.did == Bsky.me?.did, { sheetScope.launch { Bsky.use(a); put("bs") }; Unit }) }) { form = "bs" } },
+                SocialLine(page("tw")) { Line({ Mark(postMark("tw")) }, "X", accounts.filter { it.enabled && it.network == Network.TWITTER }.map { a -> Triple(a.name, a.id == socialAcc(Network.TWITTER)?.id, { useSocial(Network.TWITTER, a.id); put("tw") }) }.ifEmpty { listOf(Triple(L("without an account"), true, { put("tw") })) }) { app.booper.data.Extra.set("page_tw", true); add(Network.TWITTER, "tw") } },
+                SocialLine(page("tb")) { Line({ Mark(postMark("tb")) }, "Tumblr", listOf(Triple(L("without an account"), true, { put("tb") }))) { app.booper.data.Extra.set("page_tb", true); close(); Nav.push(Screen.Link("https://www.tumblr.com/login", "")) } },
+                SocialLine(page("px")) { Line({ Mark(postMark("px")) }, "Pixiv", listOf(Triple(L("without an account"), true, { put("px") }))) { app.booper.data.Extra.set("page_px", true); close(); Nav.push(Screen.Link("https://accounts.pixiv.net/login?return_to=https%3A%2F%2Fwww.pixiv.net%2F&lang=en", "")) } },
+                SocialLine(app.booper.engine.GitHub.on) { Line({ Mark(app.booper.R.drawable.ic_net_github) }, "GitHub", app.booper.engine.GitHub.accounts.map { a -> Triple(a.user, a.user == app.booper.engine.GitHub.me?.user, { app.booper.engine.GitHub.use(a.user); show("gh") }) }) { form = "gh" } })
+                var more by remember { mutableStateOf(lines.none { it.on }) }
+                lines.forEach { if (it.on) it.line() }
+                Row(Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp)).clickable { more = !more }.padding(horizontal = 14.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(L("More networks"), Modifier.weight(1f), fontSize = 16.sp, color = Color(0xFF9A9A9A)); Icon(if (more) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null, tint = Color(0xFF9A9A9A)) }
+                if (more) lines.forEach { if (!it.on) it.line() }
             }
         }
     }
@@ -991,10 +1009,12 @@ fun FeedScreen() {
     fun setNsfw(on: Boolean) { nsfwPicked = on; sp.edit().putBoolean("feedNsfwOnly", on).apply() }
     // one network at a time
     val tt = socialAcc(Network.TIKTOK)?.takeIf { sp.getBoolean("socialTiktok", false) }
-    val pages = listOfNotNull(if (ig != null) "ig" to Network.INSTAGRAM else null, if (talk) "rd" to Network.REDDIT else null, if (Lemmy.shown) "lm" to null else null, if (dc != null) "dc" to Network.DISCORD else null, if (app.booper.engine.GitHub.on) "gh" to null else null, if (tt != null) "tt" to Network.TIKTOK else null, "fo" to null)
+    val pages = listOfNotNull(if (ig != null) "ig" to Network.INSTAGRAM else null, if (talk) "rd" to Network.REDDIT else null, if (Lemmy.shown) "lm" to null else null, if (dc != null) "dc" to Network.DISCORD else null, if (app.booper.engine.GitHub.on) "gh" to null else null, if (tt != null) "tt" to Network.TIKTOK else null, "fo" to null) + postNets.filter { app.booper.data.Extra.flag("page_" + it.first) }.map { it.first to null }
     val src = pages.firstOrNull { it.first == picked }?.first ?: pages.firstOrNull()?.first ?: "ig"
     val nsfwOnly = nsfwPicked && src == "rd"
     val board = src == "rd" || src == "lm"
+    // pages with a search and settings of their own
+    val apart = src in setOf("dc", "gh", "fo") || postNets.any { it.first == src }
     fun pick(k: String) { picked = k; rsp().edit().putString("feedSrc", k).apply() }
     // posts from subreddits you do not follow, mixed in like on Reddit's own home page
     var suggest by remember { mutableStateOf(sp.getBoolean("feedSuggest", true)) }
@@ -1139,20 +1159,21 @@ fun FeedScreen() {
                 Box(Modifier.padding(end = 6.dp).size(44.dp).clip(CircleShape)
                     // held: the whole page gets a lock, or loses it
                     .combinedClickable(onLongClick = { Places.flip("page:$k") }) { if (src != k) Places.enter("page:$k") { query = ""; typed = ""; searching = false; pick(k) } else if (k == "rd" || k == "lm" || k == "ig") goHome() else FeedCache.home.intValue++ }, contentAlignment = Alignment.Center) {
-                    val mark = if (k == "lm") app.booper.R.drawable.ic_net_lemmy else n?.glyph ?: app.booper.R.drawable.ic_net_github
+                    val post = postNets.firstOrNull { it.first == k }?.second
+                    val mark = if (post != null) postMark(k) else if (k == "lm") app.booper.R.drawable.ic_net_lemmy else n?.glyph ?: app.booper.R.drawable.ic_net_github
                     if (k == "fo") Icon(Icons.Outlined.Forum, L("Forums"), Modifier.size(26.dp).graphicsLayer { alpha = if (src == k) 1f else 0.45f }, tint = Color.White)
-                    else Icon(androidx.compose.ui.res.painterResource(mark), if (k == "lm") "Lemmy" else n?.title ?: "GitHub", Modifier.size(26.dp).graphicsLayer { alpha = if (src == k) 1f else 0.45f }, tint = Color.White)
+                    else Icon(androidx.compose.ui.res.painterResource(mark), post ?: if (k == "lm") "Lemmy" else n?.title ?: "GitHub", Modifier.size(26.dp).graphicsLayer { alpha = if (src == k) 1f else 0.45f }, tint = Color.White)
                     if (Places.locked("page:$k")) Icon(Icons.Outlined.Lock, L("Locked"), Modifier.align(Alignment.BottomEnd).padding(2.dp).size(14.dp).clip(CircleShape).background(Color.Black), tint = Color.White)
                 }
             }
             Box(Modifier.size(44.dp).clip(CircleShape).clickable { adding = true }, contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Add, L("Add account"), Modifier.graphicsLayer { alpha = 0.7f }) }
             }
             if ((src == "ig" && ig != null) || (src == "rd" && rd != null)) IconButton({ savedOpen = !savedOpen }) { Icon(if (savedOpen) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder, L("Bookmarks")) }
-            if (src != "dc" && src != "gh" && src != "fo" && (talk || ig != null || src == "lm")) IconButton({
+            if (!apart && (talk || ig != null || src == "lm")) IconButton({
                 searching = !searching
                 if (!searching) { typed = ""; query = "" } else scope.launch { cache.list.scrollToItem(0) }
             }) { Icon(if (searching) Icons.Outlined.Close else Icons.Outlined.Search, L("Search")) }
-            val set = src != "dc" && src != "gh" && src != "fo"
+            val set = !apart
             // what happened on Instagram and Reddit; held, the settings of this page
             if (ig != null || rd != null) Box(Modifier.size(44.dp).clip(CircleShape).combinedClickable(onLongClickLabel = L("Settings"), onLongClick = { if (set) settings = true }) { Nav.push(Screen.SocialNews) }, contentAlignment = Alignment.Center) {
                 Icon(Icons.Outlined.Notifications, L("Notifications"))
@@ -1193,8 +1214,7 @@ fun FeedScreen() {
             }
             if (src == "lm") {
                 Header("Lemmy")
-                var adult by remember { mutableStateOf(Lemmy.adult) }
-                SwitchRow(Icons.Outlined.NoAdultContent, L("Show NSFW"), L("Adult communities you joined are shown too"), adult) { v -> adult = v; Lemmy.adult = v; revealed.clear(); scope.launch { Lemmy.tellAdult(v) } }
+                SwitchRow(Icons.Outlined.NoAdultContent, L("Show NSFW"), L("Also without an account; most of it stands under New"), Lemmy.adult) { v -> Lemmy.adult = v; revealed.clear(); scope.launch { Lemmy.tellAdult(v) } }
                 // several accounts: one tap changes between them
                 if (Lemmy.accounts.size > 1) Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Lemmy.accounts.sortedBy { it.user }.forEach { a -> FilterChip(a.user == Lemmy.user, { Lemmy.use(a.user) }, { Text(a.user) }, colors = orange) }
@@ -1229,6 +1249,7 @@ fun FeedScreen() {
             return@Column
         }
         if (src == "gh") { androidx.compose.runtime.key(tapped) { GitPane(Modifier.weight(1f)) }; return@Column }
+        if (postNets.any { it.first == src }) { androidx.compose.runtime.key(src) { PostsPane(src, tapped, Modifier.weight(1f)) { pick(pages.firstOrNull { it.first != src }?.first ?: "fo") } }; return@Column }
         if (src == "fo") { ForumPane(Modifier.weight(1f)); return@Column }
         if (savedOpen && ((src == "ig" && ig != null) || (src == "rd" && rd != null))) {
             androidx.activity.compose.BackHandler { savedOpen = false }
@@ -1288,8 +1309,7 @@ fun FeedScreen() {
         // whose posts, and in which order: a tap each
         if (src == "lm" && query.isBlank() && !searching) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             listOf("Subscribed" to L("My communities"), "All" to L("Everything"), "Local" to L("Only this server")).forEach { (k, n) -> if (k != "Subscribed" || Lemmy.on || Lemmy.local.isNotEmpty()) LowChip(Lemmy.view == k, { Lemmy.view = k }) { Text(n, color = Color.White, fontSize = 13.sp) } }
-            Box(Modifier.size(1.dp, 20.dp).background(Color.White.copy(alpha = 0.3f)))
-            listOf("best" to "Best", "hot" to "Hot", "new" to "New", "top" to "Top").forEach { (k, n) -> LowChip(sort == k, { sort = k; rsp().edit().putString("redditSort", k).apply() }) { Text(n, color = Color.White, fontSize = 13.sp) } }
+            LowChip(Lemmy.adult, { val v = !Lemmy.adult; Lemmy.adult = v; revealed.clear(); scope.launch { Lemmy.tellAdult(v) } }) { Text("NSFW", color = Color.White, fontSize = 13.sp) }
         }
         if (bar) SubTools(asked, inside, posts, subSort, { subSort = it; rsp().edit().putString("subOrder:$subName", it).apply() }, flairOn) { flairOn = it }
         androidx.compose.material3.pulltorefresh.PullToRefreshBox(refreshing, { refreshing = true; scope.launch { load(true) } }, Modifier.weight(1f)) {

@@ -252,10 +252,16 @@ internal fun DiscordPane(accId: String, modifier: Modifier) {
         androidx.compose.foundation.lazy.LazyColumn(Modifier.weight(1f), contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 4.dp, bottom = 80.dp)) {
             if (server != null && !Places.closed("dc:" + server.id)) {
                 item { Text(server.name, Modifier.padding(horizontal = 12.dp, vertical = 10.dp), fontSize = 19.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                items(server.channels.size, key = { "c" + server.channels[it].id }) { i ->
-                    val c = server.channels[i]; val key = "$accId|s${server.id}_${c.id}"
+                // a group is closed until it is tapped; how many are unread stands beside it
+                val rows = ArrayList<Any>(); var last = ""
+                server.channels.forEach { c -> if (c.group.isNotBlank() && c.group != last) rows.add(c.group); last = c.group; if (c.group.isBlank() || "${server.id}/${c.group}" in dcOpen) rows.add(c) }
+                items(rows.size, key = { i -> (rows[i] as? DcRow)?.let { "c" + it.id } ?: "g$i${rows[i]}" }) { i ->
+                    val c = rows[i] as? DcRow
+                    if (c == null) { val g = rows[i] as String; val k = "${server.id}/$g"; val ids = server.channels.filter { it.group == g }.mapTo(HashSet()) { "$accId|s${server.id}_${it.id}" }
+                        Folded(g.uppercase(), k in dcOpen, chats[accId].orEmpty().filter { it.key in ids }.sumOf { it.unread }) { if (!dcOpen.remove(k)) dcOpen.add(k) }
+                        return@items }
+                    val key = "$accId|s${server.id}_${c.id}"
                     Column(Modifier.fillMaxWidth()) {
-                        if (c.group.isNotBlank() && server.channels.getOrNull(i - 1)?.group != c.group) Text(c.group.uppercase(), Modifier.padding(start = 12.dp, top = 14.dp, bottom = 2.dp), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         // held: only this channel is locked, like any other chat
                         Row(Modifier.fillMaxWidth().combinedClickable(onLongClick = {
                             val on = !Store.meta(key).locked
@@ -284,8 +290,8 @@ internal fun DiscordPane(accId: String, modifier: Modifier) {
                     }
                 }
                 val names = dms.map { it.title }.toSet(); val rest = friends.filter { it.name !in names }
-                if (rest.isNotEmpty()) item { Text(L("Friends"), Modifier.padding(start = 12.dp, top = 14.dp, bottom = 4.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                items(rest.size, key = { "f" + rest[it].id }) { i ->
+                if (rest.isNotEmpty()) item(key = "friends") { Folded(L("Friends") + " · ${rest.size}", "friends" in dcOpen, 0) { if (!dcOpen.remove("friends")) dcOpen.add("friends") } }
+                if ("friends" in dcOpen) items(rest.size, key = { "f" + rest[it].id }) { i ->
                     val f = rest[i]
                     Row(Modifier.fillMaxWidth().clickable { go("", f.id) }.padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
                         Avatar(f.icon.ifBlank { null }, f.name, 40.dp, badge = false); Spacer(Modifier.width(12.dp))
@@ -297,5 +303,14 @@ internal fun DiscordPane(accId: String, modifier: Modifier) {
         }
     }
 }
+/** The line of a part that can be folded away. */
+@Composable
+private fun Folded(name: String, open: Boolean, unread: Int, turn: () -> Unit) = Row(Modifier.fillMaxWidth().clickable(onClick = turn).padding(horizontal = 12.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+    Text(name, Modifier.weight(1f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    if (!open && unread > 0) Text("$unread", Modifier.clip(CircleShape).background(Color(0xFFF23F43)).padding(horizontal = 7.dp, vertical = 1.dp), fontSize = 12.sp, color = Color.White)
+    Icon(if (open) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+/** The groups that were opened, as long as the app runs. */
+private val dcOpen = androidx.compose.runtime.mutableStateListOf<String>()
 /** Friends and servers as last read, so the page is not empty while it asks again. */
 private val dcSeen = HashMap<String, Pair<List<DcRow>, List<DcServer>>>()

@@ -613,9 +613,12 @@ private suspend fun localCopy(src: String, video: Boolean): File? = withContext(
             return@runCatching l.file.takeIf { it.exists() }!!
         }
         val from = if (tt != null) (direct?.url?.takeIf { it.isNotBlank() } ?: direct?.images?.firstOrNull())!! else url!!
+        // a list of pieces is no file that could be kept
+        if (".m3u8" in from) return@runCatching null
         val f = File(Engine.mediaDir(), Engine.hash(from) + if (video) ".mp4" else ".jpg")
         if (!f.exists()) {
             val cn = URL(from).openConnection() as HttpURLConnection
+            if ("pximg.net/" in from) cn.setRequestProperty("Referer", "https://www.pixiv.net/")
             if (direct != null) { cn.setRequestProperty("Cookie", direct.cookies); cn.setRequestProperty("Referer", "https://www.tiktok.com/"); cn.setRequestProperty("User-Agent", direct.agent) }
             val tmp = File(f.path + ".part")
             cn.inputStream.use { i -> tmp.outputStream().use { i.copyTo(it) } }

@@ -134,6 +134,7 @@
                 <data android:host="instagram.com"/><data android:host="www.instagram.com"/>
                 <data android:host="tiktok.com"/><data android:host="www.tiktok.com"/><data android:host="vm.tiktok.com"/><data android:host="vt.tiktok.com"/>
                 <data android:host="reddit.com"/><data android:host="www.reddit.com"/><data android:host="old.reddit.com"/><data android:host="redd.it"/><data android:host="github.com"/>
+                <data android:host="x.com"/><data android:host="twitter.com"/><data android:host="www.twitter.com"/><data android:host="mobile.twitter.com"/><data android:host="bsky.app"/><data android:host="pixiv.net"/><data android:host="www.pixiv.net"/><data android:host="tumblr.com"/><data android:host="www.tumblr.com"/><data android:host="*.tumblr.com"/>
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW"/>

@@ -233,7 +233,17 @@ object Engine {
     private val helpers = setOf(Network.CLAUDE_WEB, Network.CHATGPT_WEB, Network.GEMINI_WEB)
     /** The chat networks that are pages; an assistant's page is opened when it is asked something. */
     private fun chatPages() = Store.accounts.value.filter { it.enabled && it.network.kind == Kind.WEB && it.network !in helpers }
-    private fun openChats() = chatPages().filter { Rest.may(it.network.id) }.forEach { ensure(it) }
+    private fun openChats() { chatPages().filter { Rest.may(it.network.id) && !sleeps(it.network) }.forEach { ensure(it) }; nap() }
+    /** Chosen by the person: with Booper open its page is not held either, only opened in turns for a look. */
+    fun sleeps(n: Network) = Extra.flag("sleep_" + n.id)
+    private var napAt = 0
+    private fun nap() {
+        val l = chatPages().filter { sleeps(it.network) && Rest.may(it.network.id) }; if (l.isEmpty()) return
+        val next = l[napAt++ % l.size]; val now = android.os.SystemClock.uptimeMillis()
+        sessions.values.filter { s -> s.account.id != next.id && sleeps(s.account.network) && now - s.used > 60_000 && now - s.born > 60_000 && free(s) }.forEach { close(it) }
+        ensure(next)
+    }
+    private var minutes = 0
     /** Closes the pages that are to run only while Booper is open, see [Rest]; main thread. */
     fun closeResting() {
         if (front.value > 0) return
@@ -254,6 +264,8 @@ object Engine {
     private val tidy = object : Runnable { override fun run() {
         val now = android.os.SystemClock.uptimeMillis(); val idle = if (front.value > 0) 5 * 60_000L else 2 * 60_000L
         sessions.values.filter { it.account.network in helpers && now - it.used > idle && free(it) }.forEach { close(it) }
+        // three minutes for each: long enough to load and to take the new messages in
+        if (front.value > 0 && ++minutes % 3 == 0) nap()
         main.postDelayed(this, 60_000)
     } }
     /** A page of a chat site grows the longer it lives, to hundreds of MB: out of sight, an old one is made anew, one per round. */
@@ -586,7 +598,7 @@ object Engine {
     fun openChat(key: String) {
         when (kind(key)) { Kind.NATIVE -> { Native.open(key); return }; Kind.AI -> return; else -> {} }
         val acc = key.substringBefore('|'); val id = key.substringAfter('|')
-        Store.account(acc)?.let { main.post { ensure(it) } }
+        Store.account(acc)?.let { main.post { ensure(it).activeChat = key } }
         sessions[acc]?.activeChat = key
         js(acc, "__booper.open(${q(id)})")
     }

@@ -1798,6 +1798,13 @@ private fun BackChoices() {
     val web = nets.filter { it.kind == app.booper.data.Kind.WEB && it !in pages }
     val rest = app.booper.engine.Rest
     SwitchRow(Icons.Outlined.PowerSettingsNew, L("Nothing in the background"), L("A minute after you leave Booper everything stops: connections, web pages, mail, Claude and the service. No notifications until you open it again."), rest.all) { v -> app.booper.data.Extra.set("rest_all", v); rest.changed() }
+    if (web.isNotEmpty()) Column(Modifier.padding(horizontal = 32.dp, vertical = 8.dp)) {
+        Text(L("Web pages that sleep while Booper is open"))
+        Text(L("A chosen one is only opened for a look every few minutes, or when you open a chat of it. Saves memory; its messages come later."), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            web.forEach { n -> val k = "sleep_" + n.id; val on = app.booper.data.Extra.flag(k); androidx.compose.material3.FilterChip(on, { app.booper.data.Extra.set(k, !on) }, { Text(n.title) }) }
+        }
+    }
     if (rest.all) return
     val turns = listOf("" to L("In turns"), "open" to L("Only while open"), "keep" to L("Always"))
     val two = listOf("" to L("Always"), "open" to L("Only while open"))
