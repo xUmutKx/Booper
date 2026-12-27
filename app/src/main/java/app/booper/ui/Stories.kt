@@ -547,9 +547,9 @@ fun StoriesRow(instagram: Boolean = false) {
     }
 }
 
-/** For the rings in the inbox: usernames and names with a story not looked at yet, or a song up. Muted ones are not among them. */
+/** For the rings in the inbox: usernames and names with a running story, true while one of them was not looked at yet, or with a song up. Muted ones are not among them. */
 private val handles = mutableStateOf(mapOf<String, String>())
-private val rings = mutableStateOf(setOf<String>())
+private val rings = mutableStateOf(mapOf<String, Boolean>())
 private var ringsAt = 0L
 /** Kept once by the inbox, not by each row: Instagram is asked no more often than every ten minutes, and looking at the tray tells nobody anything. */
 @Composable
@@ -560,11 +560,16 @@ internal fun RingsKeeper() {
     val ids = accs.filter { it.enabled && it.network == app.booper.data.Network.INSTAGRAM }.map { it.id }
     var ig by igStoryCache
     LaunchedEffect(ids) {
-        if (ids.isEmpty() || System.currentTimeMillis() - ringsAt < 10 * 60_000L) return@LaunchedEffect
-        ringsAt = System.currentTimeMillis()
-        val stories = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { igStoryGroups() }
-        if (stories.isNotEmpty()) ig = stories
-        readNotes(ids.first())
+        if (ids.isEmpty()) return@LaunchedEffect
+        // again and again while Booper is open, or the rings would stay as they were at the start
+        while (true) {
+            (ringsAt + 10 * 60_000L - System.currentTimeMillis()).let { if (it > 0) kotlinx.coroutines.delay(it) }
+            app.booper.engine.Engine.front.first { it > 0 }
+            ringsAt = System.currentTimeMillis()
+            val stories = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { igStoryGroups() }
+            if (stories.isNotEmpty()) ig = stories
+            readNotes(ids.first())
+        }
     }
     val tt by TikTokStories.list
     LaunchedEffect(accs.size) { kotlinx.coroutines.delay(20_000); while (true) { app.booper.engine.Engine.front.first { it > 0 }; TikTokStories.load(); kotlinx.coroutines.delay(5 * 60_000L) } }
@@ -581,14 +586,21 @@ internal fun RingsKeeper() {
     val hidden = hiddenStories().map { it.lowercase() }.toSet()
     val songs = singing()
     val seenCount = seenItems.size
-    LaunchedEffect(msgs, ig, tt, seenCount, hidden, songs) { rings.value = (storyGroups() + ig + tt).filter { !it.seen }.map { it.who.lowercase() }.toSet() + songs - hidden }
+    LaunchedEffect(msgs, ig, tt, seenCount, hidden, songs) { 
+        val day = System.currentTimeMillis() - 24 * 3600_000L
+        val now = HashMap<String, Boolean>()
+        (storyGroups() + ig + tt).filter { it.items.isNotEmpty() && (it.last == 0L || it.last > day) }.forEach { g -> val k = g.who.lowercase(); now[k] = now[k] == true || !g.seen }
+        songs.forEach { now[it] = true }
+        rings.value = now - hidden
+    }
 }
-/** Whether the face of this chat gets the ring; a merged person has it from any of their chats. */
-internal fun ringed(c: app.booper.data.Chat): Boolean {
+/** The ring around the face of this chat, as in the chat itself: true for something new, false when all of it was looked at, null for none. A merged person has it from any of their chats. */
+internal fun ringed(c: app.booper.data.Chat): Boolean? {
     val on = rings.value
-    if (c.group || on.isEmpty()) return false
-    fun has(k: String, title: String) = handles.value[k] in on || title.lowercase() in on
-    return has(c.key, c.title) || Store.meta(c.key).link.isNotBlank() && Store.linked(c.key).any { k -> Store.chat(k)?.let { has(k, it.title) } == true }
+    if (c.group || on.isEmpty()) return null
+    fun of(k: String, title: String) = listOfNotNull(handles.value[k]?.let { on[it] }, on[title.lowercase()])
+    val all = of(c.key, c.title) + if (Store.meta(c.key).link.isBlank()) emptyList() else Store.linked(c.key).flatMap { k -> Store.chat(k)?.let { of(k, it.title) }.orEmpty() }
+    return if (all.isEmpty()) null else true in all
 }
 internal fun Modifier.storyEdge(new: Boolean) = border(2.dp, if (new) Brush.sweepGradient(listOf(Color(0xFFFEDA75), Color(0xFFFA7E1E), Color(0xFFD62976), Color(0xFF962FBF), Color(0xFFFEDA75))) else Brush.linearGradient(listOf(Color.Gray, Color.Gray)), CircleShape)
 

@@ -645,7 +645,7 @@ private fun Favorite(c: Chat, m: ChatMeta, s: Settings, index: Int, rows: Int, o
         horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.paneSource(Screen.Chat(c.key), c.name(), { Nav.openChat(c.key) }, { Ui.sheetFor = c.key }) { if (c.group && c.avatarSrc() == null) GroupDefault(44.dp) else Avatar(c.avatarSrc(), c.name(), 44.dp, acc?.network, m.locked, accId = c.accountId) }) {
             if (c.group && c.avatarSrc() == null) GroupDefault(80.dp) else Avatar(c.avatarSrc(), c.name(), 80.dp, null, m.locked)
-            if (s.inboxRings && ringed(c)) Box(Modifier.size(80.dp).storyEdge(true))
+            if (s.inboxRings) ringed(c)?.let { Box(Modifier.size(80.dp).storyEdge(it)) }
             if (c.unread > 0 || m.markedUnread) Box(Modifier.align(Alignment.TopEnd).size(22.dp).clip(CircleShape).background(MaterialTheme.colorScheme.background).padding(3.dp).clip(CircleShape).background(if (m.muted) Color.Black else MaterialTheme.colorScheme.onSurface).then(if (m.muted) Modifier.border(1.dp, Color.Gray, CircleShape) else Modifier))
             if (acc != null && s.netBadges) NetBadge(acc.network, Modifier.align(Alignment.BottomEnd), 24.dp, acc.id)
             val p = (Math.abs(pull) / farPx).coerceIn(0f, 1f)
@@ -758,7 +758,7 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
             { if (Ui.selected.isNotEmpty()) Ui.toggle(c.key) else Ui.sheetFor = c.key }) { if (c.group && gsrc == null) GroupHead(c.key, 44.dp) else Avatar(gsrc, c.name(), 44.dp, acc?.network, m.locked, true, c.accountId) }) {
             if (c.group && gsrc == null) GroupHead(c.key, av)
             else Avatar(gsrc, c.name(), av, acc?.network, m.locked, s.netBadges, c.accountId)
-            if (s.inboxRings && ringed(c)) Box(Modifier.matchParentSize().border(2.dp, androidx.compose.ui.graphics.Brush.sweepGradient(listOf(Color(0xFFFEDA75), Color(0xFFFA7E1E), Color(0xFFD62976), Color(0xFF962FBF), Color(0xFFFEDA75))), CircleShape))
+            if (s.inboxRings) ringed(c)?.let { Box(Modifier.matchParentSize().storyEdge(it)) }
             if (!c.group) OnlineDot(listOf(c.key), 14.dp, Modifier.align(Alignment.TopEnd))
             if (c.key in Ui.selected) Icon(Icons.Outlined.CheckCircle, null, Modifier.align(Alignment.BottomStart).size(22.dp).clip(CircleShape).background(Color.Black), tint = Color.White)
         }
