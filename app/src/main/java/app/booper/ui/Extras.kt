@@ -141,56 +141,7 @@ object Usage {
     fun chat(key: String) = Extra.long("spentc_$key")
 }
 
-private fun duration(s: Long) = if (s >= 3600) L("%d h %d min").format(s / 3600, s % 3600 / 60) else L("%d min").format(s / 60)
-
-@Composable
-private fun Bars(values: List<Pair<String, Long>>, label: (Long) -> String) {
-    val top = values.maxOfOrNull { it.second }?.coerceAtLeast(1) ?: 1
-    Row(Modifier.fillMaxWidth().height(150.dp).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Bottom) {
-        values.forEach { (name, v) ->
-            Column(Modifier.weight(1f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Bottom) {
-                Text(if (v > 0) label(v) else "", fontSize = 9.sp, color = Color.Gray, maxLines = 1)
-                Box(Modifier.fillMaxWidth().height((100f * v / top).dp.coerceAtLeast(2.dp)).clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp)).background(Color(0xFF5B8DEF)))
-                Text(name, fontSize = 11.sp, color = Color.Gray, maxLines = 1)
-            }
-        }
-    }
-}
-
-@Composable
-fun UsageScreen() {
-    val messages by Store.messages.collectAsState()
-    val now = System.currentTimeMillis()
-    val days = (6 downTo 0).map { back -> Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -back) }.timeInMillis }
-    val names = SimpleDateFormat("EEE", Locale.getDefault())
-    val since = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -6); set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0) }.timeInMillis
-    val week = remember(messages) { messages.filterKeys { k -> Store.meta(k).let { !it.hidden && !it.locked } }.mapValues { e -> e.value.filter { it.ts in since..now } } }
-    val all = remember(week) { week.values.flatten() }
-    val perDay = remember(all) { all.groupingBy { dayId(it.ts) }.eachCount() }
-    val busiest = remember(week) { week.entries.filter { it.value.isNotEmpty() }.sortedByDescending { it.value.size }.take(5).map { it.key to it.value.size } }
-    val spent = days.map { names.format(Date(it)) to Usage.day(it) }
-    val total = spent.sumOf { it.second }
-    val longest = week.keys.map { it to Usage.chat(it) }.filter { it.second > 0 }.sortedByDescending { it.second }.take(5)
-    Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState())) {
-        Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null, tint = Color.White) }
-            Text(L("Weekly card"), fontSize = 20.sp, color = Color.White)
-        }
-        @Composable fun card(title: String, body: @Composable () -> Unit) = Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).clip(RoundedCornerShape(20.dp)).background(Color(0xFF121214)).padding(vertical = 12.dp)) {
-            Text(title, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), color = Color.White, fontSize = 15.sp)
-            body()
-        }
-        card(L("Time in chats") + " · " + duration(total)) { Bars(spent) { "${it / 60}" } }
-        card(L("Messages") + " · ${all.size} (" + L("%d sent").format(all.count { it.out }) + ")") { Bars(days.map { names.format(Date(it)) to (perDay[dayId(it)] ?: 0).toLong() }) { "$it" } }
-        @Composable fun line(k: String, v: String) = Row(Modifier.fillMaxWidth().clickable { Nav.openChat(k) }.padding(horizontal = 16.dp, vertical = 6.dp)) {
-            Text(Store.chat(k)?.name() ?: "", Modifier.weight(1f), color = Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(v, color = Color.Gray, fontSize = 13.sp)
-        }
-        if (busiest.isNotEmpty()) card(L("Most messages")) { busiest.forEach { line(it.first, "${it.second}") } }
-        if (longest.isNotEmpty()) card(L("Most time, all along")) { longest.forEach { line(it.first, duration(it.second)) } }
-        Spacer(Modifier.height(20.dp))
-    }
-}
+internal fun duration(s: Long) = if (s >= 3600) L("%d h %d min").format(s / 3600, s % 3600 / 60) else L("%d min").format(s / 60)
 
 // ---------- the other person's clock and a countdown
 

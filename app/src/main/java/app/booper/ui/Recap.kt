@@ -25,6 +25,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -90,7 +91,7 @@ object Recap {
         val accounts = Store.accounts.value.filter { it.enabled && it.network.kind != Kind.AI && it.network !in aiSites && (only == null || it.network == only) }.associateBy { it.id }
         return Store.chats.value.filterKeys { it in accounts }.values.flatten().mapNotNull { c: Chat ->
             val meta = Store.meta(c.key)
-            if (meta.hidden || meta.locked || meta.lowPriority || isStoryChat(c.id)) return@mapNotNull null
+            if (meta.hidden || meta.locked || meta.lowPriority || isStoryChat(c.id) || app.booper.engine.Crowds.left(c.key)) return@mapNotNull null
             val all = Store.messages.value[c.key].orEmpty()
             val l = if (since == 0L) (if (c.unread > 0) all.filter { !it.out }.takeLast(c.unread) else emptyList()) else all.filter { !it.out && it.ts >= since }
             val seen = l.filter { !it.viewOnce }
@@ -119,8 +120,12 @@ fun RecapScreen() {
     val messages by Store.messages.collectAsState()
     var range by remember { mutableIntStateOf(1) }
     var wa by remember { mutableStateOf(true) }
+    val big = app.booper.engine.Crowds.with
+    var asked by remember { mutableIntStateOf(0) }
+    // which groups are big is asked once where it is not known
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { val since = System.currentTimeMillis() - 7 * 86_400_000L; app.booper.engine.Crowds.learn(Store.messages.value.filterValues { l -> (l.lastOrNull()?.ts ?: 0L) > since }.keys) }; asked++ }
     val hasWa = Store.accounts.value.any { it.network == Network.WHATSAPP }
-    val parts by produceState<List<Recap.Part>?>(null, range, wa, messages) {
+    val parts by produceState<List<Recap.Part>?>(null, range, wa, messages, big, asked) {
         value = withContext(Dispatchers.Default) {
             val day = 86_400_000L
             val midnight = java.util.Calendar.getInstance().apply { set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0) }.timeInMillis
@@ -140,6 +145,7 @@ fun RecapScreen() {
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf(L("Unread"), L("Today"), L("3 days"), L("Week")).forEachIndexed { i, t -> FilterChip(range == i, { range = i }, { Text(t) }) }
             if (hasWa) FilterChip(wa, { wa = !wa }, { Text("WhatsApp") })
+            FilterChip(big, { app.booper.engine.Crowds.with = !big }, { Text(L("Big groups")) })
         }
         LazyColumn(Modifier.weight(1f)) {
             val l = parts

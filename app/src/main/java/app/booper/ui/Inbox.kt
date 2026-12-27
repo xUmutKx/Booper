@@ -494,7 +494,7 @@ fun InboxScreen() {
             }
             // what came in and is not read yet, told in one line; the whole of it is one tap away
             if (Recap.on && Ui.space == "inbox" && Ui.query.isBlank()) {
-                val fresh = list.filter { it.unread > 0 && meta[it.key]?.locked != true }
+                val fresh = list.filter { it.unread > 0 && meta[it.key]?.locked != true && !app.booper.engine.Crowds.left(it.key) }
                 if (fresh.isNotEmpty()) item(key = "recap") {
                     Row(Modifier.fillMaxWidth().clickable { Nav.push(Screen.Recap) }.padding(horizontal = 22.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Outlined.Summarize, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant); Spacer(Modifier.width(10.dp))

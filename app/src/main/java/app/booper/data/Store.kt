@@ -527,6 +527,7 @@ object Store {
         val now = File(dir, "journal.txt"); val before = File(dir, "journal.old")
         synchronized(log) { if (now.exists()) runCatching { if (before.exists()) { before.appendText(now.readText()); now.delete() } else now.renameTo(before) } }
         runCatching { autoMerge() }
+        runCatching { app.booper.engine.Tally.count(messages.value) }
         write("accounts", JSONArray(accounts.value.map { it.toJson() }))
         write("meta", JSONObject().apply { meta.value.forEach { (k, v) -> put(k, v.toJson()) } })
         write("stars", JSONArray(stars.value.map { JSONObject().put("k", it.key).put("m", msgJson(it.msg)).put("at", it.at) }))
