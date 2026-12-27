@@ -12,11 +12,13 @@ window.__bai = (function () {
   const skip = /^(button|svg|style|script|mat-icon|noscript|sources-list|source-footnote|sup|audio|canvas)$/;
   // canvases, quizzes, flash cards and other things that only work on the page: told by their tag, or by what they hold
   const CARD = /immersive|canvas|quiz|flash-?card|artifact|notebook|dynamic-view|generative-ui|interactive/;
-  const isCard = e => X.gem && !!e.localName && ((e.localName.includes('-') && CARD.test(e.localName)) || e.localName === 'iframe' || (e.localName === 'canvas' && e.width > 90)) && !!e.getClientRects().length
+  // an element may leave its box to what is in it
+  const drawnAt = e => !!e.getClientRects().length || !((e.closest('model-response, section') || e).getClientRects().length) || $$('*', e).some(c => c.getClientRects().length);
+  const isCard = e => X.gem && !!e.localName && ((e.localName.includes('-') && CARD.test(e.localName)) || /^(canvas|quiz|immersive)[\w-]*card$|artifact-card/.test((e.dataset || {}).testId || (e.dataset || {}).testid || '') || e.localName === 'iframe' || e.localName === 'quiz' || (e.localName === 'canvas' && e.width > 90)) && drawnAt(e)
     // what holds the answer's own words is no card
-    && !$('message-content, .markdown, p + p', e) && String(e.textContent || '').length < 600;
+    && (e.localName === 'quiz' || !$('message-content, .markdown, p + p', e) && String(e.textContent || '').length < 600);
   const cardsOf = el => X.gem ? $$('*', el).filter(isCard).filter((e, i, l) => !l.some(o => o !== e && o.contains(e))) : [];
-  const cardName = e => line(($('[data-test-id="artifact-text"], .artifact-text, [class*="title"]', e) || {}).innerText || e.getAttribute('title') || e.getAttribute('aria-label') || String(e.innerText || '').trim().split('\n')[0]).slice(0, 90);
+  const cardName = e => e.localName === 'quiz' ? 'Quiz' : line(($('[data-test-id="artifact-text"], [data-test-id$="artifact-title"], .artifact-text, gem-processing-card span, [class*="title"]', e) || {}).innerText || e.getAttribute('title') || e.getAttribute('aria-label') || String(e.innerText || '').trim().split('\n')[0]).slice(0, 90);
   const local = src => { try { return window.__booper.local(src); } catch (e) { return src; } };
   function inl(n, x) {
     if (n.nodeType === 3) return n.nodeValue.replace(/\s+/g, ' ');
@@ -36,7 +38,9 @@ window.__bai = (function () {
     if (t === 'a' && /^https?:/.test(n.href) && s.trim()) return '[' + s.trim().replace(/[\[\]]/g, '') + '](' + n.href + ')';
     return s;
   }
-  const pic = (n, x) => { const src = n.currentSrc || n.src; if (src && (n.naturalWidth || n.width) > 90 && !/favicon|\/s2\/|avatar/i.test(src + n.className) && !x.some(y => y.o === src)) x.push({ o: src, u: local(src) }); };
+  // one that is still on its way counts as well: a page nobody looks at loads its pictures late
+  const wide = n => n.naturalWidth || n.width || Math.round(n.getBoundingClientRect().width) || (n.complete ? 0 : 400);
+  const pic = (n, x) => { if (n.loading === 'lazy') n.loading = 'eager'; const src = n.currentSrc || n.src; if (src && !/^data:image\/(gif|svg)/.test(src) && !n.closest('mat-icon, sources-list, source-footnote, [role="toolbar"]') && wide(n) > 90 && !/favicon|\/s2\/|avatar/i.test(src + n.className) && !x.some(y => y.o === src)) x.push({ o: src, u: local(src) }); };
   const blocky = /^(p|div|ul|ol|li|pre|table|h[1-6]|blockquote|hr|section|article|response-element|code-block|table-block|message-content|structured-content-container|generated-image|single-image|figure)$/;
   function blk(n, out, x, pad) {
     let run = '';
@@ -68,8 +72,13 @@ window.__bai = (function () {
   const md = (el, x) => { const o = []; blk(el, o, x, ''); return o.join('\n\n').trim(); };
 
   // ---------- the conversation on the page
-  const turns = () => X.gem ? $$('user-query, model-response, section[data-test-id="user-query"], section[data-test-id="model-response"]') : $$('[data-message-author-role], li[data-message-role]');
-  const isMe = el => X.gem ? el.localName === 'user-query' || el.dataset.testId === 'user-query' : (el.getAttribute('data-message-author-role') || el.getAttribute('data-message-role')) === 'user';
+  const turns = () => X.gem ? $$('user-query, model-response, section[data-test-id="user-query"], section[data-test-id="model-response"]') : (() => {
+    const l = $$('[data-message-author-role], li[data-message-role]');
+    // a turn that is nothing but a picture has no message of its own
+    const only = $$('[data-testid^="conversation-turn"]').filter(e => !$('[data-message-author-role], [data-message-role]', e) && $$('img', e).some(n => wide(n) > 90));
+    return only.length ? l.concat(only).sort((a, b) => a.compareDocumentPosition(b) & 4 ? -1 : 1) : l;
+  })();
+  const isMe = el => X.gem ? el.localName === 'user-query' || el.dataset.testId === 'user-query' : (el.getAttribute('data-message-author-role') || el.getAttribute('data-message-role') || el.getAttribute('data-turn')) === 'user';
   function turn(el, i) {
     const me = isMe(el), x = []; let text = '', files = [];
     if (X.gem) {
@@ -78,7 +87,7 @@ window.__bai = (function () {
         if (me) { const b = $('[data-testid="user-prompt-content"]', el) || el; text = $$('p', b).filter(q => !q.closest('[aria-hidden="true"]')).map(q => Array.from(q.childNodes).filter(n => n.nodeType === 3 || !(n.getAttribute && n.getAttribute('aria-hidden') === 'true')).map(n => n.nodeType === 3 ? n.nodeValue : n.localName === 'br' ? '\n' : n.innerText).join('')).join('\n').trim() || String(b.innerText || '').trim(); $$('img', el).forEach(n => pic(n, x)); }
         else { const m = $$('[data-inline-copy-host]', el).pop(); text = m ? md(m, x) : ''; $$('img', el).forEach(n => pic(n, x)); }
       } else if (me) { text = $$('.query-text-line', el).map(l => l.innerText.replace(/\n$/, '')).join('\n') || line(($('.query-text', el) || {}).innerText); $$('img', el).forEach(n => pic(n, x)); files = $$('[data-test-id="uploaded-file"], user-query-file-preview', el).map(f => line(f.innerText)).filter(Boolean); }
-      else { const m = $('message-content', el); text = m ? md($('.markdown', m) || m, x) : ''; $$('generated-image img, single-image img', el).forEach(n => pic(n, x)); }
+      else { const m = $('message-content', el); text = m ? md($('.markdown', m) || m, x) : ''; $$('img', el).forEach(n => pic(n, x)); }
     } else if (me) { const b = $('.whitespace-pre-wrap, [data-user-message-copy]', el) || el; text = String(b.innerText || '').trim(); $$('img', el.closest('article, [data-testid^="conversation-turn"]') || el).forEach(n => pic(n, x)); }
     else { const m = $$('.markdown, [data-message-content], [data-assistant-markdown]', el).filter((e, i, l) => !l.some(o => o !== e && o.contains(e))); text = (m.length ? m : [el]).map(e => md(e, x)).join('\n\n'); $$('img', el.closest('article, [data-testid^="conversation-turn"]') || el).forEach(n => pic(n, x)); }
     const id = el.getAttribute('data-message-id') || (el.hasAttribute('data-message-role') && el.id) || (($('[data-model-response-turn-id]', el) || {}).dataset || {}).modelResponseTurnId || (($('[id^="message-content-id-"]', el) || {}).id || '').replace('message-content-id-', '') || 't' + i;
@@ -93,9 +102,30 @@ window.__bai = (function () {
     if (n < 0) { el.scrollIntoView(); return true; }
     const c = cardsOf(el)[n]; if (!c) return false;
     c.scrollIntoView({ block: 'center' });
-    if (c.localName !== 'iframe' && c.localName !== 'canvas' && !$('iframe, canvas', c)) click($('button, [role="button"], .container', c) || c);
+    if (c.localName !== 'iframe' && c.localName !== 'quiz' && c.localName !== 'canvas' && !$('iframe, canvas', c)) click($('button, [role="button"], .container', c) || c);
     return true;
   };
+  // ---------- a quiz of Gemini, which the page draws beside the conversation
+  const quizBox = () => $$('[data-testid="side-panel-quiz-content"], learning-immersive-panel activity-set').find(e => e.getClientRects().length) || $$('model-response quiz, [data-test-id="model-response"] quiz').pop();
+  const words = e => { if (!e) return ''; const c = e.cloneNode(true); c.querySelectorAll('[aria-hidden="true"], svg, mat-icon').forEach(n => n.remove()); return line(c.textContent); };
+  const quizOpts = b => { const l = $$('button.option, .answers-list .answer-item', b); return l.length ? l : $$('div[role="button"], [role="radio"], [role="option"]', b); };
+  const quizActs = b => ($('.action-buttons-container, .navigation-buttons', b) ? $$('.action-buttons-container button, .navigation-buttons button', b) : $$('button', b)).filter(e => !e.classList.contains('option') && !e.closest('ol, [role="button"]') && !/hint/.test(e.dataset.testid || '') && !e.disabled && e.getAttribute('aria-disabled') !== 'true' && words(e));
+  const cardsNow = () => { const l = turns().filter(e => !isMe(e)), e = l.length ? cardsOf(l[l.length - 1])[0] : null; return e ? cardName(e) : ''; };
+  X.quiz = () => {
+    const b = quizBox(); if (!b) return '';
+    const q = $('[data-testid="question-text"], .question-text-container, .question-text', b), hint = $('[data-testid="hint-text"], .hint-text, .hint-container', b);
+    const opts = quizOpts(b).map(e => {
+      const icon = $$('[aria-hidden="true"]', e).map(n => line(n.textContent)).find(s => /^(check|close|check_circle|cancel)$/.test(s)) || '';
+      const kind = ' ' + e.className + ' ', old = $('.option-text-container, .answer-text', e), said = old ? words(old) : '';
+      return { t: said || words($('bdi', e) || e), s: /^check/.test(icon) || /\s((option|answered|revealed)-)?correct\s/.test(kind) ? 'good' : icon || /\s((option|answered)-)?(incorrect|wrong)\s/.test(kind) ? 'bad' : e.getAttribute('aria-checked') === 'true' || e.getAttribute('aria-pressed') === 'true' ? 'on' : '', why: $$('p', e).filter(n => !old || !old.contains(n)).map(words).filter(Boolean).join(' '), off: !!e.disabled || e.getAttribute('aria-disabled') === 'true' };
+    }).filter(o => o.t);
+    const step = words($('.progress-status, .question-counter', b)).replace(/\s*\/\s*/, '/') || $$('span', b).map(words).find(s => s.length < 40 && /\d+\D{1,8}\d+/.test(s)) || '';
+    const rest = q ? words($('.explanation', b)) : $$('h1, h2, h3, h4, p, [data-testid*="score"], [data-testid*="summary"]', b).filter((e, i, l) => !l.some(o => o !== e && o.contains(e))).map(words).filter(Boolean).slice(0, 12).join('\n');
+    if (!q && !rest) return '';
+    return JSON.stringify({ title: words($('h3, h2', b)) || cardsNow(), step, q: words(q), opts, hint: words(hint), rest, acts: quizActs(b).map(words) });
+  };
+  X.quizPick = i => { const b = quizBox(), e = b && quizOpts(b)[i]; if (!e || e.getAttribute('aria-disabled') === 'true') return false; e.click(); return true; };
+  X.quizAct = s => { const b = quizBox(), e = b && quizActs(b).find(x => words(x) === s); if (!e) return false; e.click(); return true; };
   const composer = () => X.gem ? $$('rich-textarea [contenteditable="true"], .ql-editor[contenteditable="true"], [data-test-id="prompt-input"][contenteditable="true"], [contenteditable="true"][role="textbox"]').find(e => !e.closest('immersive-panel, [class*="immersive-panel"]')) : $('#prompt-textarea, #mobile-composer-prompt, form [contenteditable="true"], form textarea');
   const sendBtn = () => X.gem ? $('[data-test-id="send-button-container"] button, button.send-button, button[data-test-id="send-button"], button[aria-label="Send message"], button[aria-label="Send"]') : ($('button[data-testid="send-button"], #composer-submit-button') || $('button[aria-label="Send message"], button[aria-label="Send prompt"]'));
   const stopBtn = () => X.gem ? $('button[aria-label="Stop response"], button.send-button.stop, [data-test-id="send-button-container"] mat-icon[fonticon="stop"], [data-test-id="send-button-container"] mat-icon[data-mat-icon-name="stop"]')
@@ -227,15 +257,43 @@ window.__bai = (function () {
   F.inside = async a => { const j = await api('/gizmos/' + a.id + '/conversations?cursor=0'); return { rows: (j.items || []).map(row) }; };
 
   // a whole conversation
+  // a picture the account may see only with its sign-in: the page fetches it and hands it over, once
+  const gotten = {};
+  function keepPic(id, url, have) {
+    const B = window.__booper; if (!B || !B.hash) return url;
+    const key = B.hash('gpt' + id) + '.bin', name = 'bm:' + key;
+    if (gotten[key] || (have || []).includes(name)) return name;
+    gotten[key] = 1;
+    (async () => {
+      for (let i = 0; i < 3; i++) {
+        try {
+          const r = await fetch(url, { credentials: new URL(url, location.href).origin === location.origin ? 'include' : 'omit' }); if (!r.ok) throw new Error('HTTP ' + r.status);
+          const b = await r.blob(); const data = await new Promise((ok, no) => { const f = new FileReader(); f.onload = () => ok(f.result); f.onerror = no; f.readAsDataURL(b); });
+          BooperNative.post('media', JSON.stringify({ key, data })); return;
+        } catch (e) { await sleep(1500); }
+      }
+      gotten[key] = 0;
+    })();
+    return name;
+  }
+  // questions with answers to choose from stand beside the text of a message, not in it
+  const asksOf = meta => ((meta || {}).content_references || []).filter(r => r && r.type === 'client_defined_widget' && !/preview/.test(r.category || '') && r.data && r.data.is_streaming_preview !== true && Array.isArray(r.data.questions))
+    .flatMap(r => r.data.questions).filter(q => q && q.question).map(q => ({ q: q.question, multi: q.type === 'multi_select', upload: !!q.image_upload,
+      options: (q.visual_options ? q.visual_options.map(o => ({ t: o.label || '', pic: o.asset_id || '', url: o.image_url || '' })) : (q.options || []).map(o => ({ t: typeof o === 'string' ? o : (o || {}).label || (o || {}).title || '' }))).filter(o => o.t),
+      own: q.allow_custom_text !== false, hint: q.free_text_placeholder || '' }));
   const clean = s => String(s || '').replace(/\uE200[\s\S]*?\uE201/g, '').replace(/【[^】]*】/g, '').trim();
   F.read = async a => {
     if (X.gem) return null;
     const j = await api('/conversation/' + a.id); const l = []; let n = (j.mapping || {})[j.current_node];
     while (n) { if (n.message) l.unshift(n.message); n = j.mapping[n.parent]; }
-    const out = [];
+    const out = []; let asks = [], making = false;
+    const drawn = m => !!(m.image_gen_async || m.image_gen_multi_stream || m.image_gen_task_id || m.ui_card_shimmer);
     for (const m of l) {
-      const who = (m.author || {}).role, meta = m.metadata || {}, c = m.content || {}; if (meta.is_visually_hidden_from_conversation) continue;
-      const parts = c.parts || []; const text = clean(parts.filter(p => typeof p === 'string').join('\n')); const pics = parts.filter(p => p && p.content_type === 'image_asset_pointer').map(p => String(p.asset_pointer || '').replace(/^.*:\/\//, ''));
+      const who = (m.author || {}).role, meta = m.metadata || {}, c = m.content || {}; if (meta.is_visually_hidden_from_conversation && !drawn(meta)) continue;
+      const parts = c.parts || []; const text = clean(parts.filter(p => typeof p === 'string').join('\n')); const pics = parts.filter(p => p && p.content_type === 'image_asset_pointer').map(p => String(p.asset_pointer || '').replace(/^.*:\/\//, '').replace(/#/g, '*')).filter(Boolean);
+      // a picture being made shows as a tool that has none yet
+      if (who === 'user') { asks = []; making = false; } else if (pics.length) making = false; else if (who === 'tool' && drawn(meta)) making = !/fail|cancel|error/i.test(m.status || '');
+      if (who === 'assistant') { const a = asksOf(meta); if (a.length) asks = a; }
       if (who === 'user') out.push({ id: m.id, me: true, text, files: (meta.attachments || []).filter(f => !pics.includes(f.id)).map(f => f.name).filter(Boolean), pics, images: [], at: when(m.create_time) });
       else if ((who === 'assistant' && (c.content_type === 'text' || c.content_type === 'multimodal_text') && (!m.recipient || m.recipient === 'all') && (text || pics.length)) || (who === 'tool' && pics.length)) {
         const p = out[out.length - 1];
@@ -244,8 +302,16 @@ window.__bai = (function () {
       }
     }
     // signed addresses of the pictures
-    await Promise.race([sleep(5000), Promise.all(out.slice(-30).flatMap(m => m.pics.slice(0, 6).map(async id => { try { const r = await api('/files/download/' + id + '?conversation_id=' + a.id + '&inline=false'); if (r.download_url) m.images.push(r.download_url); } catch (e) {} })))]);
-    return { title: j.title || '', model: j.default_model_slug || '', msgs: out.map(({ pics, ...m }) => m) };
+    const link = async id => { const r = await api('/files/download/' + encodeURIComponent(id).replace(/%2A/g, '*') + '?conversation_id=' + a.id + '&inline=false'); return r.download_url ? new URL(r.download_url, location.href).href : ''; };
+    const B = window.__booper;
+    const one = async id => {
+      // it is on the phone already
+      const name = B && B.hash ? 'bm:' + B.hash('gpt' + id) + '.bin' : ''; if (name && (a.have || []).includes(name)) return name;
+      try { const u = await link(id); return u ? keepPic(id, u, a.have) : ''; } catch (e) { return ''; }
+    };
+    await Promise.race([sleep(8000), Promise.all(out.slice(-30).filter(m => m.pics.length).map(async m => { const l = await Promise.all(m.pics.slice(0, 8).map(one)); m.images = l.filter(Boolean); })
+      .concat(asks.flatMap(q => q.options).filter(o => o.pic || o.url).map(async o => { o.img = /^https:/.test(o.url) ? o.url : await one(String(o.pic).replace(/^.*:\/\//, '')); })))]);
+    return { title: j.title || '', model: j.default_model_slug || '', asks, making, msgs: out.map(({ pics, ...m }) => m) };
   };
 
   F.models = async () => {
@@ -335,7 +401,8 @@ window.__bai = (function () {
   F.send = async a => {
     // the box is drawn a while after the page itself, and a menu that was left open keeps what is typed
     if (X.gem) $$('.cdk-overlay-backdrop').forEach(d => d.click());
-    const c = composer() || (X.gem ? await until(composer, 12000) : null); if (!c) throw new Error(wall() ? 'human' : 'no box');
+    let c = composer(); if (!c && !X.gem && !wall()) document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 27, bubbles: true }));
+    c = c || await until(composer, X.gem ? 12000 : 6000); if (!c) throw new Error(wall() ? 'human' : 'no box');
     const files = X.files || []; X.files = [];
     if (files.length) {
       const dt = new DataTransfer(); files.forEach(f => dt.items.add(f));

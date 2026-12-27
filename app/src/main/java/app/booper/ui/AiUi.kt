@@ -444,8 +444,11 @@ fun AiTalkScreen(accId: String, id: String, title: String, path: String = "", te
             val toEnd = stickToEnd(list, listOf(shown.size, shown.lastOrNull(), t.working))
             sent = toEnd
             LazyColumn(Modifier.fillMaxSize().aiAnimation(), state = list, reverseLayout = true, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                if (t.working && shown.lastOrNull()?.let { it.me || (it.text.isBlank() && it.images.isEmpty() && it.cards.isEmpty()) } != false) item(key = "doing") { Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp); Spacer(Modifier.width(12.dp)); Text(L("Thinking…"), color = Dim, fontSize = 14.5.sp) } }
-                items(shown.indices.reversed().filter { i -> shown[i].let { it.waiting || !AiGone.has(accId + t.id, it.id, it.text) } }, key = { it }) { i -> shown.getOrNull(i)?.let { TurnView(t, it) { q -> text = quoted(q, text) } } }
+                if (t.working && !t.drawing && shown.lastOrNull()?.let { it.me || (it.text.isBlank() && it.images.isEmpty() && it.cards.isEmpty()) } != false) item(key = "doing") { Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp); Spacer(Modifier.width(12.dp)); Text(L("Thinking…"), color = Dim, fontSize = 14.5.sp) } }
+                if (t.drawing) item(key = "drawing") { Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp); Spacer(Modifier.width(12.dp)); Text(L("The picture is being made…"), color = Dim, fontSize = 14.5.sp) } }
+                if (t.asks.isNotEmpty() && !t.working) item(key = "asks") { AsksCard(t) }
+                if (t.quiz != null) item(key = "quiz") { QuizCard(t) }
+                items(shown.indices.reversed().filter { i -> shown[i].let { it.waiting || !AiGone.has(accId + t.id, it.id, it.text) } }, key = { it }) { i -> shown.getOrNull(i)?.let { TurnView(t, it, { l -> text = if (text.isBlank()) it.text else it.text + "\n" + text; files.addAll(l) }) { q -> text = quoted(q, text) } } }
                 if (app.gem && t.id.isNotEmpty() && shown.size >= 8) item(key = "older") { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { TextButton({ t.older() }, enabled = !t.loading && !t.working) { Text(L("Earlier messages"), color = Dim) } } }
                 if (shown.isEmpty()) item(key = "none") { Box(Modifier.fillMaxWidth().padding(vertical = 70.dp), contentAlignment = Alignment.Center) {
                     if (t.loading) CircularProgressIndicator(Modifier.size(26.dp), color = Color.White, strokeWidth = 2.dp) else if (t.problem.isBlank()) Text(if (temp) L("This chat stays out of your history") else L("What can I help with?"), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Medium)
@@ -513,13 +516,21 @@ private fun Chip(t: String, onClick: () -> Unit) = Row(Modifier.clip(CircleShape
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun TurnView(t: AiTalk, x: AiTurn, quote: (String) -> Unit) {
+private fun TurnView(t: AiTalk, x: AiTurn, back: (List<ClaudeFile>) -> Unit, quote: (String) -> Unit) {
     val clip = LocalClipboardManager.current; val ctx = LocalContext.current
     val v by Engine.mediaVersion.collectAsState()
     fun copy(s: String) { clip.setText(AnnotatedString(s)); Toast.makeText(ctx, L("Copied"), Toast.LENGTH_SHORT).show() }
     @Composable fun pictures(most: androidx.compose.ui.unit.Dp) = x.images.forEachIndexed { i, s ->
         val f = if (v >= 0) Engine.mediaFile(s) else null
         if (f != null || s.startsWith("http")) AsyncImage(f ?: s, null, Modifier.padding(vertical = 4.dp).widthIn(max = most).heightIn(max = 420.dp).clip(RoundedCornerShape(16.dp)).clickable { Nav.push(Screen.Gallery(x.images.map { GalleryItem(it, false) }, i)) }, contentScale = ContentScale.Fit)
+        else if (s.startsWith("bm:")) {
+            // it is on its way; after a while a tap asks for it again
+            var slow by remember(s) { mutableStateOf(false) }
+            LaunchedEffect(s) { kotlinx.coroutines.delay(45_000); slow = true }
+            Box(Modifier.padding(vertical = 4.dp).size(minOf(most, 260.dp)).clip(RoundedCornerShape(16.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(16.dp)).clickable(enabled = slow) { slow = false; t.retryOpen() }, contentAlignment = Alignment.Center) {
+                if (slow) Text(L("Try again"), color = Dim, fontSize = 14.sp) else CircularProgressIndicator(Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp)
+            }
+        }
     }
     if (x.me) Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
         pictures(220.dp)
@@ -533,6 +544,11 @@ private fun TurnView(t: AiTalk, x: AiTurn, quote: (String) -> Unit) {
             var all by remember(x.id) { mutableStateOf(false) }; var cut by remember(x.id) { mutableStateOf(false) }
             if (x.text.isNotBlank()) Text(x.text, color = look.ink, fontSize = 16.sp, lineHeight = 22.sp, maxLines = if (all) Int.MAX_VALUE else 14, overflow = TextOverflow.Ellipsis, onTextLayout = { if (!all) cut = it.hasVisualOverflow })
             if (!all && cut) Text(L("Show more"), Modifier.clickable { all = true }.padding(top = 6.dp), color = Dim, fontSize = 14.sp)
+        }
+        if (t.onWay == x.id) Row(verticalAlignment = Alignment.CenterVertically) {
+            if (t.upload in 0f..0.999f) CircularProgressIndicator({ t.upload }, Modifier.size(13.dp), color = Color.White, strokeWidth = 2.dp, trackColor = Line) else CircularProgressIndicator(Modifier.size(13.dp), color = Dim, strokeWidth = 1.5.dp)
+            Text(if (t.upload < 0) L("Sending…") else L("Uploading files…") + (if (t.upload in 0.01f..0.999f) " ${(t.upload * 100).toInt()}%" else ""), Modifier.padding(start = 7.dp, end = 4.dp), color = Dim, fontSize = 12.sp)
+            TextButton({ t.takeBack(x)?.let(back) }) { Text(L("Cancel"), color = Color.White) }
         }
         if (x.failed) Row(verticalAlignment = Alignment.CenterVertically) { Text(L("Not sent"), color = Bad, fontSize = 13.sp); if (x.files.isEmpty()) TextButton({ t.again(x) }) { Text(L("Try again"), color = Color.White) } }
     } else Column(Modifier.fillMaxWidth()) {

@@ -73,7 +73,7 @@ object Notifier {
     fun init(c: Context) {
         app = c.applicationContext
         val nm = app.getSystemService(NotificationManager::class.java)
-        val keep = setOf(CH_MSG, CH_KEY, CH_REM, CH_SYNC, CH_RING, CH_CALL, CH_TALK, CH_MAIL, CH_ONLINE)
+        val keep = setOf(CH_MSG, CH_KEY, CH_REM, CH_SYNC, CH_RING, CH_CALL, CH_TALK, CH_MAIL, CH_ONLINE, CH_UP)
         nm.notificationChannels.filter { it.id !in keep && !it.id.startsWith("chat_") }.forEach { runCatching { nm.deleteNotificationChannel(it.id) } }
         val snd = soundUri()
         val attrs = android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
@@ -93,6 +93,7 @@ object Notifier {
             enableVibration(true); vibrationPattern = longArrayOf(0, 800, 700, 800)
         })
         nm.createNotificationChannel(NotificationChannel(CH_CALL, L("Incoming calls (WhatsApp rings itself)"), NotificationManager.IMPORTANCE_HIGH).apply { setSound(null, null); enableVibration(true); vibrationPattern = longArrayOf(0, 800, 700, 800, 700, 800) })
+        nm.createNotificationChannel(NotificationChannel(CH_UP, L("Uploads"), NotificationManager.IMPORTANCE_LOW))
         nm.createNotificationChannel(NotificationChannel(CH_TALK, L("Running call"), NotificationManager.IMPORTANCE_LOW))
         nm.createNotificationChannel(NotificationChannel(CH_SYNC, L("Background connection"), NotificationManager.IMPORTANCE_MIN))
     }
@@ -349,6 +350,20 @@ object Notifier {
         val c = Store.chat(key) ?: Chat(acc.id, id, title.ifBlank { acc.network.title.substringBefore(" ·") })
         message(acc, c.copy(title = title.ifBlank { c.title }, preview = plain.ifBlank { L("The answer is ready") }))
     }
+
+    private const val CH_UP = "uploads"
+    private fun up(accId: String) = NotificationCompat.Builder(app, CH_UP).setSmallIcon(R.drawable.ic_notify).setOnlyAlertOnce(true)
+        .setContentIntent(app.packageManager.getLaunchIntentForPackage(app.packageName)?.let { PendingIntent.getActivity(app, ("up" + accId).hashCode(), it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT) })
+    /** Files on their way into a notebook. */
+    fun uploading(accId: String, files: List<String>, progress: Float, name: String) { runCatching {
+        NotificationManagerCompat.from(app).notify("up|$accId", 1, up(accId).setContentTitle(if (progress >= 1f) L("Uploaded, Google is reading them…") else L("Uploading files…")).setContentText(name.ifBlank { "Gemini Notebook" } + " · " + files.joinToString(", "))
+            .setProgress(100, (progress.coerceIn(0f, 1f) * 100).toInt(), progress < 0f || progress >= 1f).setOngoing(true).build())
+    } }
+    fun uploaded(accId: String, files: List<String>, ok: Boolean, name: String, seen: Boolean) { runCatching {
+        val nm = NotificationManagerCompat.from(app)
+        nm.cancel("up|$accId", 1)
+        if (ok && !seen) nm.notify("up|$accId", 2, up(accId).setContentTitle(L("Files uploaded")).setContentText(name.ifBlank { "Gemini Notebook" } + " · " + files.joinToString(", ")).setAutoCancel(true).build())
+    } }
 
     private val recentWeb = HashMap<String, Long>()
     fun fromWeb(acc: Account, title: String, body: String, tag: String) {

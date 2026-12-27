@@ -152,10 +152,83 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
     /** The message whose files are still going up: until they are, nothing has reached Claude and it can be taken back. */
     var uploading by mutableStateOf("")
         private set
+    /** The files of the message on its way that are up, of how many; empty with one file. */
+    var uploaded by mutableStateOf("")
+        private set
+    private var going: Job? = null
+    private var goingId = ""
+    /** Nothing was answered to it yet: it can come back into the box. */
+    fun canTakeBack(s: ClaudeItem.Said) = s.waiting && !s.failed && !s.sent && (kind == "chat" && answer?.isActive == true || kind == "code" && s.id == goingId && going?.isActive == true && (s.id != "me" || id.isEmpty()))
     fun takeBack(s: ClaudeItem.Said): Boolean {
-        if (uploading != s.id) return false
-        answer?.cancel(); answer = null; uploading = ""; items = items.filter { it.id != s.id }
+        if (!canTakeBack(s)) return false
+        if (kind == "chat") {
+            val out = working
+            answer?.cancel(); answer = null
+            // it may stand on the server already: what follows is hung where it was hung
+            if (out && id.isNotEmpty()) { halted = true; if (rewound == null) rewound = leaf.ifEmpty { ClaudeApp.ROOT }; silent = true; act { runCatching { app.ask("POST", "/api/organizations/$org/chat_conversations/$id/stop_response", JSONObject(), org) } } }
+            working = false; doing = ""
+        } else { going?.cancel(); going = null; goingId = ""; synchronized(waiting) { waiting.remove(s.id) } }
+        uploading = ""; uploaded = ""; items = items.filter { it.id != s.id }
         return true
+    }
+
+    // ---------- back to an earlier message
+    /** The next message of a chat is hung here instead of at its end; what came after is out of sight until then. */
+    var rewound by mutableStateOf<String?>(null)
+        private set
+    /** It only holds back a message that was cancelled: nothing to tell about. */
+    var silent by mutableStateOf(false)
+        private set
+    var rewinding by mutableStateOf(false)
+        private set
+    private val parents = HashMap<String, String>()
+    fun canRewind(s: ClaudeItem.Said) = !temp && !s.waiting && !s.failed && !rewinding && id.isNotEmpty() && (kind == "code" || kind == "chat" && !working && s.id in parents)
+    /** Everything from [s] on goes; [back] gets the message itself. */
+    fun rewind(s: ClaudeItem.Said, back: (ClaudeItem.Said) -> Unit) {
+        if (!canRewind(s)) return
+        if (kind == "chat") {
+            rewound = parents[s.id].orEmpty().ifEmpty { ClaudeApp.ROOT }; silent = false
+            items = items.takeWhile { it.id != s.id }; back(s); return
+        }
+        rewinding = true
+        act { try {
+            val rid = UUID.randomUUID().toString(); val done = kotlinx.coroutines.CompletableDeferred<JSONObject>()
+            replies[rid] = done; aims[rid] = s.id
+            val last = items.lastOrNull { it is ClaudeItem.Said && !(it as ClaudeItem.Said).waiting }?.id ?: s.id
+            post(JSONObject().put("type", "control_request").put("request_id", rid).put("uuid", UUID.randomUUID().toString()).put("request", JSONObject().put("subtype", "rewind_conversation")
+                .put("target_message_uuid", s.id).put("interrupt_if_running", true).put("last_seen_user_message_uuid", last)
+                // said to have failed here, it must not happen later all the same
+                .put("expires_at", java.time.Instant.now().plusSeconds(50).truncatedTo(java.time.temporal.ChronoUnit.MILLIS).toString())))
+            val r = withTimeoutOrNull(55_000) { done.await() }.also { replies.remove(rid) } ?: throw ClaudeApp.Failed(0, L("The session did not answer; nothing was rewound"))
+            val o = r.optJSONObject("response")
+            if (r.str("subtype") != "success" || o?.optBoolean("rewound") != true) throw ClaudeApp.Failed(0, L("It cannot be rewound to this message") + (o.str("error").ifBlank { r.str("error") }).let { if (it.isBlank()) "" else ": $it" })
+            draw(); back(s)
+        } finally { rewinding = false } }
+    }
+    fun unwind() { rewound = null; act { loadChat() } }
+    private val replies = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<JSONObject>>()
+    private val aims = java.util.concurrent.ConcurrentHashMap<String, String>()
+    /** Stretches of a session that were rewound: from this message until that moment. */
+    private class Cut(val from: String, val at: Long, val to: Long)
+    private var cuts: List<Cut>? = null
+    private fun cutBox() = Engine.appContext().getSharedPreferences("booper_clcut", 0)
+    private fun cut(list: List<JSONObject>): List<JSONObject> {
+        val known = cuts ?: runCatching { JSONArray(cutBox().getString(bare(), "[]")) }.getOrDefault(JSONArray()).objects().map { Cut(it.str("from"), it.optLong("at"), it.optLong("to")) }.also { cuts = it }
+        val asked = HashMap<String, String>(aims)
+        list.forEach { p -> if (p.str("type") == "control_request") p.optJSONObject("request")?.let { if (it.str("subtype") == "rewind_conversation") asked[p.str("request_id")] = it.str("target_message_uuid") } }
+        val more = list.mapNotNull { p ->
+            if (p.str("type") != "control_response") return@mapNotNull null
+            val r = p.optJSONObject("response"); val o = r?.optJSONObject("response") ?: return@mapNotNull null
+            if (!o.optBoolean("rewound")) return@mapNotNull null
+            val from = o.str("targetMessageUuid").ifBlank { asked[r.str("request_id")].orEmpty() }; val to = p.optLong("_at")
+            if (from.isEmpty() || known.any { it.from == from && it.to == to }) return@mapNotNull null
+            val at = list.firstOrNull { it.str("uuid") == from }?.optLong("_at") ?: return@mapNotNull null
+            Cut(from, at, if (to > 0) to else System.currentTimeMillis())
+        }
+        val l = known + more
+        if (more.isNotEmpty()) { cuts = l; cutBox().edit().putString(bare(), JSONArray(l.takeLast(30).map { JSONObject().put("from", it.from).put("at", it.at).put("to", it.to) }).toString()).apply() }
+        if (l.isEmpty()) return list
+        return list.filter { p -> val t = p.optLong("_at"); l.none { p.str("uuid") == it.from || t > 0 && it.at > 0 && t >= it.at && t <= it.to } }
     }
     private val surface = if (kind == "chat") "chat" else "code"
 
@@ -296,11 +369,12 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
     private fun showChat(o: JSONObject, mine: Boolean) {
         title = o.str("name"); if (o.str("model").isNotEmpty() && model.isEmpty()) model = o.str("model")
         val all = o.optJSONArray("chat_messages").objects(); val by = all.associateBy { it.str("uuid") }
-        val line = ArrayList<JSONObject>(); var m = by[o.str("current_leaf_message_uuid")]
+        val line = ArrayList<JSONObject>(); var m = by[rewound ?: o.str("current_leaf_message_uuid")]
+        parents.clear(); all.forEach { parents[it.str("uuid")] = it.str("parent_message_uuid") }
         while (m != null && m !in line) { line.add(0, m); m = by[m.str("parent_message_uuid")] }
-        val list = line.ifEmpty { all }
+        val list = line.ifEmpty { if (rewound == null) all else emptyList() }
         if (!mine && answer?.isActive == true) return
-        leaf = list.lastOrNull().str("uuid")
+        leaf = list.lastOrNull().str("uuid").ifEmpty { if (rewound == null) "" else ClaudeApp.ROOT }
         spoken = list.flatMap { x ->
             val at = isoTime(x.str("created_at")); val cont = x.optJSONArray("content").objects()
             if (x.str("sender") == "human") listOf(ClaudeItem.Said(x.str("uuid"), cont.filter { it.str("type") == "text" }.joinToString("\n") { it.str("text") }.ifBlank { x.str("text") }.trim(),
@@ -324,13 +398,13 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
                 // shown from the last visit: the message must follow what was said since, wherever that was
                 if (stale && !fresh) {
                     val o = app.ask("GET", "/api/organizations/$org/chat_conversations/$id?tree=True&rendering_mode=messages", org = org)
-                    o.str("current_leaf_message_uuid").let { if (it.isNotEmpty()) leaf = it }; stale = false
+                    o.str("current_leaf_message_uuid").let { if (it.isNotEmpty() && rewound == null) leaf = it }; stale = false
                 }
                 val att = JSONArray(); val up = JSONArray()
                 if (files.isNotEmpty()) uploading = mine.id
-                files.forEach { f -> if (isText(f)) att.put(JSONObject().put("file_name", f.name).put("file_type", f.mime).put("file_size", f.bytes.size).put("extracted_content", String(f.bytes))) else up.put(app.upload(id, org, f)) }
-                uploading = ""
-                val b = JSONObject().put("prompt", text).put("parent_message_uuid", leaf.ifEmpty { ClaudeApp.ROOT }).put("timezone", app.zone()).put("rendering_mode", "messages").put("attachments", att).put("files", up)
+                files.forEach { f -> if (isText(f)) att.put(JSONObject().put("file_name", f.name).put("file_type", f.mime).put("file_size", f.bytes.size).put("extracted_content", String(f.bytes))) else up.put(app.upload(id, org, f)); if (files.size > 1) uploaded = "${files.indexOf(f) + 1}/${files.size}" }
+                uploading = ""; uploaded = ""
+                val b = JSONObject().put("prompt", text).put("parent_message_uuid", rewound ?: leaf.ifEmpty { ClaudeApp.ROOT }).put("timezone", app.zone()).put("rendering_mode", "messages").put("attachments", att).put("files", up)
                     .put("tools", JSONArray().put(JSONObject().put("type", "web_search_v0").put("name", "web_search")))
                 model.ifEmpty { app.model["chat"].orEmpty() }.let { if (it.isNotEmpty()) b.put("model", it) }
                 val t = app.thinking(); t.keys().forEach { b.put(it, t.get(it)) }
@@ -344,7 +418,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
                 app.stream("POST", "/api/organizations/$org/chat_conversations/$id/completion", b, org) { d ->
                     val e = JSONObject(d); val n = e.optInt("index", -1)
                     when (e.str("type")) {
-                        "message_start" -> { begun = true }
+                        "message_start" -> { begun = true; rewound = null }
                         "content_block_start" -> { val c = e.optJSONObject("content_block") ?: JSONObject(); synchronized(content) { while (content.size <= n) content += JSONObject(); content[n] = c }
                             doing = when (c.str("type")) { "thinking" -> L("Thinking…"); "tool_use" -> c.str("message").ifBlank { c.str("integration_name").ifBlank { c.str("name") } }; "text" -> L("Writing…"); else -> doing }; draw(true) }
                         "content_block_delta" -> synchronized(content) { content.getOrNull(n) }?.let { c ->
@@ -375,11 +449,11 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
             } catch (e: CancellationException) { throw e } catch (e: Throwable) {
                 // refused from outside: the same message is written into claude.ai's own box
                 val refused = e is ClaudeApp.Failed && (e.code in 400..499 && e.code != 401 && e.code != 429 || "new Claude experience" in e.message.orEmpty())
-                if (!begun && refused && id.isNotEmpty() && !temp && onPage(text, files)) { good = true; begun = true; problem = ""; moved = false }
+                if (!begun && refused && rewound == null && id.isNotEmpty() && !temp && onPage(text, files)) { good = true; begun = true; problem = ""; moved = false }
                 else { fail(e); if (!begun) items = items.map { if (it.id == mine.id) mine.copy(waiting = false, failed = true) else it } }
             } finally { working = false; doing = ""; if (uploading == mine.id) uploading = "" }
             answer = null
-            if (begun) runCatching { loadChat() }
+            if (begun) { rewound = null; runCatching { loadChat() } }
             if (good) ended()
             if (follow?.isActive != true) return@launch
         }
@@ -514,6 +588,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         val p = e.optJSONObject("payload") ?: e
         val n = e.optLong("sequence_num"); if (n > seq) seq = n
         if (p.str("type") == "stream_event") return writing(p)
+        if (p.str("type") == "control_response") p.optJSONObject("response")?.let { r -> replies.remove(r.str("request_id"))?.complete(r) }
         val key = p.str("uuid").ifBlank { e.str("event_id") }.ifBlank { p.str("request_id") }.ifBlank { return false }
         val at = isoTime(e.str("created_at")).takeIf { it > 0 } ?: isoTime(p.str("timestamp"))
         if (at > 0) p.put("_at", at)
@@ -622,7 +697,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
 
     @Synchronized private fun draw() {
         drawnAt = System.currentTimeMillis(); readMine()
-        val list = whole(synchronized(events) { events.values.toList() }.sortedBy { it.optLong("_n") })
+        val list = cut(whole(synchronized(events) { events.values.toList() }.sortedBy { it.optLong("_n") }))
         val out = ArrayList<ClaudeItem>(); val steps = LinkedHashMap<String, ClaudeStep>(); var group = ""
         fun flush() { if (steps.isNotEmpty()) { out += ClaudeItem.Work(group, steps.values.toList()); steps.clear() } }
         val results = HashMap<String, JSONObject>()
@@ -795,7 +870,8 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
                 loading = true
                 items = listOf(ClaudeItem.Said("me", text, files.map { it.name }, System.currentTimeMillis(), true, data = files))
                 val first = ClaudeItem.Said("me-" + UUID.randomUUID(), text, files.map { it.name }, System.currentTimeMillis(), data = files)
-                act { try { id = app.newSession(text.ifBlank { files.joinToString(", ") { it.name } }, files.filter { carried(it) }, env, at, onBranch); org = app.org; if (!files.all { carried(it) }) post(withFiles("", files.filter { !carried(it) })); keepMine(first); ClaudeWatch.poke(); open(); runCatching { app.loadSessions() } } catch (e: Throwable) { items = items.map { if (it is ClaudeItem.Said) it.copy(waiting = false, failed = true) else it }; throw e } finally { loading = false } }
+                goingId = "me"
+                going = act { try { id = app.newSession(text.ifBlank { files.joinToString(", ") { it.name } }, files.filter { carried(it) }, env, at, onBranch); org = app.org; if (!files.all { carried(it) }) post(withFiles("", files.filter { !carried(it) })); keepMine(first); ClaudeWatch.poke(); open(); runCatching { app.loadSessions() } } catch (e: Throwable) { items = items.map { if (it is ClaudeItem.Said) it.copy(waiting = false, failed = true) else it }; throw e } finally { loading = false } }
             } else {
                 val big = files.filter { !carried(it) }
                 spentFrom = tokensOut; spent = 0
@@ -804,8 +880,9 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
                 synchronized(waiting) { waiting[u] = said }
                 // on the screen with the tap, whatever the conversation is busy with
                 items = items + said
-                act { try {
-                    if (big.isNotEmpty()) { uploading = u; try { attach(e, big) } finally { uploading = "" } }
+                goingId = u
+                going = act { try {
+                    if (big.isNotEmpty()) { uploading = u; try { attach(e, big) } finally { uploading = ""; uploaded = "" } }
                     val me = ClaudeRow(cse(), "code", title.ifBlank { L("New session") }, "", System.currentTimeMillis(), "", false, model, org)
                     if (app.isShelved(id)) app.wakeSession(me)
                     // refused: an archived session nobody here knew of takes it once it is back
@@ -822,6 +899,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
     private suspend fun attach(e: JSONObject, big: List<ClaudeFile>) = big.forEach { f ->
         val (kind, what) = app.sessionFile(cse(), org, f)
         e.put(kind, (e.optJSONArray(kind) ?: JSONArray()).put(what))
+        if (big.size > 1) uploaded = "${big.indexOf(f) + 1}/${big.size}"
     }
     private suspend fun withFiles(text: String, big: List<ClaudeFile>) = app.userEvent(text.ifBlank { big.joinToString(", ") { it.name } }, emptyList(), cse()).also { attach(it, big) }
     /** A reply from outside the screen (the notification): the conversation is read first, true when Claude's server took it. */

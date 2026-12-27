@@ -258,7 +258,10 @@ fun StoryViewer(all: List<StoryGroup>, start: Int, onClose: () -> Unit) {
     var away by remember(gi, ii) { mutableStateOf(false) }
     // the own story, the own Instant, or the own status on WhatsApp
     val own = if (extra != null) (extra.quick.isNotBlank() || extra.media.isNotBlank()) && ownIg(g.who) == extra.acc else m.out
-    val paused = held || sharing || typing || away
+    // pinched larger it stays so, and waits, until it is tapped
+    val zoom = remember(gi, ii) { ZoomState(scope) }
+    val large = zoom.zoom > 1.01f
+    val paused = held || sharing || typing || away || large
     var clean by remember { mutableStateOf(false) }
     LaunchedEffect(held) { if (held) kotlinx.coroutines.delay(220); clean = held }
     LaunchedEffect(gi, ii, paused) {
@@ -271,14 +274,14 @@ fun StoryViewer(all: List<StoryGroup>, start: Int, onClose: () -> Unit) {
     val bars = WindowInsets.systemBars.union(WindowInsets.displayCutout).asPaddingValues()
     androidx.compose.ui.window.Dialog(onClose, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         WholeScreen()
-        Box(Modifier.fillMaxSize().background(Color.Black).padding(bars).pointerInput(gi, ii) {
+        Box(Modifier.fillMaxSize().background(Color.Black).padding(bars).zoomGestures(zoom, zoom).pointerInput(gi, ii) {
             var downAt = 0L
             detectTapGestures(
                 onPress = { downAt = System.currentTimeMillis(); held = true; tryAwaitRelease(); held = false },
                 onLongPress = {},
-                onTap = { o -> if (System.currentTimeMillis() - downAt < 300) { if (o.x > size.width / 3) next() else prev() } })
+                onTap = { o -> if (zoom.zoom > 1.01f) zoom.flip(o, size.width, size.height) else if (System.currentTimeMillis() - downAt < 300) { if (o.x > size.width / 3) next() else prev() } })
         }) {
-            AnimatedContent(Triple(gi, ii, m), Modifier.fillMaxSize(), transitionSpec = {
+            AnimatedContent(Triple(gi, ii, m), Modifier.fillMaxSize().zoomed(zoom), transitionSpec = {
                 val forward = targetState.first > initialState.first
                 if (targetState.first != initialState.first)
                     (slideInHorizontally(tween(320)) { if (forward) it else -it } + fadeIn()) togetherWith (slideOutHorizontally(tween(320)) { if (forward) -it else it } + fadeOut())
@@ -297,7 +300,7 @@ fun StoryViewer(all: List<StoryGroup>, start: Int, onClose: () -> Unit) {
                 }
             }
             // holding pauses and clears the screen
-            if (!clean) {
+            if (!clean && !large) {
                 Column(Modifier.fillMaxWidth().padding(10.dp)) {
                     val many = g.items.size > 15
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {

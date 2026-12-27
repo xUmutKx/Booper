@@ -63,7 +63,7 @@ object Rest {
     private fun look() {
         if (Engine.front.value > 0) return
         val now = SystemClock.uptimeMillis()
-        val must = Voip.now.value != null || Native.sharing.isNotEmpty() || AiQueue.busy
+        val must = Voip.now.value != null || Native.sharing.isNotEmpty() || AiQueue.busy || Notebook.busy
         val soon = now - leftAt < FINISH && (Outbox.waiting || MediaOut.waiting || Native.sending.get() > 0 || writing > now)
         if (must || soon) awakeUntil = maxOf(awakeUntil, now + 15_000)
         if (now < awakeUntil) { main.postDelayed(check, awakeUntil - now + 500); return }

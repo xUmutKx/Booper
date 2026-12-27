@@ -24,11 +24,27 @@ internal fun WebView.blacken() {
 }
 
 /** What a page offers to download lands on the phone: by address with the page's sign-in, or out of the page's own memory. */
-internal fun WebView.saves() = setDownloadListener { url, agent, disposition, mime, _ ->
+internal object PageSaves { fun WebView.saves(accId: String, from: String) = this.saves(accId, from, true) }
+
+internal fun WebView.saves(accId: String = "", from: String = "", signed: Boolean = false) = setDownloadListener { url, agent, disposition, mime, _ ->
     val ctx = context.applicationContext
     val name = URLUtil.guessFileName(url, disposition, mime)
     fun failed() = Toast.makeText(ctx, L("Download failed"), Toast.LENGTH_SHORT).show()
-    if (url.startsWith("http")) runCatching {
+    // the account's own cookies, each host its own: Android's downloader knows neither
+    if (signed && url.startsWith("https://")) {
+        Toast.makeText(ctx, L("Downloading to Download: %s").format(name), Toast.LENGTH_LONG).show()
+        Thread {
+            val f = java.io.File(ctx.cacheDir, "signed" + System.nanoTime())
+            val got = runCatching { app.booper.engine.Signed.get(accId, url, f, from, agent ?: app.booper.engine.Engine.MOBILE_UA) }.getOrNull()
+            // a page instead of the file: the address wanted a sign-in
+            val ok = got != null && !(got.mime == "text/html" && mime != "text/html") && runCatching {
+                val type = got.mime.ifBlank { mime.orEmpty() }
+                saveFile(ctx, f, URLUtil.guessFileName(url, got.disposition.ifBlank { disposition }, type), type.ifBlank { "application/octet-stream" }) }.getOrDefault(false)
+            f.delete()
+            post { if (ok) Toast.makeText(ctx, L("Saved to Download") + ": " + name, Toast.LENGTH_LONG).show() else failed() }
+        }.start()
+    }
+    else if (url.startsWith("http")) runCatching {
         val r = android.app.DownloadManager.Request(android.net.Uri.parse(url)).setTitle(name).setMimeType(mime)
             .setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
             .setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_DOWNLOADS, name)

@@ -22,6 +22,7 @@ import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -52,11 +53,24 @@ private fun Top(title: String, actions: @Composable () -> Unit = {}, back: () ->
     actions()
 }
 
+/** The files that are going up; leaving the screen does not stop them. */
+@Composable
+private fun Going(n: Notebook) = Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).clip(RoundedCornerShape(18.dp)).background(Box1).padding(horizontal = 16.dp, vertical = 12.dp)) {
+    val p = n.progress
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(if (p >= 1f) L("Uploaded, Google is reading them…") else L("Uploading files…"), Modifier.weight(1f), color = Color.White, fontSize = 14.5.sp)
+        if (p in 0f..0.999f) Text("${(p * 100).toInt()}%", color = Color.White, fontSize = 14.sp)
+    }
+    Text(n.files.joinToString(", "), Modifier.padding(top = 2.dp), color = Grey, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Spacer(Modifier.height(8.dp))
+    if (p in 0f..0.999f) LinearProgressIndicator({ p }, Modifier.fillMaxWidth(), color = Color.White, trackColor = Color(0xFF2A2A2A)) else LinearProgressIndicator(Modifier.fillMaxWidth(), color = Color.White, trackColor = Color(0xFF2A2A2A))
+}
+
 /** Looks at the page again and again while its screen is there; the last screen to leave closes the page. */
 @Composable
 private fun Watch(n: Notebook, id: String) {
     LaunchedEffect(n, id) { n.go(id); while (true) { Engine.front.first { it > 0 }; n.read(); delay(1200) } }
-    DisposableEffect(n) { onDispose { if (Nav.stack.none { it is Screen.Notebooks || it is Screen.Notebook }) Notebook.closeAll() } }
+    DisposableEffect(n) { n.seen++; onDispose { n.seen--; if (Nav.stack.none { it is Screen.Notebooks || it is Screen.Notebook }) Notebook.closeAll() } }
 }
 
 @Composable
@@ -78,7 +92,7 @@ private fun Line(icon: androidx.compose.ui.graphics.vector.ImageVector, title: S
 
 @Composable
 fun NotebooksScreen(accId: String) {
-    val n = remember(accId) { Notebook.of(accId) }
+    val n = remember(accId) { Notebook.of(accId, "") }
     val scope = rememberCoroutineScope()
     var making by remember { mutableStateOf(false) }
     Watch(n, "")
@@ -100,13 +114,13 @@ fun NotebooksScreen(accId: String) {
 
 @Composable
 fun NotebookScreen(accId: String, id: String, name: String) {
-    val n = remember(accId) { Notebook.of(accId) }
+    val n = remember(accId, id) { Notebook.of(accId, id) }
     val scope = rememberCoroutineScope(); val ctx = LocalContext.current
     var tab by remember { mutableIntStateOf(1) }
     var page by remember { mutableStateOf(false) }
     var text by remember { mutableStateOf("") }
     var wanted by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { l -> wanted?.onReceiveValue(l.toTypedArray()); wanted = null }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { l -> wanted?.onReceiveValue(l.toTypedArray()); if (wanted != null) n.given(l); wanted = null }
     Watch(n, id)
     DisposableEffect(n) {
         n.chooser = { cb -> wanted?.onReceiveValue(null); wanted = cb; pick.launch("*/*") }
@@ -115,6 +129,7 @@ fun NotebookScreen(accId: String, id: String, name: String) {
     BackHandler(page) { page = false }
     Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding().imePadding()) {
         Top(n.title.ifBlank { name.ifBlank { "Gemini Notebook" } }, { IconButton({ page = !page }) { Icon(Icons.Outlined.Language, L("Page"), tint = if (page) Color(0xFF7FB2FF) else Color.White) } }) { if (page) page = false else Nav.pop() }
+        if (n.uploading) Going(n)
         if (page) {
             AndroidView({ c -> FrameLayout(c).also { f ->
                 val w = n.view()
@@ -134,7 +149,7 @@ fun NotebookScreen(accId: String, id: String, name: String) {
             !n.loaded -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(26.dp), color = Color.White, strokeWidth = 2.dp) }
             tab == 0 -> LazyColumn(Modifier.fillMaxSize()) {
                 item { Line(Icons.Outlined.Add, L("Add source")) { scope.launch { n.addSource(); page = true } } }
-                itemsIndexed(n.sources) { i, s -> Line(Icons.Outlined.Description, s.title, end = { Checkbox(s.on, { scope.launch { n.toggle(i) } }) }) { scope.launch { n.toggle(i) } } }
+                itemsIndexed(n.sources) { i, s -> Line(Icons.Outlined.Description, s.title, if (s.busy) L("Being read…") else "", end = { if (s.busy) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp) else Checkbox(s.on, { scope.launch { n.toggle(i) } }) }) { scope.launch { n.toggle(i) } } }
             }
             tab == 2 -> LazyColumn(Modifier.fillMaxSize()) {
                 itemsIndexed(n.makes.chunked(2)) { _, pair ->
@@ -145,7 +160,9 @@ fun NotebookScreen(accId: String, id: String, name: String) {
                         if (pair.size == 1) Spacer(Modifier.weight(1f))
                     }
                 }
-                itemsIndexed(n.made) { i, m -> Line(Icons.Outlined.Description, m.title, m.about) { scope.launch { n.open(i); page = true } } }
+                itemsIndexed(n.made) { i, m -> Line(Icons.Outlined.Description, m.title, m.about, end = { IconButton({ scope.launch {
+                    if (!n.save(i)) { Toast.makeText(ctx, L("Press the download button on the page"), Toast.LENGTH_LONG).show(); n.open(i); page = true }
+                } }) { Icon(Icons.Outlined.Download, L("Download"), tint = Color.White) } }) { scope.launch { n.open(i); page = true } } }
             }
             else -> {
                 val list = rememberLazyListState()

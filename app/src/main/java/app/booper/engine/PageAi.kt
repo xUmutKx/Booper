@@ -35,6 +35,10 @@ data class AiPlace(val kind: String, val title: String, val path: String, val id
 data class AiTurn(val id: String, val me: Boolean, val text: String, val images: List<String> = emptyList(), val files: List<String> = emptyList(), val waiting: Boolean = false, val failed: Boolean = false, val live: Boolean = false,
     /** What only the page itself can show: titles of canvases, quizzes and the like in this answer. */
     val cards: List<String> = emptyList())
+class AiOption(val text: String, val pic: String = "", val mark: String = "", val why: String = "", val off: Boolean = false)
+/** A question of the assistant with answers to choose from. */
+class AiAsked(val q: String, val multi: Boolean, val options: List<AiOption>, val own: Boolean, val hint: String, val upload: Boolean)
+class AiQuiz(val title: String, val step: String, val q: String, val options: List<AiOption>, val hint: String, val rest: String, val acts: List<String>)
 data class AiChoice(val id: String, val name: String, val about: String, val on: Boolean)
 
 /** What the page itself reported; [code] tells whether another try makes sense. */
@@ -176,6 +180,24 @@ class PageAi private constructor(val accId: String) {
 
     private fun choices(a: JSONArray?) = (0 until (a?.length() ?: 0)).map { a!!.getJSONObject(it) }.map { AiChoice(it.optString("id"), it.optString("name"), it.optString("about"), it.optBoolean("on")) }
     internal suspend fun loadModels() { models = choices(call("models") as? JSONArray) }
+    private val getting = ConcurrentHashMap.newKeySet<String>()
+    /** Gemini's own pictures open only with the account's cookies: they are fetched with them and kept on the phone. */
+    internal fun brought(src: String): String {
+        val host = runCatching { android.net.Uri.parse(src).host }.getOrNull().orEmpty()
+        if (!gem || !src.startsWith("https://") || !(host.endsWith("googleusercontent.com") || host.endsWith("usercontent.google.com"))) return src
+        val name = "bm:gm" + Engine.hash(src) + ".bin"
+        if (Engine.mediaFile(name) == null && getting.add(name)) scope.launch(Dispatchers.IO) {
+            for (turn in 0 until 3) {
+                val f = java.io.File(Engine.appContext().cacheDir, "sg" + name.drop(3))
+                val got = runCatching { Signed.get(accId, src, f, "https://gemini.google.com/")?.takeIf { it.mime.startsWith("image/") }?.file?.readBytes() }.getOrNull()
+                f.delete()
+                if (got != null) { Engine.keepMedia(name.drop(3), got); break }
+                delay(2_000)
+            }
+            getting.remove(name)
+        }
+        return name
+    }
     internal suspend fun loadTools() { tools = (call("tools") as? JSONArray).strings() }
 
     private val talks = ConcurrentHashMap<String, AiTalk>()
@@ -197,6 +219,12 @@ class AiTalk(val app: PageAi, id0: String, title0: String, private val path: Str
     var model by mutableStateOf("")
     /** A tool of the page for the next message, such as making a picture. */
     var tool by mutableStateOf("")
+    /** What the assistant asked with its last answer; empty once something was said to it. */
+    var asks by mutableStateOf<List<AiAsked>>(emptyList()); private set
+    /** The quiz that is open on Gemini's page. */
+    var quiz by mutableStateOf<AiQuiz?>(null); private set
+    /** ChatGPT still draws a picture, though it writes nothing any more. */
+    var drawing by mutableStateOf(false); private set
     private var modelSet = ""
     private var opening: Job? = null
     /** Its screen is there. */
@@ -206,7 +234,7 @@ class AiTalk(val app: PageAi, id0: String, title0: String, private val path: Str
 
     private fun turns(o: JSONObject?): List<AiTurn> {
         val a = o?.optJSONArray("msgs") ?: return emptyList()
-        return (0 until a.length()).map { a.getJSONObject(it) }.map { AiTurn(it.optString("id"), it.optBoolean("me"), it.optString("text"), it.optJSONArray("images").strings(), it.optJSONArray("files").strings(), cards = it.optJSONArray("cards").strings()) }
+        return (0 until a.length()).map { a.getJSONObject(it) }.map { AiTurn(it.optString("id"), it.optBoolean("me"), it.optString("text"), it.optJSONArray("images").strings().map(app::brought), it.optJSONArray("files").strings(), cards = it.optJSONArray("cards").strings()) }
             .filter { it.text.isNotBlank() || it.images.isNotEmpty() || it.files.isNotEmpty() }
     }
 
@@ -260,6 +288,7 @@ class AiTalk(val app: PageAi, id0: String, title0: String, private val path: Str
                     if (items.isEmpty() && !temp) shelf().let { if (it.isNotEmpty()) { items = it; loading = false } }
                     read(true)
                     if (!temp && items.isNotEmpty()) keepShelf(items)
+                    if (drawing) app.scope.launch { runCatching { drawn() } }
                 }
                 loading = false
                 // the page goes there now, so that the first message does not have to wait
@@ -281,10 +310,44 @@ class AiTalk(val app: PageAi, id0: String, title0: String, private val path: Str
         TalkShelf.keep(app.accId, "ai|$id", org.json.JSONArray(l.filter { !it.failed && !it.waiting }.takeLast(200).map { JSONObject().put("id", it.id).put("me", it.me).put("text", it.text).put("images", org.json.JSONArray(it.images)).put("files", org.json.JSONArray(it.files)).put("cards", org.json.JSONArray(it.cards)) }).toString())
     }
 
+    /** The account's own copy of the conversation. */
+    private suspend fun ask(): JSONObject? = app.call("read", JSONObject().put("id", id).put("have", JSONArray(items.flatMap { it.images }.filter { it.startsWith("bm:") && Engine.mediaFile(it) != null })), 60_000) as? JSONObject
+    private fun told(o: JSONObject) {
+        drawing = o.optBoolean("making")
+        val a = o.optJSONArray("asks")
+        asks = (0 until (a?.length() ?: 0)).map { a!!.getJSONObject(it) }.map { q -> val l = q.optJSONArray("options")
+            AiAsked(q.optString("q"), q.optBoolean("multi"), (0 until (l?.length() ?: 0)).map { l!!.getJSONObject(it) }.map { AiOption(it.optString("t"), it.optString("img")) }, q.optBoolean("own"), q.optString("hint"), q.optBoolean("upload")) }
+    }
+    /** Pictures take minutes at times: the conversation is looked at again until they are there. */
+    private suspend fun drawn() {
+        val end = System.currentTimeMillis() + 12 * 60_000
+        while (drawing && System.currentTimeMillis() < end) { Rest.answering(); delay(6_000); if (Engine.front.value <= 0) Engine.wakeWeb(60_000); read(false) }
+        drawing = false
+    }
+    private fun quizOf(s: String): AiQuiz? = s.takeIf { it.startsWith("{") }?.let { JSONObject(it) }?.let { o -> val l = o.optJSONArray("opts")
+        AiQuiz(o.optString("title"), o.optString("step"), o.optString("q"), (0 until (l?.length() ?: 0)).map { l!!.getJSONObject(it) }.map { AiOption(it.optString("t"), "", it.optString("s"), it.optString("why"), it.optBoolean("off")) }, o.optString("hint"), o.optString("rest"), o.optJSONArray("acts").strings()) }
+    private fun quizDo(code: String) = app.scope.launch {
+        loading = true
+        try { own { app.now(code); delay(450); for (i in 0 until 6) { val q = quizOf(app.now("quiz()")); if (q != null) { quiz = q; if (q.options.isNotEmpty() || q.rest.isNotBlank()) break }; delay(400) } } }
+        catch (e: CancellationException) { throw e } catch (e: Throwable) { problem = app.fail(e) } finally { loading = false }
+    }
+    fun quizPick(i: Int) = quizDo("quizPick($i)")
+    fun quizAct(name: String) = quizDo("quizAct(${JSONObject.quote(name)})")
+    fun closeQuiz() { quiz = null }
+    /** Gemini draws pictures, cards and quizzes a moment after its last word. */
+    private suspend fun late() {
+        for (ms in listOf(1200L, 2500L, 4000L, 6000L, 9000L)) {
+            delay(ms); if (app.holder !== this || halted || working) return
+            val x = turns(app.snap(1)).lastOrNull()?.takeIf { !it.me } ?: return
+            val now = items.lastOrNull() ?: return
+            if (!now.me && (x.images.size > now.images.size || x.cards.size > now.cards.size)) items = items.dropLast(1) + x
+            if (x.cards.isNotEmpty()) quizOf(app.now("quiz()"))?.let { quiz = it }
+        }
+    }
     private suspend fun read(first: Boolean) {
         if (!app.gem) {
-            val o = runCatching { app.call("read", JSONObject().put("id", id), 60_000) as? JSONObject }.onFailure { if (it is CancellationException) throw it }.getOrNull()
-            val l = turns(o)
+            val o = runCatching { ask() }.onFailure { if (it is CancellationException) throw it }.getOrNull()
+            val l = turns(o); if (o != null) told(o)
             if (l.isNotEmpty()) { items = l; o!!.optString("title").let { if (it.isNotBlank()) title = it }; return }
         }
         own {
@@ -306,9 +369,14 @@ class AiTalk(val app: PageAi, id0: String, title0: String, private val path: Str
     /** Brings the page to this conversation and opens the [n]th card of an answer on it; [n] below zero only goes to the answer. */
     fun showCard(turn: String, n: Int, then: () -> Unit) = app.scope.launch {
         loading = true
-        try { own { for (i in 0 until 20) { if (app.now("card(${JSONObject.quote(turn)},$n)") == "true") break; delay(500) } } }
+        var here = false
+        try { own {
+            for (i in 0 until 20) { if (app.now("card(${JSONObject.quote(turn)},$n)") == "true") break; delay(500) }
+            // a quiz is drawn in Booper, everything else on the page
+            if (app.gem && n >= 0) for (i in 0 until 8) { val q = quizOf(app.now("quiz()")); if (q != null && q.options.isNotEmpty()) { quiz = q; here = true; break }; delay(350) }
+        } }
         catch (e: CancellationException) { throw e } catch (e: Throwable) { problem = app.fail(e) } finally { loading = false }
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { then() }
+        if (!here) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { then() }
     }
     fun retryOpen() { problem = ""; if (id.isNotEmpty()) items = emptyList(); app.holder = null; opening?.cancel(); open() }
 
@@ -323,9 +391,11 @@ class AiTalk(val app: PageAi, id0: String, title0: String, private val path: Str
         AiSent.keep(app.accId, text, files)
         val mine = AiTurn("me" + System.nanoTime(), true, text, files = files.map { it.name }, waiting = true)
         val before = items.filter { !it.failed }; items = before + mine
-        working = true; problem = ""; halted = false
-        app.scope.launch {
+        working = true; problem = ""; halted = false; asks = emptyList(); quiz = null; drawing = false
+        given = files; onWay = mine.id; upload = if (files.isEmpty()) -1f else 0f
+        sending = app.scope.launch {
             var sent = false; var done = false
+            val whole = files.sumOf { it.bytes.size.toLong() }.coerceAtLeast(1); var up = 0L
             val want = tool; tool = ""
             // Gemini: once as usual, then on a page loaded afresh, then past the page's message box
             suspend fun usual(second: Boolean) = own {
@@ -335,14 +405,14 @@ class AiTalk(val app: PageAi, id0: String, title0: String, private val path: Str
                     app.now("clear()")
                     files.forEach { f ->
                         // in pieces: one long line of code would be too much for the page
-                        Base64.encodeToString(f.bytes, Base64.NO_WRAP).chunked(600_000).forEachIndexed { i, s -> app.now("part($i,\"$s\")") }
+                        Base64.encodeToString(f.bytes, Base64.NO_WRAP).chunked(600_000).forEachIndexed { i, s -> app.now("part($i,\"$s\")"); up += s.length * 3L / 4; upload = (up.toFloat() / whole).coerceAtMost(1f) }
                         app.now("file(${JSONObject.quote(f.name)},${JSONObject.quote(f.mime)})")
                     }
                 }
                 try { app.call("send", JSONObject().put("text", text), if (files.isEmpty()) 40_000 else 130_000) }
                 // no word from the page, yet the message stands there: it went out
                 catch (e: AiError) { if (second || e.code != "late" || (app.snap(0)?.optInt("mine") ?: 0) <= had) throw e }
-                sent = true
+                sent = true; onWay = ""; upload = -1f
                 val said = before + mine.copy(waiting = false); items = said
                 val job = app.scope.launch { follow(said, had, last) }
                 app.following = job; job.join()
@@ -350,7 +420,7 @@ class AiTalk(val app: PageAi, id0: String, title0: String, private val path: Str
             suspend fun past() = app.page.withLock {
                 app.holder = null
                 val o = app.call("direct", JSONObject().put("text", text).put("id", id), 150_000) as? JSONObject ?: throw IOException(L("Not sent"))
-                sent = true; id = o.optString("id")
+                sent = true; onWay = ""; id = o.optString("id")
                 items = before + mine.copy(waiting = false) + AiTurn("a" + System.nanoTime(), false, o.optString("text"))
             }
             try {
@@ -363,18 +433,34 @@ class AiTalk(val app: PageAi, id0: String, title0: String, private val path: Str
                         try { past() } catch (e3: AiError) { throw if (e3.code == "signed out") e3 else e }
                     }
                 }
-                if (id.isNotEmpty() && !temp && problem.isEmpty()) { app.keep(this@AiTalk); if (!app.gem) withTimeoutOrNull(6_000) { runCatching { read(false) }.onFailure { if (it is CancellationException) throw it } }
+                if (id.isNotEmpty() && !temp && problem.isEmpty()) { app.keep(this@AiTalk); if (!app.gem) withTimeoutOrNull(12_000) { runCatching { read(false) }.onFailure { if (it is CancellationException) throw it } }
                     // the list is not waited for: the answer is there and the next message may be written
                     app.scope.launch { runCatching { app.load() }; app.rows.firstOrNull { it.id == id }?.let { title = it.title } } }
+                if (drawing) drawn()
+                if (app.gem && sent && !halted) app.scope.launch { runCatching { late() } }
                 done = sent && problem.isEmpty() && !halted
             } catch (e: CancellationException) { throw e } catch (e: Throwable) {
                 problem = app.fail(e); if (!sent) items = before + mine.copy(waiting = false, failed = true)
-            } finally { working = false; items = items.map { if (it.live) it.copy(live = false) else it } }
+            } finally { if (onWay == mine.id || onWay.isEmpty()) { working = false; onWay = ""; upload = -1f }; items = items.map { if (it.live) it.copy(live = false) else it } }
             if (done && id.isNotEmpty() && !temp && !(shown && Engine.front.value > 0)) items.lastOrNull()?.takeIf { !it.me }?.let { a ->
                 Store.account(app.accId)?.let { Notifier.answer(it, address, title, a.text.ifBlank { if (a.images.isNotEmpty()) L("Photo") else "" }) }
             }
         }
         return true
+    }
+    private var sending: Job? = null
+    private var given: List<ClaudeFile> = emptyList()
+    /** The message that has not left yet. */
+    var onWay by mutableStateOf(""); private set
+    /** How much of its files the page has, 0 to 1; below zero without any. */
+    var upload by mutableStateOf(-1f); private set
+    /** Its files, when it had not left yet and is taken back; null when it is too late. */
+    fun takeBack(x: AiTurn): List<ClaudeFile>? {
+        if (x.id != onWay) return null
+        sending?.cancel(); sending = null; onWay = ""; upload = -1f; working = false; items = items.filter { it.id != x.id }
+        // the page still holds the words and the files: it is opened afresh for the next message
+        app.holder = null
+        return given
     }
     private suspend fun follow(said: List<AiTurn>, had: Int, last: String?) {
         var still = 0; var gone = 0; var asked = 0; val begun = System.currentTimeMillis()
@@ -390,7 +476,9 @@ class AiTalk(val app: PageAi, id0: String, title0: String, private val path: Str
                 s.optString("id").let { if (it.isNotEmpty() && !temp) id = it }
                 // the page can stay without the answer it was sent for: the account itself is asked then
                 if (!app.gem && !temp && id.isNotEmpty() && !s.optBoolean("busy") && ++asked % 12 == 0) {
-                    val l = turns(runCatching { app.call("read", JSONObject().put("id", id), 60_000) as? JSONObject }.onFailure { if (it is CancellationException) throw it }.getOrNull())
+                    val o = runCatching { ask() }.onFailure { if (it is CancellationException) throw it }.getOrNull(); val l = turns(o)
+                    // a question alone, or a picture that is only begun, is an answer too
+                    if (o != null && l.count { it.me } >= said.count { it.me }) { told(o); if ((asks.isNotEmpty() || drawing) && l.lastOrNull()?.me != false) { items = l.ifEmpty { said }; return } }
                     val end = l.lastOrNull()
                     if (end != null && !end.me && end.id != last && l.count { it.me } >= said.count { it.me }) { items = l; return }
                 }

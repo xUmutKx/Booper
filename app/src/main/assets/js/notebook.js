@@ -42,7 +42,47 @@
   };
   const sourceRows = () => $$('.single-source-container');
   const made = () => $$('artifact-library-item');
+  // how much of the files went up: the page sends them itself, only their progress is counted
+  const up = window.__bnbUp = { n: 0, m: {} };
+  const big = b => b && (b.size || b.byteLength) || 0;
+  const count = (size) => { const k = ++up.n; up.m[k] = { size, sent: 0, on: true }; return up.m[k]; };
+  const XS = XMLHttpRequest.prototype.send;
+  XMLHttpRequest.prototype.send = function (b) {
+    const s = (window.Blob && b instanceof Blob) || b instanceof ArrayBuffer || ArrayBuffer.isView(b) ? big(b) : 0;
+    if (s > 0) {
+      const r = count(s);
+      this.upload.addEventListener('progress', e => { r.sent = Math.min(s, e.loaded); });
+      this.addEventListener('load', () => { r.sent = this.status < 400 ? s : 0; });
+      this.addEventListener('loadend', () => { r.on = false; });
+    }
+    return XS.apply(this, arguments);
+  };
+  const F = window.fetch;
+  window.fetch = function (u, o) {
+    const b = o && o.body, s = (window.Blob && b instanceof Blob) || b instanceof ArrayBuffer || ArrayBuffer.isView(b) ? big(b) : 0;
+    const p = F.apply(this, arguments);
+    if (s > 0) { const r = count(s); p.then(() => { r.sent = s; r.on = false; }, () => { r.on = false; }); }
+    return p;
+  };
+  const busyRow = e => !!$('mat-spinner, mat-progress-spinner, mat-progress-bar, [role="progressbar"], [class*="spinner"], [class*="loading"]', e);
+  const seenNow = e => !!e.getClientRects().length;
+  const items = () => $$('.cdk-overlay-container [role="menuitem"], .cdk-overlay-container [mat-menu-item]').filter(seenNow);
   window.__bnb = {
+    resetUp() { up.m = {}; return true; },
+    up() {
+      const l = Object.values(up.m);
+      return JSON.stringify({ active: l.filter(r => r.on).length, sent: l.reduce((a, r) => a + r.sent, 0), total: l.reduce((a, r) => a + r.size, 0), busy: sourceRows().filter(busyRow).length });
+    },
+    menu(i) { const e = made()[i], b = e && ($('button[aria-haspopup="menu"], .artifact-more-button', e)); if (b) b.click(); return !!b; },
+    // the menu's own entry for downloading; asked a second time it takes the PDF among several kinds
+    download(second) {
+      const l = items(); if (!l.length) return 'wait';
+      const pdf = l.find(e => /pdf/i.test(txt(e)));
+      const e = second ? pdf : pdf || l.find(e => $$('mat-icon', e).some(i => /^(download|save_alt|file_download|file_save)$/.test(txt(i)))) || l.find(e => /download|indir/i.test(txt(e)));
+      if (!e) return 'no';
+      e.click(); return 'yes';
+    },
+    shut() { const b = $('.cdk-overlay-backdrop'); if (b) b.click(); return true; },
     snap() {
       return JSON.stringify({
         host: location.hostname, path: location.pathname,
@@ -54,7 +94,7 @@
           const me = !!$('.from-user-container', m), c = $('.message-text-content', m);
           return { me, text: me ? txt(c) : md(c) };
         }).filter(m => m.text),
-        sources: sourceRows().map(e => ({ title: txt($('.source-title', e)), on: !!($('input[type=checkbox]', e) || {}).checked })),
+        sources: sourceRows().map(e => ({ title: txt($('.source-title', e)), on: !!($('input[type=checkbox]', e) || {}).checked, busy: busyRow(e) })),
         makes: $$('.create-artifact-button-container[aria-label]').map(e => e.getAttribute('aria-label')),
         made: made().map(e => ({ title: txt($('.artifact-title', e)), about: txt($('.artifact-details', e)) }))
       });

@@ -895,6 +895,8 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
             LazyColumn(Modifier.fillMaxSize().aiAnimation(), state = list, reverseLayout = true, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 if (to.working) item(key = "doing") { Doing(to) }
                 // a message taken back returns to the box, with its files
+                if (to.rewinding) item(key = "rewinding") { Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(14.dp), color = Color.White, strokeWidth = 2.dp); Spacer(Modifier.width(10.dp)); Text(L("Rewinding…"), color = Dim, fontSize = 14.sp) } }
+                if (to.rewound != null && !to.silent && !to.working) item(key = "rewound") { Row(verticalAlignment = Alignment.CenterVertically) { Text(L("Rewound. The next message replaces what came after."), Modifier.weight(1f), color = Dim, fontSize = 13.sp); TextButton({ to.unwind() }) { Text(L("Undo"), color = Color.White) } } }
                 val taken = { m: ClaudeItem.Said -> text = if (text.isBlank()) m.text else m.text + "\n" + text; files.addAll(m.data); Unit }
                 items(shown.asReversed().filter { (by, x) -> when (x) { is ClaudeItem.Said -> x.waiting || !AiGone.has(by.app.accId + by.id, x.id, x.text); is ClaudeItem.Answer -> !AiGone.has(by.app.accId + by.id, x.id, x.text); else -> true } }, key = { it.first.app.accId + "|" + it.second.id }) { (by, x) ->
                     val mine = x is ClaudeItem.Said
@@ -1019,7 +1021,11 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                     else if (micFree(ctx)) listen()
                     else allow.launch(android.Manifest.permission.RECORD_AUDIO)
                 }, contentAlignment = Alignment.Center) { Icon(if (app.hearing) Icons.Outlined.Stop else Icons.Outlined.Mic, L("Speak"), tint = Color.White) }
-                if (to.working && kind != "duet") StopTwice { to.stop() }
+                if (to.working && kind != "duet") StopTwice {
+                    // stopped before a word was answered: the message comes back with its files
+                    val m = to.items.lastOrNull() as? ClaudeItem.Said
+                    if (m != null && kind == "chat" && to.takeBack(m)) { text = if (text.isBlank()) m.text else m.text + "\n" + text; files.addAll(m.data) } else to.stop()
+                }
                 val can = (text.isNotBlank() || files.isNotEmpty()) && !(kind == "chat" && to.working) && !(kind == "code" && fresh && (env.isEmpty() || t.loading))
                 if (can || !to.working) Box(Modifier.size(44.dp).clip(CircleShape).background(if (can) Color.White else Color(0xFF1E1E1E)).combinedClickable(onLongClick = { if (kind != "duet") later = true }) {
                     app.stopHearing(true)
@@ -1211,7 +1217,7 @@ private fun ItemView(t: ClaudeTalk, x: ClaudeItem, app: ClaudeApp, back: (Claude
     when (x) {
         is ClaudeItem.Said -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
             val look = aiLook(true)
-            AiHold(x.text, app.accId + "|ai", quote, Modifier.widthIn(max = 320.dp).clip(look.shape).background(look.back).aiEdge(look).graphicsLayer { alpha = if (x.waiting) 0.6f else 1f }.padding(horizontal = 16.dp, vertical = 11.dp), mine = true, remove = { AiGone.add(app.accId + t.id, x.id, x.text) }) {
+            AiHold(x.text, app.accId + "|ai", quote, Modifier.widthIn(max = 320.dp).clip(look.shape).background(look.back).aiEdge(look).graphicsLayer { alpha = if (x.waiting) 0.6f else 1f }.padding(horizontal = 16.dp, vertical = 11.dp), mine = true, remove = { AiGone.add(app.accId + t.id, x.id, x.text) }, rewind = if (t.canRewind(x)) ({ t.rewind(x, back) }) else null) {
                 if (x.data.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { x.data.forEach { f -> FileThumb(f, 108, all = x.data) } }
                 x.files.filter { n -> x.data.none { it.name == n } }.forEach { f -> Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Outlined.Description, null, Modifier.size(15.dp), tint = Dim); Spacer(Modifier.width(6.dp)); Text(f, color = Dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) } }
                 var all by remember(x.id) { mutableStateOf(false) }; var cut by remember(x.id) { mutableStateOf(false) }
@@ -1219,8 +1225,9 @@ private fun ItemView(t: ClaudeTalk, x: ClaudeItem, app: ClaudeApp, back: (Claude
                 if (!all && cut) Text(L("Show more"), Modifier.clickable { all = true }.padding(top = 6.dp), color = Dim, fontSize = 14.sp)
             }
             if (x.waiting && !x.failed) Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (t.uploading == x.id) L("Uploading files…") else if (x.sent) L("Sent, waiting for Claude…") else L("Sending…"), Modifier.padding(top = 3.dp, end = 6.dp), color = Dim, fontSize = 12.sp)
-                if (t.uploading == x.id) TextButton({ if (t.takeBack(x)) back(x) }) { Text(L("Cancel"), color = Color.White) }
+                CircularProgressIndicator(Modifier.padding(end = 6.dp).size(11.dp), color = Dim, strokeWidth = 1.5.dp)
+                Text(if (t.uploading == x.id) (L("Uploading files…") + " " + t.uploaded).trim() else if (x.sent) L("Sent, waiting for Claude…") else L("Sending…"), Modifier.padding(top = 3.dp, end = 6.dp), color = Dim, fontSize = 12.sp)
+                if (t.canTakeBack(x)) TextButton({ if (t.takeBack(x)) back(x) }) { Text(L("Cancel"), color = Color.White) }
             }
             if (x.failed) Row(verticalAlignment = Alignment.CenterVertically) { Text(L("Not sent"), color = Minus, fontSize = 13.sp); TextButton({ t.retry(x) }) { Text(L("Try again"), color = Color.White) } }
         }

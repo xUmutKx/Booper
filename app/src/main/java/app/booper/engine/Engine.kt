@@ -117,6 +117,7 @@ object Engine {
         src.startsWith("av:") -> File(avatarDir(), src.drop(3)).takeIf { it.exists() }
         else -> null
     }
+    fun keepMedia(key: String, bytes: ByteArray) { File(mediaDir(), key).writeBytes(bytes); mediaVersion.value++ }
     /** True while the file of a picture is only its small preview (groups: the real one comes with a tap). */
     fun isPreview(src: String) = src.startsWith("bm:") && File(mediaDir(), src.drop(3) + ".lq").exists()
     /** The clear copy of a picture that still waits for its tap, when it has been fetched. */

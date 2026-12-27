@@ -34,6 +34,7 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FormatQuote
+import androidx.compose.material.icons.outlined.Replay
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material3.*
@@ -64,7 +65,7 @@ private fun shareText(ctx: android.content.Context, text: String) {
 /** A message of an AI conversation: a long press brings what can be done with it. [from]: the account it is forwarded out of. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun AiHold(text: String, from: String, quote: ((String) -> Unit)?, modifier: Modifier = Modifier, mine: Boolean = false, remove: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
+internal fun AiHold(text: String, from: String, quote: ((String) -> Unit)?, modifier: Modifier = Modifier, mine: Boolean = false, remove: (() -> Unit)? = null, rewind: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
     var menu by remember { mutableStateOf(false) }
     var passOn by remember { mutableStateOf(false) }
     var pick by remember { mutableStateOf(false) }
@@ -103,6 +104,10 @@ internal fun AiHold(text: String, from: String, quote: ((String) -> Unit)?, modi
                 }
                 Spacer(Modifier.height(8.dp))
                 Column(Modifier.width(218.dp).clip(RoundedCornerShape(20.dp)).background(Color.Black).padding(vertical = 6.dp)) {
+                    if (rewind != null) {
+                        var sure by remember { mutableStateOf(false) }
+                        PopRow(Icons.Outlined.Replay, if (sure) L("Yes, drop what came after") else L("Rewind to here")) { if (sure) { rewind(); done() } else sure = true }
+                    }
                     PopRow(Icons.Outlined.CheckCircle, L("Select")) { AiPick.flip(text); done() }
                     PopRow(Icons.Outlined.ContentCopy, L("Copy")) { clip.setText(AnnotatedString(text)); Toast.makeText(ctx, L("Copied"), Toast.LENGTH_SHORT).show(); done() }
                     PopRow(Icons.Outlined.TextFields, L("Select text")) { pick = true; done() }
