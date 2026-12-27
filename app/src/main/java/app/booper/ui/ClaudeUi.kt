@@ -47,6 +47,7 @@ import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -513,6 +514,7 @@ internal fun FileThumb(f: ClaudeFile, size: Int, remove: (() -> Unit)? = null, a
     var big by remember { mutableStateOf(false) }
     var called by remember { mutableStateOf(false) }
     val picture = f.mime.startsWith("image/"); val words = f.isText()
+    val doc = if (picture || words) null else docOf(f)
     val weight = if (f.bytes.size >= 1_000_000) "%.1f MB".format(f.bytes.size / 1_000_000f) else "${f.bytes.size / 1000} KB"
     if (called) AlertDialog({ called = false }, containerColor = Color.Black, title = { Text(weight) }, text = { androidx.compose.foundation.text.selection.SelectionContainer { Text(f.name, color = Color.White) } },
         confirmButton = { TextButton({ called = false }) { Text(L("Close")) } })
@@ -527,6 +529,10 @@ internal fun FileThumb(f: ClaudeFile, size: Int, remove: (() -> Unit)? = null, a
                 // the first lines, as they stand in it
                 val top = remember(f) { String(f.bytes, 0, minOf(f.bytes.size, 700), Charsets.UTF_8) }
                 Text(top, Modifier.fillMaxSize().padding(6.dp), color = Color(0xFFBDBDC2), fontSize = 6.sp, lineHeight = 7.5.sp, overflow = TextOverflow.Clip)
+                Text(f.name, Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color(0xCC000000)).padding(horizontal = 5.dp, vertical = 1.dp), color = Color.White, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            else if (doc != null) {
+                androidx.compose.foundation.Image(doc, f.name, Modifier.fillMaxSize().background(Color.White), contentScale = androidx.compose.ui.layout.ContentScale.Crop, alignment = Alignment.TopCenter)
                 Text(f.name, Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color(0xCC000000)).padding(horizontal = 5.dp, vertical = 1.dp), color = Color.White, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             else Column(Modifier.padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -588,28 +594,51 @@ internal fun keepBytes(ctx: android.content.Context, name: String, bytes: ByteAr
     Toast.makeText(ctx, if (ok) L("Saved to Download") else L("Couldn't save"), Toast.LENGTH_SHORT).show()
 }
 
-/** A file Claude handed over: a tap fetches it into Download and opens it. */
+/** The first page of a document that is held in memory. */
+@Composable
+private fun docOf(f: ClaudeFile): androidx.compose.ui.graphics.ImageBitmap? {
+    val ext = f.name.substringAfterLast('.', "").lowercase()
+    if (!DocPreview.can(ext)) return null
+    val ctx = LocalContext.current
+    val at by androidx.compose.runtime.produceState<java.io.File?>(null, f) { value = withContext(Dispatchers.IO) { runCatching {
+        java.io.File(java.io.File(ctx.cacheDir, "media/claude").apply { mkdirs() }, app.booper.engine.Engine.hash(f.name + "|" + f.bytes.size + "|" + f.bytes.contentHashCode()) + "." + ext).also { if (it.length() != f.bytes.size.toLong()) it.writeBytes(f.bytes) } }.getOrNull() } }
+    return docPage(at, ext)
+}
+
+/** A file Claude handed over: a tap keeps it in Download and opens it. A document shows its first page, on Wi-Fi by itself. */
 @Composable
 private fun SentCard(x: ClaudeItem.Sent, t: ClaudeTalk) {
     val ctx = LocalContext.current; val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(16.dp)).clickable(enabled = !busy) {
+    val ext = x.name.substringAfterLast('.', "").lowercase()
+    val at = remember(x.id) { java.io.File(java.io.File(ctx.cacheDir, "media/claude/" + app.booper.engine.Engine.hash(t.id + "|" + x.id)), x.name.substringAfterLast('/').trimStart('.').takeLast(80).ifBlank { "file" }) }
+    var here by remember(x.id) { mutableStateOf(at.takeIf { it.length() > 0 }) }
+    suspend fun bring(): java.io.File {
+        here?.takeIf { it.length() > 0 }?.let { return it }
+        val bytes = if (x.file.startsWith("/")) t.app.file(x.file, t.id, t.org) else t.app.file(x.file)
+        withContext(Dispatchers.IO) { at.parentFile?.mkdirs(); at.writeBytes(bytes) }
+        here = at; return at
+    }
+    LaunchedEffect(x.id) { if (here == null && DocPreview.can(ext) && app.booper.engine.Native.freeNet() && docsBrought.add(x.id)) runCatching { bring() }.onFailure { if (it is kotlinx.coroutines.CancellationException) { docsBrought.remove(x.id); throw it } } }
+    val page = docPage(here, ext)
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(16.dp)).clickable(enabled = !busy) {
         busy = true
         scope.launch {
-            val got = runCatching {
-                val bytes = if (x.file.startsWith("/")) t.app.file(x.file, t.id, t.org) else t.app.file(x.file)
-                withContext(Dispatchers.IO) { val f = java.io.File(java.io.File(ctx.cacheDir, "media/claude").apply { mkdirs() }, x.name); f.writeBytes(bytes); f to saveToDownloads(ctx, f, x.name) }
-            }
+            val got = runCatching { val f = bring(); f to withContext(Dispatchers.IO) { saveToDownloads(ctx, f, x.name) } }
             busy = false
             got.onSuccess { (f, kept) -> if (kept) Toast.makeText(ctx, L("Saved to Download"), Toast.LENGTH_SHORT).show(); runCatching { openFile(ctx, f, x.name) } }
                 .onFailure { Toast.makeText(ctx, it.message ?: L("Did not work"), Toast.LENGTH_LONG).show() }
         }
-    }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (busy) CircularProgressIndicator(Modifier.size(22.dp), color = Clay, strokeWidth = 2.dp) else Icon(Icons.Outlined.Download, null, tint = Color.White)
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) { Text(x.name, color = Color.White, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis); Text(if (busy) L("Downloading…") else L("Tap to download"), color = Dim, fontSize = 12.5.sp) }
+    }) {
+        if (page != null) androidx.compose.foundation.Image(page, x.name, Modifier.fillMaxWidth().aspectRatio((page.width.toFloat() / page.height).coerceIn(1.2f, 2.4f)).background(Color.White), contentScale = androidx.compose.ui.layout.ContentScale.Crop, alignment = Alignment.TopCenter)
+        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (busy) CircularProgressIndicator(Modifier.size(22.dp), color = Clay, strokeWidth = 2.dp) else Icon(Icons.Outlined.Download, null, tint = Color.White)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) { Text(x.name, color = Color.White, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis); Text(if (busy) L("Downloading…") else L("Tap to download"), color = Dim, fontSize = 12.5.sp) }
+        }
     }
 }
+private val docsBrought: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
 /**
  * Keeps a list that runs from the bottom at its end while things are added, unless the person has scrolled away from it.

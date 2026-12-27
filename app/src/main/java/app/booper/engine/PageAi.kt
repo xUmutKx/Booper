@@ -134,14 +134,17 @@ class PageAi private constructor(val accId: String) {
 
     // ---------- the side bar
     private fun rowsOf(a: JSONArray?): List<AiRow> = (0 until (a?.length() ?: 0)).map { a!!.getJSONObject(it) }.map { AiRow(it.optString("id"), aiTitle(it.optString("title")), it.optLong("at"), it.optBoolean("star")) }.filter { it.id.isNotEmpty() }
-    private fun keep() = sp(accId).edit().putString("rows", Safe.lock(JSONArray(rows.take(100).map { JSONObject().put("id", it.id).put("title", it.title).put("at", it.at).put("star", it.star) }).toString())).apply()
+    private fun keep() { val now = rows.take(100); scope.launch(Dispatchers.IO) { sp(accId).edit().putString("rows", Safe.lock(JSONArray(now.map { JSONObject().put("id", it.id).put("title", it.title).put("at", it.at).put("star", it.star) }).toString())).apply() } }
 
-    suspend fun load() = quietly({ it.message == human }) { loadNow() }
+    private var loadedAt = -1_000_000L
+    /** How long ago the list was asked for: coming back from a conversation does not ask again at once. */
+    fun age() = android.os.SystemClock.elapsedRealtime() - loadedAt
+    suspend fun load() = quietly({ it.message == human }) { loadNow(); loadedAt = android.os.SystemClock.elapsedRealtime() }
     private suspend fun loadNow() {
         val o = call("list") as? JSONObject ?: return
         val l = rowsOf(o.optJSONArray("rows"))
         // what was already loaded further down stays
-        rows = if (l.isEmpty() && !o.optBoolean("more")) l else l + rows.drop(l.size).filter { r -> l.none { it.id == r.id } }
+        rows = if (l.isEmpty() && !o.optBoolean("more")) l else l.mapTo(HashSet()) { it.id }.let { ids -> l + rows.drop(l.size).filter { it.id !in ids } }
         more = o.optBoolean("more"); keep()
         if (places.isEmpty()) runCatching { loadPlaces() }
         val a = account
@@ -158,7 +161,8 @@ class PageAi private constructor(val accId: String) {
         if (!more) return
         val o = call("list", JSONObject().put("from", rows.size)) as? JSONObject ?: return
         val l = rowsOf(o.optJSONArray("rows")); val had = rows.size
-        rows = rows + l.filter { r -> rows.none { it.id == r.id } }
+        val known = rows.mapTo(HashSet()) { it.id }
+        rows = rows + l.filter { known.add(it.id) }
         more = o.optBoolean("more") && rows.size > had; keep()
     }
     suspend fun find(q: String): List<AiRow> = rowsOf((call("find", JSONObject().put("q", q)) as? JSONObject)?.optJSONArray("rows"))
@@ -220,7 +224,7 @@ class AiTalk(val app: PageAi, id0: String, title0: String, private val path: Str
             fun q(s: String) = JSONObject.quote(s)
             val r = app.now("go(${q(id)},${q(path)},$temp,${q(m)})")
             if (r != "here") {
-                delay(500)
+                delay(if (r == "loads") 500 else 200)
                 val ok = withTimeoutOrNull(35_000) {
                     val from = System.currentTimeMillis(); var again = app.gem || id.isEmpty(); var afresh = false
                     while (true) {
@@ -228,7 +232,7 @@ class AiTalk(val app: PageAi, id0: String, title0: String, private val path: Str
                         // an empty conversation, or a page drawn in a way the messages are not found in, is taken after a while
                         if (s != null && s.optBoolean("box") && (if (id.isNotEmpty()) s.optString("id") == id && (s.optInt("count") > 0 || waited > 12_000) else path.isNotEmpty() || s.optInt("count") == 0)) break
                         // a press on the side bar does not always move a page that is not on screen: it is loaded instead
-                        if (!again && waited > 8_000) { again = true; app.now("go(${q(id)},${q(path)},$temp,${q(m)},true)") }
+                        if (!again && waited > (if (r == "turned") 3_000 else 8_000)) { again = true; app.now("go(${q(id)},${q(path)},$temp,${q(m)},true)") }
                         // the page itself can hang while it loads
                         if (app.gem && !afresh && waited > 14_000 && s?.optBoolean("box") != true) { afresh = true; app.now("go(${q(id)},${q(path)},$temp,${q(m)},true)") }
                         delay(350)
@@ -350,7 +354,9 @@ class AiTalk(val app: PageAi, id0: String, title0: String, private val path: Str
                         try { past() } catch (e3: AiError) { throw if (e3.code == "signed out") e3 else e }
                     }
                 }
-                if (id.isNotEmpty() && !temp && problem.isEmpty()) { app.keep(this@AiTalk); if (!app.gem) runCatching { read(false) }; runCatching { app.load() }; app.rows.firstOrNull { it.id == id }?.let { title = it.title } }
+                if (id.isNotEmpty() && !temp && problem.isEmpty()) { app.keep(this@AiTalk); if (!app.gem) withTimeoutOrNull(6_000) { runCatching { read(false) }.onFailure { if (it is CancellationException) throw it } }
+                    // the list is not waited for: the answer is there and the next message may be written
+                    app.scope.launch { runCatching { app.load() }; app.rows.firstOrNull { it.id == id }?.let { title = it.title } } }
                 done = sent && problem.isEmpty() && !halted
             } catch (e: CancellationException) { throw e } catch (e: Throwable) {
                 problem = app.fail(e); if (!sent) items = before + mine.copy(waiting = false, failed = true)

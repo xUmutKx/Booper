@@ -2233,7 +2233,9 @@ private fun FileCard(md: app.booper.data.Media, bg: Color, fg: Color, shape: Sha
     val f = remember(md.src, mv) { Engine.mediaFile(md.src)?.takeIf { it.length() > 0 } }
     var waiting by remember(md.src) { mutableStateOf(false) }
     var openAfter by remember(md.src) { mutableStateOf(false) }
-    val thumb = remember(md.src, mv, f != null) { fileThumb(md.src, f, ext) }
+    // its first page; until that is there the small picture the sender's phone put along
+    val small = remember(md.src, mv) { fileThumb(md.src) }
+    val thumb = docPage(f, ext) ?: small
     LaunchedEffect(f != null, waiting) {
         if (f != null) { waiting = false; if (openAfter) { openAfter = false; openFile(ctx, f, name) } }
         else if (waiting) { kotlinx.coroutines.delay(120_000); if (waiting) { waiting = false; Toast.makeText(ctx, L("Download failed"), Toast.LENGTH_SHORT).show() } }
@@ -2241,9 +2243,11 @@ private fun FileCard(md: app.booper.data.Media, bg: Color, fg: Color, shape: Sha
     val here = LocalChat.current.ifEmpty { Ui.chatKey }
     fun fetch(thenOpen: Boolean) { waiting = true; openAfter = thenOpen; Native.downloadMedia(here, md.src) }
     fun stop() { waiting = false; openAfter = false; Native.cancelDownload(md.src) }
-    Column(Modifier.padding(vertical = 2.dp).widthIn(max = 300.dp).clip(shape).background(bg).bubbleFx(app.booper.data.Prefs.s.collectAsState().value, shape).glassEdge(shape)
+    // a document that is not too large comes by itself on Wi-Fi, so that one sees what it is
+    LaunchedEffect(md.src) { if (f == null && DocPreview.can(ext) && fewMb(size) && Native.freeNet() && docsAsked.add(md.src)) { kotlinx.coroutines.delay(400); Native.downloadMedia(here, md.src) } }
+    Column(Modifier.padding(vertical = 2.dp).widthIn(max = 330.dp).then(if (thumb != null || DocPreview.can(ext)) Modifier.fillMaxWidth() else Modifier).clip(shape).background(bg).bubbleFx(app.booper.data.Prefs.s.collectAsState().value, shape).glassEdge(shape)
         .combinedClickable(onClick = { if (f != null) openFile(ctx, f, name) else if (waiting) stop() else fetch(true) }, onLongClick = onLong)) {
-        if (thumb != null) androidx.compose.foundation.Image(thumb, null, Modifier.fillMaxWidth().heightIn(max = 170.dp).background(Color.White), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
+        if (thumb != null) androidx.compose.foundation.Image(thumb, null, Modifier.fillMaxWidth().aspectRatio((thumb.width.toFloat() / thumb.height).coerceIn(1.2f, 2.4f)).background(Color.White), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
         Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
                 if (waiting) androidx.compose.material3.CircularProgressIndicator(Modifier.size(24.dp), color = fg, strokeWidth = 2.5.dp)
@@ -2265,23 +2269,16 @@ private fun FileCard(md: app.booper.data.Media, bg: Color, fg: Color, shape: Sha
     }
 }
 
-private fun fileThumb(src: String, f: File?, ext: String): androidx.compose.ui.graphics.ImageBitmap? = runCatching {
-    val tf = File(Engine.mediaDir(), src.removePrefix("bm:") + ".thumb.jpg")
-    if (!tf.exists() && f != null && ext == "pdf") {
-        android.os.ParcelFileDescriptor.open(f, android.os.ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
-            android.graphics.pdf.PdfRenderer(pfd).use { r ->
-                r.openPage(0).use { pg ->
-                    val w = 600; val h = (w.toFloat() * pg.height / pg.width).toInt().coerceAtMost(1200)
-                    val b = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
-                    b.eraseColor(android.graphics.Color.WHITE)
-                    pg.render(b, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                    tf.outputStream().use { b.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, it) }
-                }
-            }
-        }
-    }
-    if (tf.exists()) android.graphics.BitmapFactory.decodeFile(tf.absolutePath)?.asImageBitmap() else null
+private fun fileThumb(src: String): androidx.compose.ui.graphics.ImageBitmap? = runCatching {
+    File(Engine.mediaDir(), src.removePrefix("bm:") + ".thumb.jpg").takeIf { it.exists() }?.let { android.graphics.BitmapFactory.decodeFile(it.absolutePath)?.asImageBitmap() }
 }.getOrNull()
+/** Documents that were fetched for their preview while Booper runs; once is enough. */
+private val docsAsked: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+/** "1.2 MB" and the like: up to 20 MB; a size that is not known is not fetched. */
+private fun fewMb(size: String): Boolean {
+    val n = Regex("[0-9]+(?:[.,][0-9]+)?").find(size)?.value?.replace(',', '.')?.toFloatOrNull() ?: return false
+    return when { size.contains("GB", true) -> false; size.contains("MB", true) -> n <= 20f; else -> true }
+}
 
 /** Copies a received file into the phone's Download folder. */
 fun saveToDownloads(ctx: Context, f: File, name: String): Boolean = putInDownloads(ctx, f, name) != null

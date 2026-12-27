@@ -225,7 +225,7 @@ window.__bai = (function () {
       }
     }
     // signed addresses of the pictures
-    await Promise.all(out.slice(-30).flatMap(m => m.pics.slice(0, 6).map(async id => { try { const r = await api('/files/download/' + id + '?conversation_id=' + a.id + '&inline=false'); if (r.download_url) m.images.push(r.download_url); } catch (e) {} })));
+    await Promise.race([sleep(5000), Promise.all(out.slice(-30).flatMap(m => m.pics.slice(0, 6).map(async id => { try { const r = await api('/files/download/' + id + '?conversation_id=' + a.id + '&inline=false'); if (r.download_url) m.images.push(r.download_url); } catch (e) {} })))]);
     return { title: j.title || '', model: j.default_model_slug || '', msgs: out.map(({ pics, ...m }) => m) };
   };
 
@@ -255,6 +255,12 @@ window.__bai = (function () {
     const to = (id ? '/c/' + id : path || '/') + (q.length ? '?' + q.join('&') : '');
     if (location.pathname + location.search === to && !turns().length) return 'here';
     const a = id && !q.length && !hard ? $('a[href$="/c/' + id + '"]') : null; if (a) { click(a); return 'moved'; }
+    // loading the whole site again takes many seconds: its own router goes there when it is told of a new address.
+    // Only from a page without messages, so that those of another conversation are never taken for this one's
+    if (id && !q.length && !hard && window.__reactRouterVersion && composer() && !turns().length) {
+      const s = { usr: null, key: Math.random().toString(36).slice(2, 10), idx: ((history.state || {}).idx || 0) + 1 };
+      history.pushState(s, '', to); dispatchEvent(new PopStateEvent('popstate', { state: s })); return 'turned';
+    }
     location.href = to; return 'loads';
   };
   F.temp = async () => {

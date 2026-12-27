@@ -260,7 +260,7 @@ fun AiHome(accId: String) {
     var acting by remember { mutableStateOf<Pair<AiRow, String>?>(null) }
     val clip = LocalClipboardManager.current
     var project by remember { mutableStateOf<AiPlace?>(null) }
-    LaunchedEffect(accId, acc.loggedIn) { while (acc.loggedIn) { app.run { app.load() }.join(); delay(90_000) } }
+    LaunchedEffect(accId, acc.loggedIn) { while (acc.loggedIn) { val wait = 90_000 - app.age(); if (wait > 0 && app.rows.isNotEmpty()) delay(wait); app.run { app.load() }.join(); if (app.age() > 90_000) delay(90_000) } }
     LaunchedEffect(find) { val f = find.orEmpty().trim(); hits = null; if (f.length >= 2) { delay(450); hits = runCatching { app.find(f) }.getOrNull() } }
     BackHandler(find != null) { find = null }
     fun open(r: AiRow) = Nav.push(Screen.AiTalk(accId, r.id, r.title))
@@ -291,8 +291,14 @@ fun AiHome(accId: String) {
         val list = rememberLazyListState()
         val q = find.orEmpty().trim()
         val rows = if (q.isEmpty()) app.rows else (app.rows.filter { it.title.contains(q, true) } + hits.orEmpty()).distinctBy { it.id }
-        val end by remember { derivedStateOf { (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= list.layoutInfo.totalItemsCount - 4 } }
-        LaunchedEffect(end, app.rows.size, app.more) { if (end && app.more && q.isEmpty() && !app.busy) app.run { app.next() } }
+        // further ones come when the person has scrolled to the end, one part at a time. The end is measured on a list
+        // that already holds what came last: otherwise one part calls the next until the whole history is loaded
+        LaunchedEffect(app, q.isEmpty()) {
+            if (q.isEmpty()) androidx.compose.runtime.snapshotFlow {
+                val i = list.layoutInfo
+                app.more && !app.busy && i.totalItemsCount > app.rows.size && (list.firstVisibleItemIndex > 0 || !list.canScrollForward) && (i.visibleItemsInfo.lastOrNull()?.index ?: 0) >= i.totalItemsCount - 4
+            }.collect { if (it) { app.run { app.next() }.join(); if (app.problem.isNotBlank()) delay(15_000) } }
+        }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {
             if (q.isEmpty()) {
                 item { Entry(Icons.Outlined.Edit, L("New chat")) { Nav.push(Screen.AiTalk(accId, "", "")) } }
