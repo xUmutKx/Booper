@@ -44,7 +44,7 @@ class ClaudeApp private constructor(val accId: String) {
     companion object {
         private val all = ConcurrentHashMap<String, ClaudeApp>()
         fun of(accId: String) = all.getOrPut(accId) { ClaudeApp(accId) }
-        private class Wait(val done: CompletableDeferred<Pair<Int, String>>, val data: ((String) -> Unit)?)
+        private class Wait(val done: CompletableDeferred<Pair<Int, String>>, val data: ((String) -> Unit)?) { @Volatile var up: ((Float) -> Unit)? = null }
         private val waits = ConcurrentHashMap<String, Wait>()
         private val bridge by lazy { Engine.asset("js/claudebridge.js") }
 
@@ -56,6 +56,7 @@ class ClaudeApp private constructor(val accId: String) {
         /** Called by the page, on its own thread. */
         fun hear(json: String) {
             val o = JSONObject(json); val w = waits[o.optString("id")] ?: return
+            if (o.has("up")) { w.up?.invoke(o.optDouble("up").toFloat()); return }
             o.optJSONArray("data").strings().forEach { d -> runCatching { w.data?.invoke(d) } }
             if (o.has("end")) { waits.remove(o.optString("id")); w.done.complete(o.optInt("status") to o.optString("body")) }
         }
@@ -151,21 +152,21 @@ class ClaudeApp private constructor(val accId: String) {
         Engine.reload(accId)
         delay(3000)
     }
-    private suspend fun raw(method: String, path: String, body: JSONObject?, org: String, caps: String, file: JSONObject?, data: ((String) -> Unit)?): Pair<Int, String> {
-        var r = once(method, path, body, org, caps, file, data)
+    private suspend fun raw(method: String, path: String, body: JSONObject?, org: String, caps: String, file: JSONObject?, data: ((String) -> Unit)?, up: ((Float) -> Unit)? = null): Pair<Int, String> {
+        var r = once(method, path, body, org, caps, file, data, up)
         if (r.first != 0) { silent = 0; return r }
         // what never left the phone, and what only reads, is asked again on a fresh page; what changes something is not sent twice
         val unsent = r.second == UNSENT
         if (data == null && file == null) { renew(); if (unsent || method == "GET") r = once(method, path, body, org, caps, file, data) }
         return if (r.first == 0) 0 to L("No answer") else r
     }
-    private suspend fun once(method: String, path: String, body: JSONObject?, org: String, caps: String, file: JSONObject?, data: ((String) -> Unit)?): Pair<Int, String> {
+    private suspend fun once(method: String, path: String, body: JSONObject?, org: String, caps: String, file: JSONObject?, data: ((String) -> Unit)?, up: ((Float) -> Unit)? = null): Pair<Int, String> {
         ready()
         val acc = Store.account(accId) ?: throw Failed(0, L("Account not connected"))
         val id = UUID.randomUUID().toString()
         val h = JSONObject()
         if (path.startsWith("/v1/")) { h.put("anthropic-version", "2023-06-01").put("anthropic-beta", "ccr-byoc-2025-07-29").put("anthropic-client-feature", "ccr").put("x-organization-uuid", org); if (caps.isNotEmpty()) h.put("anthropic-client-capabilities", caps) }
-        val w = Wait(CompletableDeferred(), data); waits[id] = w
+        val w = Wait(CompletableDeferred(), data); w.up = up; waits[id] = w
         fun q(s: String) = JSONObject.quote(s)
         Engine.eval(acc, "window.__booperAsk?(__booperAsk.ask(${q(id)},${q(method)},${q(path)},$h,${if (body == null) "null" else q(body.toString())},${data != null},${file ?: "null"}),'y'):''") { r -> if (r != "\"y\"") { waits.remove(id); w.done.complete(0 to UNSENT) } }
         try {
@@ -327,19 +328,24 @@ class ClaudeApp private constructor(val accId: String) {
     }
     /** Returns when the stream has ended; cancelling the caller ends it. */
     suspend fun stream(method: String, path: String, body: JSONObject? = null, org: String = this.org, caps: String = "", data: (String) -> Unit) { check(raw(method, path, body, org, caps, null, data)) }
+    /** How much of each file is up, 0 to 1, by its bytes. */
+    val going = androidx.compose.runtime.mutableStateMapOf<ByteArray, Float>()
     private suspend fun send(path: String, name: String, mime: String, bytes: ByteArray, org: String, params: String = "", auth: String = ""): JSONObject {
         ready()
         val acc = Store.account(accId) ?: throw Failed(0, L("Account not connected"))
         val key = UUID.randomUUID().toString(); var at = 0
+        if (going.values.all { it >= 1f }) going.clear()
+        going[bytes] = 0f
         while (at < bytes.size) {
             val n = minOf(786_432, bytes.size - at); val d = CompletableDeferred<String?>()
             Engine.eval(acc, "window.__booperAsk?(__booperAsk.put('$key','${Base64.encodeToString(bytes, at, n, Base64.NO_WRAP)}'),'y'):''") { d.complete(it) }
             if (withTimeoutOrNull(20_000) { d.await() } != "\"y\"") throw Failed(0, L("Claude's page did not answer"))
-            at += n
+            at += n; going[bytes] = 0.1f * at / bytes.size
         }
         val f = JSONObject().put("key", key).put("name", name).put("mime", mime.ifBlank { "application/octet-stream" })
         if (params.isNotEmpty()) f.put("params", params); if (auth.isNotEmpty()) f.put("auth", auth)
-        val t = check(raw("POST", path, null, org, "", f, null)).trim()
+        val t = check(raw("POST", path, null, org, "", f, null) { going[bytes] = 0.1f + 0.89f * it.coerceIn(0f, 1f) }).trim()
+        going[bytes] = 1f
         return if (t.startsWith("{")) JSONObject(t) else JSONObject()
     }
 

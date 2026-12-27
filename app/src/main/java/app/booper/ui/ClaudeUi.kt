@@ -509,7 +509,7 @@ private fun ClaudeFile.isText() = bytes.size < 2_000_000 && !mime.startsWith("im
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun FileThumb(f: ClaudeFile, size: Int, remove: (() -> Unit)? = null, all: List<ClaudeFile> = emptyList()) {
+internal fun FileThumb(f: ClaudeFile, size: Int, remove: (() -> Unit)? = null, all: List<ClaudeFile> = emptyList(), progress: Float? = null) {
     val ctx = LocalContext.current
     var big by remember { mutableStateOf(false) }
     var called by remember { mutableStateOf(false) }
@@ -538,11 +538,18 @@ internal fun FileThumb(f: ClaudeFile, size: Int, remove: (() -> Unit)? = null, a
             else Column(Modifier.padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Icon(Icons.Outlined.Description, null, Modifier.size(22.dp), tint = Dim)
                 // the end of a long name tells two files apart better than its beginning
-                Text(if (f.name.length > 24) f.name.take(10) + "…" + f.name.takeLast(13) else f.name, color = Color.White, fontSize = 10.sp, lineHeight = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(weight, color = Dim, fontSize = 9.sp, maxLines = 1)
+                val most = size / 6; val end = (most - 1) * 3 / 5
+                Text(if (f.name.length > most) f.name.take(most - 1 - end) + "…" + f.name.takeLast(end) else f.name, color = Color.White, fontSize = 9.5.sp, lineHeight = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(weight, color = Dim, fontSize = 9.sp, lineHeight = 11.sp, maxLines = 1, softWrap = false)
             }
         }
         if (remove != null && picture) Text(f.name, Modifier.align(Alignment.BottomCenter).width(size.dp).background(Color(0xB3000000)).padding(horizontal = 6.dp, vertical = 1.dp), color = Color.White, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        // while it goes up, a ring around the cross fills
+        if (progress != null) {
+            Box(Modifier.size(size.dp).clip(RoundedCornerShape(14.dp)).background(Color.Black.copy(alpha = 0.35f * (1f - progress.coerceIn(0f, 1f)))))
+            if (progress > 0f) CircularProgressIndicator({ progress }, Modifier.align(Alignment.TopEnd).size(28.dp), color = Color.White, strokeWidth = 2.5.dp, trackColor = Color(0xFF3A3A3C))
+            else CircularProgressIndicator(Modifier.align(Alignment.TopEnd).size(28.dp), color = Color.White, strokeWidth = 2.5.dp, trackColor = Color(0xFF3A3A3C))
+        }
         if (remove != null) Box(Modifier.align(Alignment.TopEnd).padding(3.dp).size(22.dp).clip(CircleShape).background(Color(0xCC000000)).clickable(onClick = remove), contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Close, L("Remove"), Modifier.size(14.dp), tint = Color.White) }
     }
     // the bars are measured on the app's own window: inside the dialog they cannot be relied on, and what stood low was cut off
@@ -1218,7 +1225,9 @@ private fun ItemView(t: ClaudeTalk, x: ClaudeItem, app: ClaudeApp, back: (Claude
         is ClaudeItem.Said -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
             val look = aiLook(true)
             AiHold(x.text, app.accId + "|ai", quote, Modifier.widthIn(max = 320.dp).clip(look.shape).background(look.back).aiEdge(look).graphicsLayer { alpha = if (x.waiting) 0.6f else 1f }.padding(horizontal = 16.dp, vertical = 11.dp), mine = true, remove = { AiGone.add(app.accId + t.id, x.id, x.text) }, rewind = if (t.canRewind(x)) ({ t.rewind(x, back) }) else null) {
-                if (x.data.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { x.data.forEach { f -> FileThumb(f, 108, all = x.data) } }
+                if (x.data.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { x.data.forEach { f ->
+                    val p = if (t.uploading != x.id) null else if (t.kind == "chat" && f.isText()) 1f else app.going[f.bytes] ?: 0f
+                    FileThumb(f, 108, remove = if (p != null && t.canTakeBack(x)) ({ if (t.takeBack(x)) back(x) }) else null, all = x.data, progress = p) } }
                 x.files.filter { n -> x.data.none { it.name == n } }.forEach { f -> Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Outlined.Description, null, Modifier.size(15.dp), tint = Dim); Spacer(Modifier.width(6.dp)); Text(f, color = Dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) } }
                 var all by remember(x.id) { mutableStateOf(false) }; var cut by remember(x.id) { mutableStateOf(false) }
                 if (x.text.isNotBlank()) Text(remember(x.text) { markdownInline(x.text, Color(0xFF7FB2FF)) }, color = look.ink, fontSize = 16.sp, lineHeight = 22.sp, maxLines = if (all) Int.MAX_VALUE else 14, overflow = TextOverflow.Ellipsis, onTextLayout = { if (!all) cut = it.hasVisualOverflow })

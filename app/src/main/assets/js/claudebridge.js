@@ -1,6 +1,6 @@
 // Lets the app's own Claude screens ask claude.ai with the sign-in of this page. Answers go back as they are.
 (function () {
-  if (window.__booperAsk && window.__booperAsk.ver === 2) return;
+  if (window.__booperAsk && window.__booperAsk.ver === 3) return;
   const running = {};
   const say = (o) => { try { BooperNative.post('claude', JSON.stringify(o)); } catch (e) {} };
   // a large file comes over in pieces: one string with all of it would not get through
@@ -16,6 +16,17 @@
       delete pieces[file.key];
       if (file.auth) o.headers.Authorization = 'Bearer ' + file.auth;
     } else if (body) { o.body = body; o.headers['content-type'] = 'application/json'; }
+    // only this kind of request tells how much of a file is up
+    if (file) {
+      const x = new XMLHttpRequest(); let told = 0;
+      const end = (status, body) => { delete running[id]; say({ id, end: 1, status, body }); };
+      x.open(method, path); x.withCredentials = true;
+      for (const k in o.headers) x.setRequestHeader(k, o.headers[k]);
+      x.upload.onprogress = (e) => { const p = e.total ? e.loaded / e.total : 0; if (p - told >= 0.01 || p >= 1) { told = p; say({ id, up: p }); } };
+      x.onload = () => end(x.status, x.responseText); x.onerror = () => end(0, 'network'); x.onabort = () => end(0, 'aborted');
+      stop.signal.addEventListener('abort', () => x.abort());
+      x.send(o.body); return;
+    }
     try {
       // the page's own fetch, before the adapter began to listen to it
       const r = await (window.__booperFetch || window.fetch)(path, o);
@@ -111,5 +122,5 @@
       say({ id, end: 1, status: r.status, body: '' });
     } catch (e) { say({ id, end: 1, status: 0, body: String(e) }); }
   };
-  window.__booperAsk = { ver: 2, put, file: (id, path) => { file(id, path); }, ask: (...a) => { ask(...a); }, stop: (id) => { if (running[id]) running[id].abort(); } };
+  window.__booperAsk = { ver: 3, put, file: (id, path) => { file(id, path); }, ask: (...a) => { ask(...a); }, stop: (id) => { if (running[id]) running[id].abort(); } };
 })();
