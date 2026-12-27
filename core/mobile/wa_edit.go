@@ -10,6 +10,14 @@ import (
 // changed handles messages that were edited or taken back.
 func (a *waAccount) changed(e *events.Message, pm *waE2E.ProtocolMessage) {
 	id, chat := pm.GetKey().GetID(), e.Info.Chat.String()
+	if pm.GetType() == waE2E.ProtocolMessage_EPHEMERAL_SETTING {
+		by := ""
+		if !e.Info.IsFromMe {
+			by = a.senderName(e.Info.Sender, e.Info.SenderAlt, e.Info.PushName)
+		}
+		a.waNote(e.Info.Chat, "timer", &by, []string{}, "", int64(pm.GetEphemeralExpiration()), e.Info.Timestamp)
+		return
+	}
 	if id == "" {
 		return
 	}

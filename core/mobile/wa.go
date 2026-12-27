@@ -121,6 +121,7 @@ func (a *waAccount) init() error {
 	}
 	_, _ = db.ExecContext(ctx, `DELETE FROM booper_quote WHERE rowid < (SELECT MAX(rowid) FROM booper_quote) - 20000`)
 	_, _ = db.ExecContext(ctx, `DELETE FROM booper_receipt WHERE MAX(dl, seen) < ?`, time.Now().AddDate(0, -3, 0).UnixMilli())
+	_, _ = db.ExecContext(ctx, `DELETE FROM booper_heard WHERE at < ?`, time.Now().AddDate(0, -3, 0).UnixMilli())
 	_, _ = db.ExecContext(ctx, `DELETE FROM booper_first WHERE ts < ?`, time.Now().AddDate(0, -1, 0).UnixMilli())
 	device, err := container.GetFirstDevice(ctx)
 	if err != nil {
@@ -424,7 +425,11 @@ func (a *waAccount) handle(evt any) {
 		emit("chat", a.id, map[string]any{"chat": c})
 		a.avatarLater(e.Info.Chat)
 	case *events.ChatPresence:
-		emit("typing", a.id, map[string]any{"chat": a.canon(e.Chat, types.EmptyJID).String(), "on": e.State == types.ChatPresenceComposing})
+		p := map[string]any{"chat": a.canon(e.Chat, types.EmptyJID).String(), "on": e.State == types.ChatPresenceComposing, "rec": e.Media == types.ChatPresenceMediaAudio}
+		if e.Chat.Server == types.GroupServer && !e.Sender.IsEmpty() {
+			p["who"] = a.senderName(e.Sender, e.SenderAlt, "")
+		}
+		emit("typing", a.id, p)
 	case *events.Star:
 		emit("star", a.id, map[string]any{"chat": a.canon(e.ChatJID, types.EmptyJID).String(), "id": e.MessageID, "on": e.Action.GetStarred()})
 	case *events.MarkChatAsRead:
@@ -447,8 +452,16 @@ func (a *waAccount) handle(evt any) {
 		} else if !e.IsFromMe && e.Type == types.ReceiptTypeDelivered {
 			a.received(e.MessageIDs, e.Sender, e.SenderAlt, e.Timestamp.UnixMilli(), 0)
 		}
+		if e.Type == types.ReceiptTypePlayed && !e.IsFromMe {
+			who := a.plain(e.Sender, e.SenderAlt).String()
+			for _, id := range e.MessageIDs {
+				a.put(putHeard, id, who, e.Timestamp.UnixMilli())
+			}
+			emit("receipt", a.id, map[string]any{"chat": a.canon(e.Chat, alt).String(), "ids": e.MessageIDs, "self": false, "level": "played", "ts": e.Timestamp.UnixMilli()})
+			return
+		}
 		switch e.Type {
-		case types.ReceiptTypeRead, types.ReceiptTypePlayed:
+		case types.ReceiptTypeRead:
 			emit("receipt", a.id, map[string]any{"chat": a.canon(e.Chat, alt).String(), "ids": e.MessageIDs, "self": false, "level": "read", "ts": e.Timestamp.UnixMilli()})
 		case types.ReceiptTypeDelivered:
 			emit("receipt", a.id, map[string]any{"chat": a.canon(e.Chat, alt).String(), "ids": e.MessageIDs, "self": false, "level": "delivered", "ts": e.Timestamp.UnixMilli()})
@@ -490,7 +503,12 @@ func (a *waAccount) handle(evt any) {
 		n := e.NewsletterMetadata
 		a.channel(&n)
 		go a.channelHistory(n.ID, 30)
+	case *events.IdentityChange:
+		if !e.Implicit {
+			a.waNote(a.canon(e.JID, types.EmptyJID), "identity", nil, []string{}, "", 0, e.Timestamp)
+		}
 	case *events.GroupInfo:
+		go a.groupNotes(e)
 		// who may write changed
 		if e.Announce != nil || len(e.Promote) > 0 || len(e.Demote) > 0 {
 			go a.posting(e.JID.String())
@@ -924,6 +942,10 @@ func (a *waAccount) toMsg(e *events.Message) (jMsg, bool) {
 		m.Text = a.learnPoll(e.Info, pollOf(msg))
 	}
 	a.context(&m, contextOf(msg))
+	if !m.Out && e.Info.Chat.Server != types.NewsletterServer && (msg.GetConversation() != "" || contextOf(msg) != nil) {
+		exp := int64(contextOf(msg).GetExpiration())
+		m.Exp = &exp
+	}
 	if len(contextOf(msg).GetMentionedJID()) > 0 {
 		a.learnGroup(e.Info.Chat)
 	}

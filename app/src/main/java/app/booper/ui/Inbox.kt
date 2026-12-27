@@ -807,7 +807,7 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
                         if (draft != null && !typing && !m.locked) Text(androidx.compose.ui.text.buildAnnotatedString {
                             pushStyle(androidx.compose.ui.text.SpanStyle(color = Color.White, fontWeight = FontWeight.Medium)); append(L("Draft") + ": "); pop(); append(draft.trim())
                         }, fontSize = 14.sp, lineHeight = 19.sp, maxLines = if (s.compact) 1 else 2, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.82f))
-                        else PreviewText(if (app.booper.engine.Native.typingNow.containsKey(c.key)) L("typing…") else if (mm != null) "${mm.groupValues[1].trim()}: ${mm.groupValues[2]}" else if (reacted && thumb != null && about?.text.isNullOrBlank()) shownPreview.substringBeforeLast(" · ") else shownPreview,
+                        else PreviewText(if (app.booper.engine.Native.typingNow.containsKey(c.key)) app.booper.engine.Native.typingWords(c.key) else if (mm != null) "${mm.groupValues[1].trim()}: ${mm.groupValues[2]}" else if (reacted && thumb != null && about?.text.isNullOrBlank()) shownPreview.substringBeforeLast(" · ") else shownPreview,
                             m.locked, if (s.compact) 1 else 2, MaterialTheme.colorScheme.onSurface.copy(alpha = if (unread) 1f else 0.82f), thumb = thumb, video = md?.type == "video", after = reacted)
                     }
                     // someone called me by name in a group, and it is not read yet

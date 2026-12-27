@@ -21,6 +21,7 @@ type jReader struct {
 	Phone string `json:"phone"`
 	Dl    int64  `json:"dl"`
 	Seen  int64  `json:"seen"`
+	Heard int64  `json:"heard,omitempty"` // listened to it, or opened it when it can be seen once
 }
 
 type jReaders struct {
@@ -69,6 +70,7 @@ type times struct{ dl, seen int64 }
 func MessageReceipts(acc, network, chat, msgID string) (string, error) {
 	out := jReaders{People: []jReader{}}
 	var known map[string]times
+	heard := map[string]int64{}
 	key := func(p groupPart) string { return p.ID }
 	name := func(id string) string { return "" }
 	switch network {
@@ -79,6 +81,7 @@ func MessageReceipts(acc, network, chat, msgID string) (string, error) {
 		}
 		a.flush()
 		known = readReceipts(a.db, msgID)
+		heard = readHeard(a.db, msgID)
 		key = func(p groupPart) string {
 			j, err := types.ParseJID(p.ID)
 			if err != nil {
@@ -119,11 +122,11 @@ func MessageReceipts(acc, network, chat, msgID string) (string, error) {
 		k := key(p)
 		t := known[k]
 		delete(known, k)
-		out.People = append(out.People, jReader{p.ID, p.Name, p.Phone, t.dl, t.seen})
+		out.People = append(out.People, jReader{p.ID, p.Name, p.Phone, t.dl, t.seen, heard[k]})
 	}
 	// somebody who has left since, or a group whose list could not be loaded
 	for id, t := range known {
-		p := jReader{ID: id, Name: name(id), Dl: t.dl, Seen: t.seen}
+		p := jReader{ID: id, Name: name(id), Dl: t.dl, Seen: t.seen, Heard: heard[id]}
 		if j, err := types.ParseJID(id); err == nil && j.Server == types.DefaultUserServer {
 			p.Phone = j.User
 		}

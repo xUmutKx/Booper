@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Headphones
+import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
@@ -58,13 +60,17 @@ internal fun ReceiptMenu(msg: Message, chatKey: String, open: Boolean, onClose: 
 }
 
 @Composable
-private fun Times(sent: String, delivered: String?, read: String) {
+private fun Times(sent: String, delivered: String?, read: String, heard: Long = 0, once: Boolean = false) {
     Column(Modifier.padding(horizontal = 18.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         listOf(Triple(L("Sent at"), sent, 0), Triple(L("Delivered at"), delivered, 1), Triple(L("Read at"), read, 2)).forEach { (label, time, n) ->
             if (time != null) Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.width(26.dp)) { Ticks(n > 0, if (n == 2) Color.White else Faint) }
                 Text(label, Modifier.width(116.dp), fontSize = 14.sp, color = Color(0xFFB0B0B4)); Text(time, fontSize = 14.sp, color = Color.White)
             }
+        }
+        if (heard > 0) Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.width(26.dp)) { Icon(if (once) Icons.Outlined.Visibility else Icons.Outlined.Headphones, null, Modifier.size(16.dp), tint = Color.White) }
+            Text(if (once) L("Opened at") else L("Listened at"), Modifier.width(116.dp), fontSize = 14.sp, color = Color(0xFFB0B0B4)); Text(told(heard), fontSize = 14.sp, color = Color.White)
         }
     }
 }
@@ -76,7 +82,7 @@ private fun Whole(msg: Message) {
     // an unknown time is before their next message: they had it on the screen by then
     val next = remember(msg.id) { if (r > 0 && d > 0) 0L else Store.messages.value.values.firstOrNull { l -> l.any { it.id == msg.id } }.orEmpty().filter { !it.out && it.ts > msg.ts }.minOfOrNull { it.ts } ?: 0L }
     fun t(x: Long, known: Boolean) = if (x > 0) told(x) else if (known && next > 0) "≤ " + told(next) else if (known) "N/A" else "—"
-    Times(t(msg.ts, true), t(d, msg.delivered || msg.seen), t(r, msg.seen))
+    Times(t(msg.ts, true), t(d, msg.delivered || msg.seen), t(r, msg.seen), msg.heard, msg.viewOnce)
 }
 
 internal fun othersSeen(chatKey: String) = Store.isCrowd(chatKey) && !chatKey.endsWith("@newsletter") && Store.account(chatKey.substringBefore('|'))?.network.let { it == Network.WHATSAPP || it == Network.SIGNAL }
@@ -159,7 +165,7 @@ private fun People(msg: Message, chatKey: String) {
             Times(if (msg.ts > 0) told(msg.ts) else "N/A",
                 // who has read it had it by then, also when nobody told when it arrived
                 if (readOnly) null else if (p.delivered > 0) told(p.delivered) else if (p.read > 0) "≤ " + told(p.read) else "—",
-                if (p.read > 0) told(p.read) else "—")
+                if (p.read > 0) told(p.read) else "—", p.heard, msg.viewOnce)
         }
         return
     }
@@ -174,7 +180,7 @@ private fun People(msg: Message, chatKey: String) {
                 MemberFace(acc, x.id, x.name, 36, Color.White.copy(alpha = 0.5f)); Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(x.name, fontSize = 15.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(if (x.read > 0) L("Read at") + " " + told(x.read) else if (x.delivered > 0) L("Delivered at") + " " + told(x.delivered)
+                    Text(if (x.heard > 0) (if (msg.viewOnce) L("Opened at") else L("Listened at")) + " " + told(x.heard) else if (x.read > 0) L("Read at") + " " + told(x.read) else if (x.delivered > 0) L("Delivered at") + " " + told(x.delivered)
                         else if (readOnly) L("Not read yet") else if (had == 0 && msg.delivered) "—" else L("Not delivered yet"), fontSize = 12.sp, color = Faint, maxLines = 1)
                 }
                 if (x.read > 0 || x.delivered > 0) Ticks(true, if (x.read > 0) Color.White else Color(0xFF6B6B70))

@@ -113,7 +113,10 @@ import org.json.JSONObject
 
 internal data class FeedMedia(val url: String, val video: Boolean)
 internal data class FeedPost(val id: String, val user: String, val pic: String, val caption: String, val likes: Long, val ts: Long, val media: List<FeedMedia>, val net: Network = Network.INSTAGRAM, val extra: String = "", val link: String = "", val nsfw: Boolean = false, val flair: String = "", val spoiler: Boolean = false, val site: String = "", val joined: Boolean = false, val suggested: Boolean = false, /** Its number on the own Lemmy server; 0 for the other networks. */ val lemmy: Long = 0,
-    /** The little pictures of its flair: "code<tab>address" on each line. */ val marks: String = "")
+    /** The little pictures of its flair: "code<tab>address" on each line. */ val marks: String = "") {
+    /** The same thing posted in several Lemmy communities has one of these, though every post has its own id. */
+    val twin: String = if (lemmy == 0L) "" else "lx" + app.booper.engine.Engine.hash(site.ifBlank { caption.take(300).lowercase() }).take(16)
+}
 
 /** Social tab: posts of the people you follow (Instagram), loaded on demand, nothing is marked as seen. */
 /** The accounts of a network Social can show; the chosen one is kept, else it is the first. */
@@ -881,7 +884,8 @@ private suspend fun fill(cache: FeedState, q: FeedAsk, reset: Boolean, quiet: Bo
         }
         val have = posts.mapTo(HashSet()) { it.id }
         // one that was seen meanwhile in another list or order does not come back in this one
-        val new = page.filter { it.id !in old && have.add(it.id) }
+        val twins = posts.mapNotNullTo(HashSet()) { it.twin.ifEmpty { null } }
+        val new = page.filter { it.id !in old && (it.twin.isEmpty() || !feed || (it.twin !in old && twins.add(it.twin))) && have.add(it.id) }
         if (reset) { cache.restUntil = 0L; cache.caught.value = false; if (!quiet) cache.spare.clear() }
         if (cache.spare.size < 150) { val kept = cache.spare.mapTo(HashSet()) { it.id }; cache.spare.addAll(page.filter { it.id in old && it.id !in have && kept.add(it.id) }) }
         if (reset && quiet) {
@@ -976,7 +980,7 @@ internal object FeedCache {
 
 /** Ids of the posts that were on the screen, the newest last; kept in a file of their own, the oldest fall out. */
 private object SeenPosts {
-    private const val MAX = 8000
+    private const val MAX = 14000
     private fun sp() = app.booper.engine.Engine.appContext().getSharedPreferences("booper_seen", 0)
     private val ids: LinkedHashSet<String> by lazy {
         LinkedHashSet(sp().getString("ids", "").orEmpty().split('\n').filter { it.isNotEmpty() })
@@ -1087,7 +1091,7 @@ fun FeedScreen() {
     fun fits(p: FeedPost) = (opened || if (nsfwOnly) p.nsfw else s.feedNsfwMix || !p.nsfw || (Lemmy.adult && Lemmy.mine(p.user))) && ((if (p.net == Network.INSTAGRAM) igSuggest else suggest) || !p.suggested) && (person || !RedditFilter.hides(p)) && (opened || !board || !Places.closed(p.user)) &&
         when (src) { "ig" -> p.net == Network.INSTAGRAM; "rd" -> p.net == Network.REDDIT && p.lemmy == 0L; "lm" -> p.lemmy != 0L; else -> true } &&
         when (kind) { "pic" -> p.media.any { !it.video }; "video" -> p.media.any { it.video }; "text" -> p.media.isEmpty(); else -> true }
-    fun visible(p: FeedPost) = p.id !in cache.hiddenSeen.value && fits(p)
+    fun visible(p: FeedPost) = p.id !in cache.hiddenSeen.value && (p.twin.isEmpty() || p.twin !in cache.hiddenSeen.value) && fits(p)
     LaunchedEffect(key) {
         if (src == "dc" || src == "gh" || src == "tt" || src == "fo") return@LaunchedEffect
         if (cache.at == 0L && query.isBlank()) FeedCache.restore(cache)
@@ -1154,7 +1158,7 @@ fun FeedScreen() {
         snapshotFlow {
             if (dragging) emptyList() else state.layoutInfo.let { info -> info.visibleItemsInfo.filter { it.offset < info.viewportEndOffset - 200 }.mapNotNull { (it.key as? String)?.takeIf { k -> k != "stories" } } }
         }.collect { on ->
-            SeenPosts.add(on)
+            SeenPosts.add(if (src == "lm") on.toHashSet().let { h -> on + posts.filter { it.id in h }.map { it.twin }.filter { it.isNotEmpty() } } else on)
         }
     }
     LaunchedEffect(rd?.id) { if (rd != null) RedditFilter.flush() }
@@ -1238,6 +1242,7 @@ fun FeedScreen() {
             if (src == "lm") {
                 Header("Lemmy")
                 SwitchRow(Icons.Outlined.NoAdultContent, L("Show NSFW"), L("Also without an account; most of it stands under New"), Lemmy.adult) { v -> Lemmy.adult = v; revealed.clear(); scope.launch { Lemmy.tellAdult(v) } }
+                SwitchRow(Icons.Outlined.Public, L("Server behind the names"), "c/name@server", Lemmy.servers) { Lemmy.servers = it }
                 // several accounts: one tap changes between them
                 if (Lemmy.accounts.size > 1) Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Lemmy.accounts.sortedBy { it.user }.forEach { a -> FilterChip(a.user == Lemmy.user, { Lemmy.use(a.user) }, { Text(a.user) }, colors = orange) }
@@ -1339,7 +1344,7 @@ fun FeedScreen() {
             }
             if ((src == "ig" || ig == null) && !nsfwOnly && query.isBlank()) item(key = "stories") { Column { StoriesRow(instagram = src == "ig" && ig != null) } }
             itemsIndexed(shown, key = { _, p -> p.id }, contentType = { _, p -> p.media.size.coerceAtMost(2) + if (p.net == Network.REDDIT) 10 else 0 }) { _, p ->
-                PostCard(p, covered(p), { revealed.add(p.id) }, { sub -> goTo(sub) }, hide = { SeenPosts.done(p.id); cache.hiddenSeen.value += p.id },
+                PostCard(p, covered(p), { revealed.add(p.id) }, { sub -> goTo(sub) }, hide = { SeenPosts.add(listOf(p.id, p.twin).filter { it.isNotEmpty() }); cache.hiddenSeen.value += p.id },
                     onFlair = if (inR) { x: String -> flairOn = x } else null) { url ->
                     // the viewer holds this post's own photos and videos
                     val all = p.media.map { GalleryItem(it.url, it.video, link = p.link) }
@@ -1356,7 +1361,7 @@ fun FeedScreen() {
                 Column(Modifier.fillMaxWidth().padding(vertical = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(L("There are no new posts at the moment"), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (cache.spare.any { fits(it) }) androidx.compose.material3.TextButton({
-                        val have = posts.mapTo(HashSet()) { it.id }; val back = cache.spare.filter { have.add(it.id) }
+                        val have = posts.mapTo(HashSet()) { it.id }; val back = cache.spare.filter { have.add(it.id) }; cache.hiddenSeen.value -= back.mapTo(HashSet()) { it.twin }
                         cache.spare.clear(); cache.hiddenSeen.value -= back.mapTo(HashSet()) { it.id }; posts.addAll(back); cache.caught.value = false
                     }) { Text(L("Show the ones already seen")) }
                     androidx.compose.material3.TextButton({ refreshing = true; scope.launch { load(true) } }) { Text(L("Look again")) }
@@ -1505,8 +1510,8 @@ internal fun PostCard(p: FeedPost, covered: Boolean, reveal: () -> Unit, openSub
             } else NetTile(p.net, 34.dp)
             Column(Modifier.padding(start = 10.dp).weight(1f)) {
                 // held: the person is pinned to the front, or let go again
-                Text(p.user, Modifier.combinedClickable(onLongClick = { pinPost(p.user) }) { if (p.net == Network.REDDIT) openSub(p.user) else igAcc()?.let { Nav.push(Screen.IgProfile(it, p.user)) } }, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (p.extra.isNotBlank()) Text(p.extra, if (p.net == Network.REDDIT) Modifier.clickable { openSub(p.extra) } else Modifier, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(Lemmy.shownName(p.user), Modifier.combinedClickable(onLongClick = { pinPost(p.user) }) { if (p.net == Network.REDDIT) openSub(p.user) else igAcc()?.let { Nav.push(Screen.IgProfile(it, p.user)) } }, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (p.extra.isNotBlank()) Text(Lemmy.shownName(p.extra), if (p.net == Network.REDDIT) Modifier.clickable { openSub(p.extra) } else Modifier, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (p.lemmy != 0L) Icon(androidx.compose.ui.res.painterResource(app.booper.R.drawable.ic_net_lemmy), "Lemmy", Modifier.padding(end = 8.dp).size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             if (p.ts > 0) Text(stamp(p.ts), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1530,7 +1535,7 @@ internal fun PostCard(p: FeedPost, covered: Boolean, reveal: () -> Unit, openSub
                     @Composable fun entry(t: String, f: () -> Unit) = androidx.compose.material3.DropdownMenuItem({ Text(t) }, { menu = false; f() })
                     if (hide != null) entry(L("Hide this post")) { hide() }
                     if (own != null) entry(L("Delete")) { away = true }
-                    entry((if (isPinnedPerson(p.user)) L("Unpin") else L("Pin")) + " " + p.user) { pinPost(p.user) }
+                    entry((if (isPinnedPerson(p.user)) L("Unpin") else L("Pin")) + " " + Lemmy.shownName(p.user)) { pinPost(p.user) }
                     if (p.net == Network.REDDIT && p.nsfw) RedditBlockEntries(p, { menu = false }) { word = true }
                     if (p.link.isNotBlank()) {
                         entry(L("Copy link")) { ctx.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("link", app.booper.engine.Clean.url(p.link))) }

@@ -149,6 +149,8 @@ import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.material.icons.outlined.Replay10
+import androidx.compose.material.icons.outlined.Headphones
+import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.Forward10
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PhotoCamera
@@ -818,6 +820,9 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                 at
             }
         }
+        LaunchedEffect(links) { withContext(Dispatchers.IO) { links.forEach { app.booper.engine.ChatNotes.load(it) } } }
+        // in a search only the hits are shown
+        val notes = if (search != null || quick || !app.booper.engine.ChatNotes.shown) emptyList() else links.flatMap { app.booper.engine.ChatNotes.of(it) }
         val rowsNow by androidx.compose.runtime.rememberUpdatedState(rows to stacks)
         val msgsNow by androidx.compose.runtime.rememberUpdatedState(msgs)
         fun leave() {
@@ -906,7 +911,14 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
         Box(Modifier.weight(1f).fillMaxWidth()) {
         LazyColumn(Modifier.fillMaxSize().vScrollbar(list).let { if (quick) it else it.bgAnimation(if (m.anim > 0) m.anim - 1 else s.bgAnim) }.shoulderFilter(), state = list, reverseLayout = true, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
             if (Native.typingNow.containsKey(key)) item(key = "typing") {
-                Box(Modifier.padding(top = 8.dp).clip(RoundedCornerShape(18.dp)).background(s.bubbleIn.color()).padding(horizontal = 16.dp, vertical = 13.dp)) { TypingDots(s.bubbleInText.color().copy(alpha = 0.8f)) }
+                Box(Modifier.padding(top = 8.dp).clip(RoundedCornerShape(18.dp)).background(s.bubbleIn.color()).padding(horizontal = 16.dp, vertical = 13.dp)) {
+                    val what = Native.typingWho[key]
+                    if (what == null || (what.first.isBlank() && !what.second)) TypingDots(s.bubbleInText.color().copy(alpha = 0.8f))
+                    else Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (what.second) Icon(Icons.Outlined.Mic, null, Modifier.size(18.dp), tint = s.bubbleInText.color()) else TypingDots(s.bubbleInText.color().copy(alpha = 0.8f))
+                        Text(Native.typingWords(key), Modifier.padding(start = 9.dp), fontSize = 14.sp, color = s.bubbleInText.color())
+                    }
+                }
             }
             // a stack keeps the key of its first picture, so it stays put while more arrive
             val keyed = rows.let { l -> val seen = HashMap<String, Int>(); l.map { x -> val id = stacks[x.id]?.first()?.id ?: x.id; val c = (seen[id] ?: 0) + 1; seen[id] = c; id + "#" + c } }
@@ -916,6 +928,9 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                 val fresh = remember { msg.out && i == 0 && System.currentTimeMillis() - msg.ts < 2500 }
                 val pop = remember { androidx.compose.animation.core.Animatable(if (fresh) 0f else 1f) }
                 LaunchedEffect(Unit) { if (fresh) pop.animateTo(1f, tween(320, easing = FastOutSlowInEasing)) }
+                val at = notes.takeIf { it.isNotEmpty() && msg.ts > 0 }
+                // what happened after the newest message stands below it
+                if (at != null && i == 0) NoteLines(at.filter { it.ts > msg.ts })
                 val lit = flash.isNotEmpty() && (flash == msg.id || stacks[msg.id]?.any { it.id == flash } == true)
                 Box(Modifier.background(if (lit) Color.White.copy(alpha = 0.16f) else Color.Transparent, RoundedCornerShape(16.dp)).graphicsLayer { alpha = pop.value; translationY = (1f - pop.value) * 70.dp.toPx(); val sc = 0.88f + 0.12f * pop.value; scaleX = sc; scaleY = sc; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, 1f) }
                     .animateItem(fadeInSpec = tween(320), fadeOutSpec = tween(180), placementSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow))) {
@@ -925,6 +940,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                         .clickable { val all = stack ?: listOf(msg); if (msg.id in ticked) all.forEach { ticked.remove(it.id) } else all.forEach { ticked[it.id] = it } })
                     if (stack != null) PhotoStack(stack, msg.out, chat?.group == true && !msg.out, msg.sender.takeIf { chat?.group == true && !msg.out && !app.booper.engine.Contacts.isLid(it) }.orEmpty(), mv, s.obscureAll || m.obscure, key, msg.time, { heldPile = stack; selected = msg }) { reply = msg }
                     else Bubble(if (msg.quoted.isBlank() && msg.replyId.isNotEmpty()) msg.copy(quoted = byId[msg.replyId]?.let { o -> if (o.viewOnce) L("View-once message") else o.text.ifBlank { when (o.media.firstOrNull()?.type) { "image" -> L("Photo"); "video" -> L("Video"); "audio" -> L("Voice message"); "file" -> L("File"); "sticker" -> L("Sticker"); else -> "" } } }.orEmpty().ifBlank { L("Message") }) else msg, m, s, grouped, rows.getOrNull(i - 1).let { nw -> nw == null || nw.out != msg.out || nw.sender != msg.sender || (nw.ts - msg.ts) >= 5 * 60_000 }, chat?.group == true, msg.id in m.bookmarks, quick, mv, onLong = { selected = msg }, onReply = { reply = msg }, net = Store.account(sk(msg).substringBefore('|'))?.network, chatKey = sk(msg), onQuote = { seek = msg }) }
+                if (at != null) (older?.ts ?: (msg.ts - 24 * 3600_000L)).let { from -> NoteLines(at.filter { it.ts > from && it.ts <= msg.ts }) }
                 if (msg.id == newDividerAt || stacks[msg.id]?.any { it.id == newDividerAt } == true) NewDivider()
                 if (s.timeSeparators && msg.date.isNotBlank() && (older == null || older.date != msg.date)) DateHeader(dateLabel(msg.date))
                 val from = Store.account(sk(msg).substringBefore('|'))
@@ -1186,7 +1202,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                     var info by remember(msg.id) { mutableStateOf(false) }
                     Box {
                         Row(if (msg.out) Modifier.clip(RoundedCornerShape(10.dp)).clickable { info = true } else Modifier, verticalAlignment = Alignment.CenterVertically) {
-                            Text(listOf(if (msg.date.isNotBlank()) dateLabel(msg.date) else "", msg.time).filter { it.isNotBlank() }.joinToString(" "), Modifier.padding(horizontal = 6.dp, vertical = 4.dp), fontSize = 11.sp, color = Color.White.copy(alpha = 0.85f), letterSpacing = 0.3.sp)
+                            Text(listOf(if (msg.date.isNotBlank()) dateLabel(msg.date) else "", msg.time).filter { it.isNotBlank() }.joinToString(" ") + (if (acc?.network == Network.WHATSAPP && !msg.out) app.booper.engine.ChatNotes.device(msg.id).let { if (it.isEmpty()) "" else " · ≈ $it" } else ""), Modifier.padding(horizontal = 6.dp, vertical = 4.dp), fontSize = 11.sp, color = Color.White.copy(alpha = 0.85f), letterSpacing = 0.3.sp)
                             if (msg.out) { Ticks(msg.seen || msg.delivered, if (msg.seen) Color.White else Color(0xFF6B6B70)); Spacer(Modifier.width(6.dp)) }
                         }
                         ReceiptMenu(msg, sk(msg), info) { info = false }
@@ -1330,6 +1346,18 @@ private fun NewDivider() {
 }
 
 @Composable
+private fun NoteLines(l: List<app.booper.engine.ChatNote>) {
+    if (l.isNotEmpty()) Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        var all by remember(l.first().ts) { mutableStateOf(false) }
+        (if (all || l.size <= 4) l else l.takeLast(3)).forEach { x ->
+            Text(app.booper.engine.ChatNotes.words(x) + " · " + java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(x.ts)), Modifier.widthIn(max = 320.dp).clip(RoundedCornerShape(12.dp)).background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 12.dp, vertical = 4.dp),
+                fontSize = 12.sp, lineHeight = 16.sp, color = Color(0xFFB4B6BC), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        }
+        if (!all && l.size > 4) Text("+" + (l.size - 3), Modifier.clip(RoundedCornerShape(12.dp)).clickable { all = true }.padding(horizontal = 14.dp, vertical = 4.dp), fontSize = 12.sp, color = Color(0xFFB4B6BC))
+    }
+}
+
+@Composable
 private fun DateHeader(t: String) {
     Box(Modifier.fillMaxWidth().padding(vertical = 14.dp), contentAlignment = Alignment.Center) { Text(t, fontSize = 16.sp, letterSpacing = 0.5.sp) }
 }
@@ -1461,6 +1489,10 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
         horizontalAlignment = if (msg.out) Alignment.End else Alignment.Start) {
         if (group && !msg.out && !grouped && msg.sender.isNotBlank() && !app.booper.engine.Contacts.isLid(msg.sender))
             Text(msg.sender, fontSize = 14.sp, color = nameColor(msg.sender), modifier = Modifier.clickable { openPerson(chatKey.substringBefore('|'), msg.sender, group = chatKey, msg = msg.id) }.padding(start = 16.dp, bottom = 3.dp), fontWeight = FontWeight.SemiBold)
+        if (msg.fwd > 0) Row(Modifier.padding(horizontal = 12.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.AutoMirrored.Outlined.Forward, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text((if (msg.fwd >= 5) L("Forwarded many times") else L("Forwarded")) + if (msg.fwdFrom.isNotBlank()) " · " + msg.fwdFrom else "", Modifier.padding(start = 4.dp), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
         val quotedMsg = if (msg.quoted.isBlank()) null else remember(msg.quoted, msg.replyId) { Store.messages.value[chatKey].orEmpty().let { l -> l.firstOrNull { msg.replyId.isNotEmpty() && it.id == msg.replyId } ?: l.firstOrNull { it.out && it.text.trim() == msg.quoted.trim() } } }
         // what they answer of mine stands on my side, above their answer
         val quoteApart = msg.quoted.isNotBlank() && (msg.text.isBlank() || (!msg.out && quotedMsg?.out == true))
@@ -1593,6 +1625,8 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
                         if (theirs) { Box(Modifier.graphicsLayer { scaleX = -1f }) { Ticks(true, Color(0xFF6B6B70)) }; Spacer(Modifier.width(4.dp)) }
                         if (lastOfRun) Text(msg.time, fontSize = 11.sp, color = if (lively) Color(0xFFD5D5D8) else MaterialTheme.colorScheme.onSurfaceVariant)
                         if (msg.out) Ticks(msg.seen || msg.delivered, if (msg.seen) Color.White else Color(0xFF6B6B70))
+                        // they listened to it, or opened what can be seen once
+                        if (msg.out && msg.heard > 0) Icon(if (msg.viewOnce) Icons.Outlined.Visibility else Icons.Outlined.Headphones, if (msg.viewOnce) L("Opened at") else L("Listened at"), Modifier.padding(start = 4.dp).size(14.dp), tint = Color.White)
                     }
                     if (msg.out || theirs) ReceiptMenu(msg, chatKey, info) { info = false }
                 }
@@ -1963,6 +1997,12 @@ fun ChatInfoScreen(key: String, from: Screen.Person? = null) {
             }
         }
         // near the top, so that it is found
+        if (acc?.network == Network.WHATSAPP) {
+            app.booper.engine.ChatNotes.timer(key)?.takeIf { it > 0 }?.let { t -> row("timer") { MenuRow(Icons.Outlined.AccessTime, L("Disappearing messages"), sub = app.booper.engine.ChatNotes.span(t)) {} } }
+            val last = if (c?.group == true) null else Store.messages.value[key]?.lastOrNull { !it.out }
+            val dev = last?.let { app.booper.engine.ChatNotes.device(it.id) }.orEmpty()
+            if (dev.isNotEmpty()) row("device") { MenuRow(Icons.Outlined.PhoneAndroid, L("Last wrote from: %s").format(dev), sub = L("A guess by the shape of the message's number")) {} }
+        }
         row("look") { MenuRow(Icons.Outlined.FormatPaint, L("Look of this chat"), sub = L("Bubble colors and background")) { dlg = "look" } }
         if (from != null && from.iAmAdmin && from.id.isNotBlank()) {
             fun member(action: String) = scope.launch {

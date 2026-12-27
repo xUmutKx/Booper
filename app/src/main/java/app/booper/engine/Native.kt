@@ -249,6 +249,13 @@ object Native : Listener {
         if (!Prefs.v.incognito) markRead(key)
     }
     val typingNow = androidx.compose.runtime.mutableStateMapOf<String, Long>()
+    /** What the typing people do: who it is in a group, and whether a voice message is being recorded. */
+    val typingWho = androidx.compose.runtime.mutableStateMapOf<String, Pair<String, Boolean>>()
+    fun typingWords(key: String): String {
+        val (who, rec) = typingWho[key] ?: ("" to false)
+        val t = if (rec) L("recording a voice message…") else L("typing…")
+        return if (who.isBlank() || Contacts.isLid(who.trimStart('~', '+'))) t else Contacts.name(who) + " " + t
+    }
     private val came = java.util.concurrent.ConcurrentHashMap<String, Long>()
     /** The message is here, so nobody is still writing it: the dots go at once. */
     private fun arrived(key: String) { came[key] = System.currentTimeMillis(); typingNow.remove(key) }
@@ -287,7 +294,7 @@ object Native : Listener {
     }
     /** Goes up when somebody received or read something: an open list of readers is read again. */
     val receiptTurn = androidx.compose.runtime.mutableIntStateOf(0)
-    class Reader(val id: String, val name: String, val delivered: Long, val read: Long)
+    class Reader(val id: String, val name: String, val delivered: Long, val read: Long, val heard: Long = 0)
     /** Who of a group received and read a message; second: the network tells nothing about delivery. Null: it does not tell at all. */
     suspend fun readers(key: String, id: String): Pair<List<Reader>, Boolean>? = kotlinx.coroutines.withContext(Dispatchers.IO) {
         runCatching {
@@ -295,7 +302,7 @@ object Native : Listener {
             (0 until a.length()).map { a.getJSONObject(it) }.map { p ->
                 val phone = p.optString("phone"); val raw = p.optString("name").trimStart('~', '@').trim()
                 val shown = Contacts.byPhone(phone) ?: raw.takeIf { it.isNotBlank() }?.let { Contacts.name(it) } ?: phone.takeIf { it.isNotBlank() }?.let { Contacts.name("+$it") } ?: "?"
-                Reader(p.optString("id"), shown, p.optLong("dl"), p.optLong("seen"))
+                Reader(p.optString("id"), shown, p.optLong("dl"), p.optLong("seen"), p.optLong("heard"))
             } to o.optBoolean("readOnly")
         }.onFailure { android.util.Log.w("booper", "readers", it) }.getOrNull()
     }
@@ -790,7 +797,7 @@ object Native : Listener {
         val med = o.optJSONArray("media") ?: JSONArray()
         return Message(o.getString("id"), o.optBoolean("out"), o.optString("text").let { if (o.optString("id").startsWith("call_") || it in dcNotes) L(it) else Contacts.tags(it) }, o.optString("time"), Contacts.name(o.optString("sender")),
             (0 until med.length()).map { i -> med.getJSONObject(i).let { Media(it.optString("type"), it.optString("src"), null, it.optInt("w"), it.optInt("h"), it.optString("dur")) } },
-            o.optString("react"), Contacts.tags(o.optString("quote")), o.optString("date"), o.optLong("ts"), viewOnce = o.optBoolean("vo"), replyId = o.optString("qid"), mention = o.optBoolean("me"), seen = o.optBoolean("seen"), delivered = o.optBoolean("dl"))
+            o.optString("react"), Contacts.tags(o.optString("quote")), o.optString("date"), o.optLong("ts"), viewOnce = o.optBoolean("vo"), replyId = o.optString("qid"), mention = o.optBoolean("me"), fwd = o.optInt("fwd"), fwdFrom = o.optString("from"), seen = o.optBoolean("seen"), delivered = o.optBoolean("dl"))
             .also { m -> if (o.optLong("dlAt") > 0) receipt(m.id, false, o.optLong("dlAt")); if (o.optLong("seenAt") > 0) receipt(m.id, true, o.optLong("seenAt")) }
             .also { m -> if (m.viewOnce) m.media.forEach { md -> voFiles.add(md.src.removePrefix("bm:").substringBefore('.')) } }
     }
@@ -903,6 +910,7 @@ object Native : Listener {
             "message" -> {
                 val key = "$acc|${o.getString("chat")}"
                 val m = msgOf(o.getJSONObject("msg"))
+                o.getJSONObject("msg").let { x -> if (x.has("exp") && !Store.knows(key, m.id)) ChatNotes.timer(key, x.optLong("exp")) }
                 if (m.id.startsWith("call_") && !m.out && app.booper.data.Extra.flag("callReminder") && !Store.knows(key, m.id)) {
                     val at = System.currentTimeMillis() + 30 * 60_000L
                     Store.editMeta(key) { it.copy(reminderAt = at) }; Notifier.alarm(at, app.booper.service.ActionReceiver.REMIND, key, key.hashCode() + 11)
@@ -976,9 +984,17 @@ object Native : Listener {
             "typing" -> {
                 val ck = "$acc|${o.getString("chat")}"
                 // a "writing" that arrives right behind the message it announced is that message's, not a new one
-                if (o.optBoolean("on") && System.currentTimeMillis() - (came[ck] ?: 0) > 1500) { typingNow[ck] = System.currentTimeMillis() + 7000
-                    io.launch { kotlinx.coroutines.delay(7100); if ((typingNow[ck] ?: 0) <= System.currentTimeMillis()) typingNow.remove(ck) } }
+                if (o.optBoolean("on") && System.currentTimeMillis() - (came[ck] ?: 0) > 1500) {
+                    // a recording is told once and may take a while; its end is told as well
+                    val stay = if (o.optBoolean("rec")) 60_000L else 7000L
+                    typingWho[ck] = o.optString("who") to o.optBoolean("rec"); typingNow[ck] = System.currentTimeMillis() + stay
+                    io.launch { kotlinx.coroutines.delay(stay + 100); if ((typingNow[ck] ?: 0) <= System.currentTimeMillis()) typingNow.remove(ck) } }
                 else typingNow.remove(ck)
+            }
+            "note" -> {
+                val key = "$acc|${o.getString("chat")}"; val a = o.optJSONArray("names"); val kind = o.optString("kind")
+                if (kind == "timer") app.booper.data.Store.linked(key).forEach { ChatNotes.timer(it, o.optLong("n")) }
+                if (Store.chat(key) != null) ChatNotes.add(key, ChatNote(kind, o.optLong("ts"), if (o.has("by")) o.optString("by") else null, (0 until (a?.length() ?: 0)).map { a!!.getString(it) }, o.optString("value"), o.optLong("n")))
             }
             "receipt" -> if (!o.optBoolean("self")) {
                 val ids = o.optJSONArray("ids"); val ck = "$acc|${o.getString("chat")}"
@@ -993,6 +1009,7 @@ object Native : Listener {
                 if (ids != null) for (i in 0 until ids.length()) {
                     val id = ids.getString(i)
                     receipt(id, rd, o.optLong("ts"))
+                    if (o.optString("level") == "played") Store.editMessage(ck, id) { if (it.heard > 0) it else it.copy(heard = o.optLong("ts")) }
                     if (rd && group(ck)) seenByAll(ck, listOf(id), false)
                     else Store.editMessage(ck, id) { if (rd) it.copy(seen = true, delivered = true) else it.copy(delivered = true) }
                 }

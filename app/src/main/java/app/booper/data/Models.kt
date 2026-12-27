@@ -125,7 +125,12 @@ data class Message(
     /** Id of the message this one answers; [quoted] is its text, which may be missing. */
     val replyId: String = "",
     /** I am named in it, or it answers something I wrote. */
-    val mention: Boolean = false
+    val mention: Boolean = false,
+    /** How often it was passed on before it came here; [fwdFrom] is the channel it is from. */
+    val fwd: Int = 0,
+    val fwdFrom: String = "",
+    /** When they first listened to it, or opened it when it can be seen once; 0 not yet. */
+    val heard: Long = 0
 )
 
 /** Local-only per-chat state (pin, archive, labels, snooze…). */

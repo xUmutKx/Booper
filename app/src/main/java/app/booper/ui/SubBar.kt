@@ -61,7 +61,7 @@ internal fun SubBar(sub: String, joined: Boolean, words: String, type: (String) 
         IconButton(back, Modifier.size(40.dp)) { Icon(androidx.compose.ui.res.painterResource(if (sub.startsWith("c/")) app.booper.R.drawable.ic_net_lemmy else app.booper.R.drawable.ic_net_reddit), L("Back"), Modifier.size(24.dp), tint = Color.White) }
         Row(Modifier.weight(1f).height(42.dp).clip(CircleShape).background(Color(0xFF1C1C1E)).padding(horizontal = 5.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.height(32.dp).clip(CircleShape).background(Color(0xFFFF4500)).clickable(onClick = drop).padding(start = 11.dp, end = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(sub, Modifier.widthIn(max = if (typing) 170.dp else 140.dp), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(Lemmy.shownName(sub), Modifier.widthIn(max = if (typing) 170.dp else 140.dp), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Icon(Icons.Outlined.Close, L("Remove"), Modifier.padding(start = 4.dp).size(14.dp), tint = Color.White)
             }
             BasicTextField(now, { v ->

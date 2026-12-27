@@ -210,7 +210,18 @@ func quoteOf(m *waE2E.Message) string {
 	return ""
 }
 
+// forwarded reads whether a message was passed on, how often, and from which channel.
+func forwarded(m *jMsg, c *waE2E.ContextInfo) {
+	if m.Fwd = int(c.GetForwardingScore()); m.Fwd == 0 && c.GetIsForwarded() {
+		m.Fwd = 1
+	}
+	if m.Fwd > 0 {
+		m.From = c.GetForwardedNewsletterMessageInfo().GetNewsletterName()
+	}
+}
+
 func (a *waAccount) context(m *jMsg, c *waE2E.ContextInfo) {
+	forwarded(m, c)
 	if c == nil {
 		return
 	}

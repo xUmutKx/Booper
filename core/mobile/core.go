@@ -83,6 +83,9 @@ type jMsg struct {
 	Dl     bool     `json:"dl,omitempty"`
 	SeenAt int64    `json:"seenAt,omitempty"`
 	DlAt   int64    `json:"dlAt,omitempty"`
+	Fwd    int      `json:"fwd,omitempty"`  // how often it was passed on
+	From   string   `json:"from,omitempty"` // the channel it was passed on from
+	Exp    *int64   `json:"exp,omitempty"`  // the chat's timer in seconds as this message tells it
 }
 
 func emit(typ, acc string, payload map[string]any) {

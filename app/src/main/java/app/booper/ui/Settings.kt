@@ -900,6 +900,7 @@ fun CustomizeScreen() {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 val hidden = s.infoHidden.split(',').filter { it.isNotBlank() }.toSet()
                 listOf("note" to "Private note", "stats" to "Chat statistics", "bookmarks" to "Bookmarks", "online" to "Tell me when online", "lang" to "Language of this chat",
+                    "timer" to "Disappearing messages", "device" to "Device they wrote from",
                     "sysnotif" to "System notification settings", "remind" to "Remind me", "labels" to "Labels",
                     "vault" to "Move to hidden vault", "pdf" to "Export as PDF", "beside" to "Open beside another chat", "search" to "Search & Media", "media" to "Media visibility",
                     "mute" to "Mute", "mentions" to "Only when I am mentioned", "sound" to "Sound and vibration", "look" to "Look of this chat", "bubble" to "Bubble", "merge" to "Merge with…", "unmerge" to "Unmerge",
@@ -1260,6 +1261,7 @@ fun PrivacyScreen() {
         item { SwitchRow(Icons.Outlined.Contrast, L("Blur all messages"), null, s.obscureAll) { v -> set { it.copy(obscureAll = v) } } }
         item { SwitchRow(Icons.Outlined.Screenshot, L("Block screenshots"), null, s.secureScreen) { v -> set { it.copy(secureScreen = v) } } }
         item { SwitchRow(Icons.Outlined.VisibilityOff, L("Appear offline on WhatsApp"), L("Booper does not send that you are online, and still asks who else is. WhatsApp may not answer while you are offline."), app.booper.data.Extra.flag("invisible", true)) { app.booper.data.Extra.set("invisible", it); app.booper.engine.Native.applyAutoDownload() } }
+        item { SwitchRow(Icons.Outlined.Info, L("Events in WhatsApp chats"), L("Who joined, left or became an admin, changed settings and security codes"), app.booper.engine.ChatNotes.shown) { app.booper.engine.ChatNotes.shown = it } }
         item { SwitchRow(Icons.Outlined.VisibilityOff, L("Hide that you are typing"), null, app.booper.data.Extra.flag("hideTyping")) { app.booper.data.Extra.set("hideTyping", it) } }
         item { SwitchRow(Icons.Outlined.Contrast, L("Shoulder surfing filter"), L("In chats only the lines around your finger can be read"), app.booper.data.Extra.flag("shoulder")) { app.booper.data.Extra.set("shoulder", it) } }
         item { SwitchRow(Icons.Outlined.Lock, L("Shake to lock"), L("Three hard shakes; unlocks with biometrics"), app.booper.data.Extra.flag("shakeLock")) { app.booper.data.Extra.set("shakeLock", it) } }

@@ -99,7 +99,7 @@ internal object Lemmy {
     val local: List<String> get() = Extra.text("lemmy_local").split('\n').filter { it.isNotBlank() }
     fun joined(c: String) = !on && local.any { it.equals(c, true) }
     /** Whose lists these are: post numbers of one server mean nothing on another. */
-    val whose: String get() = user.ifBlank { "@$guest" } + "|" + view + if (!on && view == "Subscribed") local.sorted().joinToString(",") else "" + if (adult) "|18" else ""
+    val whose: String get() = user.ifBlank { "@$guest" } + "|" + view + (if (!on && view == "Subscribed") local.sorted().joinToString(",") else "") + if (adult) "|18" else ""
     private fun load(): List<Account> {
         val a = runCatching { JSONArray(sp().getString("lemmyAccounts", "[]")) }.getOrDefault(JSONArray())
         val l = (0 until a.length()).map { a.getJSONObject(it) }.map { Account(it.getString("u"), it.getString("h"), Safe.unlock(it.getString("t")), it.optBoolean("s")) }
@@ -119,27 +119,45 @@ internal object Lemmy {
         save(accounts - a)
     }
 
+    /** Whether the server stands behind the names, "c/name@server". */
+    var servers: Boolean get() = Extra.flag("lemmy_servers"); set(v) = Extra.set("lemmy_servers", v)
+    /** A name as it is shown. */
+    fun shownName(name: String) = if (!servers && mine(name)) name.substringBefore('@') else name
     fun mine(name: String) = name.startsWith("c/", true) || (name.startsWith("u/", true) && "@" in name)
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
     /** The server wants the code of the two-step sign-in. */
     class NeedsCode : Exception(L("Enter the two-step code"))
     private class Refused : Exception(L("Sign in again"))
+    /** The server is down or has too much to do; asking again, or another one, may help. */
+    private class Busy(at: String, code: Int) : Exception(L("%s has too much to do right now").format(at) + if (code > 0) " ($code)" else "")
+
+    /** Posts read from another server than the chosen one, so that their comments are asked there too. */
+    private val servedBy = java.util.concurrent.ConcurrentHashMap<Long, String>()
 
     /** Asks the server of the account in use. */
-    private fun call(method: String, path: String, body: JSONObject? = null): JSONObject {
-        val a = accounts.firstOrNull() ?: return if (method == "GET") ask(method, path, body, guest, "") else error(L("This needs a Lemmy account"))
+    private fun call(method: String, path: String, body: JSONObject? = null, at: String = guest): JSONObject {
+        val a = accounts.firstOrNull() ?: return if (method == "GET") ask(method, path, body, at, "") else error(L("This needs a Lemmy account"))
         return try { ask(method, path, body, a.host, a.token) }
         catch (e: Refused) { save(accounts.map { if (it.user == a.user) it.copy(stale = true) else it }); error("Lemmy (${a.user}): " + e.message) }
     }
+    /** What is only read is asked up to three times when the server is overloaded. */
     private fun ask(method: String, path: String, body: JSONObject?, at: String, tok: String): JSONObject {
+        var turn = 0
+        while (true) try { return askOnce(method, path, body, at, tok) } catch (e: Busy) {
+            if (method != "GET" || ++turn >= 3) throw e
+            Thread.sleep(if (turn == 1) 700L else 2200L)
+        }
+    }
+    private fun askOnce(method: String, path: String, body: JSONObject?, at: String, tok: String): JSONObject {
         val cn = URL("https://$at/api/v3/$path").openConnection() as HttpURLConnection
         cn.requestMethod = method; cn.connectTimeout = 12_000; cn.readTimeout = 20_000
         cn.setRequestProperty("Accept", "application/json"); cn.setRequestProperty("User-Agent", "Booper")
         if (tok.isNotBlank()) cn.setRequestProperty("Authorization", "Bearer $tok")
         if (body != null) { cn.doOutput = true; cn.setRequestProperty("Content-Type", "application/json"); cn.outputStream.use { it.write(body.toString().toByteArray()) } }
         try {
-            val ok = cn.responseCode in 200..299
+            val ok = try { cn.responseCode in 200..299 } catch (e: java.net.SocketTimeoutException) { throw Busy(at, 0) }
+            if (cn.responseCode in 500..599 && cn.responseCode != 501) runCatching { cn.errorStream?.bufferedReader()?.readText() }.getOrNull().orEmpty().let { if (!it.trimStart().startsWith("{")) throw Busy(at, cn.responseCode) else error("Lemmy: " + runCatching { JSONObject(it).optString("error") }.getOrDefault("").ifBlank { cn.responseCode.toString() }) }
             val text = (if (ok) cn.inputStream else cn.errorStream)?.bufferedReader()?.readText().orEmpty()
             val o = runCatching { JSONObject(text) }.getOrNull()
             if (!ok || o == null) error("Lemmy: " + when (val e = o?.optString("error").orEmpty()) {
@@ -239,33 +257,81 @@ internal object Lemmy {
 
     /** One page of the joined communities (an empty [word]), of a community, a person or a search; [after] is what the page before returned. */
     suspend fun page(after: String, sort: String, word: String, nsfw: Boolean): Pair<List<FeedPost>, String> = withContext(Dispatchers.IO) {
-        val order = when (sort.substringBefore(':')) { "new" -> "New"; "old" -> "Old"; "top" -> when (sort.substringAfter(':', topSpan(if (word.isBlank()) "week" else "all"))) { "day" -> "TopDay"; "week" -> "TopWeek"; "month" -> "TopMonth"; "year" -> "TopYear"; else -> "TopAll" }; "hot" -> "Hot"; "rising" -> "Scaled"; else -> "Active" }
+        // "server<tab>number of the page<tab>where it goes on"; a list goes on at the server it began on
+        val p = after.split('\t')
+        val (at, nr, next) = if (p.size == 3) Triple(p[0], p[1].toIntOrNull() ?: 1, p[2]) else Triple(guest, 1, "")
+        val rich = adult && word.isBlank() && view == "All"
+        suspend fun from(h: String): Pair<List<FeedPost>, String> = kotlinx.coroutines.coroutineScope {
+            val more: kotlinx.coroutines.Deferred<List<FeedPost>>? = if (rich) async(Dispatchers.IO) { runCatching { adultPage(nr, sort, h) }.getOrDefault(emptyList<FeedPost>()) } else null
+            val (l, n) = pageAt(next, sort, word, nsfw, h)
+            val extra = more?.await().orEmpty()
+            val all = if (extra.isEmpty()) l else {
+                // one of them after every normal post, the rest below
+                val had = l.mapTo(HashSet()) { it.id }; val x = extra.filter { had.add(it.id) }
+                (0 until maxOf(l.size, x.size)).flatMap { i -> listOfNotNull(l.getOrNull(i), x.getOrNull(i)) }
+            }
+            if (!on && h != guest) all.forEach { servedBy[it.lemmy] = h }
+            all to if (n.isEmpty()) "" else "$h\t${nr + 1}\t$n"
+        }
+        try { from(at) } catch (e: Busy) {
+            // without an account any server will do for the start of a list
+            if (on || nr > 1) throw e
+            known.filter { it != at }.take(3).firstNotNullOfOrNull { h -> runCatching { from(h) }.getOrNull() } ?: throw e
+        }
+    }
+
+    /** Adult communities met so far: a server names none, so they are learned from the posts. */
+    private fun learn(l: List<FeedPost>) {
+        val old = Extra.text("lemmy_adult").split('\n').filter { it.isNotBlank() }
+        val new = (l.filter { it.nsfw }.map { it.user } + old).distinct().take(80)
+        if (new.toSet() != old.toSet()) Extra.put("lemmy_adult", new.joinToString("\n"))
+    }
+    /** More adult posts: what stands among the newest ones, and a few of the communities they come from, in turns. */
+    private suspend fun adultPage(nr: Int, sort: String, at: String): List<FeedPost> = kotlinx.coroutines.coroutineScope {
+        fun read(path: String) = async(Dispatchers.IO) { runCatching { posts(call("GET", "post/list?show_nsfw=true&type_=All&$path", at = at).optJSONArray("posts")).filter { it.nsfw } }.getOrDefault(emptyList()) }
+        val base = listOf(read("sort=Hot&limit=50&page=${nr * 2 - 1}"), read("sort=Hot&limit=50&page=${nr * 2}"))
+        var known = Extra.text("lemmy_adult").split('\n').filter { it.isNotBlank() }
+        val first = if (known.isEmpty()) base.map { it.await() }.also { learn(it.flatten()) } else null
+        if (first != null) known = Extra.text("lemmy_adult").split('\n').filter { it.isNotBlank() }
+        val from = (nr - 1) * 4
+        val order = orderName(sort, false)
+        val some = if (known.isEmpty()) emptyList() else (from until from + minOf(4, known.size)).map { i -> read("sort=$order&limit=20&page=${1 + i / known.size}&community_name=" + enc(known[i % known.size].substring(2))) }
+        val a = first ?: base.map { it.await() }.also { learn(it.flatten()) }
+        val lists = some.map { it.await() } + a
+        // taken in turns, so no community fills the screen
+        val had = HashSet<String>()
+        (0 until (lists.maxOfOrNull { it.size } ?: 0)).flatMap { i -> lists.mapNotNull { it.getOrNull(i) } }.filter { had.add(it.id) }
+    }
+    private fun orderName(sort: String, home: Boolean) = when (sort.substringBefore(':')) { "new" -> "New"; "old" -> "Old"; "top" -> when (sort.substringAfter(':', topSpan(if (home) "week" else "all"))) { "day" -> "TopDay"; "week" -> "TopWeek"; "month" -> "TopMonth"; "year" -> "TopYear"; else -> "TopAll" }; "hot" -> "Hot"; "rising" -> "Scaled"; else -> "Active" }
+
+    private suspend fun pageAt(after: String, sort: String, word: String, nsfw: Boolean, at: String): Pair<List<FeedPost>, String> = withContext(Dispatchers.IO) {
+        val order = orderName(sort, word.isBlank())
         val nr = after.toIntOrNull() ?: 1
         @Suppress("NAME_SHADOWING") val nsfw = nsfw || adult
         val home = "c/" + word.drop(2).substringBefore(' '); val inside = if (word.startsWith("c/", true)) word.substringAfter(' ', "").trim() else ""
         when {
             // the communities joined on this phone, asked together and taken in turns
             word.isBlank() && !on && view == "Subscribed" -> {
-                val l = kotlinx.coroutines.coroutineScope { local.map { c -> async(Dispatchers.IO) { runCatching { posts(call("GET", "post/list?limit=20&sort=$order&show_nsfw=$nsfw&type_=All&page=$nr&community_name=" + enc(c.substring(2))).optJSONArray("posts")) } } }.map { it.await() } }
+                val l = kotlinx.coroutines.coroutineScope { local.map { c -> async(Dispatchers.IO) { runCatching { posts(call("GET", "post/list?limit=20&sort=$order&show_nsfw=$nsfw&type_=All&page=$nr&community_name=" + enc(c.substring(2)), at = at).optJSONArray("posts")) } } }.map { it.await() } }
                 if (l.isNotEmpty() && l.all { it.isFailure }) throw l[0].exceptionOrNull()!!
                 val all = l.map { it.getOrDefault(emptyList()) }
                 val mixed = if (order == "New") all.flatten().sortedByDescending { it.ts } else if (order == "Old") all.flatten().sortedBy { it.ts } else (0 until (all.maxOfOrNull { it.size } ?: 0)).flatMap { i -> all.mapNotNull { it.getOrNull(i) } }
                 mixed to if (mixed.isEmpty()) "" else "${nr + 1}"
             }
             inside.isNotEmpty() -> {
-                val l = posts(call("GET", "search?q=${enc(inside)}&type_=Posts&sort=${if (order == "Active" || order == "Scaled") "TopAll" else order}&listing_type=All&limit=50&page=$nr&community_name=" + enc(home.substring(2))).optJSONArray("posts"))
+                val l = posts(call("GET", "search?q=${enc(inside)}&type_=Posts&sort=${if (order == "Active" || order == "Scaled") "TopAll" else order}&listing_type=All&limit=50&page=$nr&community_name=" + enc(home.substring(2)), at = at).optJSONArray("posts"))
                 l to if (l.isEmpty()) "" else "${nr + 1}"
             }
             word.startsWith("u/", true) -> {
-                val l = posts(call("GET", "user?username=${enc(word.substring(2))}&sort=${if (order == "TopAll") order else "New"}&limit=50&page=$nr").optJSONArray("posts"))
+                val l = posts(call("GET", "user?username=${enc(word.substring(2))}&sort=${if (order == "TopAll") order else "New"}&limit=50&page=$nr", at = at).optJSONArray("posts"))
                 l to if (l.isEmpty()) "" else "${nr + 1}"
             }
             word.isNotBlank() && !word.startsWith("c/", true) -> {
-                val l = posts(call("GET", "search?q=${enc(word)}&type_=Posts&sort=${if (order == "New") order else "TopAll"}&listing_type=All&limit=50&page=$nr").optJSONArray("posts"))
+                val l = posts(call("GET", "search?q=${enc(word)}&type_=Posts&sort=${if (order == "New") order else "TopAll"}&listing_type=All&limit=50&page=$nr", at = at).optJSONArray("posts"))
                 l to if (l.isEmpty()) "" else "${nr + 1}"
             }
             else -> {
-                val o = call("GET", "post/list?limit=50&sort=$order&show_nsfw=$nsfw" + (if (word.isBlank()) "&type_=$view" else "&type_=All&community_name=" + enc(home.substring(2))) + if (after.isBlank()) "" else "&page_cursor=" + enc(after))
+                val o = call("GET", "post/list?limit=50&sort=$order&show_nsfw=$nsfw" + (if (word.isBlank()) "&type_=$view" else "&type_=All&community_name=" + enc(home.substring(2))) + if (after.isBlank()) "" else "&page_cursor=" + enc(after), at = at)
                 posts(o.optJSONArray("posts")) to o.str("next_page")
             }
         }
@@ -289,7 +355,7 @@ internal object Lemmy {
 
     /** The comments of a post in reading order: every answer below what it answers. */
     suspend fun comments(post: Long): List<RComment> = withContext(Dispatchers.IO) {
-        val a = call("GET", "comment/list?post_id=$post&type_=All&sort=Hot&max_depth=8&limit=300").optJSONArray("comments") ?: JSONArray()
+        val a = call("GET", "comment/list?post_id=$post&type_=All&sort=Hot&max_depth=8&limit=300", at = servedBy[post] ?: guest).optJSONArray("comments") ?: JSONArray()
         val below = LinkedHashMap<String, MutableList<Pair<String, RComment>>>()
         for (i in 0 until a.length()) {
             val v = a.getJSONObject(i); val c = v.getJSONObject("comment"); val by = v.getJSONObject("creator")

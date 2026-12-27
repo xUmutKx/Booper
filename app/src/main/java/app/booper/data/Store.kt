@@ -224,7 +224,7 @@ object Store {
             if (n.text == "vo:pending" && (o.media.isNotEmpty() || o.text.startsWith("vo:text:"))) return@let o
             val changed = (where == Network.INSTAGRAM || where == Network.TELEGRAM || where == Network.DISCORD || where == Network.SIGNAL) && rewritten(o, n.text)
             // sent again or fetched again: it was written when it was first seen, never later
-            (if (o.ts in 1 until n.ts) n.copy(ts = o.ts, time = o.time, date = o.date) else n).copy(deleted = o.deleted && where != Network.INSTAGRAM, edits = if (changed) o.edits + o.text else o.edits, seen = n.seen || o.seen, delivered = n.delivered || o.delivered)
+            (if (o.ts in 1 until n.ts) n.copy(ts = o.ts, time = o.time, date = o.date) else n).copy(deleted = o.deleted && where != Network.INSTAGRAM, edits = if (changed) o.edits + o.text else o.edits, seen = n.seen || o.seen, delivered = n.delivered || o.delivered, heard = maxOf(n.heard, o.heard), fwd = maxOf(n.fwd, o.fwd), fwdFrom = n.fwdFrom.ifEmpty { o.fwdFrom })
         } ?: n }
         val merged = Timeline.withoutLocalTwins((old.filterNot { it.id in ids } + fresh).sortedBy { it.ts }).takeLast(3000)
         messages.value = messages.value + (key to merged); save()
@@ -551,7 +551,7 @@ object Store {
 
     fun msgJson(m: Message) = JSONObject().put("id", m.id).put("out", m.out).put("text", m.text).put("time", m.time)
         .put("sender", m.sender).put("react", m.reactions).put("quote", m.quoted).put("date", m.date).put("ts", m.ts).put("seen", m.seen).put("dl", m.delivered).put("vo", m.viewOnce)
-        .apply { if (m.deleted) put("del", true); if (m.edits.isNotEmpty()) put("ed", JSONArray(m.edits)); if (m.replyId.isNotEmpty()) put("rid", m.replyId); if (m.mention) put("me", true) }
+        .apply { if (m.deleted) put("del", true); if (m.edits.isNotEmpty()) put("ed", JSONArray(m.edits)); if (m.replyId.isNotEmpty()) put("rid", m.replyId); if (m.mention) put("me", true); if (m.fwd > 0) put("fw", m.fwd); if (m.fwdFrom.isNotEmpty()) put("ff", m.fwdFrom); if (m.heard > 0) put("hd", m.heard) }
         .put("media", JSONArray(m.media.map { JSONObject().put("type", it.type).put("src", it.src).put("local", it.local ?: "").put("w", it.w).put("h", it.h).put("dur", it.dur) }))
     fun msgsFrom(a: JSONArray): List<Message> = (0 until a.length()).map { i ->
         val o = a.getJSONObject(i)
@@ -561,7 +561,7 @@ object Store {
             if (med == null) emptyList() else (0 until med.length()).map { j ->
                 val m = med.getJSONObject(j); Media(m.optString("type", "image"), m.optString("src"), m.optString("local").ifBlank { null }, m.optInt("w"), m.optInt("h"), m.optString("dur"))
             },
-            o.optString("react"), o.optString("quote"), o.optString("date"), o.optLong("ts"), o.optBoolean("seen"), o.optBoolean("dl"), o.optBoolean("vo"), o.optBoolean("del"), o.optJSONArray("ed").strings(), o.optString("rid"), o.optBoolean("me")
+            o.optString("react"), o.optString("quote"), o.optString("date"), o.optLong("ts"), o.optBoolean("seen"), o.optBoolean("dl"), o.optBoolean("vo"), o.optBoolean("del"), o.optJSONArray("ed").strings(), o.optString("rid"), o.optBoolean("me"), o.optInt("fw"), o.optString("ff"), o.optLong("hd")
         )
     }
 }
