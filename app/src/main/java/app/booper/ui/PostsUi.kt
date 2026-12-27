@@ -126,7 +126,7 @@ internal fun PostsPane(src: String, tapped: Int, modifier: Modifier, gone: () ->
     val tab = tabs.firstOrNull { it.first == picked }?.first ?: tabs.firstOrNull()?.first.orEmpty()
     BackHandler(asking || word.isNotBlank()) { word = ""; typed = ""; asking = false }
     Column(modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Tucked(asking || menu) { Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (word.isNotBlank()) LowChip(true, { word = ""; typed = ""; asking = false }) { Text(if (src == "px" && word.startsWith("@")) PostList.nameOf(src, word.drop(1)) else if (src == "rs") word.replace("@", "r/") else word, color = Color.White, fontSize = 13.sp, maxLines = 1); Icon(Icons.Outlined.Close, L("Close"), Modifier.padding(start = 4.dp).size(14.dp), tint = Color.White) }
                 tabs.forEach { (k, n) -> LowChip(tab == k && word.isBlank(), { picked = k; word = ""; typed = "" }) { Text(n, color = Color.White, fontSize = 13.sp) } }
@@ -150,7 +150,7 @@ internal fun PostsPane(src: String, tapped: Int, modifier: Modifier, gone: () ->
                     entry(L("Hide this page")) { Extra.set("page_$src", false); gone() }
                 }
             }
-        }
+        } }
         if (asking) {
             val focus = remember { androidx.compose.ui.focus.FocusRequester() }
             LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
@@ -174,6 +174,8 @@ internal fun PostsPane(src: String, tapped: Int, modifier: Modifier, gone: () ->
         val list = remember(src, tab, word, adult && src == "px", if (src == "bs") Bsky.me?.did else xAcc + inside, if (word.isBlank() && (src == "tb" || tab == "mine")) mine.joinToString { it.first } else "") {
             PostList.of(listOf(src, if (word.isBlank()) tab else "", word, adult && src == "px", Bsky.me?.did, inside, xAcc, if (word.isBlank() && (src == "tb" || tab == "mine")) mine.joinToString { it.first } else "").joinToString("|")) }
         LaunchedEffect(list) { if (list.posts.isEmpty() || System.currentTimeMillis() - list.at > 20 * 60_000L) list.load(src, tab, word, true, reader) }
+        val tuck = LocalTuck.current
+        LaunchedEffect(list) { snapshotFlow { list.state.firstVisibleItemIndex == 0 && list.state.firstVisibleItemScrollOffset == 0 }.collect { if (it) tuck.out = true } }
         var was by remember { mutableIntStateOf(tapped) }
         LaunchedEffect(tapped) { if (was != tapped) { was = tapped; word = ""; list.state.scrollToItem(0) } }
         LaunchedEffect(list) {

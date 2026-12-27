@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.drag
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.luminance
@@ -1171,15 +1172,20 @@ fun FeedScreen() {
     }
     val tapped = FeedCache.home.intValue
     var answered by remember { mutableStateOf(tapped) }
+    // the rows at the top: another page, or going to the beginning, brings them back
+    val tuck = remember { TopTuck() }
+    LaunchedEffect(src, query, tapped, savedOpen) { tuck.out = true }
+    LaunchedEffect(state) { snapshotFlow { state.firstVisibleItemIndex == 0 && state.firstVisibleItemScrollOffset == 0 }.collect { if (it) tuck.out = true } }
     LaunchedEffect(tapped) { if (tapped != answered) { answered = tapped; goHome() } }
     if (lemmyDlg) LemmyDialog { lemmyDlg = false }
     Amoled {
     Tabbed("feed") {
-    Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding()) {
+    androidx.compose.runtime.CompositionLocalProvider(LocalTuck provides tuck) {
+    Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().nestedScroll(tuck)) {
         // an opened subreddit takes a single line, the rest of the screen belongs to its posts
         if (bar) SubBar(asked, posts.firstOrNull { it.user.equals(asked, true) }?.joined ?: (subName in keptSubs()), seek, { seek = it; if (it.isBlank()) words = "" }, { if (inside) words = it else if (it.isNotBlank()) { typed = it; query = it } },
             { typed = ""; query = ""; searching = true }, { typed = ""; query = ""; searching = false }, { settings = true })
-        else Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        else Tucked(searching || pages.isEmpty()) { Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             // moved sideways only when there is more than fits
             val along = rememberScrollState()
             Row(Modifier.weight(1f).horizontalScroll(along, enabled = along.maxValue in 1 until Int.MAX_VALUE)) {
@@ -1207,7 +1213,7 @@ fun FeedScreen() {
                 Icon(Icons.Outlined.Notifications, L("Notifications"))
                 if (SocialNews.fresh) Box(Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 10.dp).size(8.dp).clip(CircleShape).background(Color.White))
             } else if (set) IconButton({ settings = true }) { Icon(Icons.Outlined.Settings, L("Settings")) }
-        }
+        } }
         if (redditDlg) RedditKeyDialog { redditDlg = false; if (it) { rToken = ""; mySubs = null; scope.launch { load(true) } } }
         if (settings) FeedSettings({ settings = false }) {
             if (src == "ig") SwitchRow(Icons.Outlined.AutoAwesome, L("Suggested posts (Explore)"), null, igSuggest) { igSuggest = it; sp.edit().putBoolean("igSuggest", it).apply() }
@@ -1277,7 +1283,7 @@ fun FeedScreen() {
         if (src == "rd" && app.booper.data.Extra.flag("reddit_web")) { LookPane(if (query.isBlank()) "" else "r/" + query.removePrefix("/").removePrefix("r/"), Modifier.weight(1f).fillMaxWidth(), null); return@Column }
         if (src == "tt" && tt != null) { AccountChips(Network.TIKTOK); androidx.compose.runtime.key(tt.id, tapped) { TikTokPane(tt.id, Modifier.weight(1f)) }; return@Column }
         if (src == "dc" && dc != null) { AccountChips(Network.DISCORD); androidx.compose.runtime.key(dc.id, tapped) { DiscordPane(dc.id, Modifier.weight(1f)) }; return@Column }
-        if (query.isBlank() && !searching && src != "lm") AccountChips(if (src == "ig") Network.INSTAGRAM else Network.REDDIT)
+        if (query.isBlank() && !searching && src != "lm") Tucked { AccountChips(if (src == "ig") Network.INSTAGRAM else Network.REDDIT) }
         if (err.isNotBlank()) Text(err, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
         // over another connection a list that failed is asked for again by itself
         val net by netTurn.collectAsState()
@@ -1323,7 +1329,7 @@ fun FeedScreen() {
         }
         // pinned people stand in front
         val shown = posts.filter { visible(it) }.let { l -> if (query.isBlank()) l.sortedByDescending { isPinnedPerson(it.user) } else l }
-        if (bar) SubTools(asked, inside, posts, subSort, { subSort = it; rsp().edit().putString("subOrder:$subName", it).apply() }, flairOn) { flairOn = it }
+        if (bar) Tucked { SubTools(asked, inside, posts, subSort, { subSort = it; rsp().edit().putString("subOrder:$subName", it).apply() }, flairOn) { flairOn = it } }
         androidx.compose.material3.pulltorefresh.PullToRefreshBox(refreshing, { refreshing = true; scope.launch { load(true) } }, Modifier.weight(1f)) {
         LazyColumn(Modifier.fillMaxSize(), state = state) {
             // stories belong to Instagram and WhatsApp, so they step aside on the Reddit filters
@@ -1368,6 +1374,7 @@ fun FeedScreen() {
             Icon(Icons.Outlined.ArrowUpward, L("Back to the top"), Modifier.size(22.dp), tint = Color.White)
         }
         }
+    }
     }
     }
     }
