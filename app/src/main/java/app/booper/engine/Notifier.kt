@@ -773,7 +773,12 @@ object Notifier {
         NotificationManagerCompat.from(app).notify(key.hashCode(), b.build())
     }
 
-    fun cancel(key: String) = NotificationManagerCompat.from(app).cancel(key.hashCode())
+    /** Without its notification Android closes the bubble as well: one that is open right now keeps it. */
+    fun cancel(key: String) {
+        val up = Engine.bubbleUp.value
+        if (up.isNotEmpty() && (key in up || Store.linked(key).any { it in up })) return
+        NotificationManagerCompat.from(app).cancel(key.hashCode())
+    }
 
     /** After an answer from the notification it goes away. It is updated first: Android ignores a cancel while its reply box still waits. */
     fun answered(key: String, text: String) {

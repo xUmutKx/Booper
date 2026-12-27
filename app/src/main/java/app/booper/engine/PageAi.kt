@@ -32,7 +32,9 @@ data class AiRow(val id: String, val title: String, val at: Long, val star: Bool
 fun aiTitle(t: String) = t.replace(Regex("\\s*\\b(more_vert|more_horiz|push_pin)\\b\\s*"), " ").trim()
 /** Something else of the side bar: project, gem or notebook (one writes there too), or a plain page. */
 data class AiPlace(val kind: String, val title: String, val path: String, val id: String)
-data class AiTurn(val id: String, val me: Boolean, val text: String, val images: List<String> = emptyList(), val files: List<String> = emptyList(), val waiting: Boolean = false, val failed: Boolean = false, val live: Boolean = false)
+data class AiTurn(val id: String, val me: Boolean, val text: String, val images: List<String> = emptyList(), val files: List<String> = emptyList(), val waiting: Boolean = false, val failed: Boolean = false, val live: Boolean = false,
+    /** What only the page itself can show: titles of canvases, quizzes and the like in this answer. */
+    val cards: List<String> = emptyList())
 data class AiChoice(val id: String, val name: String, val about: String, val on: Boolean)
 
 /** What the page itself reported; [code] tells whether another try makes sense. */
@@ -204,7 +206,7 @@ class AiTalk(val app: PageAi, id0: String, title0: String, private val path: Str
 
     private fun turns(o: JSONObject?): List<AiTurn> {
         val a = o?.optJSONArray("msgs") ?: return emptyList()
-        return (0 until a.length()).map { a.getJSONObject(it) }.map { AiTurn(it.optString("id"), it.optBoolean("me"), it.optString("text"), it.optJSONArray("images").strings(), it.optJSONArray("files").strings()) }
+        return (0 until a.length()).map { a.getJSONObject(it) }.map { AiTurn(it.optString("id"), it.optBoolean("me"), it.optString("text"), it.optJSONArray("images").strings(), it.optJSONArray("files").strings(), cards = it.optJSONArray("cards").strings()) }
             .filter { it.text.isNotBlank() || it.images.isNotEmpty() || it.files.isNotEmpty() }
     }
 
@@ -273,10 +275,10 @@ class AiTalk(val app: PageAi, id0: String, title0: String, private val path: Str
     private suspend fun shelf(): List<AiTurn> = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching {
         val a = org.json.JSONArray(TalkShelf.read(app.accId, "ai|$id").ifEmpty { "[]" })
         fun l(o: JSONObject, k: String) = o.optJSONArray(k)?.let { x -> (0 until x.length()).map { x.getString(it) } }.orEmpty()
-        (0 until a.length()).map { a.getJSONObject(it) }.map { AiTurn(it.optString("id"), it.optBoolean("me"), it.optString("text"), l(it, "images"), l(it, "files")) }
+        (0 until a.length()).map { a.getJSONObject(it) }.map { AiTurn(it.optString("id"), it.optBoolean("me"), it.optString("text"), l(it, "images"), l(it, "files"), cards = l(it, "cards")) }
     }.getOrDefault(emptyList()) }
     private suspend fun keepShelf(l: List<AiTurn>) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        TalkShelf.keep(app.accId, "ai|$id", org.json.JSONArray(l.filter { !it.failed && !it.waiting }.takeLast(200).map { JSONObject().put("id", it.id).put("me", it.me).put("text", it.text).put("images", org.json.JSONArray(it.images)).put("files", org.json.JSONArray(it.files)) }).toString())
+        TalkShelf.keep(app.accId, "ai|$id", org.json.JSONArray(l.filter { !it.failed && !it.waiting }.takeLast(200).map { JSONObject().put("id", it.id).put("me", it.me).put("text", it.text).put("images", org.json.JSONArray(it.images)).put("files", org.json.JSONArray(it.files)).put("cards", org.json.JSONArray(it.cards)) }).toString())
     }
 
     private suspend fun read(first: Boolean) {
@@ -300,6 +302,13 @@ class AiTalk(val app: PageAi, id0: String, title0: String, private val path: Str
     fun older() = app.scope.launch {
         loading = true
         try { own { app.now("older()"); for (i in 0 until 10) { delay(500); val l = turns(app.snap(400)); if (l.size > items.size) { items = l; break } } } } catch (e: CancellationException) { throw e } catch (e: Throwable) { problem = app.fail(e) } finally { loading = false }
+    }
+    /** Brings the page to this conversation and opens the [n]th card of an answer on it; [n] below zero only goes to the answer. */
+    fun showCard(turn: String, n: Int, then: () -> Unit) = app.scope.launch {
+        loading = true
+        try { own { for (i in 0 until 20) { if (app.now("card(${JSONObject.quote(turn)},$n)") == "true") break; delay(500) } } }
+        catch (e: CancellationException) { throw e } catch (e: Throwable) { problem = app.fail(e) } finally { loading = false }
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { then() }
     }
     fun retryOpen() { problem = ""; if (id.isNotEmpty()) items = emptyList(); app.holder = null; opening?.cancel(); open() }
 

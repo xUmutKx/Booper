@@ -535,14 +535,17 @@ class ClaudeApp private constructor(val accId: String) {
     private var resetSeen = 0L
     private val usagePage = "https://claude.ai/settings/usage"
 
+    @Volatile private var lookingReset = false
     suspend fun lookReset(again: Boolean = false) {
-        if (reset == "looking" || reset == "using") return
-        // what was found is kept over restarts: an answer holds for six hours, a page that could not be read for ten minutes
+        if (lookingReset || reset == "using") return
+        // what was found is kept over restarts: an answer holds for a day, and for an hour while a limit is used up
         if (resetSeen == 0L) app.booper.data.Extra.text("reset_$accId").split('|').takeIf { it.size == 2 }?.let { (what, at) -> reset = what; resetSeen = at.toLongOrNull() ?: 0L }
-        if (!again && reset.isNotEmpty() && System.currentTimeMillis() - resetSeen < if (reset == "unknown") 600_000 else 6 * 3_600_000) return
-        reset = "looking"
+        if (!again && reset.isNotEmpty() && System.currentTimeMillis() - resetSeen < if (reset != "yes" && limits.any { it.percent >= 100 }) 3_600_000 else 24 * 3_600_000) return
+        // an answer that is there stays on the screen meanwhile
+        lookingReset = true
+        if (reset.isEmpty()) reset = "looking"
         // never left turning: the page gets half a minute, then it can be tried again with a tap
-        reset = runCatching { withTimeoutOrNull(30_000L) {
+        val now = try { withTimeoutOrNull(30_000L) {
             Engine.aside(accId, usagePage) { js ->
                 var seen = 0; var found = ""
                 for (i in 0 until 30) {
@@ -553,7 +556,9 @@ class ClaudeApp private constructor(val accId: String) {
                 }
                 found.ifEmpty { if (seen > 0) "no" else "unknown" }
             }
-        } }.getOrNull() ?: "unknown"
+        } } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { null } finally { lookingReset = false; if (reset == "looking") reset = "unknown" }
+        // a page that could not be read does not take back what was known
+        if (now != null && now != "unknown" || reset != "yes") reset = now ?: "unknown"
         resetSeen = System.currentTimeMillis()
         app.booper.data.Extra.put("reset_$accId", "$reset|$resetSeen")
     }

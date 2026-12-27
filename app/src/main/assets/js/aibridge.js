@@ -10,12 +10,19 @@ window.__bai = (function () {
 
   // ---------- what the page shows, as markdown
   const skip = /^(button|svg|style|script|mat-icon|noscript|sources-list|source-footnote|sup|audio|canvas)$/;
+  // canvases, quizzes, flash cards and other things that only work on the page: told by their tag, or by what they hold
+  const CARD = /immersive|canvas|quiz|flash-?card|artifact|notebook|dynamic-view|generative-ui|interactive/;
+  const isCard = e => X.gem && !!e.localName && ((e.localName.includes('-') && CARD.test(e.localName)) || e.localName === 'iframe' || (e.localName === 'canvas' && e.width > 90)) && !!e.getClientRects().length
+    // what holds the answer's own words is no card
+    && !$('message-content, .markdown, p + p', e) && String(e.textContent || '').length < 600;
+  const cardsOf = el => X.gem ? $$('*', el).filter(isCard).filter((e, i, l) => !l.some(o => o !== e && o.contains(e))) : [];
+  const cardName = e => line(($('[data-test-id="artifact-text"], .artifact-text, [class*="title"]', e) || {}).innerText || e.getAttribute('title') || e.getAttribute('aria-label') || String(e.innerText || '').trim().split('\n')[0]).slice(0, 90);
   const local = src => { try { return window.__booper.local(src); } catch (e) { return src; } };
   function inl(n, x) {
     if (n.nodeType === 3) return n.nodeValue.replace(/\s+/g, ' ');
     if (n.nodeType !== 1) return '';
     const t = n.localName;
-    if (skip.test(t) || n.classList.contains('cdk-visually-hidden') || n.classList.contains('sr-only')) return '';
+    if (skip.test(t) || isCard(n) || n.classList.contains('cdk-visually-hidden') || n.classList.contains('sr-only')) return '';
     if (n.classList.contains('katex') || n.dataset.math) { const a = $('annotation', n); return '`' + line(n.dataset.math || (a ? a.textContent : n.textContent)) + '`'; }
     if (t === 'br') return '\n';
     if (t === 'img') { pic(n, x); return ''; }
@@ -36,7 +43,7 @@ window.__bai = (function () {
     const flush = () => { const t = run.replace(/[ \t]*\n[ \t]*/g, '\n').trim(); if (t) out.push(pad + t.replace(/\n/g, '\n' + pad)); run = ''; };
     for (const c of n.childNodes) {
       const t = c.nodeType === 1 ? c.localName : '';
-      if (t && skip.test(t)) continue;
+      if (t && (skip.test(t) || isCard(c))) continue;
       if (!t || !(blocky.test(t) || $('p,ul,ol,pre,table,img,h1,h2,h3', c)) || c.classList.contains('katex')) { run += inl(c, x); continue; }
       if (c.classList.contains('cdk-visually-hidden') || c.classList.contains('sr-only') || c.getAttribute('aria-hidden') === 'true') continue;
       flush();
@@ -75,9 +82,21 @@ window.__bai = (function () {
     } else if (me) { const b = $('.whitespace-pre-wrap, [data-user-message-copy]', el) || el; text = String(b.innerText || '').trim(); $$('img', el.closest('article, [data-testid^="conversation-turn"]') || el).forEach(n => pic(n, x)); }
     else { const m = $$('.markdown, [data-message-content], [data-assistant-markdown]', el).filter((e, i, l) => !l.some(o => o !== e && o.contains(e))); text = (m.length ? m : [el]).map(e => md(e, x)).join('\n\n'); $$('img', el.closest('article, [data-testid^="conversation-turn"]') || el).forEach(n => pic(n, x)); }
     const id = el.getAttribute('data-message-id') || (el.hasAttribute('data-message-role') && el.id) || (($('[data-model-response-turn-id]', el) || {}).dataset || {}).modelResponseTurnId || (($('[id^="message-content-id-"]', el) || {}).id || '').replace('message-content-id-', '') || 't' + i;
-    return { id, me, text, images: x.map(y => y.u), files };
+    // Gemini writes the place of such a card into the answer as an address nobody can open
+    if (X.gem && !me) text = text.replace(/\[?https?:\/\/(?:www\.)?googleusercontent\.com\/[\w\/-]+\]?(?:\([^)]*\))?/g, '').trim();
+    return { id, me, text, images: x.map(y => y.u), files, cards: me ? [] : cardsOf(el).map(cardName) };
   }
-  const composer = () => X.gem ? $('rich-textarea [contenteditable="true"], .ql-editor[contenteditable="true"], [data-test-id="prompt-input"][contenteditable="true"], [contenteditable="true"][role="textbox"]') : $('#prompt-textarea, #mobile-composer-prompt, form [contenteditable="true"], form textarea');
+  /** Opens the nth card of the answer [id]; below zero it is only brought into view. */
+  X.card = (id, n) => {
+    const l = turns(); if (!l.length) return false;
+    const el = id ? l.find((e, i) => turn(e, i).id === id) : l[l.length - 1]; if (!el) return false;
+    if (n < 0) { el.scrollIntoView(); return true; }
+    const c = cardsOf(el)[n]; if (!c) return false;
+    c.scrollIntoView({ block: 'center' });
+    if (c.localName !== 'iframe' && c.localName !== 'canvas' && !$('iframe, canvas', c)) click($('button, [role="button"], .container', c) || c);
+    return true;
+  };
+  const composer = () => X.gem ? $$('rich-textarea [contenteditable="true"], .ql-editor[contenteditable="true"], [data-test-id="prompt-input"][contenteditable="true"], [contenteditable="true"][role="textbox"]').find(e => !e.closest('immersive-panel, [class*="immersive-panel"]')) : $('#prompt-textarea, #mobile-composer-prompt, form [contenteditable="true"], form textarea');
   const sendBtn = () => X.gem ? $('[data-test-id="send-button-container"] button, button.send-button, button[data-test-id="send-button"], button[aria-label="Send message"], button[aria-label="Send"]') : ($('button[data-testid="send-button"], #composer-submit-button') || $('button[aria-label="Send message"], button[aria-label="Send prompt"]'));
   const stopBtn = () => X.gem ? $('button[aria-label="Stop response"], button.send-button.stop, [data-test-id="send-button-container"] mat-icon[fonticon="stop"], [data-test-id="send-button-container"] mat-icon[data-mat-icon-name="stop"]')
     : $('button[data-testid="stop-button"], button[aria-label="Stop streaming"], button[aria-label="Stop generating"], button[aria-label="Stop answering"], button[aria-label="Stop"]');

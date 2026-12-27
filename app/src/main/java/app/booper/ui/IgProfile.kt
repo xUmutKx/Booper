@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,6 +28,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PlayArrow
@@ -76,7 +78,7 @@ internal fun shortNumber(n: Long): String = when {
 internal class IgPerson(o: JSONObject) {
     val id: String = o.optString("id"); val user: String = o.optString("user"); val name: String = o.optString("name"); val pic: String = o.optString("pic")
     val private = o.optBoolean("private"); val verified = o.optBoolean("verified")
-    val following = o.optBoolean("following"); val requested = o.optBoolean("requested"); val followsMe = o.optBoolean("followsMe")
+    var following by mutableStateOf(o.optBoolean("following")); var requested by mutableStateOf(o.optBoolean("requested")); val followsMe = o.optBoolean("followsMe")
     val bio: String = o.optString("bio"); val link: String = o.optString("link")
     /** Every link with its title; the title may be empty. */
     val links: List<Pair<String, String>> = o.optJSONArray("links")?.let { a -> (0 until a.length()).map { a.getJSONObject(it).let { l -> l.optString("url") to l.optString("title") } } } ?: listOf(link to "").filter { link.isNotBlank() }
@@ -115,6 +117,13 @@ private class ProfilePage {
     val at = System.currentTimeMillis()
     val grid = LazyGridState()
 }
+private suspend fun ProfilePage.loadKept(accId: String) {
+    val p = person ?: return
+    withContext(Dispatchers.IO) { runCatching {
+        val a = JSONArray(Native.igHighlights(accId, p.id))
+        (0 until a.length()).map { a.getJSONObject(it).let { o -> Triple(o.optString("id"), o.optString("title"), o.optString("pic")) } }
+    } }.onSuccess { kept = it }
+}
 /** The next posts of this profile. */
 private suspend fun ProfilePage.older(accId: String) {
     val p = person ?: return
@@ -138,6 +147,7 @@ internal fun igForget(id: String) {
 }
 
 /** An Instagram account inside Booper: who it is, whether you follow it, its stories and posts. Looking leaves no trace. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun IgProfileScreen(accId: String, user: String) {
     val page = remember(accId, user) {
@@ -150,7 +160,11 @@ fun IgProfileScreen(accId: String, user: String) {
     var editing by remember { mutableStateOf(false) }
     var reload by remember { mutableStateOf(0) }
     var mine by remember { mutableStateOf(false) }
-    LaunchedEffect(accId, user) { mine = withContext(Dispatchers.IO) { runCatching { JSONObject(Native.igMe(accId)).also { ownCache.value += accId to (it.optString("user") to it.optString("pic")) }.optString("user") == user }.getOrDefault(false) } }
+    // whether this is the own page is known: until then it offers nothing to follow
+    var known by remember { mutableStateOf(false) }
+    var making by remember { mutableStateOf<Triple<String, String, String>?>(null) }
+    var held by remember { mutableStateOf<Triple<String, String, String>?>(null) }
+    LaunchedEffect(accId, user) { mine = withContext(Dispatchers.IO) { runCatching { JSONObject(Native.igMe(accId)).also { ownCache.value += accId to (it.optString("user") to it.optString("pic")) }.optString("user") == user }.getOrDefault(false) }; known = true }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val closed = page.person?.let { it.private && !it.following && it.user != Store.account(accId)?.name } == true
     LaunchedEffect(page, reload) {
@@ -159,10 +173,7 @@ fun IgProfileScreen(accId: String, user: String) {
             IgPerson(o.getJSONObject("person")) to o.optJSONObject("story")?.let { igStoryGroup(accId, it) }
         } }.onSuccess { (p, st) -> page.person = p; page.story = st }.onFailure { page.err = it.message ?: "Instagram" }
         val p = page.person ?: return@LaunchedEffect
-        if (page.kept.isEmpty()) launch(Dispatchers.IO) { runCatching {
-            val a = JSONArray(Native.igHighlights(accId, p.id))
-            page.kept = (0 until a.length()).map { a.getJSONObject(it).let { o -> Triple(o.optString("id"), o.optString("title"), o.optString("pic")) } }
-        } }
+        if (page.kept.isEmpty()) launch { page.loadKept(accId) }
         // the first page at once, the following ones when the end comes near
         snapshotFlow { ((page.grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= page.grid.layoutInfo.totalItemsCount - 9) to page.posts.size }.collect { (near, _) ->
             if (!near || !page.more) return@collect
@@ -195,7 +206,7 @@ fun IgProfileScreen(accId: String, user: String) {
                         }
                         Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(p.name, Modifier.weight(1f), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(p.relation(), Modifier.padding(start = 8.dp).border(1.dp, MaterialTheme.colorScheme.outline, CircleShape).padding(horizontal = 8.dp, vertical = 1.dp), fontSize = 11.sp, maxLines = 1)
+                            if (!mine && p.followsMe) Text(L("Follows you"), Modifier.padding(start = 8.dp).border(1.dp, MaterialTheme.colorScheme.outline, CircleShape).padding(horizontal = 8.dp, vertical = 1.dp), fontSize = 11.sp, maxLines = 1)
                         }
                         if (p.bio.isNotBlank()) Text(p.bio, fontSize = 14.sp)
                         p.links.forEach { (url, title) -> if (title.isNotBlank()) Text(title, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant); Text(linkified(url), fontSize = 14.sp) }
@@ -207,12 +218,19 @@ fun IgProfileScreen(accId: String, user: String) {
                             }
                             Text(line, fontSize = 13.sp, lineHeight = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         } }
+                        if (!mine && known) FollowButton(accId, p) { reload++ }
                         if (mine) androidx.compose.material3.OutlinedButton({ editing = true }, Modifier.fillMaxWidth().padding(top = 8.dp)) { Text(L("Edit profile")) }
                     } else if (page.err.isBlank()) Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-                    if (page.kept.isNotEmpty()) androidx.compose.foundation.lazy.LazyRow(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (page.kept.isNotEmpty() || (mine && p != null)) androidx.compose.foundation.lazy.LazyRow(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (mine) item {
+                            Column(Modifier.width(64.dp).clickable { making = Triple("", "", "") }, horizontalAlignment = Alignment.CenterHorizontally) {
+                                Box(Modifier.size(58.dp).clip(CircleShape).border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape), contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Add, L("New highlight")) }
+                                Text(L("New"), fontSize = 11.sp, maxLines = 1)
+                            }
+                        }
                         items(page.kept.size) { i ->
                             val (id, title, cover) = page.kept[i]
-                            Column(Modifier.width(64.dp).clickable {
+                            Column(Modifier.width(64.dp).combinedClickable(onLongClick = { if (mine) held = page.kept[i] }) {
                                 scope.launch {
                                     withContext(Dispatchers.IO) { runCatching { JSONObject(Native.igHighlight(accId, id)).put("user", user).put("pic", cover) } }
                                         .mapCatching { igStoryGroup(accId, it, id) ?: error(L("Nothing here")) }
@@ -243,6 +261,9 @@ fun IgProfileScreen(accId: String, user: String) {
     val st = page.story
     if (showStory && st != null) StoryViewer(listOf(st), 0) { showStory = false }
     opened?.let { g -> StoryViewer(listOf(g), 0) { opened = null } }
+    val again: () -> Unit = { scope.launch { delay(900); page.loadKept(accId) } }
+    making?.let { (id, title, _) -> page.person?.let { me -> HighlightSheet(accId, me.id, id, title, again) { making = null } } ?: run { making = null } }
+    held?.let { h -> HighlightMenu(accId, h, { held = null; making = h }, again) { held = null } }
     if (editing) IgEditDialog(accId) { changed, name ->
         editing = false
         // under a new username the page has another address

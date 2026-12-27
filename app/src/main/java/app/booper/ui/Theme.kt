@@ -50,5 +50,5 @@ fun BooperTheme(s: Settings, content: @Composable () -> Unit) {
         labelLarge = base.labelLarge.copy(fontFamily = family), labelMedium = base.labelMedium.copy(fontFamily = family), labelSmall = base.labelSmall.copy(fontFamily = family),
         headlineSmall = base.headlineSmall.copy(fontFamily = family), headlineMedium = base.headlineMedium.copy(fontFamily = family)
     )
-    MaterialTheme(colorScheme = scheme, typography = type, content = content)
+    MaterialTheme(colorScheme = scheme, typography = type) { UndoKeys(content) }
 }

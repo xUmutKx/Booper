@@ -380,7 +380,7 @@ internal fun AiAccounts(n: Network, accId: String, moving: () -> Unit = {}, done
 
 
 @Composable
-private fun RowSheet(app: PageAi, r: AiRow, start: String = "", done: () -> Unit) {
+private fun RowSheet(app: PageAi, r: AiRow, start: String = "", page: (() -> Unit)? = null, done: () -> Unit) {
     var edit by remember { mutableStateOf(start == "rename") }; var sure by remember { mutableStateOf(start == "delete") }; var t by remember { mutableStateOf(r.title) }
     val clip = LocalClipboardManager.current; val ctx = LocalContext.current
     if (edit) AlertDialog(done, containerColor = Color.Black, title = { Text(L("Rename")) }, text = { OutlinedTextField(t, { t = it }, singleLine = true) },
@@ -389,6 +389,7 @@ private fun RowSheet(app: PageAi, r: AiRow, start: String = "", done: () -> Unit
         confirmButton = { TextButton({ app.run { app.delete(r) }; done() }) { Text(L("Delete")) } }, dismissButton = { TextButton(done) { Text(L("Cancel")) } })
     else Below(done) {
         MenuRow(Icons.Outlined.Edit, L("Rename")) { edit = true }
+        if (page != null) MenuRow(Icons.Outlined.TravelExplore, L("Open on %s's own page").format(app.name)) { page() }
         MenuRow(Icons.Outlined.Link, L("Copy link")) { clip.setText(AnnotatedString(app.link(r.id))); Toast.makeText(ctx, L("Copied"), Toast.LENGTH_SHORT).show(); done() }
         MenuRow(Icons.Outlined.Delete, L("Delete")) { sure = true }
     }
@@ -443,7 +444,7 @@ fun AiTalkScreen(accId: String, id: String, title: String, path: String = "", te
             val toEnd = stickToEnd(list, listOf(shown.size, shown.lastOrNull(), t.working))
             sent = toEnd
             LazyColumn(Modifier.fillMaxSize().aiAnimation(), state = list, reverseLayout = true, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                if (t.working && shown.lastOrNull()?.let { it.me || (it.text.isBlank() && it.images.isEmpty()) } != false) item(key = "doing") { Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp); Spacer(Modifier.width(12.dp)); Text(L("Thinking…"), color = Dim, fontSize = 14.5.sp) } }
+                if (t.working && shown.lastOrNull()?.let { it.me || (it.text.isBlank() && it.images.isEmpty() && it.cards.isEmpty()) } != false) item(key = "doing") { Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp); Spacer(Modifier.width(12.dp)); Text(L("Thinking…"), color = Dim, fontSize = 14.5.sp) } }
                 items(shown.indices.reversed().filter { i -> shown[i].let { it.waiting || !AiGone.has(accId + t.id, it.id, it.text) } }, key = { it }) { i -> shown.getOrNull(i)?.let { TurnView(t, it) { q -> text = quoted(q, text) } } }
                 if (app.gem && t.id.isNotEmpty() && shown.size >= 8) item(key = "older") { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { TextButton({ t.older() }, enabled = !t.loading && !t.working) { Text(L("Earlier messages"), color = Dim) } } }
                 if (shown.isEmpty()) item(key = "none") { Box(Modifier.fillMaxWidth().padding(vertical = 70.dp), contentAlignment = Alignment.Center) {
@@ -501,7 +502,7 @@ fun AiTalkScreen(accId: String, id: String, title: String, path: String = "", te
                     if (on) Icon(Icons.Outlined.Check, null, tint = Color.White)
                 } }
         }
-        "row" -> RowSheet(app, AiRow(t.id, t.title, 0, false)) { sheet = "" }
+        "row" -> RowSheet(app, AiRow(t.id, t.title, 0, false), page = { sheet = ""; t.showCard("", -1) { Nav.push(Screen.Web(accId, t.title.ifBlank { app.name })) } }) { sheet = "" }
     }
 }
 
@@ -537,6 +538,18 @@ private fun TurnView(t: AiTalk, x: AiTurn, quote: (String) -> Unit) {
     } else Column(Modifier.fillMaxWidth()) {
         if (x.text.isNotBlank()) AiHold(x.text, t.app.accId + "|ai", quote, remove = { AiGone.add(t.app.accId + t.id, x.id, x.text) }) { AiAnswer(x.text) }
         pictures(420.dp)
+        // quizzes, canvases and the like live on the page: a card opens it right there
+        val bare = x.text.isBlank() && x.images.isEmpty() && x.cards.isEmpty() && !x.live && !(t.working && t.items.lastOrNull()?.id == x.id)
+        (if (bare) listOf("") else x.cards).forEachIndexed { i, name ->
+            Row(Modifier.padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(18.dp)).clickable(enabled = !t.loading) { t.showCard(x.id, if (bare) -1 else i) { Nav.push(Screen.Web(t.app.accId, name.ifBlank { t.app.name })) } }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(22.dp), tint = Color.White); Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(name.ifBlank { L("Interactive answer") }, color = Color.White, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(L("Opens on %s's own page").format(t.app.name), color = Dim, fontSize = 12.5.sp)
+                }
+                if (t.loading) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+            }
+        }
     }
 }
 

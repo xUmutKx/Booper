@@ -492,6 +492,12 @@ object Native : Listener {
     fun igComment(acc: String, media: String, text: String) = Mobile.igComment(acc, media, text)
     fun igHighlights(acc: String, user: String): String = Mobile.igHighlights(acc, user)
     fun igHighlight(acc: String, id: String): String = Mobile.igHighlight(acc, id)
+    /** How things stand afterwards: "following", "requested" or "". */
+    fun igFollow(acc: String, user: String, on: Boolean): String = Mobile.igFollow(acc, user, on)
+    fun igArchive(acc: String): String = Mobile.igArchive(acc)
+    fun igReels(acc: String, ids: String): String = Mobile.igReels(acc, ids)
+    fun igHighlightSave(acc: String, id: String, title: String, media: String) = Mobile.igHighlightSave(acc, id, title, media)
+    fun igHighlightDelete(acc: String, id: String) = Mobile.igHighlightDelete(acc, id)
     fun igFollows(acc: String, user: String, kind: String, maxId: String, query: String): String = Mobile.igFollows(acc, user, kind, maxId, query)
     fun igNews(acc: String): String = Mobile.igNews(acc)
     fun igNewsSeen(acc: String) = Mobile.igNewsSeen(acc)

@@ -35,6 +35,7 @@ import app.booper.data.Message
 import app.booper.data.Network
 import app.booper.data.Store
 import app.booper.engine.Native
+import kotlinx.coroutines.flow.first
 
 private val Faint = Color(0xFF8E8E93)
 
@@ -79,6 +80,27 @@ private fun Whole(msg: Message) {
 }
 
 internal fun othersSeen(chatKey: String) = Store.isCrowd(chatKey) && !chatKey.endsWith("@newsletter") && Store.account(chatKey.substringBefore('|'))?.network.let { it == Network.WHATSAPP || it == Network.SIGNAL }
+
+private var lateOf: Pair<List<Message>, Pair<Pair<String, Long>?, Long>>? = null
+/** Whether anybody but its writer wrote something after [msg]. Of a list only its last writer, and the last one before with another name, count. */
+private fun seenLater(l: List<Message>, msg: Message): Boolean {
+    val (last, other) = lateOf?.takeIf { it.first === l }?.second ?: run {
+        val a = l.filter { !it.out && it.sender.isNotBlank() }.maxByOrNull { it.ts }
+        val n = a?.sender?.trimStart('~', '@')?.trim()
+        ((a?.let { n!! to it.ts }) to (l.filter { !it.out && it.sender.isNotBlank() && it.sender.trimStart('~', '@').trim() != n }.maxOfOrNull { it.ts } ?: 0L)).also { lateOf = l to it }
+    }
+    if (last == null) return false
+    return (if (last.first == msg.sender.trimStart('~', '@').trim()) other else last.second) > msg.ts
+}
+/** Somebody is known to have seen this message of another person; without that it gets no ticks. */
+@Composable
+internal fun othersKnown(msg: Message, chatKey: String): Boolean {
+    val yes by androidx.compose.runtime.produceState(seenLater(Store.messages.value[chatKey].orEmpty(), msg), msg.id, chatKey) {
+        value = seenLater(Store.messages.value[chatKey].orEmpty(), msg)
+        if (!value) { Store.messages.first { seenLater(it[chatKey].orEmpty(), msg) }; value = true }
+    }
+    return yes
+}
 
 /**
  * Who has seen a message somebody else wrote. The network tells that to its writer alone, so this goes by what can be

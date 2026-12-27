@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -151,4 +152,105 @@ func IgFollows(acc, userID, kind, maxID, query string) (string, error) {
 	}
 	b, err := json.Marshal(map[string]any{"next": str(res["next_max_id"]), "people": people})
 	return string(b), err
+}
+
+// IgFollow follows somebody or stops it; taking it back also withdraws a request that still waits.
+// It answers how things stand then: "following", "requested" or "".
+func IgFollow(acc, userID string, on bool) (string, error) {
+	a := igEnsure(acc)
+	verb := "create"
+	if !on {
+		verb = "destroy"
+	}
+	res, err := a.ask("POST", "friendships/"+verb+"/"+url.PathEscape(userID)+"/", signed(map[string]any{
+		"user_id": userID, "_uid": a.s.UserID, "_uuid": a.s.UUID, "device_id": a.s.AndroidID, "radio_type": "wifi-none",
+	}))
+	if err != nil {
+		return "", err
+	}
+	st := obj(res["friendship_status"])
+	switch {
+	case igYes(st["following"]):
+		return "following", nil
+	case igYes(st["outgoing_request"]):
+		return "requested", nil
+	}
+	return "", nil
+}
+
+// IgArchive lists the days of the own story archive, newest first: [{"id","ts"}].
+func IgArchive(acc string) (string, error) {
+	a := igEnsure(acc)
+	res, err := a.ask("GET", "archive/reel/day_shells/?"+url.Values{
+		"include_suggested_highlights": {"false"}, "is_in_archive_home": {"true"}, "include_cover": {"0"},
+		"timezone_offset": {strconv.Itoa(func() int { _, o := time.Now().Zone(); return o }())},
+	}.Encode(), nil)
+	if err != nil {
+		return "", err
+	}
+	type day struct {
+		ID string `json:"id"`
+		TS int64  `json:"ts"`
+	}
+	out := []day{}
+	for _, x := range arr(res["items"]) {
+		if m := obj(x); str(m["id"]) != "" {
+			out = append(out, day{str(m["id"]), num(m["timestamp"]) * 1000})
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].TS > out[j].TS })
+	b, err := json.Marshal(out)
+	return string(b), err
+}
+
+// IgReels reads the stories of several reels at once (ids with commas between), newest first.
+func IgReels(acc, ids string) (string, error) {
+	a := igEnsure(acc)
+	res, err := a.ask("GET", "feed/reels_media/?"+url.Values{"reel_ids": strings.Split(ids, ",")}.Encode(), nil)
+	if err != nil {
+		return "", err
+	}
+	out := []igStoryItem{}
+	for _, r := range obj(res["reels"]) {
+		out = append(out, igStoryItems(arr(obj(r)["items"]))...)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].TS > out[j].TS })
+	b, err := json.Marshal(out)
+	return string(b), err
+}
+
+// IgHighlightSave makes a highlight of stories (full media ids with commas between), or, with an id, renames it and adds them.
+func IgHighlightSave(acc, id, title, media string) error {
+	a := igEnsure(acc)
+	list := []string{}
+	for _, m := range strings.Split(media, ",") {
+		if m != "" {
+			list = append(list, m)
+		}
+	}
+	ids, _ := json.Marshal(list)
+	v := map[string]any{"source": "self_profile", "_uid": a.s.UserID, "_uuid": a.s.UUID, "title": title}
+	path := "highlights/create_reel/"
+	if id != "" {
+		path = "highlights/" + url.PathEscape(id) + "/edit_reel/"
+		v["added_media_ids"] = string(ids)
+		v["removed_media_ids"] = "[]"
+	} else {
+		if len(list) == 0 {
+			return fmt.Errorf("instagram: no story chosen")
+		}
+		cover, _ := json.Marshal(map[string]string{"media_id": list[0]})
+		v["creation_id"] = strconv.FormatInt(time.Now().Unix(), 10)
+		v["cover"] = string(cover)
+		v["media_ids"] = string(ids)
+	}
+	_, err := a.ask("POST", path, signed(v))
+	return err
+}
+
+// IgHighlightDelete takes a highlight off the profile; its stories stay in the archive.
+func IgHighlightDelete(acc, id string) error {
+	a := igEnsure(acc)
+	_, err := a.ask("POST", "highlights/"+url.PathEscape(id)+"/delete_reel/", signed(map[string]any{"_uid": a.s.UserID, "_uuid": a.s.UUID}))
+	return err
 }
