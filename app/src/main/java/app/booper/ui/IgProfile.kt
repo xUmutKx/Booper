@@ -255,7 +255,7 @@ fun IgProfileScreen(accId: String, user: String) {
 /** Followers or followed people: those you follow too come first, and there is a search over them. */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-private fun FollowSheet(accId: String, userId: String, kind: String, close: () -> Unit) {
+internal fun FollowSheet(accId: String, userId: String, kind: String, close: () -> Unit) {
     val all = remember(kind) { mutableStateListOf<IgPerson>() }
     var found by remember(kind) { mutableStateOf<List<IgPerson>?>(null) }
     var typed by remember(kind) { mutableStateOf("") }
@@ -280,7 +280,8 @@ private fun FollowSheet(accId: String, userId: String, kind: String, close: () -
     }
     LaunchedEffect(typed) {
         val q = typed.trim()
-        if (q.isEmpty()) { found = null; return@LaunchedEffect }
+        // Instagram has no search over the likes: what is here is looked through
+        if (q.isEmpty() || kind == "likers") { found = null; return@LaunchedEffect }
         delay(400)
         runCatching { ask("", q).first }.onSuccess { found = it }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; err = it.message ?: "Instagram" }
     }
@@ -289,7 +290,7 @@ private fun FollowSheet(accId: String, userId: String, kind: String, close: () -
         // what is already here answers at once, Instagram's own search adds the ones further down
         val shown = (if (q.isEmpty()) all.toList() else (all.filter { it.user.contains(q, true) || it.name.contains(q, true) } + found.orEmpty()).distinctBy { it.id }).sortedByDescending { it.following }
         Column(Modifier.fillMaxWidth().height((androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.8f).dp)) {
-            Text(when (kind) { "followers" -> L("Followers"); "known" -> L("Followers in common"); else -> L("Following") }, Modifier.padding(horizontal = 16.dp), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            Text(when (kind) { "followers" -> L("Followers"); "known" -> L("Followers in common"); "likers" -> L("Liked by"); else -> L("Following") }, Modifier.padding(horizontal = 16.dp), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
             androidx.compose.material3.OutlinedTextField(typed, { typed = it }, Modifier.fillMaxWidth().padding(12.dp), singleLine = true, shape = CircleShape, placeholder = { Text(L("Search")) }, leadingIcon = { Icon(Icons.Outlined.Search, null) })
             if (err.isNotBlank()) Text(err, Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.error)
             LazyColumn(Modifier.fillMaxSize()) {

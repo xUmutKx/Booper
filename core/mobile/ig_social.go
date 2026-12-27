@@ -111,10 +111,10 @@ func IgHighlight(acc, id string) (string, error) {
 	return string(b), err
 }
 
-// IgFollows is one page of somebody's followers or of those they follow (kind "followers" or "following"), each
+// IgFollows is one page of somebody's followers or of those they follow (kind "followers" or "following"), or who liked the post userID (kind "likers"), each
 // marked with whether the signed-in account follows them too: {"next":"..","people":[..]}.
 func IgFollows(acc, userID, kind, maxID, query string) (string, error) {
-	if kind != "followers" && kind != "following" {
+	if kind != "followers" && kind != "following" && kind != "likers" {
 		return "", fmt.Errorf("instagram: unknown list")
 	}
 	a := igEnsure(acc)
@@ -125,7 +125,11 @@ func IgFollows(acc, userID, kind, maxID, query string) (string, error) {
 	if query != "" {
 		q.Set("query", query)
 	}
-	res, err := a.ask("GET", "friendships/"+url.PathEscape(userID)+"/"+kind+"/?"+q.Encode(), nil)
+	path := "friendships/" + url.PathEscape(userID) + "/" + kind + "/?" + q.Encode()
+	if kind == "likers" {
+		path = "media/" + url.PathEscape(userID) + "/likers/"
+	}
+	res, err := a.ask("GET", path, nil)
 	if err != nil {
 		return "", err
 	}

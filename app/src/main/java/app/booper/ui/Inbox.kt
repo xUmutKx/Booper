@@ -247,8 +247,10 @@ fun filterChats(space: String, all: List<Chat>, meta: Map<String, ChatMeta>, now
         // what is in the vault is seen in the vault only
         if (x.hidden != (space == HiddenVault.SPACE) || (space == HiddenVault.SPACE && HiddenVault.decoy)) return@filter false
         // a search leaves out Low Priority and the AI chats that are not in the inbox, unless it is told to look everywhere
-        if (searching && space != "lowp" && !searched(c, x)) return@filter false
-        val base = searching || when {
+        // one account's own list holds all of its chats, and a search there stays in it
+        val one = space.startsWith("acc:")
+        if (searching && space != "lowp" && !one && !searched(c, x)) return@filter false
+        val base = (searching && !one) || when {
             space == "inbox" -> (c.key in AiInbox.kept || !AiInbox.away(c.accountId)) && !x.archived && !x.lowPriority && !snoozed && !x.hidden && (Store.account(c.accountId)?.network?.let { n -> app.booper.data.Prefs.v.netMode(n) } ?: 0).let { v -> v == 0 || (v == 1 && !c.group) }
             space == "archive" -> x.archived && !x.lowPriority
             space == "lowp" -> x.lowPriority
@@ -257,7 +259,7 @@ fun filterChats(space: String, all: List<Chat>, meta: Map<String, ChatMeta>, now
             space == "requests" -> (phoneRe.matches(c.title) || c.title.endsWith(" · Request")) && !x.archived && !x.lowPriority
             space == "locked" -> x.locked
             space == "all" -> true
-            space.startsWith("acc:") -> c.accountId == space.drop(4) && !x.archived && !x.lowPriority && !x.hidden
+            space.startsWith("acc:") -> c.accountId == space.drop(4)
             space.startsWith("label:") -> space.drop(6) in x.labels
             else -> true
         }
@@ -377,7 +379,7 @@ fun InboxScreen() {
                 val fr = remember { androidx.compose.ui.focus.FocusRequester() }
                 val kb = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
                 LaunchedEffect(Unit) { fr.requestFocus(); kb?.show() }
-                TextField(Ui.query, { Ui.query = it }, Modifier.weight(1f).focusRequester(fr), placeholder = { Text(L("Search chats")) }, singleLine = true,
+                TextField(Ui.query, { Ui.query = it }, Modifier.weight(1f).focusRequester(fr), placeholder = { Text(if (Ui.space.startsWith("acc:")) L("Search in %s").format(spaceTitle(Ui.space)) else L("Search chats")) }, singleLine = true,
                     colors = TextFieldDefaults.colors(focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent))
                 IconButton({ Ui.searching = false; Ui.query = "" }) { Icon(Icons.Outlined.Close, null) }
             } else {
@@ -387,11 +389,25 @@ fun InboxScreen() {
                     if (corner == "claude") NetBadge(app.booper.data.Network.CLAUDE_WEB, size = 28.dp)
                     else Icon(if (corner == "mail") Icons.Outlined.Mail else if (corner == "feed") Icons.Outlined.DynamicFeed else Icons.Outlined.AutoAwesome, L(barItems.first { it.first == corner }.second), Modifier.size(28.dp))
                 }
-                Row(Modifier.weight(1f).clickable { Nav.push(Screen.Spaces) }, verticalAlignment = Alignment.CenterVertically) {
-                    Text(spaceTitle(Ui.space), fontSize = 27.sp)
-                    Spacer(Modifier.width(4.dp))
-                    Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.size(20.dp))
+                Box(Modifier.weight(1f)) {
+                    var places by remember { mutableStateOf(false) }
+                    Row(Modifier.clip(RoundedCornerShape(14.dp)).clickable { places = true }, verticalAlignment = Alignment.CenterVertically) {
+                        Text(spaceTitle(Ui.space), fontSize = 27.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.width(4.dp))
+                        Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.size(20.dp))
+                    }
+                    // only where chats are: everything else stands behind the last line
+                    DropdownMenu(places, { places = false }, containerColor = Color.Black, shape = RoundedCornerShape(22.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF3A3A3C))) {
+                        @Composable fun place(id: String, name: String, icon: @Composable () -> Unit) = DropdownMenuItem(leadingIcon = icon,
+                            text = { Text(name, fontSize = 17.sp, fontWeight = if (Ui.space == id) FontWeight.Bold else FontWeight.Normal) },
+                            onClick = { places = false; Ui.filter = "all"; Ui.query = ""; Ui.space = id })
+                        place("inbox", L("Inbox")) { Icon(Icons.Outlined.Inbox, null) }
+                        place("archive", L("Archive")) { Icon(Icons.Outlined.Archive, null) }
+                        accounts.filter { it.enabled && it.network !in aiSites && it.network.kind != Kind.AI }.forEach { a -> place("acc:${a.id}", a.name) { NetTile(a.network, 24.dp, a.id) } }
+                        DropdownMenuItem(leadingIcon = { Icon(Icons.Outlined.MoreHoriz, null) }, text = { Text(L("More"), fontSize = 17.sp) }, onClick = { places = false; Nav.push(Screen.Spaces) })
+                    }
                 }
+                if (Ui.space.startsWith("acc:")) IconButton({ Ui.searching = true }) { Icon(Icons.Outlined.Search, L("Search")) }
                 IconButton({ if (accounts.isEmpty()) Nav.push(Screen.Accounts) else Nav.push(Screen.NewChat) }) { Icon(Icons.Outlined.EditNote, L("New chat"), Modifier.size(30.dp)) }
             }
         }
@@ -417,7 +433,10 @@ fun InboxScreen() {
                 androidx.compose.material3.Button({ Nav.push(Screen.Accounts) }, colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
                     contentPadding = PaddingValues(horizontal = 32.dp, vertical = 16.dp)) { Text(L("Add account"), fontSize = 18.sp) }
             }
-        } else LazyColumn(Modifier.weight(1f).vScrollbar(Ui.listState).pointerInput(Unit) {
+        } else {
+            // a list that fits stands still
+            val more by remember { androidx.compose.runtime.derivedStateOf { Ui.listState.canScrollForward || Ui.listState.canScrollBackward } }
+            LazyColumn(Modifier.weight(1f).vScrollbar(Ui.listState).pointerInput(Unit) {
             // a sideways swipe goes a page along: on the empty part of the list, or on the rows when they have no action of their own
             var dx = 0f
             sideways(onStart = { dx = 0f }, onEnd = {
@@ -454,7 +473,7 @@ fun InboxScreen() {
                     }
                 }
             } }
-        }, state = Ui.listState, contentPadding = PaddingValues(bottom = 12.dp)) {
+        }, state = Ui.listState, contentPadding = PaddingValues(bottom = 12.dp), userScrollEnabled = more) {
             if (Ui.space == HiddenVault.SPACE && Ui.query.isBlank()) item { MenuRow(Icons.Outlined.Lock, L("Decoy PIN"), sub = L("A second PIN that opens an empty vault")) { HiddenVault.askDecoy = true } }
             if (pinned.isNotEmpty()) item {
                 val rows = if (s.favRows == 1 || pinned.size <= 4) 1 else 2
@@ -502,11 +521,12 @@ fun InboxScreen() {
                     mixed.add(mixed.indexOfFirst { it is Chat && meta[it.key]?.pinned != true && rank(it) < at }.let { if (it < 0) mixed.size else it }, g) }
                 items(mixed, key = { (it as? Chat)?.key ?: ("lg:" + (it as LocalGroup).id) }) { x -> Box(Modifier.animateItem()) { if (x is Chat) SwipeRow(x, meta[x.key] ?: ChatMeta(), s) else LocalGroupRow(x as LocalGroup) } }
             } else items(rest, key = { it.key }) { c -> Box(Modifier.animateItem()) { SwipeRow(c, meta[c.key] ?: ChatMeta(), s) } }
-            if (Ui.searching && Ui.query.length >= 2 && Ui.space != HiddenVault.SPACE) messageHits(Store.messages.value.filterKeys { k -> Store.chat(k)?.let { searched(it, Store.meta(k)) } ?: !AiInbox.away(k.substringBefore('|')) }, Ui.query) { k -> Ui.searching = false; Ui.query = ""; Nav.openChat(k) }
+            if (Ui.searching && Ui.query.length >= 2 && Ui.space != HiddenVault.SPACE) messageHits(Store.messages.value.filterKeys { k -> if (Ui.space.startsWith("acc:")) k.startsWith(Ui.space.drop(4) + "|") && !Store.meta(k).hidden else Store.chat(k)?.let { searched(it, Store.meta(k)) } ?: !AiInbox.away(k.substringBefore('|')) }, Ui.query) { k -> Ui.searching = false; Ui.query = ""; Nav.openChat(k) }
             if (list.isEmpty()) item {
                 Text(if (Ui.space == "requests") L("Message requests and chats from unknown numbers show up here.") else L("No chats here"),
                     Modifier.fillMaxWidth().padding(40.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+        }
         }
         if (Ui.selected.isNotEmpty()) SelectBar() else BottomBar(Ui.filter != "all")
     }

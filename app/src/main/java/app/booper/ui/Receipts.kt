@@ -51,7 +51,8 @@ private fun told(x: Long): String {
 internal fun ReceiptMenu(msg: Message, chatKey: String, open: Boolean, onClose: () -> Unit) {
     DropdownMenu(open, onClose, shape = RoundedCornerShape(20.dp), containerColor = Color.Black, tonalElevation = 0.dp, border = BorderStroke(1.dp, Color(0xFF3A3A3C))) {
         val net = Store.account(chatKey.substringBefore('|'))?.network
-        if (Store.isCrowd(chatKey) && !chatKey.endsWith("@newsletter") && (net == Network.WHATSAPP || net == Network.SIGNAL || net == Network.TELEGRAM)) People(msg, chatKey) else Whole(msg)
+        if (!msg.out) Others(msg, chatKey)
+        else if (Store.isCrowd(chatKey) && !chatKey.endsWith("@newsletter") && (net == Network.WHATSAPP || net == Network.SIGNAL || net == Network.TELEGRAM)) People(msg, chatKey) else Whole(msg)
     }
 }
 
@@ -75,6 +76,38 @@ private fun Whole(msg: Message) {
     val next = remember(msg.id) { if (r > 0 && d > 0) 0L else Store.messages.value.values.firstOrNull { l -> l.any { it.id == msg.id } }.orEmpty().filter { !it.out && it.ts > msg.ts }.minOfOrNull { it.ts } ?: 0L }
     fun t(x: Long, known: Boolean) = if (x > 0) told(x) else if (known && next > 0) "≤ " + told(next) else if (known) "N/A" else "—"
     Times(t(msg.ts, true), t(d, msg.delivered || msg.seen), t(r, msg.seen))
+}
+
+internal fun othersSeen(chatKey: String) = Store.isCrowd(chatKey) && !chatKey.endsWith("@newsletter") && Store.account(chatKey.substringBefore('|'))?.network.let { it == Network.WHATSAPP || it == Network.SIGNAL }
+
+/**
+ * Who has seen a message somebody else wrote. The network tells that to its writer alone, so this goes by what can be
+ * seen here: whoever wrote something after it had it in front of them. A receipt that does come is taken before that.
+ */
+@Composable
+private fun Others(msg: Message, chatKey: String) {
+    fun plain(n: String) = n.trimStart('~', '@').trim()
+    val list by androidx.compose.runtime.produceState<List<Triple<String, String, Pair<Long, Boolean>>>?>(null, msg.id) {
+        val wrote = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            Store.messages.value[chatKey].orEmpty().filter { !it.out && it.ts > msg.ts && it.sender.isNotBlank() && plain(it.sender) != plain(msg.sender) }.groupBy { plain(it.sender) }.mapValues { (_, l) -> l.minOf { it.ts } }
+        }
+        val told = Native.readers(chatKey, msg.id)?.first.orEmpty().filter { it.read > 0 && plain(it.name) != plain(msg.sender) }
+        value = (told.map { Triple(it.id, it.name, it.read to true) } + wrote.filterKeys { n -> told.none { plain(it.name) == n } }.map { (n, at) -> Triple(n, app.booper.engine.Contacts.name(n), at to false) }).sortedByDescending { it.third.first }
+    }
+    val l = list ?: return
+    Column(Modifier.width(290.dp)) {
+        Text(if (l.isEmpty()) L("Nobody is known to have seen it yet") else L("Seen by at least %d").format(l.size), Modifier.padding(horizontal = 16.dp, vertical = 6.dp), fontSize = 14.sp, color = Color.White)
+        l.take(150).forEach { (id, name, at) ->
+            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                MemberFace(chatKey.substringBefore('|'), id, name, 36, Color.White.copy(alpha = 0.5f)); Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(name, fontSize = 15.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(L("Read at") + " " + (if (at.second) "" else "≤ ") + told(at.first), fontSize = 12.sp, color = Faint, maxLines = 1)
+                }
+            }
+        }
+        Text(L("Who has read a message is told only to its writer. These people wrote something after it."), Modifier.padding(horizontal = 16.dp, vertical = 6.dp), fontSize = 12.sp, lineHeight = 16.sp, color = Faint)
+    }
 }
 
 /** Everybody in the group; a tap on one of them tells their times. */

@@ -249,7 +249,7 @@ internal object Lemmy {
                 val l = kotlinx.coroutines.coroutineScope { local.map { c -> async(Dispatchers.IO) { runCatching { posts(call("GET", "post/list?limit=20&sort=$order&show_nsfw=$nsfw&type_=All&page=$nr&community_name=" + enc(c.substring(2))).optJSONArray("posts")) } } }.map { it.await() } }
                 if (l.isNotEmpty() && l.all { it.isFailure }) throw l[0].exceptionOrNull()!!
                 val all = l.map { it.getOrDefault(emptyList()) }
-                val mixed = if (order == "New") all.flatten().sortedByDescending { it.ts } else (0 until (all.maxOfOrNull { it.size } ?: 0)).flatMap { i -> all.mapNotNull { it.getOrNull(i) } }
+                val mixed = if (order == "New") all.flatten().sortedByDescending { it.ts } else if (order == "Old") all.flatten().sortedBy { it.ts } else (0 until (all.maxOfOrNull { it.size } ?: 0)).flatMap { i -> all.mapNotNull { it.getOrNull(i) } }
                 mixed to if (mixed.isEmpty()) "" else "${nr + 1}"
             }
             inside.isNotEmpty() -> {

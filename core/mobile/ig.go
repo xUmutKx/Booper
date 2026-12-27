@@ -1153,6 +1153,10 @@ func igPostOf(m map[string]any) (igPost, bool) {
 	if p.ID == "" {
 		p.ID = str(m["id"])
 	}
+	// a post whose owner hides the count comes with a made-up 3: -1 stands for "not told"
+	if p.Likes <= 3 && (igYes(m["like_and_view_counts_disabled"]) || (p.Likes == 3 && (num(m["comment_count"]) > 20 || num(m["play_count"]) > 1000 || num(m["ig_play_count"]) > 1000))) {
+		p.Likes = -1
+	}
 	p.Liked = igYes(m["has_liked"])
 	if fs := obj(u["friendship_status"]); fs != nil && fs["following"] != nil {
 		p.Suggest = !igYes(fs["following"])

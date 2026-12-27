@@ -1586,12 +1586,15 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
                 Box {
                     // over a moving background the time stands on a dark patch, or it is lost against the light
                     val lively = app.booper.data.Prefs.s.collectAsState().value.bgAnim != 0
-                    Row((if (msg.out) Modifier.clip(RoundedCornerShape(10.dp)).clickable { info = true }.padding(vertical = 3.dp) else Modifier)
+                    // in a group the messages of the others tell as well who is known to have seen them; the ticks look the other way
+                    val theirs = !msg.out && msg.sender.isNotBlank() && remember(chatKey) { othersSeen(chatKey) }
+                    Row((if (msg.out || theirs) Modifier.clip(RoundedCornerShape(10.dp)).clickable { info = true }.padding(vertical = 3.dp) else Modifier)
                         .let { if (lively) it.background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(10.dp)).padding(horizontal = 6.dp) else it }, verticalAlignment = Alignment.CenterVertically) {
+                        if (theirs) { Box(Modifier.graphicsLayer { scaleX = -1f }) { Ticks(true, Color(0xFF6B6B70)) }; Spacer(Modifier.width(4.dp)) }
                         if (lastOfRun) Text(msg.time, fontSize = 11.sp, color = if (lively) Color(0xFFD5D5D8) else MaterialTheme.colorScheme.onSurfaceVariant)
                         if (msg.out) Ticks(msg.seen || msg.delivered, if (msg.seen) Color.White else Color(0xFF6B6B70))
                     }
-                    if (msg.out) ReceiptMenu(msg, chatKey, info) { info = false }
+                    if (msg.out || theirs) ReceiptMenu(msg, chatKey, info) { info = false }
                 }
             }
         }

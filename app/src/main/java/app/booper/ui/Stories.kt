@@ -325,6 +325,7 @@ fun StoryViewer(all: List<StoryGroup>, start: Int, onClose: () -> Unit) {
                                 }
                             }) { Icon(if (liked) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder, L("Like"), tint = if (liked) Color(0xFFFF3B5C) else Color.White) }
                         }
+                        if (vsrc != null) VolumeButton()
                         if (md != null) IconButton({
                             scope.launch { Toast.makeText(ctx, if (saveItem(ctx, GalleryItem(md.src, isVideo))) L("Saved to gallery") else L("Could not save"), Toast.LENGTH_SHORT).show() }
                         }) { Icon(Icons.Outlined.Download, L("Save"), tint = Color.White) }

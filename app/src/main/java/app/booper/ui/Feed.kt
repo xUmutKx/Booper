@@ -195,7 +195,9 @@ internal fun SocialSheet(close: () -> Unit, open: () -> Unit) {
                 SocialLine(if (accounts.any { it.enabled && it.network == Network.REDDIT }) has(Network.REDDIT, "rd") else page("rs")) {
                     if (accounts.any { it.enabled && it.network == Network.REDDIT }) Net(Network.REDDIT, "rd") else Open("rs", "Reddit", emptyList(), emptyList()) { add(Network.REDDIT, "rd") } },
                 SocialLine(has(Network.DISCORD, "dc")) { Net(Network.DISCORD, "dc") },
-                SocialLine(has(Network.TIKTOK, "tt")) { if (rsp().getBoolean("socialTiktok", false)) Net(Network.TIKTOK, "tt") },
+                SocialLine(has(Network.TIKTOK, "tt") && rsp().getBoolean("socialTiktok", false)) {
+                    if (rsp().getBoolean("socialTiktok", false) && accounts.any { it.enabled && it.network == Network.TIKTOK }) Net(Network.TIKTOK, "tt")
+                    else Line({ NetBadge(Network.TIKTOK, size = 34.dp) }, "TikTok", emptyList(), tap = { rsp().edit().putBoolean("socialTiktok", true).apply(); if (accounts.any { it.enabled && it.network == Network.TIKTOK }) show("tt") else add(Network.TIKTOK, "tt") }, note = L("Off; a tap adds it"), plus = null) },
                 SocialLine(Lemmy.shown) { Line({ Mark(app.booper.R.drawable.ic_net_lemmy) }, "Lemmy", Lemmy.accounts.map { a -> Triple(a.user, a.user == Lemmy.user, { if (a.stale) form = "lemmy" else { Lemmy.use(a.user); Lemmy.shown = true; show("lm") } }) },
                     if (Lemmy.shown) listOf(L("Remove from Social") to { Lemmy.shown = false }) else emptyList(), { if (Lemmy.shown) show("lm") else ask = Triple("Lemmy", { form = "lemmy" }, { Lemmy.shown = true; show("lm") }) }, Lemmy.guest) { form = "lemmy" } },
                 SocialLine(page("bs")) { Open("bs", "Bluesky", Bsky.accounts.map { a -> Triple(a.name, a.did == Bsky.me?.did, { sheetScope.launch { Bsky.use(a); put("bs") }; Unit }) }, siteUsers("bs").map { (n, out) -> (L("Sign out") + ": " + n) to out }) { form = "bs" } },
@@ -602,8 +604,10 @@ private suspend fun savePost(p: FeedPost, on: Boolean): Boolean =
 /** Reddit has no such order: the newest are read to the end of what it hands out (about a thousand) and turned round. */
 private suspend fun redditOldest(query: String): Pair<List<FeedPost>, String> {
     val all = LinkedHashMap<String, FeedPost>(); var at = ""
-    for (i in 0 until 40) {
-        val (l, next) = redditListed(at, "new", query, false, null)
+    // the home page is asked from many subreddits at once: a few rounds of it are enough
+    val home = if (query.isBlank()) HomeFeed() else null
+    for (i in 0 until if (home != null) 8 else 40) {
+        val (l, next) = redditListed(at, "new", query, false, home)
         val had = all.size
         l.forEach { all[it.id] = it }
         if (next.isBlank() || next == at || all.size == had) break
@@ -1176,7 +1180,9 @@ fun FeedScreen() {
         if (bar) SubBar(asked, posts.firstOrNull { it.user.equals(asked, true) }?.joined ?: (subName in keptSubs()), seek, { seek = it; if (it.isBlank()) words = "" }, { if (inside) words = it else if (it.isNotBlank()) { typed = it; query = it } },
             { typed = ""; query = ""; searching = true }, { typed = ""; query = ""; searching = false }, { settings = true })
         else Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
+            // moved sideways only when there is more than fits
+            val along = rememberScrollState()
+            Row(Modifier.weight(1f).horizontalScroll(along, enabled = along.maxValue in 1 until Int.MAX_VALUE)) {
             pages.forEach { (k, n) ->
                 Box(Modifier.padding(end = 6.dp).size(44.dp).clip(CircleShape)
                     // held: the whole page gets a lock, or loses it
@@ -1221,17 +1227,6 @@ fun FeedScreen() {
             }
             SwitchRow(Icons.Outlined.VisibilityOff, L("Don't show seen posts again"), null, s.feedHideSeen) { v -> app.booper.data.Prefs.update { it.copy(feedHideSeen = v) }; cache.hiddenSeen.value = if (v) SeenPosts.all() else emptySet() }
             if (board) {
-                Header(if (src == "lm") L("Order") else L("Reddit order"))
-                Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("best" to "Best", "hot" to "Hot", "new" to "New", "top" to "Top", "rising" to "Rising").forEach { (k, name) ->
-                        FilterChip(sort == k, { sort = k; rsp().edit().putString("redditSort", k).apply() }, { Text(name) }, colors = orange)
-                    }
-                }
-                if (sort == "top") Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("" to L("Automatic"), "day" to L("Today"), "week" to L("This week"), "month" to L("This month"), "year" to L("This year"), "all" to L("All time")).forEach { (k, name) ->
-                        FilterChip(top == k, { rsp().edit().putString("feedTop", k).apply(); top = k }, { Text(name) }, colors = orange)
-                    }
-                }
                 MenuRow(Icons.Outlined.Block, L("Reddit filter"), sub = L("Blocked words and people; opens with your lock")) { settings = false; Nav.auth(L("Reddit filter")) { Nav.push(Screen.RedditFilter) } }
             }
             if (src == "lm") {
@@ -1328,11 +1323,6 @@ fun FeedScreen() {
         }
         // pinned people stand in front
         val shown = posts.filter { visible(it) }.let { l -> if (query.isBlank()) l.sortedByDescending { isPinnedPerson(it.user) } else l }
-        // whose posts, and in which order: a tap each
-        if (src == "lm" && query.isBlank() && !searching) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            listOf("Subscribed" to L("My communities"), "All" to L("Everything"), "Local" to L("Only this server")).forEach { (k, n) -> if (k != "Subscribed" || Lemmy.on || Lemmy.local.isNotEmpty()) LowChip(Lemmy.view == k, { Lemmy.view = k }) { Text(n, color = Color.White, fontSize = 13.sp) } }
-            LowChip(Lemmy.adult, { val v = !Lemmy.adult; Lemmy.adult = v; revealed.clear(); scope.launch { Lemmy.tellAdult(v) } }) { Text("NSFW", color = Color.White, fontSize = 13.sp) }
-        }
         if (bar) SubTools(asked, inside, posts, subSort, { subSort = it; rsp().edit().putString("subOrder:$subName", it).apply() }, flairOn) { flairOn = it }
         androidx.compose.material3.pulltorefresh.PullToRefreshBox(refreshing, { refreshing = true; scope.launch { load(true) } }, Modifier.weight(1f)) {
         LazyColumn(Modifier.fillMaxSize(), state = state) {
@@ -1395,24 +1385,28 @@ internal fun Amoled(content: @Composable () -> Unit) {
 
 private val spans = listOf("all" to "All time", "year" to "This year", "month" to "This month", "week" to "This week", "day" to "Today")
 
-/** The order of the whole page, in one row at its top; with "Top" stands over which time. */
+/** One chosen thing on a chip; a tap opens the others below it. */
+@Composable
+private fun FoldChip(now: String, all: List<Pair<String, String>>, off: String = "", pick: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        LowChip(false, { open = true }) {
+            Text(all.firstOrNull { it.first == now }?.second?.let { L(it) } ?: off, color = Color.White, fontSize = 13.sp)
+            Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.size(16.dp), tint = Color.White)
+        }
+        androidx.compose.material3.DropdownMenu(open, { open = false }, containerColor = Color.Black, border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.25f))) {
+            all.forEach { (k, n) -> DropdownMenuItem({ Text(L(n), color = if (k == now) Color(0xFFFF4500) else Color.White) }, { open = false; pick(k) }) }
+        }
+    }
+}
+private val orders = listOf("best" to "Best", "hot" to "Hot", "new" to "New", "top" to "Top", "rising" to "Rising", "old" to "Oldest")
+
+/** The order of the whole page, at its top: which one, and over which time. A time belongs to "Top" and chooses it. */
 @Composable
 private fun FeedOrder(order: String, span: String, pickOrder: (String) -> Unit, pickSpan: (String) -> Unit) {
-    var times by remember { mutableStateOf(false) }
-    val all = listOf("" to "Automatic", "day" to "Today", "week" to "This week", "month" to "This month", "year" to "This year", "all" to "All time")
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        listOf("best" to "Best", "hot" to "Hot", "new" to "New", "top" to "Top", "rising" to "Rising").forEach { (k, n) ->
-            LowChip(order == k, { pickOrder(k) }) { Text(n, color = Color.White, fontSize = 13.sp) }
-            if (k == "top" && order == "top") Box {
-                LowChip(false, { times = true }) {
-                    Text(L(all.firstOrNull { it.first == span }?.second ?: "Automatic"), color = Color.White, fontSize = 13.sp)
-                    Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.size(16.dp), tint = Color.White)
-                }
-                androidx.compose.material3.DropdownMenu(times, { times = false }, containerColor = Color.Black, border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.25f))) {
-                    all.forEach { (s, name) -> DropdownMenuItem({ Text(L(name), color = if (s == span) Color(0xFFFF4500) else Color.White) }, { times = false; pickSpan(s) }) }
-                }
-            }
-        }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        FoldChip(order, orders, pick = pickOrder)
+        FoldChip(if (order == "top") span else "-", listOf("" to "Automatic") + spans.asReversed(), L("Time span")) { pickSpan(it); if (order != "top") pickOrder("top") }
     }
 }
 
@@ -1430,20 +1424,11 @@ private fun SubTools(sub: String, sorts: Boolean, posts: List<FeedPost>, order: 
             l.forEach { o -> flairMarks(o.optJSONArray("richtext"), o.optString("background_color")).let { if (it.isNotBlank()) marks[o.optString("text").trim()] = it } }; add(l.map { it.optString("text").trim() }) } }
     }
     LaunchedEffect(sub, posts.size) { posts.filter { it.user.equals(sub, true) }.let { l -> l.forEach { if (it.marks.isNotBlank()) marks[it.flair.trim()] = it.marks }; add(l.map { it.flair.trim() }) } }
-    var times by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         val now = order.substringBefore(':'); val span = order.substringAfter(':', "all")
         if (sorts) {
-            Box {
-                LowChip(now == "top", { if (now == "top") times = true else pickOrder("top:all") }) {
-                    Text(if (now == "top") "Top · " + L(spans.firstOrNull { it.first == span }?.second ?: "All time") else "Top", color = Color.White, fontSize = 13.sp)
-                    if (now == "top") Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.size(16.dp), tint = Color.White)
-                }
-                androidx.compose.material3.DropdownMenu(times, { times = false }, containerColor = Color.Black, border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.25f))) {
-                    spans.forEach { (k, n) -> DropdownMenuItem({ Text(L(n), color = if (k == span) Color(0xFFFF4500) else Color.White) }, { times = false; pickOrder("top:$k") }) }
-                }
-            }
-            listOf("hot" to "Hot", "new" to "New", "old" to L("Oldest"), "best" to "Best").forEach { (k, n) -> LowChip(now == k, { pickOrder(k) }) { Text(n, color = Color.White, fontSize = 13.sp) } }
+            FoldChip(now, orders.filter { it.first != "rising" }) { pickOrder(if (it == "top") "top:all" else it) }
+            FoldChip(if (now == "top") span else "-", spans.asReversed(), L("Time span")) { pickOrder("top:$it") }
         }
         // the chosen one stands in front, wherever it was chosen
         (listOf(flair).filter { it.isNotBlank() } + flairs.filter { it != flair }).forEach { x ->
@@ -1622,7 +1607,10 @@ internal fun PostCard(p: FeedPost, covered: Boolean, reveal: () -> Unit, openSub
         if (p.media.size > 1) Text("${pager.currentPage + 1}/${p.media.size}", Modifier.align(Alignment.TopEnd).padding(10.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 10.dp, vertical = 3.dp), color = Color.White, fontSize = 12.sp)
         }
         Row(Modifier.padding(horizontal = 12.dp).height(40.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (p.net == Network.INSTAGRAM && p.likes != 0L) Text(p.likes.toString() + " likes", Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold) else Box(Modifier.weight(1f))
+            // below zero: the person hides how many there are, only some of the people are told
+            var likers by remember(p.id) { mutableStateOf(false) }
+            if (p.net == Network.INSTAGRAM && p.likes != 0L) Box(Modifier.weight(1f)) { Text(if (p.likes < 0) L("Liked by…") else "%,d ".format(p.likes) + L("likes"), Modifier.clip(CircleShape).clickable { likers = true }.padding(vertical = 8.dp, horizontal = 2.dp), fontSize = 14.sp, fontWeight = FontWeight.SemiBold) } else Box(Modifier.weight(1f))
+            if (likers) igAcc()?.let { acc -> FollowSheet(acc, p.id, "likers") { likers = false } }
             val m = p.media.getOrNull(pager.currentPage)
             if (p.net == Network.INSTAGRAM) {
                 val liked = igLiked[p.id] == true

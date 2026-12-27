@@ -231,9 +231,50 @@ private class TtSource(private val l: TtLoad) : android.media.MediaDataSource() 
     override fun close() { closed = true; synchronized(l.lock) { l.lock.notifyAll() }; synchronized(this) { runCatching { f?.close() }; f = null } }
 }
 
+/** Reddit keeps the sound of a video in a file of its own; the address in a post names only the silent picture. */
+private fun redditClip(url: String): String? = Regex("https://v\\.redd\\.it/([a-z0-9]+)/(?:DASH|CMAF)_\\d+").find(url)?.groupValues?.get(1)
+/** The list that holds both, for playing at once. */
+private fun withSound(url: String): String = redditClip(url)?.let { "https://v.redd.it/$it/HLSPlaylist.m3u8" } ?: url
+private fun redditFile(url: String) = File(Engine.mediaDir(), Engine.hash("$url+sound") + ".mp4")
+/** Picture and sound put together into one file, for keeping and sharing. */
+private fun redditWhole(url: String): File? {
+    val out = redditFile(url); if (out.exists()) return out
+    val base = "https://v.redd.it/" + (redditClip(url) ?: return null) + "/"
+    fun get(u: String, f: File): Boolean = runCatching {
+        val cn = URL(u).openConnection() as HttpURLConnection; cn.connectTimeout = 10_000; cn.readTimeout = 20_000
+        cn.responseCode == 200 && cn.inputStream.use { i -> f.outputStream().use { i.copyTo(it) } } > 0
+    }.getOrDefault(false)
+    val tag = System.nanoTime().toString()
+    val pic = File(out.path + ".$tag.v"); val snd = File(out.path + ".$tag.a"); val tmp = File(out.path + ".$tag.part")
+    try {
+        if (!get(url, pic)) return null
+        // none of them there: a video that never had a sound
+        val loud = listOf("CMAF_AUDIO_128.mp4", "DASH_AUDIO_128.mp4", "CMAF_AUDIO_64.mp4", "DASH_AUDIO_64.mp4", "DASH_audio.mp4", "audio").any { get(base + it, snd) }
+        if (!loud) { pic.renameTo(out); return out.takeIf { it.exists() } }
+        val mux = android.media.MediaMuxer(tmp.path, android.media.MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        val parts = listOf(pic to "video/", snd to "audio/").map { (f, kind) ->
+            val x = android.media.MediaExtractor().apply { setDataSource(f.path) }
+            val n = (0 until x.trackCount).first { x.getTrackFormat(it).getString(android.media.MediaFormat.KEY_MIME).orEmpty().startsWith(kind) }
+            x.selectTrack(n); x to mux.addTrack(x.getTrackFormat(n))
+        }
+        mux.start()
+        val buf = java.nio.ByteBuffer.allocate(4 * 1024 * 1024); val info = android.media.MediaCodec.BufferInfo()
+        for ((x, to) in parts) {
+            while (true) {
+                val n = x.readSampleData(buf, 0); if (n < 0) break
+                info.set(0, n, x.sampleTime, if (x.sampleFlags and android.media.MediaExtractor.SAMPLE_FLAG_SYNC != 0) android.media.MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
+                mux.writeSampleData(to, buf, info); x.advance()
+            }
+            x.release()
+        }
+        mux.stop(); mux.release(); tmp.renameTo(out)
+        return out.takeIf { it.exists() }
+    } finally { pic.delete(); snd.delete(); tmp.delete() }
+}
+
 /** Videos already fetched ahead of time, and the ones being fetched right now. */
 private val fetching: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet<String>())
-private fun fetchedVideo(url: String): File? = if (url.startsWith("http")) File(Engine.mediaDir(), Engine.hash(url) + ".mp4").takeIf { it.exists() } else null
+private fun fetchedVideo(url: String): File? = if (redditClip(url) != null) redditFile(url).takeIf { it.exists() } else if (url.startsWith("http")) File(Engine.mediaDir(), Engine.hash(url) + ".mp4").takeIf { it.exists() } else null
 
 /** Gets the next videos and pictures ready while the current one is on screen. */
 private suspend fun preload(ctx: Context, items: List<GalleryItem>, from: Int) {
@@ -285,7 +326,7 @@ private fun tiktokDirect(id: String, agent: String, signIn: String = ""): TT? = 
 private fun ttStage(playing: Boolean, speed: Float) = """(function(){var v=document.querySelector('video');if(!v)return '';
 v.style.cssText='position:fixed;left:0;top:0;width:100vw;height:100vh;object-fit:contain;background:#000;z-index:2147483647';
 var p=v.parentElement;while(p){p.style.transform='none';p.style.filter='none';p.style.zIndex='2147483647';p=p.parentElement;}
-v.muted=false;v.loop=true;v.playbackRate=$speed;if($playing){v.play().catch(function(){})}else{v.pause()};return 'ok'})()"""
+v.muted=${Volume.now == 0f};v.volume=${Volume.now};v.loop=true;v.playbackRate=$speed;if($playing){v.play().catch(function(){})}else{v.pause()};return 'ok'})()"""
 
 /** The real video page in a hidden WebView: a browser gets the file where a plain request is refused. */
 @android.annotation.SuppressLint("SetJavaScriptEnabled")
@@ -344,7 +385,7 @@ fun VideoPlayer(url: String, headers: Map<String, String>, playing: Boolean, spe
                                 p.setSurface(Surface(st))
                                 if (source != null) p.setDataSource(source().also { feed = it }) else if (url.startsWith("http")) p.setDataSource(c, Uri.parse(url), headers) else p.setDataSource(url)
                                 p.setOnVideoSizeChangedListener { _, vw, vh -> if (vw > 0 && vh > 0) ratio = vw.toFloat() / vh }
-                                p.setOnPreparedListener { state.dur = it.duration.coerceAtLeast(0); ready = true }
+                                p.setOnPreparedListener { runCatching { it.setVolume(Volume.now, Volume.now) }; state.dur = it.duration.coerceAtLeast(0); ready = true }
                                 p.setOnCompletionListener { end() }
                                 p.setOnErrorListener { _, _, _ -> fail(); true }
                                 p.prepareAsync()
@@ -359,6 +400,8 @@ fun VideoPlayer(url: String, headers: Map<String, String>, playing: Boolean, spe
         }
         if (!ready) CircularProgressIndicator(color = Color.White)
     }
+    val loud = Volume.now
+    LaunchedEffect(ready, loud) { if (ready) runCatching { state.player?.setVolume(loud, loud) } }
     LaunchedEffect(ready, playing, speed) {
         if (!ready) return@LaunchedEffect
         val p = state.player ?: return@LaunchedEffect
@@ -433,7 +476,8 @@ fun GalleryScreen(items: List<GalleryItem>, start: Int) {
                         var tries by remember(url) { mutableStateOf(0) }
                         var dead by remember(url) { mutableStateOf(false) }
                         if (current && url != null && !dead) androidx.compose.runtime.key(tries) {
-                            VideoPlayer(url, emptyMap(), !paused, if (fast) 2f else 1f, video, zm,
+                            // where the list with the sound does not play, the picture alone is better than nothing
+                            VideoPlayer(if (tries == 0) withSound(url) else url, emptyMap(), !paused, if (fast) 2f else 1f, video, zm,
                                 onError = { if (tries < 2) tries++ else dead = true }, onEnd = { video.seek(0); paused = true; controls = true })
                         }
                         else if (current && dead) LoadFailed(L("Could not play video")) { tries = 0; dead = false }
@@ -460,6 +504,7 @@ fun GalleryScreen(items: List<GalleryItem>, start: Int) {
                     IconButton({ comments = true }, round) { Icon(Icons.Outlined.ModeComment, L("Comments"), tint = Color.White) }
                     Spacer(Modifier.size(8.dp))
                 }
+                if (item.video) { VolumeButton(round); Spacer(Modifier.size(8.dp)) }
                 IconButton({ sharing = true }, round) { Icon(Icons.Outlined.Share, L("Share"), tint = Color.White) }
                 Spacer(Modifier.size(8.dp))
                 IconButton({ scope.launch { downloadMedia(ctx, item) } }, round) { Icon(Icons.Outlined.Download, L("Download"), tint = Color.White) }
@@ -615,6 +660,7 @@ private suspend fun localCopy(src: String, video: Boolean): File? = withContext(
         val from = if (tt != null) (direct?.url?.takeIf { it.isNotBlank() } ?: direct?.images?.firstOrNull())!! else url!!
         // a list of pieces is no file that could be kept
         if (".m3u8" in from) return@runCatching null
+        if (video && redditClip(from) != null) runCatching { redditWhole(from) }.getOrNull()?.let { return@runCatching it }
         val f = File(Engine.mediaDir(), Engine.hash(from) + if (video) ".mp4" else ".jpg")
         if (!f.exists()) {
             val cn = URL(from).openConnection() as HttpURLConnection
