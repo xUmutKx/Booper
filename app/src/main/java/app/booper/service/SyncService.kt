@@ -136,6 +136,21 @@ class SyncService : Service() {
     }
 }
 
+/**
+ * Work begun by a notification's button or an alarm. Android calls an app hung whose receiver is not done within ten seconds,
+ * and a message may need longer: the receiver is let go in time, the phone stays awake until the work itself is done.
+ */
+internal class Held(c: Context, private val pr: BroadcastReceiver.PendingResult) {
+    private val told = java.util.concurrent.atomic.AtomicBoolean()
+    private val lock = c.applicationContext.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "booper:receiver").apply { setReferenceCounted(false); runCatching { acquire(90_000L) } }
+    private val h = android.os.Handler(android.os.Looper.getMainLooper())
+    private val late = Runnable { tell() }
+    init { h.postDelayed(late, 6_000L) }
+    private fun tell() { if (told.compareAndSet(false, true)) runCatching { pr.finish() } }
+    /** The work is done. */
+    fun finish() { h.removeCallbacks(late); tell(); runCatching { if (lock.isHeld) lock.release() } }
+}
+
 class ActionReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
         // swiped away: nothing has to wake up for that
@@ -146,7 +161,7 @@ class ActionReceiver : BroadcastReceiver() {
             REPLY -> {
                 val key = i.getStringExtra("chat") ?: return
                 val text = i.getStringExtra("emoji") ?: RemoteInput.getResultsFromIntent(i)?.getCharSequence("reply")?.toString()?.takeIf { it.isNotBlank() } ?: return
-                val pr = goAsync()
+                val pr = Held(c, goAsync())
                 Engine.sendFromNotification(key, text) { ok ->
                     if (ok) Notifier.answered(key, text) else Notifier.replied(key, L("Not sent") + ": " + text)
                     pr.finish()
@@ -161,7 +176,7 @@ class ActionReceiver : BroadcastReceiver() {
             GIT_REPLY -> {
                 val text = RemoteInput.getResultsFromIntent(i)?.getCharSequence("reply")?.toString()?.takeIf { it.isNotBlank() } ?: return
                 val user = i.getStringExtra("user").orEmpty(); val repo = i.getStringExtra("repo") ?: return; val no = i.getIntExtra("no", 0)
-                val pr = goAsync()
+                val pr = Held(c, goAsync())
                 Thread {
                     val err = try {
                         // written by the account the notification was for, never by another one
@@ -175,13 +190,11 @@ class ActionReceiver : BroadcastReceiver() {
             MAIL_REPLY -> {
                 val uid = i.getLongExtra("uid", 0); val subject = i.getStringExtra("subject").orEmpty()
                 val text = RemoteInput.getResultsFromIntent(i)?.getCharSequence("reply")?.toString()?.takeIf { it.isNotBlank() } ?: return
-                val pr = goAsync()
+                val pr = Held(c, goAsync())
                 Thread {
                     try {
                         val a = MailStore.account(i.getStringExtra("mailAcc").orEmpty()) ?: MailStore.accounts().firstOrNull()
                         if (a != null) runCatching {
-                            // Gmail's page takes longer to open than a receiver may live
-                            if (a.page >= 0) pr.finish()
                             val s = a.open()
                             val b = try { s.connect(); s.body("INBOX", uid).also { s.flag("INBOX", uid, "Seen", true) } } finally { s.close() }
                             a.send(app.booper.engine.splitAddr(b.replyTo).second, "",
@@ -192,10 +205,10 @@ class ActionReceiver : BroadcastReceiver() {
                 }.start()
             }
             MAIL_READ -> {
-                val uid = i.getLongExtra("uid", 0); val pr = goAsync()
+                val uid = i.getLongExtra("uid", 0); val pr = Held(c, goAsync())
                 val a = MailStore.account(i.getStringExtra("mailAcc").orEmpty()) ?: MailStore.accounts().firstOrNull()
                 Notifier.mailGone("i${a?.user}:$uid")
-                if (a == null || a.page >= 0) pr.finish()
+                if (a == null) pr.finish()
                 if (a != null) Thread { try { runCatching {
                     val s = a.open()
                     try { s.connect(); s.flag("INBOX", uid, "Seen", true); if (a.page >= 0) Thread.sleep(2500) } finally { s.close() }
@@ -231,7 +244,7 @@ class BootReceiver : BroadcastReceiver() {
         if (Rest.all) return
         SyncService.start(c); runCatching { Engine.startAll(); app.booper.engine.Streak.tick() }
         // mail is asked for right here: the phone stays awake until the receiver says it is done
-        val pending = goAsync()
+        val pending = Held(c, goAsync())
         Thread { runCatching { kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeoutOrNull(25_000) { app.booper.engine.MailWatch.look(true) } } }; runCatching { pending.finish() } }.start()
     }
 }
