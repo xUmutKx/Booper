@@ -327,6 +327,7 @@ internal fun GitAccounts(close: () -> Unit) {
 @android.annotation.SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun GitSignIn(close: () -> Unit) = androidx.compose.ui.window.Dialog(close, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+    WholeScreen()
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var page by remember { mutableStateOf<android.webkit.WebView?>(null) }

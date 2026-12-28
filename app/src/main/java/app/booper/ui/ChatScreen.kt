@@ -1011,6 +1011,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
         previewAt?.let { start ->
             if (pending.isEmpty()) previewAt = null
             else androidx.compose.ui.window.Dialog({ pending = pending.filter { it.first != camUri }; camFile.delete(); previewAt = null }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+                WholeScreen()
                 val pager = androidx.compose.foundation.pager.rememberPagerState(start.coerceIn(0, pending.size - 1)) { pending.size }
                 Column(Modifier.fillMaxSize().background(Color.Black)) {
                     Row(Modifier.fillMaxWidth().statusBarsPadding().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1046,7 +1047,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                         }
                     }
                     TagList(key, typed) { put(it) }
-                    Row(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 36.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(if (hd) "HD" else "SD", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp,
                             modifier = Modifier.clip(RoundedCornerShape(16.dp)).background(Color(0xFF2A2A2A)).clickable { hd = !hd }.padding(horizontal = 18.dp, vertical = 14.dp))
                         Spacer(Modifier.width(6.dp))

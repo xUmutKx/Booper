@@ -386,6 +386,8 @@ internal fun WholeScreen() {
         val w = (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window ?: return@SideEffect
         w.setLayout(android.view.WindowManager.LayoutParams.MATCH_PARENT, android.view.WindowManager.LayoutParams.MATCH_PARENT)
         androidx.core.view.WindowCompat.setDecorFitsSystemWindows(w, false)
+        // the content makes room for the keyboard itself: left to choose, the system pushes the whole window up as well
+        @Suppress("DEPRECATION") w.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         if (android.os.Build.VERSION.SDK_INT >= 30) w.attributes = w.attributes.apply { fitInsetsTypes = 0; layoutInDisplayCutoutMode = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS }
         @Suppress("DEPRECATION") run { w.statusBarColor = android.graphics.Color.TRANSPARENT; w.navigationBarColor = android.graphics.Color.TRANSPARENT }
         androidx.core.view.WindowCompat.getInsetsController(w, view).let { it.isAppearanceLightStatusBars = false; it.isAppearanceLightNavigationBars = false }
