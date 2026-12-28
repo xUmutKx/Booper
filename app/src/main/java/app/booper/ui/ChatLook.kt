@@ -81,6 +81,9 @@ import kotlinx.coroutines.withContext
 /** A setting of the person, not of one id: it goes to every merged chat. */
 fun editPerson(key: String, f: (ChatMeta) -> ChatMeta) = Store.linked(key).forEach { Store.editMeta(it, f) }
 
+/** The network of a chat by its name. */
+private fun netName(key: String) = Store.account(key.substringBefore('|'))?.network?.title.orEmpty()
+
 /** [ink] on [paper], or black or white where that could not be read. */
 fun readable(ink: Color, paper: Color): Color {
     val a = ink.luminance(); val b = paper.luminance()
@@ -104,21 +107,35 @@ private fun SaveRow(left: String?, onLeft: () -> Unit, onSave: () -> Unit) = Row
 }
 
 @Composable
-fun NickSheet(key: String, current: String, original: String, onDismiss: () -> Unit) {
-    val start = current.ifBlank { original }
+fun NickSheet(key: String, current: String, original: String, forAll: ((String) -> Unit)? = null, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current; val chat = Store.chat(key); val phone = chatPhone(chat)
+    // a group has one name for everyone and may have another one for me; a person has mine here and the one in the phone's contacts
+    var all by remember { mutableStateOf(forAll != null) }
+    val start = if (all) original else current.ifBlank { original }
     var t by remember { mutableStateOf(TextFieldValue(start, TextRange(0, start.length))) }
     val fr = remember { FocusRequester() }
     LaunchedEffect(Unit) { kotlinx.coroutines.delay(250); runCatching { fr.requestFocus() } }
-    fun save() { val n = t.text.trim(); editPerson(key) { it.copy(nick = if (n == original) "" else n) }; onDismiss() }
-    Sheet(L("Nickname"), onDismiss) {
+    fun turn(on: Boolean) { if (on != all) { all = on; if (forAll != null) (if (on) original else current.ifBlank { original }).let { t = TextFieldValue(it, TextRange(it.length)) } } }
+    fun save() { val n = t.text.trim()
+        if (all) { if (n.isEmpty()) return
+            if (forAll != null) { if (n != original || current.isNotBlank()) forAll(n) } else if (chat != null) addToContacts(ctx, chat.copy(title = n))
+            onDismiss(); return }
+        editPerson(key) { it.copy(nick = if (n == original) "" else n) }; onDismiss() }
+    Sheet(L(if (chat?.group == true) "Group name" else "Name"), onDismiss) {
+        if (forAll != null || phone != null) Row(Modifier.padding(bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val far = if (forAll != null) L("For everyone on %s").format(netName(key)) else L("In the phone's contacts")
+            if (forAll != null) Pill(far, all) { turn(true) }
+            Pill(L("Only in Booper"), !all) { turn(false) }
+            if (forAll == null) Pill(far, all) { turn(true) }
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Avatar(Store.chat(key)?.avatarSrc(), t.text.ifBlank { original }, 52.dp, badge = false)
             OutlinedTextField(t, { t = it }, Modifier.weight(1f).padding(start = 14.dp).focusRequester(fr), singleLine = true, shape = RoundedCornerShape(16.dp), placeholder = { Text(original) },
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { save() }),
                 trailingIcon = { if (t.text.isNotEmpty()) IconButton({ t = TextFieldValue("") }) { Icon(Icons.Outlined.Close, L("Clear"), Modifier.size(20.dp)) } })
         }
-        Text(L("Only you see this name. Original: %s").format(original), Modifier.padding(top = 12.dp), fontSize = 13.sp, color = Color(0xFFAAAAAA))
-        SaveRow(if (current.isNotBlank()) L("Use original") else L("Cancel"), { if (current.isNotBlank()) editPerson(key) { it.copy(nick = "") }; onDismiss() }) { save() }
+        Text(if (all && forAll != null) L("All members see this name.") else if (all) L("The phone's contact editor opens with this name; WhatsApp takes it from there.") else L("Only you see this name. Original: %s").format(original), Modifier.padding(top = 12.dp), fontSize = 13.sp, color = Color(0xFFAAAAAA))
+        SaveRow(if (!all && current.isNotBlank()) L("Use original") else L("Cancel"), { if (!all && current.isNotBlank()) editPerson(key) { it.copy(nick = "") }; onDismiss() }) { save() }
     }
 }
 
@@ -135,7 +152,7 @@ fun NoteSheet(key: String, current: String, onDismiss: () -> Unit) {
 
 /** Several photos for one person: one is in use, the others are seen by swiping when the photo is opened. */
 @Composable
-fun PhotosSheet(key: String, groupIcon: (() -> Unit)? = null, face: (() -> Unit)? = null, onDismiss: () -> Unit) {
+fun PhotosSheet(key: String, groupIcon: (() -> Unit)? = null, face: (() -> Unit)? = null, forAll: Boolean = false, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val mv by Engine.mediaVersion.collectAsState()
@@ -155,7 +172,10 @@ fun PhotosSheet(key: String, groupIcon: (() -> Unit)? = null, face: (() -> Unit)
         // chosen just now, so it is the one in use
         scope.launch(Dispatchers.IO) { runCatching { Engine.addPhoto(key, f.readBytes()); f.delete(); Engine.photos(key).lastOrNull()?.let { Engine.usePhoto(key, it) } } }
     }
+    var all by remember(forAll) { mutableStateOf(forAll) }
     Sheet(L("Photos"), onDismiss) {
+        if (forAll) Row(Modifier.padding(bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { Pill(L("For everyone on %s").format(netName(key)), all) { all = true }; Pill(L("Only in Booper"), !all) { all = false } }
+        if (all) GroupPhotoForAll(key) else {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(Modifier.size(84.dp).clip(CircleShape).background(Color(0xFF1C1C1E)).clickable { add.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }, contentAlignment = Alignment.Center) {
                 Icon(Icons.Outlined.Add, L("Add photos"), Modifier.size(28.dp))
@@ -166,10 +186,10 @@ fun PhotosSheet(key: String, groupIcon: (() -> Unit)? = null, face: (() -> Unit)
         Row(Modifier.padding(top = 16.dp)) { Pill(L("Find on the web"), false) { web = true } }
         if (groupIcon != null) Row(Modifier.padding(top = 16.dp)) { Pill(L("Group icon"), false, groupIcon) }
         if (face != null) Row(Modifier.padding(top = 16.dp)) { Pill(L("Set profile picture"), false, face) }
-        if (groupIcon != null) GroupPhotoForAll(key)
         if (chosen.isNotEmpty()) Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (chosen != mine.first()) Pill(L("Use this one"), true) { val x = chosen; pick = ""; scope.launch(Dispatchers.IO) { runCatching { Engine.usePhoto(key, x) } } }
             Pill(L("Remove"), false) { val x = chosen; pick = ""; scope.launch(Dispatchers.IO) { runCatching { Engine.dropPhoto(key, x) } } }
+        }
         }
     }
 }
@@ -187,8 +207,8 @@ private fun GroupPhotoForAll(key: String) {
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { u -> if (u != null) scope.launch { ready = withContext(Dispatchers.IO) { squarePhoto(ctx, u) } } }
     var web by remember { mutableStateOf(false) }
     if (web) WebPhotoPicker(Store.chat(key)?.name().orEmpty(), { web = false }) { f -> web = false; scope.launch { ready = withContext(Dispatchers.IO) { squarePhoto(ctx, android.net.Uri.fromFile(f)).also { f.delete() } } } }
-    Row(Modifier.padding(top = 16.dp)) { Pill(L("Change the group's photo for everyone"), false) { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) } }
-    Row(Modifier.padding(top = 10.dp)) { Pill(L("From the web, for everyone"), false) { web = true } }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Pill(L("Find on the web"), true) { web = true }; Pill(L("From gallery"), false) { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) } }
+    Text(L("All members see this photo. You are asked once more before it changes."), Modifier.padding(top = 14.dp), fontSize = 13.sp, color = Color(0xFFAAAAAA))
     ready?.let { f ->
         androidx.compose.material3.AlertDialog({ if (!busy) ready = null }, containerColor = Color.Black,
             title = { Text(L("Change the group's photo for everyone")) },
@@ -198,6 +218,7 @@ private fun GroupPhotoForAll(key: String) {
                 scope.launch {
                     val done = withContext(Dispatchers.IO) { runCatching {
                         app.booper.engine.Native.groupAction(key, "photo", f.absolutePath)
+                        app.booper.engine.Native.newFace(key)
                         // a picture of my own would hide the new one, so the new one joins mine and goes in front
                         if (Engine.avatarOverride(key) != null) { Engine.addPhoto(key, f.readBytes()); Engine.photos(key).lastOrNull()?.let { Engine.usePhoto(key, it) } }
                     } }

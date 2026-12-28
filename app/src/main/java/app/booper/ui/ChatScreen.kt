@@ -2203,8 +2203,8 @@ fun ChatInfoScreen(key: String, from: Screen.Person? = null) {
         "face" -> FacePicker(key, c?.name().orEmpty(), { dlg = "photos" }) { dlg = "" }
         "look" -> LookSheet(key, m) { dlg = "" }
         "note" -> NoteSheet(key, m.note) { dlg = "" }
-        "photos" -> PhotosSheet(key, if (c?.group == true) ({ dlg = "icon" }) else null, if (c?.group == true) null else ({ dlg = "face" })) { dlg = "" }
-        "nick" -> NickSheet(key, m.nick, c?.title ?: "") { dlg = "" }
+        "photos" -> PhotosSheet(key, if (c?.group == true) ({ dlg = "icon" }) else null, if (c?.group == true) null else ({ dlg = "face" }), forAll = groupOk && canEdit && acc?.network != Network.SIGNAL) { dlg = "" }
+        "nick" -> NickSheet(key, m.nick, c?.title ?: "", if (groupOk && canEdit) ({ n -> gRun("name", n) { Store.setChatField(key) { ch -> ch.copy(title = n) }; editPerson(key) { it.copy(nick = "") }; Toast.makeText(ctx, L("Group name changed"), Toast.LENGTH_SHORT).show(); gVer++ } }) else null) { dlg = "" }
         "info" -> AlertDialog(onDismissRequest = { dlg = "" }, confirmButton = { TextButton({ dlg = "" }) { Text(L("Close")) } }, title = { Text(c?.title ?: "") }, text = {
             Text("${acc?.network?.title} · ${acc?.name}\nID: ${c?.id}\n${L("Messages stored")}: ${Store.messages.value[key]?.size ?: 0}")
         })

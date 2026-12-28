@@ -531,6 +531,8 @@ object Native : Listener {
     fun groupDetails(key: String): String = runCatching { Mobile.groupDetails(key.substringBefore('|'), net(key), chatId(key)) }.getOrDefault("{}")
     /** Group management; returns "ok"/invite link, or throws with the network's error. */
     fun groupAction(key: String, action: String, arg: String = ""): String = Mobile.groupAction(key.substringBefore('|'), net(key), chatId(key), action, arg)
+    /** The picture of a group was changed from here: it is asked for again, the network does not always say so to the one who did it. */
+    fun newFace(key: String) { if (net(key) == "whatsapp") io.launch { kotlinx.coroutines.delay(2500); runCatching { Mobile.refreshPictures(key.substringBefore('|'), net(key), chatId(key)) } } }
     fun leave(key: String) = io.launch { runCatching { Mobile.leaveChat(key.substringBefore('|'), net(key), chatId(key)) } }
     fun deleteMsg(key: String, id: String, remote: Boolean) = io.launch {
         if (remote) runCatching { Mobile.deleteMessage(key.substringBefore('|'), net(key), chatId(key), id) }
