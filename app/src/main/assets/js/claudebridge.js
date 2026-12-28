@@ -1,6 +1,6 @@
 // Lets the app's own Claude screens ask claude.ai with the sign-in of this page. Answers go back as they are.
 (function () {
-  if (window.__booperAsk && window.__booperAsk.ver === 3) return;
+  if (window.__booperAsk && window.__booperAsk.ver === 4) return;
   const running = {};
   const say = (o) => { try { BooperNative.post('claude', JSON.stringify(o)); } catch (e) {} };
   // a large file comes over in pieces: one string with all of it would not get through
@@ -108,9 +108,9 @@
     left: () => { const c = box(); return c && !words(c) ? 'y' : ''; }
   };
   // a file is handed to the app in pieces
-  const file = async (id, path) => {
+  const file = async (id, path, headers, body) => {
     try {
-      const r = await (window.__booperFetch || window.fetch)(path, { credentials: 'include' });
+      const r = await (window.__booperFetch || window.fetch)(path, body ? { method: 'POST', credentials: 'include', headers: Object.assign({ 'content-type': 'application/json' }, headers || {}), body } : { credentials: 'include', headers: headers || {} });
       if (!r.ok) { say({ id, end: 1, status: r.status, body: '' }); return; }
       const u8 = new Uint8Array(await r.arrayBuffer());
       // pieces of whole groups of three bytes, so each decodes by itself
@@ -122,5 +122,5 @@
       say({ id, end: 1, status: r.status, body: '' });
     } catch (e) { say({ id, end: 1, status: 0, body: String(e) }); }
   };
-  window.__booperAsk = { ver: 3, put, file: (id, path) => { file(id, path); }, ask: (...a) => { ask(...a); }, stop: (id) => { if (running[id]) running[id].abort(); } };
+  window.__booperAsk = { ver: 4, put, file: (...a) => { file(...a); }, ask: (...a) => { ask(...a); }, stop: (id) => { if (running[id]) running[id].abort(); } };
 })();

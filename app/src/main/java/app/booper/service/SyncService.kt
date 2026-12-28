@@ -117,9 +117,9 @@ class SyncService : Service() {
         }
         fun start(c: Context) {
             // a live location runs in the service also when background sync is off
-            if ((!Prefs.v.backgroundSync && app.booper.engine.Native.sharing.isEmpty() && !app.booper.engine.AiQueue.busy) || Store.accounts.value.isEmpty() || Rest.noService()) return
+            if ((!Prefs.v.backgroundSync && app.booper.engine.Native.sharing.isEmpty() && !app.booper.engine.AiQueue.busy && !app.booper.engine.ClaudeApp.sendingFiles) || Store.accounts.value.isEmpty() || Rest.noService()) return
             // only while Booper is open: a plain service does, there is nothing to hold on to afterwards
-            if (Rest.all && Engine.front.value > 0 && app.booper.engine.Native.sharing.isEmpty() && !app.booper.engine.AiQueue.busy) { runCatching { c.startService(Intent(c, SyncService::class.java)) }; return }
+            if (Rest.all && Engine.front.value > 0 && app.booper.engine.Native.sharing.isEmpty() && !app.booper.engine.AiQueue.busy && !app.booper.engine.ClaudeApp.sendingFiles) { runCatching { c.startService(Intent(c, SyncService::class.java)) }; return }
             if (!Rest.all) scheduleWake(c)
             if (QuietKeep.works(c) && runCatching { c.startService(Intent(c, SyncService::class.java)) }.getOrNull() != null) return
             runCatching { androidx.core.content.ContextCompat.startForegroundService(c, Intent(c, SyncService::class.java).putExtra("fg", true)) }

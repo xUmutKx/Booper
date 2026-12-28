@@ -35,7 +35,7 @@ object Rest {
     /** [id]: a network's id, [MAIL] or [GIT]. */
     fun off(id: String) = all || Extra.text("bg_$id") == "open"
     fun may(id: String) = !off(id) || awake()
-    private fun awake() = Engine.front.value > 0 || SystemClock.uptimeMillis() < awakeUntil || AiQueue.busy
+    private fun awake() = Engine.front.value > 0 || SystemClock.uptimeMillis() < awakeUntil || AiQueue.busy || ClaudeApp.sendingFiles
     /** Returns once [id] may run. */
     suspend fun until(id: String) { if (!may(id)) Engine.front.first { it > 0 } }
     /** The service is of no use now. */
@@ -63,7 +63,7 @@ object Rest {
     private fun look() {
         if (Engine.front.value > 0) return
         val now = SystemClock.uptimeMillis()
-        val must = Voip.now.value != null || Native.sharing.isNotEmpty() || AiQueue.busy || Notebook.busy
+        val must = Voip.now.value != null || Native.sharing.isNotEmpty() || AiQueue.busy || Notebook.busy || ClaudeApp.sendingFiles
         val soon = now - leftAt < FINISH && (Outbox.waiting || MediaOut.waiting || Native.sending.get() > 0 || writing > now)
         if (must || soon) awakeUntil = maxOf(awakeUntil, now + 15_000)
         if (now < awakeUntil) { main.postDelayed(check, awakeUntil - now + 500); return }

@@ -49,7 +49,10 @@ class ClaudeApp private constructor(val accId: String) {
         private val bridge by lazy { Engine.asset("js/claudebridge.js") }
 
         /** True while something is asked or listened to. */
-        fun busy() = waits.isNotEmpty()
+        fun busy() = waits.isNotEmpty() || ups.get() > 0
+        /** Files on their way to Claude right now, of all accounts: Booper stays awake and their page stays open until they are up. */
+        private val ups = java.util.concurrent.atomic.AtomicInteger()
+        val sendingFiles get() = ups.get() > 0
         /** Its page was closed: what still waits for an answer of it will not get one. */
         fun dropped() { waits.keys.toList().forEach { k -> waits.remove(k)?.done?.complete(0 to L("No answer")) } }
 
@@ -146,7 +149,8 @@ class ClaudeApp private constructor(val accId: String) {
     @Volatile private var silent = 0
     /** The hidden page may be alive and yet not answer any more: it is loaded anew then, unless something else still comes through it. */
     internal suspend fun renew() {
-        if (waits.isNotEmpty() && ++silent < 3) return
+        // a file on its way would be lost with the page
+        if (sendingFiles || waits.isNotEmpty() && ++silent < 3) return
         silent = 0
         dropped()
         Engine.reload(accId)
@@ -165,12 +169,12 @@ class ClaudeApp private constructor(val accId: String) {
         val acc = Store.account(accId) ?: throw Failed(0, L("Account not connected"))
         val id = UUID.randomUUID().toString()
         val h = JSONObject()
-        if (path.startsWith("/v1/")) { h.put("anthropic-version", "2023-06-01").put("anthropic-beta", "ccr-byoc-2025-07-29").put("anthropic-client-feature", "ccr").put("x-organization-uuid", org); if (caps.isNotEmpty()) h.put("anthropic-client-capabilities", caps) }
+        if (path.startsWith("/v1/")) { codeHeads(org).let { c -> c.keys().forEach { h.put(it, c.get(it)) } }; if (caps.isNotEmpty()) h.put("anthropic-client-capabilities", caps) }
         val w = Wait(CompletableDeferred(), data); w.up = up; waits[id] = w
         fun q(s: String) = JSONObject.quote(s)
         Engine.eval(acc, "window.__booperAsk?(__booperAsk.ask(${q(id)},${q(method)},${q(path)},$h,${if (body == null) "null" else q(body.toString())},${data != null},${file ?: "null"}),'y'):''") { r -> if (r != "\"y\"") { waits.remove(id); w.done.complete(0 to UNSENT) } }
         try {
-            return if (data != null) w.done.await() else withTimeoutOrNull(if (file != null) 15 * 60_000L else if (method == "GET") 30_000L else 60_000L) { w.done.await() }?.also { if (it.first in setOf(403, 503) && it.second.trimStart().startsWith("<")) Engine.wholePage(accId) } ?: (0 to L("No answer"))
+            return if (data != null) w.done.await() else withTimeoutOrNull(if (file != null) 60 * 60_000L else if (method == "GET") 30_000L else 60_000L) { w.done.await() }?.also { if (it.first in setOf(403, 503) && it.second.trimStart().startsWith("<")) Engine.wholePage(accId) } ?: (0 to L("No answer"))
         } finally {
             if (waits.remove(id) != null) Engine.eval(acc, "window.__booperAsk&&__booperAsk.stop(${q(id)})") {}
         }
@@ -293,15 +297,17 @@ class ClaudeApp private constructor(val accId: String) {
         }
     }
 
+    private fun codeHeads(org: String) = JSONObject().put("anthropic-version", "2023-06-01").put("anthropic-beta", "ccr-byoc-2025-07-29").put("anthropic-client-feature", "ccr").put("x-organization-uuid", org)
     /** The bytes of a file Claude handed over. */
-    suspend fun file(uuid: String, chat: String = "", of: String = ""): ByteArray {
+    suspend fun file(uuid: String, chat: String = "", of: String = "", body: JSONObject? = null): ByteArray {
         ready()
         val acc = Store.account(accId) ?: throw Failed(0, L("Account not connected"))
         if (org.isEmpty()) start()
-        val at = "/api/organizations/${of.ifEmpty { org }}/" + if (uuid.startsWith("/")) "conversations/$chat/wiggle/download-file?path=" + java.net.URLEncoder.encode(uuid, "UTF-8").replace("+", "%20") else "files/$uuid/contents"
+        val own = uuid.startsWith("/v1/")
+        val at = if (own) uuid else "/api/organizations/${of.ifEmpty { org }}/" + if (uuid.startsWith("/")) "conversations/$chat/wiggle/download-file?path=" + java.net.URLEncoder.encode(uuid, "UTF-8").replace("+", "%20") else "files/$uuid/contents"
         val id = UUID.randomUUID().toString(); val got = java.io.ByteArrayOutputStream()
         val w = Wait(CompletableDeferred()) { d -> got.write(Base64.decode(d, Base64.DEFAULT)) }; waits[id] = w
-        Engine.eval(acc, "window.__booperAsk&&__booperAsk.file(${JSONObject.quote(id)},${JSONObject.quote(at)})") {}
+        Engine.eval(acc, "window.__booperAsk&&__booperAsk.file(${JSONObject.quote(id)},${JSONObject.quote(at)},${if (own) codeHeads(of.ifEmpty { org }).toString() else "null"},${body?.let { JSONObject.quote(it.toString()) } ?: "null"})") {}
         val r = try { withTimeoutOrNull(120_000) { w.done.await() } ?: (0 to "") } finally { waits.remove(id) }
         if (r.first !in 200..299) throw Failed(r.first, L("Did not work") + " (" + r.first + ")")
         return got.toByteArray()
@@ -330,7 +336,30 @@ class ClaudeApp private constructor(val accId: String) {
     suspend fun stream(method: String, path: String, body: JSONObject? = null, org: String = this.org, caps: String = "", data: (String) -> Unit) { check(raw(method, path, body, org, caps, null, data)) }
     /** How much of each file is up, 0 to 1, by its bytes. */
     val going = androidx.compose.runtime.mutableStateMapOf<ByteArray, Float>()
-    private suspend fun send(path: String, name: String, mime: String, bytes: ByteArray, org: String, params: String = "", auth: String = ""): JSONObject {
+    private suspend fun send(path: String, name: String, mime: String, bytes: ByteArray, org: String, params: String = "", auth: String = ""): JSONObject = lasting(name, bytes) { sendNow(path, name, mime, bytes, org, params, auth) }
+    /** Keeps the phone, the service and the page going while a file goes up, whatever is on the screen; tells of it in a notification once Booper is left. */
+    private suspend fun <T> lasting(name: String, bytes: ByteArray, f: suspend () -> T): T = kotlinx.coroutines.coroutineScope {
+        val c = Engine.appContext(); val lock = c.getSystemService(android.os.PowerManager::class.java).newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "booper:upload").apply { setReferenceCounted(false) }
+        ups.incrementAndGet()
+        app.booper.service.SyncService.start(c)
+        val keep = launch { var told = false
+            try { while (true) {
+                runCatching { lock.acquire(60_000L) }
+                Rest.answering()
+                if (Engine.front.value <= 0) { Engine.wakeWeb(60_000); Notifier.uploading(accId, listOf(name), (going[bytes] ?: 0f).coerceAtMost(0.99f), "Claude"); told = true }
+                else if (told) { Notifier.uploadGone(accId); told = false }
+                delay(1500)
+            } } finally { if (told) Notifier.uploadGone(accId) }
+        }
+        try { f() } finally {
+            keep.cancel(); runCatching { if (lock.isHeld) lock.release() }
+            if (ups.decrementAndGet() == 0 && (!app.booper.data.Prefs.v.backgroundSync && Native.sharing.isEmpty() && !AiQueue.busy || Rest.noService()) && Engine.front.value <= 0) {
+                // what the files belong to still has to be sent
+                scope.launch { delay(30_000); if (!sendingFiles && Engine.front.value <= 0) app.booper.service.SyncService.stop(c) }
+            }
+        }
+    }
+    private suspend fun sendNow(path: String, name: String, mime: String, bytes: ByteArray, org: String, params: String, auth: String): JSONObject {
         ready()
         val acc = Store.account(accId) ?: throw Failed(0, L("Account not connected"))
         val key = UUID.randomUUID().toString(); var at = 0
@@ -347,6 +376,21 @@ class ClaudeApp private constructor(val accId: String) {
         val t = check(raw("POST", path, null, org, "", f, null) { going[bytes] = 0.1f + 0.89f * it.coerceIn(0f, 1f) }).trim()
         going[bytes] = 1f
         return if (t.startsWith("{")) JSONObject(t) else JSONObject()
+    }
+
+    /** Gives files to a Duet conversation; what its message names them by. */
+    suspend fun roomFiles(room: String, org: String, l: List<ClaudeFile>, step: (Int) -> Unit): JSONArray {
+        val out = JSONArray(); if (l.isEmpty()) return out
+        val g = ask("POST", "/v1/code/channels/$room/files:beginUpload", JSONObject().put("count", l.size), org)
+        val fs = g.str("filesystem_id"); val jwt = g.str("filestore_jwt"); val to = g.optJSONArray("upload_paths").strings(); val most = g.optLong("max_bytes")
+        if (fs.isEmpty() || jwt.isEmpty() || to.size < l.size) throw Failed(0, L("Duet did not take the file"))
+        l.forEachIndexed { i, f ->
+            if (most > 0 && f.bytes.size > most) throw Failed(0, f.name + ": " + L("Too large for Duet"))
+            val mime = f.mime.substringBefore(';').ifBlank { "application/octet-stream" }
+            send("/v1/filestore/fs/createFile", f.name, mime, f.bytes, org, JSONObject().put("filesystem_id", fs).put("path", to[i]).put("media_type", mime).toString(), jwt)
+            out.put(JSONObject().put("filename", f.name).put("mime_type", mime).put("size_bytes", f.bytes.size).put("staged_upload_path", to[i])); step(i + 1)
+        }
+        return out
     }
 
     /**

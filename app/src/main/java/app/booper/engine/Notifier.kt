@@ -356,9 +356,10 @@ object Notifier {
         .setContentIntent(app.packageManager.getLaunchIntentForPackage(app.packageName)?.let { PendingIntent.getActivity(app, ("up" + accId).hashCode(), it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT) })
     /** Files on their way into a notebook. */
     fun uploading(accId: String, files: List<String>, progress: Float, name: String) { runCatching {
-        NotificationManagerCompat.from(app).notify("up|$accId", 1, up(accId).setContentTitle(if (progress >= 1f) L("Uploaded, Google is reading them…") else L("Uploading files…")).setContentText(name.ifBlank { "Gemini Notebook" } + " · " + files.joinToString(", "))
+        NotificationManagerCompat.from(app).notify("up|$accId", 1, up(accId).setContentTitle(if (progress >= 1f && name != "Claude") L("Uploaded, Google is reading them…") else L("Uploading files…")).setContentText(name.ifBlank { "Gemini Notebook" } + " · " + files.joinToString(", "))
             .setProgress(100, (progress.coerceIn(0f, 1f) * 100).toInt(), progress < 0f || progress >= 1f).setOngoing(true).build())
     } }
+    fun uploadGone(accId: String) { runCatching { NotificationManagerCompat.from(app).cancel("up|$accId", 1) } }
     fun uploaded(accId: String, files: List<String>, ok: Boolean, name: String, seen: Boolean) { runCatching {
         val nm = NotificationManagerCompat.from(app)
         nm.cancel("up|$accId", 1)

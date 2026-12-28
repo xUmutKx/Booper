@@ -70,6 +70,7 @@ sealed class Screen {
     data object Spaces : Screen()
     data class Discord(val accId: String) : Screen()
     data class Claude(val accId: String) : Screen()
+    data class Duet(val accId: String) : Screen()
     /** A conversation of a claude.ai account; [kind] is chat, code or duet, an empty [id] starts a new one. */
     data class ClaudeTalk(val accId: String, val kind: String, val id: String, val org: String, val temp: Boolean = false, val no: Long = if (id.isEmpty()) System.nanoTime() else 0L) : Screen()
     /** ChatGPT or Gemini with an account; a talk without an id is a new one, inside [path] when that is a project, gem or notebook. [no] tells new ones apart. */
@@ -374,6 +375,7 @@ private fun groupColor(nm: String, pal: Int): Color {
         1 -> { val hsv = FloatArray(3); android.graphics.Color.colorToHSV(base.toArgb(), hsv); Color(android.graphics.Color.HSVToColor(floatArrayOf(hsv[0], 0.32f, 1f))) }
         2 -> { val hsv = FloatArray(3); android.graphics.Color.colorToHSV(base.toArgb(), hsv); Color(android.graphics.Color.HSVToColor(floatArrayOf(hsv[0], 1f, 1f))) }
         3 -> Color(0xFFBDBDBD)
+        10 -> Color.White
         else -> base
     }
 }
@@ -399,7 +401,7 @@ fun GroupCollage(names: List<String>, size: Dp, style: Int = -1, palette: Int = 
             val d = size * (if (n.size == 1) 0.7f else 0.5f)
             n.forEachIndexed { i, nm ->
                 Box(Modifier.align(if (n.size == 1) Alignment.Center else pos[i]).padding(size * 0.04f).size(d).clip(CircleShape).background(groupColor(nm, pal)), contentAlignment = Alignment.Center) {
-                    GLetter(nm, d, if (pal == 1 || pal == 3) Color(0xFF1A1A1A) else Color.White)
+                    GLetter(nm, d, if (pal == 1 || pal == 3 || pal == 10) Color(0xFF1A1A1A) else Color.White)
                 }
             }
         }
@@ -408,7 +410,7 @@ fun GroupCollage(names: List<String>, size: Dp, style: Int = -1, palette: Int = 
             val offs = if (n.size == 1) listOf(0.21f to 0.21f) else listOf(0f to 0f, 0.42f to 0.08f, 0.1f to 0.42f, 0.42f to 0.42f)
             n.forEachIndexed { i, nm ->
                 Box(Modifier.offset(size * offs[i].first, size * offs[i].second).size(d).clip(CircleShape).background(Color.Black).border(2.dp, Color.Black, CircleShape).padding(2.dp).clip(CircleShape).background(groupColor(nm, pal)), contentAlignment = Alignment.Center) {
-                    GLetter(nm, d, if (pal == 1 || pal == 3) Color(0xFF1A1A1A) else Color.White)
+                    GLetter(nm, d, if (pal == 1 || pal == 3 || pal == 10) Color(0xFF1A1A1A) else Color.White)
                 }
             }
         }
@@ -416,14 +418,14 @@ fun GroupCollage(names: List<String>, size: Dp, style: Int = -1, palette: Int = 
             val d = size * 0.38f
             n.forEachIndexed { i, nm ->
                 Box(Modifier.align(if (n.size == 1) Alignment.Center else pos[i]).size(if (n.size == 1) size * 0.6f else d).clip(RoundedCornerShape(size * 0.1f)).background(groupColor(nm, pal).copy(alpha = 0.9f)), contentAlignment = Alignment.Center) {
-                    GLetter(nm, d, if (pal == 1 || pal == 3) Color(0xFF1A1A1A) else Color.White)
+                    GLetter(nm, d, if (pal == 1 || pal == 3 || pal == 10) Color(0xFF1A1A1A) else Color.White)
                 }
             }
         }
         4 -> { // minimal: one soft gradient disc with a group glyph
             val c1 = groupColor(n[0], pal); val c2 = groupColor(n.getOrElse(1) { n[0] }, pal)
             Box(Modifier.size(size).clip(CircleShape).background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(c1.copy(alpha = 0.9f), c2.copy(alpha = 0.9f)))), contentAlignment = Alignment.Center) {
-                androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Outlined.Group, null, Modifier.size(size * 0.5f), tint = if (pal == 1 || pal == 3) Color(0xFF1A1A1A) else Color.White)
+                androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Outlined.Group, null, Modifier.size(size * 0.5f), tint = if (pal == 1 || pal == 3 || pal == 10) Color(0xFF1A1A1A) else Color.White)
             }
         }
         else -> Box(Modifier.size(size).clip(CircleShape).background(Color.Black).border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)) { // outlined

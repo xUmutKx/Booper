@@ -219,7 +219,7 @@ private var tabAfterSwitch = ""
 @Composable
 fun ClaudeHome(accId: String) {
     val app = remember(accId) { ClaudeApp.of(accId) }
-    var tab by rememberSaveable { mutableStateOf(tabAfterSwitch.ifEmpty { Extra.text("claude_tab", "code") }) }
+    var tab by rememberSaveable { mutableStateOf(tabAfterSwitch.ifEmpty { Extra.text("claude_tab", "code") }.let { if (it == "duet") "chat" else it }) }
     LaunchedEffect(Unit) { tabAfterSwitch = "" }
     LaunchedEffect(tab) { Extra.put("claude_tab", tab) }
     var peek by remember { mutableStateOf<String?>(null) }
@@ -336,7 +336,7 @@ fun ClaudeHome(accId: String) {
             tabs.forEach { (k, n, i) ->
                 Box {
                     Column(Modifier.clip(RoundedCornerShape(24.dp)).background(if (tab == k) Color(0xFF1A1A1A) else Color.Transparent)
-                        .combinedClickable(onLongClick = { peek = k; app.run { when (k) { "chat" -> app.loadChats(); "code" -> app.loadSessions(); "duet" -> app.loadSpaces(); else -> app.loadProjects() } } }) { tab = k }
+                        .combinedClickable(onLongClick = { peek = k; app.run { when (k) { "chat" -> app.loadChats(); "code" -> app.loadSessions(); "duet" -> app.loadSpaces(); else -> app.loadProjects() } } }) { if (k == "duet") Nav.push(Screen.Duet(accId)) else tab = k }
                         .padding(horizontal = if (tabs.size > 3) 18.dp else 26.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(i, null, Modifier.size(22.dp), tint = if (tab == k) Color.White else Dim); Text(n, color = if (tab == k) Color.White else Dim, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                     }
@@ -690,7 +690,7 @@ internal object ClaudeCarry {
 /** One conversation with Claude, a Code session or Duet. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatKey: String = "", temp: Boolean = false, no: Long = 0) {
+fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatKey: String = "", temp: Boolean = false, no: Long = 0, lead: (@Composable () -> Unit)? = null, foot: (@Composable () -> Unit)? = null, more: (() -> Unit)? = null) {
     val app = remember(accId) { ClaudeApp.of(accId) }
     val t = remember(accId, kind, id, temp, no) { app.talk(id, kind, org, temp, no) }
     val ctx = LocalContext.current; val scope = rememberCoroutineScope()
@@ -790,7 +790,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
     val toEnd = stickToEnd(list, listOf(shown.size, shown.lastOrNull()?.second, to.working))
     val row = ClaudeRow(t.id, kind, t.title, "", 0, org = t.org)
     // opened from a notification the conversation may not know its own name yet: the list and the inbox do
-    LaunchedEffect(kind) { Extra.put("claude_tab", kind) }
+    LaunchedEffect(kind) { if (kind != "duet") Extra.put("claude_tab", kind) }
     fun bare(v: String) = v.removePrefix("cse_").removePrefix("session_")
     val named = (app.sessions + app.chats).firstOrNull { t.id.isNotEmpty() && bare(it.id) == bare(t.id) }?.title.orEmpty()
         .ifBlank { Store.chat("$accId|" + if (kind == "code") "/code/session_" + bare(t.id) else "/chat/" + t.id)?.title.orEmpty().takeIf { it != "Claude Code" && it != "Claude" }.orEmpty() }
@@ -822,6 +822,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
         OfflineLine()
         Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Round(Icons.AutoMirrored.Outlined.ArrowBack, L("Back")) { Nav.pop() }
+            lead?.invoke()
             val others = (if (kind == "code") app.sessions else app.chats).let { if (kind == "duet") emptyList() else it }
             val step = with(androidx.compose.ui.platform.LocalDensity.current) { 22.dp.toPx() }
             val buzz = androidx.compose.ui.platform.LocalHapticFeedback.current
@@ -853,7 +854,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                 } else if (sub.isNotBlank()) Text(sub, color = Dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             // the plan's use as a ring: what is used up, or with the switch in the sheet what is left
-            if (kind != "duet") {
+            run {
                 LaunchedEffect(to.app) { while (true) { runCatching { to.app.loadUsage() }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }; delay(120_000) } }
                 val used = to.app.limits.firstOrNull()?.percent
                 // how full the conversation itself is, once it is worth knowing, as a thin ring inside
@@ -863,7 +864,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
             if (kind == "chat" && fresh && t.items.isEmpty()) Round(Icons.Outlined.VisibilityOff, L("Incognito chat"), temp) { Nav.push(Screen.PrivateAsk) }
             if (!fresh) Box {
                 var menu by remember { mutableStateOf(false) }
-                Round(Icons.Outlined.MoreVert, L("Info")) { if (kind != "duet") menu = true else sheet = "info" }
+                Round(Icons.Outlined.MoreVert, L("Info")) { if (more != null) more() else if (kind != "duet") menu = true else sheet = "info" }
                 androidx.compose.material3.DropdownMenu(menu, { menu = false }, containerColor = Color.Black) {
                     if (kind == "code") androidx.compose.material3.DropdownMenuItem({ Text(L("Changes"), color = Color.White) }, { menu = false; sheet = "changes" })
                     // what only Claude's own page has stands one tap away
@@ -941,6 +942,10 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
             Row(Modifier.fillMaxWidth().clickable { if (text.isBlank()) text = L("Continue"); later = true }.padding(vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.Schedule, null, Modifier.size(22.dp), tint = Color.White); Spacer(Modifier.width(12.dp)); Text(L("Send when the limit resets"), color = Color.White, fontSize = 14.5.sp) }
         }
+        // the sessions that work on this task of Duet's
+        if (kind == "duet" && t.workers.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            t.workers.forEach { w -> Tag(Icons.Outlined.Code, L("Session") + ": " + w.title.ifBlank { "Claude Code" }.take(40)) { Nav.push(Screen.ClaudeTalk(accId, "code", w.id, t.org)) } }
+        }
         // what is running at this moment: agents and commands
         if (kind == "code" && t.running.isNotEmpty()) RunningCard(t.running)
         // the plan it works through
@@ -1008,7 +1013,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                     decorationBox = { inner -> Box { if (text.isEmpty()) Text((if (kind == "code") (if (t.working) L("Add something while it works") else L("Tell Claude what to do")) else if (kind == "duet") L("Write to Duet") else L("Ask Claude")) + (if (mate != null) " · " + ClaudeJoin.name(to.app.accId) else ""), color = Dim, fontSize = 16.5.sp); inner() } }) }
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (kind != "duet") Round(if (plus) Icons.Outlined.Close else Icons.Outlined.Add, L("Attach"), plus) {
+                Round(if (plus) Icons.Outlined.Close else Icons.Outlined.Add, L("Attach"), plus) {
                     if (Extra.flag("aiFiles")) pick.launch("*/*") else { plus = !plus; if (plus) aside.hide() else aside.back() }
                 }
                 val s = if (kind == "chat") "chat" else "code"
@@ -1041,6 +1046,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
             }
         }
         if (plus) AttachPanel(files, taken, aside, scope, { u -> readFiles(ctx, u) }, { pick.launch("*/*") }, { plus = false; aside.back() })
+        else foot?.invoke()
     }
     }
     if (later) AiScheduleSheet(AiTarget(to.app.accId, true, kind, to.id, to.org, to.title), text, files.toList(), { text = ""; files.clear() }) { later = false }
@@ -1077,7 +1083,7 @@ private fun Doing(t: ClaudeTalk) {
     LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(1000) } }
     val s = ((now - t.since) / 1000).coerceAtLeast(0)
     Row(verticalAlignment = Alignment.CenterVertically) {
-        BusyMark(Clay); Spacer(Modifier.width(10.dp))
+        if (t.kind == "duet") DuetMark(true, 30) else BusyMark(Clay); Spacer(Modifier.width(10.dp))
         Text(t.doing, Modifier.weight(1f, false), color = Color(0xFFCFCFD3), fontSize = 14.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (t.since > 0) Text("  " + (if (s >= 60) "${s / 60}m " else "") + "${s % 60}s", color = Dim, fontSize = 13.sp)
     }
@@ -1255,6 +1261,9 @@ private fun ItemView(t: ClaudeTalk, x: ClaudeItem, app: ClaudeApp, back: (Claude
                 Icon(Icons.Outlined.Description, null, tint = Color.White); Spacer(Modifier.width(12.dp)); Text(L("Open artifact"), color = Color.White, fontSize = 15.sp) } }
         is ClaudeItem.Seen -> Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) { x.files.forEach { FileThumb(it, 120, all = x.files) } }
         is ClaudeItem.Work -> WorkView(x, t.working && t.items.lastOrNull { it !is ClaudeItem.Said || !it.waiting }?.id == x.id)
+        is ClaudeItem.Decide -> DuetAskCard(x.ask, app, t)
+        is ClaudeItem.React -> DuetReactions(x, app, t)
+        is ClaudeItem.Task -> DuetTaskCard(x.task, Modifier.clip(RoundedCornerShape(18.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(18.dp))) { Nav.push(Screen.ClaudeTalk(app.accId, "duet", t.id.substringBefore('#') + "#" + x.task.id, t.org)) }
         is ClaudeItem.Note -> Text(x.text, Modifier.fillMaxWidth().padding(vertical = 2.dp), color = if (x.bad) Color(0xFFFF9C9C) else Dim, fontSize = 13.5.sp)
         is ClaudeItem.Ask -> Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Card).border(1.dp, Warn.copy(alpha = 0.5f), RoundedCornerShape(20.dp)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(L("Claude wants to use") + " " + x.tool, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.5.sp)
@@ -1389,3 +1398,12 @@ internal class AskDraft private constructor(private val id: String) {
         } }
     }
 }
+
+// the same pieces for Duet's screen
+@Composable internal fun ClRound(icon: ImageVector, name: String, on: Boolean = false, onClick: () -> Unit) = Round(icon, name, on, onClick)
+@Composable internal fun ClSheet(done: () -> Unit, content: @Composable () -> Unit) = Sheet(done, content)
+@Composable internal fun ClDot(state: String, unread: Boolean) = StateDot(state, unread)
+@Composable internal fun ClRing(used: Int?, tap: () -> Unit) = UsageRing(used, 0f, tap)
+@Composable internal fun ClUsage(app: ClaudeApp, done: () -> Unit) = UsageSheet(app, null, done)
+@Composable internal fun ClChoice(name: String, sub: String, on: Boolean, onClick: () -> Unit) = Choice(name, sub, on, onClick = onClick)
+@Composable internal fun ClProblem(t: String, retry: () -> Unit, web: () -> Unit) = Problem(t, retry, web)

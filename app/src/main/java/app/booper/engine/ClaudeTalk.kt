@@ -45,6 +45,10 @@ sealed class ClaudeItem { abstract val id: String
     data class Sent(override val id: String, val name: String, val file: String) : ClaudeItem()
     /** A page that was published for the person. */
     data class Page(override val id: String, val url: String) : ClaudeItem()
+    /** Work Duet does aside, with a conversation of its own. */
+    data class Task(override val id: String, val task: DuetTask) : ClaudeItem()
+    data class Decide(override val id: String, val ask: DuetAsk) : ClaudeItem()
+    data class React(override val id: String, val msg: String, val list: List<DuetReaction>) : ClaudeItem()
     data class Note(override val id: String, val text: String, val bad: Boolean = false) : ClaudeItem()
     /** Claude waits for a yes or no. [raw] is the request as it came. */
     data class Ask(override val id: String, val tool: String, val title: String, val about: String, val raw: JSONObject) : ClaudeItem()
@@ -158,7 +162,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
     private var going: Job? = null
     private var goingId = ""
     /** Nothing was answered to it yet: it can come back into the box. */
-    fun canTakeBack(s: ClaudeItem.Said) = s.waiting && !s.failed && !s.sent && (kind == "chat" && answer?.isActive == true || kind == "code" && s.id == goingId && going?.isActive == true && (s.id != "me" || id.isEmpty()))
+    fun canTakeBack(s: ClaudeItem.Said) = s.waiting && !s.failed && !s.sent && (kind == "chat" && answer?.isActive == true || kind == "duet" && s.id == goingId && uploading == s.id || kind == "code" && s.id == goingId && going?.isActive == true && (s.id != "me" || id.isEmpty()))
     fun takeBack(s: ClaudeItem.Said): Boolean {
         if (!canTakeBack(s)) return false
         if (kind == "chat") {
@@ -879,7 +883,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         problem = ""
         when (kind) {
             "chat" -> { if (answer?.isActive == true) return false; if (id in app.away) app.putAway(id, false); sendChat(text, files) }
-            "duet" -> sendDuet(text)
+            "duet" -> sendDuet(text, files)
             else -> if (id.isEmpty()) {
                 if (loading) return false
                 loading = true
@@ -938,36 +942,89 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
 
     // ---------- Duet and projects
     private val posts = LinkedHashMap<String, JSONObject>()
+    /** A task of Duet is written "conversation#task". */
+    private val roomId get() = id.substringBefore('#')
+    private val task get() = id.substringAfter('#', "")
+    /** Code sessions the shown task works in. */
+    var workers by mutableStateOf<List<DuetWorker>>(emptyList())
+        private set
     private suspend fun timeline(cursor: String = "") {
         var got: JSONObject? = null; var err: Throwable? = null
-        for (o in app.orgsFor(org)) try { got = app.ask("GET", "/v1/code/channels/$id/timeline?limit=50" + (if (cursor.isEmpty()) "" else "&cursor=" + java.net.URLEncoder.encode(cursor, "UTF-8")), org = o, caps = "channel_rows_v1"); org = o; break }
+        val path = "/v1/code/channels/$roomId/" + if (task.isEmpty()) "timeline?limit=50" else "threads/$task?limit=50&newest_first=true"
+        for (o in app.orgsFor(org)) try { got = app.ask("GET", path + (if (cursor.isEmpty()) "" else "&cursor=" + java.net.URLEncoder.encode(cursor, "UTF-8")), org = o, caps = "channel_rows_v1"); org = o; break }
             catch (e: ClaudeApp.Failed) { err = e; if (e.code !in 400..404) throw e }
         val r = got ?: throw (err ?: ClaudeApp.Failed(0, L("No answer")))
-        r.optJSONObject("channel").str("name").let { if (it.isNotBlank()) title = it }
-        synchronized(posts) { r.optJSONArray("data").objects().forEach { posts[it.str("id")] = it } }
+        if (task.isEmpty()) r.optJSONObject("channel").str("name").let { if (it.isNotBlank()) title = it }
+        val room = Duet.of(app, roomId, org)
+        // the task's first message is not always among its replies
+        val root = if (task.isEmpty()) null else room.root(task)
+        synchronized(posts) { root?.let { posts.putIfAbsent(task, it) }; r.optJSONArray("data").objects().forEach { posts[it.str("id")] = it } }
         if (cursor.isNotEmpty() || next.isEmpty()) next = r.str("next_cursor"); older = next.isNotEmpty()
         val l = synchronized(posts) { posts.values.sortedBy { isoTime(it.str("created_at")) } }
+        if (task.isNotEmpty()) l.firstOrNull { it.str("id") == task }?.let { title = duetTask(it).title; workers = duetWorkers(it) }
         val busy = l.flatMap { it.optJSONArray("bound_sessions").objects() }.lastOrNull { it.str("status_bucket").equals("working", true) || it.str("status").contains("running", true) }
         working = busy != null; doing = busy?.let { it.str("current_step").ifBlank { it.str("title") } }.orEmpty().ifBlank { if (working) L("Working…") else "" }
-        items = l.mapNotNull { m ->
-            val t = m.str("body").trim(); val f = m.optJSONArray("attachments").objects().map { it.str("filename") }.filter { it.isNotEmpty() }
-            if (t.isEmpty() && f.isEmpty()) return@mapNotNull null
+        items = l.flatMap { m ->
+            val t = m.str("body").trim(); val at = isoTime(m.str("created_at")); val mid = m.str("id")
+            val given = m.optJSONArray("attachments").objects().filter { it.str("filename").isNotEmpty() }
             val person = m.str("author_account_id").isNotEmpty() && m.str("author_agent_id").isEmpty() && m.str("author_session_id").isEmpty()
-            if (person) ClaudeItem.Said(m.str("id"), t, f, isoTime(m.str("created_at"))) else ClaudeItem.Answer(m.str("id"), t, isoTime(m.str("created_at")))
-        } + synchronized(waiting) { waiting.values.toList() }
+            val out = ArrayList<ClaudeItem>()
+            if (person) { if (t.isNotEmpty() || given.isNotEmpty()) out += ClaudeItem.Said(mid, t, given.map { it.str("filename") }, at) }
+            else {
+                if (t.isNotEmpty()) out += ClaudeItem.Answer(mid, t, at)
+                given.forEach { f -> f.str("file_id").let { if (it.isNotEmpty()) out += ClaudeItem.Sent("$mid-$it", f.str("filename"), "/v1/code/channels/$roomId/attachments/$it/content") } }
+            }
+            m.optJSONArray("attached_outputs").objects().map(::duetThing).forEach { x -> if (x.href.isNotEmpty()) out += ClaudeItem.Page("$mid-${x.id}", x.href) else if (x.id.isNotEmpty()) out += ClaudeItem.Sent("$mid-${x.id}", x.name, "/v1/code/channels/$roomId/attached_outputs/${x.id}") }
+            val asked = duetAsk(m)
+            if (asked != null) out += ClaudeItem.Decide("$mid-ask", asked) else if (t.isEmpty() && !person) duetCard(m).let { if (it.isNotEmpty()) out += ClaudeItem.Answer("$mid-card", it, at) }
+            duetReactions(m).let { if (it.isNotEmpty()) out += ClaudeItem.React("$mid-r", mid, it) }
+            if (task.isEmpty() && isDuetTask(m)) { room.know(m); out += ClaudeItem.Task("$mid-task", duetTask(m)) }
+            out
+        }.also { drawnDuet = it } + synchronized(waiting) { waiting.values.toList() } + liveWords()
+        if (shown && Engine.front.value > 0) l.lastOrNull()?.str("id")?.takeIf { it != readTo }?.let { last -> readTo = last
+            scope.launch { runCatching { app.ask("POST", "/v1/code/channels/$roomId/mark_read", JSONObject().apply { if (task.isNotEmpty()) put("thread_id", task).put("last_read_message_id", last) }, org) } } }
+    }
+    private var readTo = ""
+    private var drawnDuet: List<ClaudeItem> = emptyList()
+    /** What Duet is writing at this moment, by session; gone with the message it becomes. */
+    private val writes = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private fun liveWords() = writes.filterValues { it.isNotBlank() }.map { (k, v) -> ClaudeItem.Answer("live-$k", v, System.currentTimeMillis(), true) }
+    /** True when the event only told of the writing or working going on, so that nothing has to be read anew. */
+    private fun heardDuet(d: String): Boolean {
+        val e = duetEvent(d) ?: return false
+        // the main conversation's words belong to no task
+        if (e.str("thread_root_id") != task) return true
+        val who = e.str("session_id")
+        if (e.has("text")) { writes[who] = e.str("text"); working = true; doing = L("Writing…"); if (since == 0L) since = System.currentTimeMillis() }
+        else if (e.optBoolean("working")) { if (!working) { working = true; since = System.currentTimeMillis() }; doing = e.str("reason").replace('_', ' ').replaceFirstChar(Char::uppercase).takeIf { it.contains(' ') }.orEmpty().ifEmpty { L("Working…") } }
+        else { working = false; doing = ""; since = 0L; return false }
+        items = drawnDuet + synchronized(waiting) { waiting.values.toList() } + liveWords()
+        return true
     }
     private suspend fun followDuet() {
         timeline(); loading = false; problem = ""; fine = true
         var due: Job? = null
-        try { app.stream("GET", "/v1/code/channels/$id/messages/stream", null, org, "channel_rows_v1") { due?.cancel(); due = scope.launch { delay(400); runCatching { timeline() } } } }
+        try { app.stream("GET", "/v1/code/channels/$roomId/messages/stream", null, org, "channel_rows_v1") { d -> if (!heardDuet(d)) { due?.cancel(); due = scope.launch { delay(300); writes.clear(); runCatching { timeline() } } } } }
         catch (e: CancellationException) { throw e } catch (e: Throwable) { delay(5000) }
-        delay(1500)
+        writes.clear(); delay(1500)
     }
-    private fun sendDuet(text: String) {
+    private fun sendDuet(text: String, files: List<ClaudeFile>) {
         val u = UUID.randomUUID().toString()
-        synchronized(waiting) { waiting[u] = ClaudeItem.Said(u, text, emptyList(), System.currentTimeMillis(), true) }; items = items + waiting.getValue(u)
-        act {
-            try { app.ask("POST", "/v1/code/channels/$id/messages", JSONObject().put("body", text).put("broadcast_to_timeline", true).put("client_message_id", u).put("sender_timezone", app.zone()), org); synchronized(waiting) { waiting.remove(u) }; timeline() }
+        val said = ClaudeItem.Said(u, text, files.map { it.name }, System.currentTimeMillis(), true, data = files)
+        synchronized(waiting) { waiting[u] = said }; items = items + said
+        goingId = u
+        going = act {
+            try {
+                val b = JSONObject().put("body", text).put("broadcast_to_timeline", task.isEmpty()).put("client_message_id", u).put("sender_timezone", app.zone())
+                if (task.isNotEmpty()) b.put("reply_to_message_id", task)
+                if (files.isNotEmpty()) {
+                    if (org.isEmpty()) org = app.org
+                    uploading = u
+                    try { b.put("attachments", app.roomFiles(roomId, org, files) { n -> if (files.size > 1) uploaded = "$n/${files.size}" }) } finally { uploading = ""; uploaded = "" }
+                }
+                app.ask("POST", "/v1/code/channels/$roomId/messages", b, org); synchronized(waiting) { waiting.remove(u) }; timeline()
+            }
+            catch (e: CancellationException) { throw e }
             catch (e: Throwable) { synchronized(waiting) { waiting[u]?.let { waiting[u] = it.copy(waiting = false, failed = true) } }; items = items.map { if (it.id == u && it is ClaudeItem.Said) it.copy(waiting = false, failed = true) else it }; throw e }
         }
     }

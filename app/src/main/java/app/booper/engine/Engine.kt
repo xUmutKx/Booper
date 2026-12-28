@@ -274,7 +274,7 @@ object Engine {
         if (front.value > 0) return
         val now = android.os.SystemClock.uptimeMillis()
         // ChatGPT's page would be asked again whether a person is there
-        val old = sessions.values.firstOrNull { now - it.born > 2 * 3600_000L && it.web.parent == null && it.activeChat == null && it.account.network != Network.CHATGPT_WEB } ?: return
+        val old = sessions.values.firstOrNull { now - it.born > 2 * 3600_000L && it.web.parent == null && it.activeChat == null && it.account.network != Network.CHATGPT_WEB && !(it.account.network == Network.CLAUDE_WEB && ClaudeApp.sendingFiles) } ?: return
         sessions.remove(old.account.id)
         runCatching { old.web.destroy() }
         Store.account(old.account.id)?.takeIf { it.enabled && !it.network.native }?.let { ensure(it) }
@@ -311,7 +311,7 @@ object Engine {
         Native.connectAll()
     }
     /** Web pages that are not on screen are loaded again, e.g. after the connection came back. */
-    fun reloadHidden() = main.post { wakeWeb(45_000); sessions.values.filter { it.web.parent == null && it.account.network != Network.CHATGPT_WEB }.forEach { runCatching { it.web.reload() } } }
+    fun reloadHidden() = main.post { wakeWeb(45_000); sessions.values.filter { it.web.parent == null && it.account.network != Network.CHATGPT_WEB && !(it.account.network == Network.CLAUDE_WEB && ClaudeApp.sendingFiles) }.forEach { runCatching { it.web.reload() } } }
     private fun kind(key: String) = Store.account(key.substringBefore('|'))?.network?.kind ?: Kind.WEB
 
     fun session(accId: String): Session? = sessions[accId]

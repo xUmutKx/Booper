@@ -493,6 +493,7 @@ internal fun ScreenOf(s: Screen) {
         Screen.Spaces -> SpacesScreen()
         is Screen.Discord -> DiscordScreen(s.accId)
         is Screen.Claude -> ClaudeHome(s.accId)
+        is Screen.Duet -> DuetScreen(s.accId)
         is Screen.ClaudeTalk -> ClaudeTalkScreen(s.accId, s.kind, s.id, s.org, temp = s.temp, no = s.no)
         is Screen.Ai -> AiHome(s.accId)
         is Screen.Notebooks -> NotebooksScreen(s.accId)
