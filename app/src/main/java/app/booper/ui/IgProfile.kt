@@ -76,6 +76,8 @@ internal fun shortNumber(n: Long): String = when {
 }
 
 internal class IgPerson(o: JSONObject) {
+    /** Was followed when it was loaded: lists are ordered by it, so nobody jumps away when the button is used. */
+    val first = o.optBoolean("following")
     val id: String = o.optString("id"); val user: String = o.optString("user"); val name: String = o.optString("name"); val pic: String = o.optString("pic")
     val private = o.optBoolean("private"); val verified = o.optBoolean("verified")
     var following by mutableStateOf(o.optBoolean("following")); var requested by mutableStateOf(o.optBoolean("requested")); val followsMe = o.optBoolean("followsMe")
@@ -171,7 +173,7 @@ fun IgProfileScreen(accId: String, user: String) {
         if (page.person == null || reload > 0) withContext(Dispatchers.IO) { runCatching {
             val o = JSONObject(Native.igProfile(accId, user))
             IgPerson(o.getJSONObject("person")) to o.optJSONObject("story")?.let { igStoryGroup(accId, it) }
-        } }.onSuccess { (p, st) -> page.person = p; page.story = st }.onFailure { page.err = it.message ?: "Instagram" }
+        } }.onSuccess { (p, st) -> page.person = igStands(accId, p); page.story = st }.onFailure { page.err = it.message ?: "Instagram" }
         val p = page.person ?: return@LaunchedEffect
         if (page.kept.isEmpty()) launch { page.loadKept(accId) }
         // the first page at once, the following ones when the end comes near
@@ -284,7 +286,7 @@ internal fun FollowSheet(accId: String, userId: String, kind: String, close: () 
     var err by remember(kind) { mutableStateOf("") }
     suspend fun ask(max: String, q: String): Pair<List<IgPerson>, String> = withContext(Dispatchers.IO) {
         val o = JSONObject(Native.igFollows(accId, userId, if (kind == "known") "followers" else kind, max, q)); val a = o.optJSONArray("people") ?: JSONArray()
-        (0 until a.length()).map { IgPerson(a.getJSONObject(it)) }.filter { kind != "known" || it.following } to o.optString("next")
+        (0 until a.length()).map { igStands(accId, IgPerson(a.getJSONObject(it))) }.filter { kind != "known" || it.following } to o.optString("next")
     }
     LaunchedEffect(kind) {
         var max = ""
@@ -309,7 +311,8 @@ internal fun FollowSheet(accId: String, userId: String, kind: String, close: () 
     androidx.compose.material3.ModalBottomSheet(close, containerColor = Color.Black, contentColor = Color.White, sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         val q = typed.trim()
         // what is already here answers at once, Instagram's own search adds the ones further down
-        val shown = (if (q.isEmpty()) all.toList() else (all.filter { it.user.contains(q, true) || it.name.contains(q, true) } + found.orEmpty()).distinctBy { it.id }).sortedByDescending { it.following }
+        val shown = (if (q.isEmpty()) all.toList() else (all.filter { it.user.contains(q, true) || it.name.contains(q, true) } + found.orEmpty()).distinctBy { it.id }).sortedByDescending { it.first }
+        val me = ownCache.value[accId]?.first
         Column(Modifier.fillMaxWidth().height((androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.8f).dp)) {
             Text(when (kind) { "followers" -> L("Followers"); "known" -> L("Followers in common"); "likers" -> L("Liked by"); else -> L("Following") }, Modifier.padding(horizontal = 16.dp), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
             androidx.compose.material3.OutlinedTextField(typed, { typed = it }, Modifier.fillMaxWidth().padding(12.dp), singleLine = true, shape = CircleShape, placeholder = { Text(L("Search")) }, leadingIcon = { Icon(Icons.Outlined.Search, null) })
@@ -317,7 +320,10 @@ internal fun FollowSheet(accId: String, userId: String, kind: String, close: () 
             LazyColumn(Modifier.fillMaxSize()) {
                 items(shown.size, key = { shown[it].id }) { i ->
                     val p = shown[i]
-                    HitRow(p.pic, p.user, listOf(p.name, if (p.following) L("You follow") else "").filter { it.isNotBlank() }.joinToString(" \u00b7 "), if (p.verified) Icons.Outlined.Verified else null) { close(); Nav.push(Screen.IgProfile(accId, p.user)) }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) { HitRow(p.pic, p.user, listOf(p.name, if (p.following) L("You follow") else "").filter { it.isNotBlank() }.joinToString(" \u00b7 "), if (p.verified) Icons.Outlined.Verified else null) { close(); Nav.push(Screen.IgProfile(accId, p.user)) } }
+                        if (me != null && p.user != me) FollowButton(accId, p, small = true) {}
+                    }
                 }
                 if (busy) item { Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.dp) } }
             }
@@ -377,7 +383,7 @@ internal fun SearchResults(q: String, ig: String?, reddit: Boolean, lemmy: Boole
         if (!reddit || lemmy) { subs = emptyList(); users = emptyList() }
         delay(450) // wait until the typing stops
         val errs = ArrayList<String>()
-        if (ig != null) withContext(Dispatchers.IO) { runCatching { JSONArray(Native.igSearch(ig, q.removePrefix("@"))).let { a -> (0 until a.length()).map { IgPerson(a.getJSONObject(it)) } } } }
+        if (ig != null) withContext(Dispatchers.IO) { runCatching { JSONArray(Native.igSearch(ig, q.removePrefix("@"))).let { a -> (0 until a.length()).map { igStands(ig, IgPerson(a.getJSONObject(it))) } } } }
             .onSuccess { people = it }.onFailure { errs += it.message ?: "Instagram" }
         if (reddit) {
             runCatching { redditFind(q, false) }.onSuccess { subs = it }.onFailure { errs += it.message ?: "Reddit" }
@@ -401,7 +407,10 @@ internal fun SearchResults(q: String, ig: String?, reddit: Boolean, lemmy: Boole
         if (people.isNotEmpty() && reddit) item { Header("Instagram") }
         items(people.size) { i ->
             val p = people[i]
-            HitRow(p.pic, p.user, listOf(p.name, p.relation()).filter { it.isNotBlank() }.joinToString(" \u00b7 "), if (p.verified) Icons.Outlined.Verified else if (p.private) Icons.Outlined.Lock else null) { Nav.push(Screen.IgProfile(ig ?: return@HitRow, p.user)) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { HitRow(p.pic, p.user, listOf(p.name, p.relation()).filter { it.isNotBlank() }.joinToString(" \u00b7 "), if (p.verified) Icons.Outlined.Verified else if (p.private) Icons.Outlined.Lock else null) { Nav.push(Screen.IgProfile(ig ?: return@HitRow, p.user)) } }
+                if (ig != null && p.user != ownCache.value[ig]?.first) FollowButton(ig, p, small = true) {}
+            }
         }
         if (subs.isNotEmpty()) item { Header(L("Subreddits")) }
         items(subs.size) { i -> val h = subs[i]; Row(verticalAlignment = Alignment.CenterVertically) { Box(Modifier.weight(1f)) { HitRow(h.icon, Lemmy.shownName(h.name), listOfNotNull(h.about, h.name.substringAfter('@', "").takeIf { it.isNotEmpty() && !Lemmy.servers }, if (h.nsfw) "NSFW" else null).joinToString(" \u00b7 "), null) { open(h.name) } }; JoinButton(h.name, h.joined) } }

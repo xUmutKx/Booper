@@ -836,6 +836,8 @@ private val TR: Map<String, String> = hashMapOf(
     "From the web, for everyone" to "Web'den, herkes için",
     "Search by the name or anything else" to "Adıyla ya da istediğin kelimeyle ara",
     "This picture could not be loaded, choose another" to "Bu resim yüklenemedi, başkasını seç",
+    "Withdraw" to "Geri çek",
+    "Instagram did not take it back, try again later" to "Instagram geri almadı, sonra tekrar dene",
     "Votes" to "Oylar",
     "Votes are anonymous" to "Oylar gizli",
     "Color by sender" to "Gönderene göre renk",

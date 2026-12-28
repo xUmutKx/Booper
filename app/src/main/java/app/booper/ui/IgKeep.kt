@@ -63,31 +63,50 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 
+/** What the button was last answered, by account and person: Instagram's own pages still show the old state for a while. */
+private val stood = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>()
+internal fun igStands(accId: String, p: IgPerson): IgPerson {
+    stood["$accId|${p.id}"]?.takeIf { System.currentTimeMillis() - it.second < 60_000L }?.let { (now, _) ->
+        // a request may have been accepted meanwhile, which is newer than the answer
+        if (!(now == "requested" && p.following)) { p.following = now == "following"; p.requested = now == "requested" }
+    }
+    return p
+}
+
 /** Follow, ask a private account, take the request back or stop following: one button that says how things stand. */
 @Composable
-internal fun FollowButton(accId: String, p: IgPerson, changed: () -> Unit) {
+internal fun FollowButton(accId: String, p: IgPerson, small: Boolean = false, changed: () -> Unit) {
     val scope = rememberCoroutineScope(); val ctx = LocalContext.current
     var busy by remember(p) { mutableStateOf(false) }
     var sure by remember(p) { mutableStateOf(false) }
     fun go(on: Boolean) {
         if (busy) return
         busy = true
+        val before = p.following
         scope.launch {
             runCatching { withContext(Dispatchers.IO) { Native.igFollow(accId, p.id, on) } }.onSuccess { now ->
+                stood["$accId|${p.id}"] = now to System.currentTimeMillis()
                 p.following = now == "following"; p.requested = now == "requested"
                 // what a private account shows depends on it
-                if (p.private && (p.following || !on)) changed()
-            }.onFailure { if (it is CancellationException) throw it; Toast.makeText(ctx, it.message ?: "Instagram", Toast.LENGTH_LONG).show() }
+                if (p.private && p.following != before) changed()
+            }.onFailure { if (it is CancellationException) throw it; Toast.makeText(ctx, it.message?.let { m -> L(m) } ?: "Instagram", Toast.LENGTH_LONG).show() }
             busy = false
         }
     }
-    val wide = Modifier.fillMaxWidth().padding(top = 8.dp)
-    if (p.following || p.requested) OutlinedButton({ sure = true }, wide, enabled = !busy) { Text(if (p.following) L("You follow") else L("Requested")) }
-    else Button({ go(true) }, wide, enabled = !busy) { Text(if (p.private) L("Send follow request") else if (p.followsMe) L("Follow back") else L("Follow")) }
+    // a request goes back at once; to stop following is asked first
+    val undo: () -> Unit = { if (p.following) { sure = true } else { go(false) } }
+    if (small) {
+        if (p.following || p.requested) TextButton(undo, enabled = !busy) { Text(if (p.following) L("Unfollow") else L("Withdraw"), color = Color(0xFFAAAAAA), fontSize = 13.sp, maxLines = 1) }
+        else TextButton({ go(true) }, enabled = !busy) { Text(if (p.followsMe) L("Follow back") else L("Follow"), color = Color.White, fontSize = 13.sp, maxLines = 1) }
+    } else {
+        val wide = Modifier.fillMaxWidth().padding(top = 8.dp)
+        if (p.following || p.requested) OutlinedButton(undo, wide, enabled = !busy) { Text(if (p.following) L("Unfollow") else L("Withdraw the request")) }
+        else Button({ go(true) }, wide, enabled = !busy) { Text(if (p.private) L("Send follow request") else if (p.followsMe) L("Follow back") else L("Follow")) }
+    }
     if (sure) AlertDialog({ sure = false }, containerColor = Color.Black,
-        title = { Text(if (p.following) L("Stop following %s?").format(p.user) else L("Withdraw the request")) },
-        text = if (p.following && p.private) ({ Text(L("To follow a private account again, a new request is needed.")) }) else null,
-        confirmButton = { TextButton({ sure = false; go(false) }) { Text(if (p.following) L("Unfollow") else L("Withdraw the request")) } },
+        title = { Text(L("Stop following %s?").format(p.user)) },
+        text = if (p.private) ({ Text(L("To follow a private account again, a new request is needed.")) }) else null,
+        confirmButton = { TextButton({ sure = false; go(false) }) { Text(L("Unfollow")) } },
         dismissButton = { TextButton({ sure = false }) { Text(L("Cancel")) } })
 }
 

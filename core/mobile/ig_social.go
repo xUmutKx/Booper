@@ -162,20 +162,37 @@ func IgFollow(acc, userID string, on bool) (string, error) {
 	if !on {
 		verb = "destroy"
 	}
-	res, err := a.ask("POST", "friendships/"+verb+"/"+url.PathEscape(userID)+"/", signed(map[string]any{
-		"user_id": userID, "_uid": a.s.UserID, "_uuid": a.s.UUID, "device_id": a.s.AndroidID, "radio_type": "wifi-none",
-	}))
-	if err != nil {
-		return "", err
+	send := func() (string, error) {
+		res, err := a.ask("POST", "friendships/"+verb+"/"+url.PathEscape(userID)+"/", signed(map[string]any{
+			"user_id": userID, "_uid": a.s.UserID, "_uuid": a.s.UUID, "device_id": a.s.AndroidID, "radio_type": "wifi-none",
+		}))
+		if err != nil {
+			return "", err
+		}
+		st := obj(res["friendship_status"])
+		if st == nil {
+			// it said yes without saying how things stand
+			if st, err = a.ask("GET", "friendships/show/"+url.PathEscape(userID)+"/", nil); err != nil {
+				return "", err
+			}
+		}
+		switch {
+		case igYes(st["following"]):
+			return "following", nil
+		case igYes(st["outgoing_request"]):
+			return "requested", nil
+		}
+		return "", nil
 	}
-	st := obj(res["friendship_status"])
-	switch {
-	case igYes(st["following"]):
-		return "following", nil
-	case igYes(st["outgoing_request"]):
-		return "requested", nil
+	now, err := send()
+	if err == nil && !on && now != "" {
+		// both a follow and a request can stand at once: the first call takes back only one of them
+		time.Sleep(time.Second)
+		if now, err = send(); err == nil && now != "" {
+			err = fmt.Errorf("Instagram did not take it back, try again later")
+		}
 	}
-	return "", nil
+	return now, err
 }
 
 // IgArchive lists the days of the own story archive, newest first: [{"id","ts"}].
