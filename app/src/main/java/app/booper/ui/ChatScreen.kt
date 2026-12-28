@@ -778,7 +778,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                     colors = TextFieldDefaults.colors(focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent))
                 IconButton({ search = null }) { Icon(Icons.Outlined.Close, null) }
             } else {
-                Row(Modifier.weight(1f).clickable { if (!quick) Nav.push(Screen.ChatInfo(key)) }, verticalAlignment = Alignment.CenterVertically,
+                Row(Modifier.weight(1f).clip(CircleShape).clickable { if (!quick) Nav.push(Screen.ChatInfo(key)) }, verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = if (quick) Arrangement.Center else Arrangement.Start) {
                     val head = if (mv >= 0) chat?.avatarSrc() else null
                     // the picture is the way to the person's story while there is one
@@ -1184,8 +1184,12 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                 }
             }
             val side = if (msg.out) Alignment.End else Alignment.Start
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f)).clickable(indication = null, interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }) { close() }, contentAlignment = Alignment.Center) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp), horizontalAlignment = side) {
+            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f)).clickable(indication = null, interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }) { close() }, contentAlignment = Alignment.Center) {
+                // a screen that is wider than high has no room for the menu under the message: it stands beside it. Whatever is too long scrolls, nothing is pressed together
+                val beside = maxWidth > maxHeight && maxWidth >= 500.dp
+                val high = maxHeight
+                @Composable fun Held(m: Modifier) = Column(m, horizontalAlignment = side) {
+                    Column(Modifier.weight(1f, false).verticalScroll(rememberScrollState()), horizontalAlignment = side) {
                     val pm = msg.media.firstOrNull { it.type == "image" || it.type == "video" || it.type == "sticker" }
                     if (pm != null && whole.media.size > 1) HeldPile(whole) { close(); Nav.push(Screen.PhotoStack(stackItems(pile ?: listOf(msg)))) }
                     else if (pm != null) Box(Modifier.widthIn(max = 330.dp).clip(RoundedCornerShape(22.dp)).border(1.dp, Color(0xFF3A3A3C), RoundedCornerShape(22.dp))
@@ -1198,6 +1202,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                     }
                     if (msg.text.isNotBlank() || pm == null) Box(Modifier.padding(top = if (pm != null) 6.dp else 0.dp).widthIn(max = 330.dp).clip(RoundedCornerShape(22.dp)).background(Color.Black).border(1.dp, Color(0xFF3A3A3C), RoundedCornerShape(22.dp)).padding(horizontal = 14.dp, vertical = 9.dp)) {
                         Text(shortText(msg.text).ifBlank { if (msg.media.isNotEmpty()) L("Attachment") else "" }, maxLines = 8, overflow = TextOverflow.Ellipsis, fontSize = s.msgFontSize.sp, lineHeight = (s.msgFontSize * 1.25f).sp, color = Color.White)
+                    }
                     }
                     var info by remember(msg.id) { mutableStateOf(false) }
                     Box {
@@ -1218,8 +1223,8 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                     if (morePick) LazyRow(Modifier.padding(top = 6.dp).widthIn(max = 330.dp).clip(RoundedCornerShape(24.dp)).background(Color.Black).padding(horizontal = 6.dp, vertical = 3.dp)) {
                         items(emojiSet) { e -> Text(e, fontSize = 22.sp, modifier = Modifier.clip(CircleShape).clickable { Engine.react(sk(msg), msg.id, e); burst = e; close() }.padding(horizontal = 5.dp, vertical = 4.dp)) }
                     }
-                    Spacer(Modifier.height(8.dp))
-                    Column(Modifier.width(218.dp).clip(RoundedCornerShape(20.dp)).background(Color.Black).padding(vertical = 6.dp)) {
+                }
+                @Composable fun Choices(m: Modifier) = Column(m.width(218.dp).clip(RoundedCornerShape(20.dp)).background(Color.Black).verticalScroll(rememberScrollState()).padding(vertical = 6.dp)) {
                         // a long press on a row opens all of them, each with an eye
                         var choosing by remember { mutableStateOf(false) }
                         @Composable fun row(id: String, icon: androidx.compose.ui.graphics.vector.ImageVector, text: String, onClick: () -> Unit) {
@@ -1272,6 +1277,14 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                             if (msg.media.isNotEmpty() && !msg.viewOnce) row("share", Icons.Outlined.Share, L("Share")) { val k = sk(msg); close(); scope.launch { shareMessageMedia(ctx, k, whole) } }
                         }
                     }
+                if (beside) Row(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp), Arrangement.spacedBy(14.dp, side), Alignment.CenterVertically) {
+                    if (msg.out) Choices(Modifier)
+                    Held(Modifier.weight(1f, false))
+                    if (!msg.out) Choices(Modifier)
+                } else Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), horizontalAlignment = side) {
+                    Held(Modifier.weight(1f, false))
+                    Spacer(Modifier.height(8.dp))
+                    Choices(Modifier.heightIn(max = high * 0.62f))
                 }
             }
         }
