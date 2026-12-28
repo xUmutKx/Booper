@@ -667,7 +667,7 @@ private val LocalPictures = androidx.compose.runtime.compositionLocalOf<() -> Li
 private val LocalMouth = androidx.compose.runtime.compositionLocalOf<Pair<() -> Boolean, () -> Unit>?> { null }
 
 @Composable
-private fun Listening() {
+internal fun Listening(words: String = "") {
     val turn = androidx.compose.animation.core.rememberInfiniteTransition(label = "mic")
     Row(Modifier.padding(start = 12.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         Box(Modifier.height(22.dp), contentAlignment = Alignment.Center) { Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -676,7 +676,7 @@ private fun Listening() {
                 Box(Modifier.size(width = 3.dp, height = (20 * h).dp).clip(CircleShape).background(Clay))
             }
         } }
-        Spacer(Modifier.width(6.dp)); Text(L("Listening…"), color = Clay, fontSize = 13.sp)
+        Spacer(Modifier.width(6.dp)); Text(words.ifBlank { L("Listening…") }, color = Clay, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -850,8 +850,8 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                 if (temp) Text(L("Not kept in your history"), color = Dim, fontSize = 12.sp, maxLines = 1)
                 else if (kind != "duet") Row(verticalAlignment = Alignment.CenterVertically) {
                     // whose account this is: with two that are merged, the one the next message goes out as
-                    AccountFace(to.app.accId, 15); Spacer(Modifier.width(5.dp))
-                    Text(ClaudeJoin.name(to.app.accId) + if (sub.isBlank()) "" else " · $sub", color = Dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (ClaudeJoin.others(accId).isNotEmpty()) { AccountFace(to.app.accId, 15); Spacer(Modifier.width(5.dp)) }
+                    Text(aiLabel(to.app.accId) + if (sub.isBlank()) "" else " · $sub", color = Dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 } else if (sub.isNotBlank()) Text(sub, color = Dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             // the plan's use as a ring: what is used up, or with the switch in the sheet what is left

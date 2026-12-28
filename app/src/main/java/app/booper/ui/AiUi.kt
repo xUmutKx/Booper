@@ -16,6 +16,11 @@ import androidx.compose.material3.MaterialTheme
 import app.booper.data.Prefs
 import app.booper.data.Account
 import app.booper.engine.AiDrafts
+import app.booper.engine.AiEars
+import app.booper.engine.AiEars.Step
+import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.Stop
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -140,6 +145,12 @@ private val Bad = Color(0xFFFFB4B4)
 
 /** The three assistants that have a screen of their own with an account. */
 val aiSites = listOf(Network.CLAUDE_WEB, Network.CHATGPT_WEB, Network.GEMINI_WEB)
+/** What stands under a conversation: the account where there is more than one, else simply the assistant's name. */
+fun aiLabel(accId: String): String {
+    val a = Store.account(accId) ?: return ""
+    if (Store.accounts.value.count { it.network == a.network && it.enabled } < 2) return aiName(a.network)
+    return a.name.substringAfter("· ").trim().takeIf { it.isNotBlank() && it != "account" } ?: aiName(a.network)
+}
 fun aiName(n: Network) = n.title.substringBefore(" ·")
 private fun aiPrefs() = Engine.appContext().getSharedPreferences("booper", 0)
 /** Whether assistants' conversations are also listed in the inbox. By default they live on the AI screens only. */
@@ -283,7 +294,7 @@ fun AiHome(accId: String) {
                 Column(Modifier.weight(1f, false)) {
                     Text(app.name, color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
                     val who = acc.name.substringAfter("· ", "").takeIf { it.isNotBlank() && it != "account" } ?: acc.name
-                    Text(who, color = Dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (accounts.count { it.network == acc.network && it.enabled } > 1) Text(who, color = Dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Icon(Icons.Outlined.ExpandMore, L("Accounts"), Modifier.padding(start = 8.dp).size(24.dp), tint = Dim)
             }
@@ -357,8 +368,11 @@ fun AiHome(accId: String) {
 internal fun AiLiveRows() {
     val ctx = LocalContext.current; val front by Engine.front.collectAsState(); val live = app.booper.engine.AiLive
     val may = remember(front) { live.allowed(ctx) }
-    SwitchRow(Icons.Outlined.Notifications, L("Show at the top while it works"), L("A small live notification with the time, also over other apps, until the answer is there"), live.on) { live.on = it }
+    SwitchRow(Icons.Outlined.Notifications, L("Show at the top while it works"), L("A small live notification, also over other apps, until the answer is there"), live.on) { live.on = it }
     if (live.on) SwitchRow(Icons.Outlined.Checklist, L("Also what it is doing"), L("The current step stands in the notification"), live.steps) { live.steps = it }
+    var paint by remember { mutableStateOf(false) }; var tint by remember { mutableStateOf(live.color) }
+    if (live.on) MenuRow(Icons.Outlined.Brush, L("Color at the top"), trailing = { Box(Modifier.size(26.dp).clip(CircleShape).background(if (tint == 0L) Color.Transparent else Color(tint.toInt())).border(1.dp, Color(0xFF6A6A6E), CircleShape)) }) { paint = true }
+    if (paint) ColorPickDialog(L("Color at the top"), tint, { paint = false }) { live.color = it; tint = it; paint = false }
     if (live.on && may == false) MenuRow(Icons.Outlined.OpenInBrowser, L("Allow live notifications"), L("Android does not show Booper at the top yet")) { live.settings(ctx) }
 }
 
@@ -415,6 +429,7 @@ fun AiTalkScreen(accId: String, id: String, title: String, path: String = "", te
     val app = remember(accId) { PageAi.of(accId) }
     val t = remember(accId, id, path, temp, no) { app.talk(id, title, path, temp, no) }
     val ctx = LocalContext.current; val scope = rememberCoroutineScope()
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val keys = remember { androidx.compose.ui.focus.FocusRequester() }
     androidx.compose.runtime.LaunchedEffect(Unit) { if (id.isEmpty()) { kotlinx.coroutines.delay(350); runCatching { keys.requestFocus() } } }
     DisposableEffect(t) { t.open(); if (chatKey.isNotEmpty()) Engine.seen(chatKey); onDispose { t.close() } }
@@ -437,13 +452,29 @@ fun AiTalkScreen(accId: String, id: String, title: String, path: String = "", te
         if (sh.text.isNotBlank()) text = sh.text
         sh.uris.take(10).forEach { u -> withContext(Dispatchers.IO) { runCatching { readFile(ctx, u) }.getOrNull() }?.let { files.add(it) } }
     }
+    // ---------- speaking
+    val ears = AiEars; val place = "ai|$accId|$id|$path|$no"; val heard = ears.place == place
+    var tongue by remember { mutableStateOf(false) }; var both by remember { mutableStateOf(false) }
+    // the phone may be set to English while its owner speaks what the SIM's country speaks
+    fun spoken(): String = Extra.text("claude_voice").ifBlank {
+        val sim = (ctx.getSystemService(android.content.Context.TELEPHONY_SERVICE) as? android.telephony.TelephonyManager)?.simCountryIso.orEmpty().lowercase()
+        if (sim == "tr") "tr" else java.util.Locale.getDefault().language }.let { mapOf("tr" to "tr-TR", "en" to "en-US", "de" to "de-DE", "fr" to "fr-FR", "es" to "es-ES")[it] ?: it }
+    fun wrong(m: String) { Toast.makeText(ctx, m, Toast.LENGTH_LONG).show() }
+    fun listen() { if (!ears.can()) wrong(L("This phone has no speech recognition")) else if (both) { keyboard?.hide(); ears.talk(place, spoken(), t, ::wrong) } else ears.write(place, spoken(), text, { x -> text = x; if (draft.isNotEmpty()) AiDrafts.setText(draft, x) }, ::wrong) }
+    val allow = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) listen() else micBlocked(ctx) }
+    fun speak(talk: Boolean) { both = talk; if (micFree(ctx)) listen() else allow.launch(android.Manifest.permission.RECORD_AUDIO) }
+    DisposableEffect(place) { onDispose { if (ears.place == place) ears.stop() } }
+    if (tongue) androidx.compose.material3.AlertDialog({ tongue = false }, containerColor = Color.Black, confirmButton = {}, title = { Text(L("Language you speak")) }, text = {
+        Column { listOf("tr" to "Türkçe", "en" to "English", "de" to "Deutsch", "fr" to "Français", "es" to "Español").forEach { (code, name) ->
+            Text((if (spoken().startsWith(code)) "✓ " else "") + name, Modifier.fillMaxWidth().clickable { Extra.put("claude_voice", code); tongue = false }.padding(vertical = 12.dp), color = Color.White, fontSize = 16.sp) } }
+    })
     val list = rememberLazyListState()
     Column(Modifier.fillMaxSize().background(aiBack()).statusBarsPadding().navigationBarsPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Round(Icons.AutoMirrored.Outlined.ArrowBack, L("Back")) { Nav.pop() }
             Column(Modifier.weight(1f).padding(start = 4.dp)) {
                 Text(if (temp) L("Temporary chat") else t.title.ifBlank { if (t.fresh) L("New chat") else app.name }, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(if (temp) L("Not kept, gone when you leave") else app.name, color = Dim, fontSize = 12.sp, maxLines = 1)
+                Text(if (temp) L("Not kept, gone when you leave") else aiLabel(accId), color = Dim, fontSize = 12.sp, maxLines = 1)
             }
             // only a chat that has not begun can be made a temporary one
             if (t.fresh && id.isEmpty() && path.isEmpty()) Round(Icons.Outlined.VisibilityOff, L("Temporary chat"), temp) { Nav.push(Screen.PrivateAsk) }
@@ -471,6 +502,11 @@ fun AiTalkScreen(accId: String, id: String, title: String, path: String = "", te
             if (away) Box(Modifier.align(Alignment.BottomCenter).padding(8.dp)) { Round(Icons.Outlined.ArrowDownward, L("To the end")) { scope.launch { list.animateScrollToItem(0) } } }
         }
         AiPickBar { l -> text = l.joinToString("") { quoted(it, "") } + text }
+        if (heard && ears.step != Step.OFF) Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { Listening(when (ears.step) { Step.THINK -> ears.words.ifBlank { L("Thinking…") }; Step.SPEAK -> L("Speaking…"); Step.LISTEN -> ears.words; else -> "" }) }
+            if (ears.step == Step.SPEAK) TextButton({ ears.hush() }) { Text(L("My turn"), color = Color.White) }
+            if (ears.step != Step.WRITE) TextButton({ ears.stop() }) { Text(L("End"), color = Color.White) }
+        }
         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).clip(RoundedCornerShape(28.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(28.dp)).padding(8.dp)) {
             if (files.isNotEmpty() || t.tool.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (t.tool.isNotEmpty()) Chip(t.tool) { t.tool = "" }
@@ -489,8 +525,15 @@ fun AiTalkScreen(accId: String, id: String, title: String, path: String = "", te
                     Icon(Icons.Outlined.Tune, null, Modifier.size(17.dp), tint = Dim); Spacer(Modifier.width(8.dp)); Text(on?.name ?: L("Model"), color = Color.White, fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 } }
                 val can = (text.isNotBlank() || files.isNotEmpty()) && !t.working && !t.loading
-                if (t.working) StopTwice { t.stop() }
-                if (!t.working || text.isNotBlank()) Box(Modifier.size(44.dp).clip(CircleShape).background(if (can) Color.White else Color(0xFF1E1E1E)).combinedClickable(onLongClick = { later = true }) {
+                val writes = heard && ears.step == Step.WRITE
+                // tap to speak and tap again to end; a long press chooses the language
+                Box(Modifier.size(44.dp).clip(CircleShape).background(if (writes) Color(0xFFE5484D) else Color(0xFF161616)).combinedClickable(onLongClick = { tongue = true }) { if (writes) ears.stop() else speak(false) },
+                    contentAlignment = Alignment.Center) { Icon(if (writes) Icons.Outlined.Stop else Icons.Outlined.Mic, L("Speak"), tint = Color.White) }
+                if (t.working) StopTwice { if (heard) ears.stop(); t.stop() }
+                // with nothing written the button begins a talk
+                if (!t.working && text.isBlank() && files.isEmpty()) Round(Icons.Outlined.GraphicEq, L("Talk with %s").format(app.name), heard && !writes) { if (heard && !writes) ears.stop() else speak(true) }
+                else if (!t.working || text.isNotBlank()) Box(Modifier.size(44.dp).clip(CircleShape).background(if (can) Color.White else Color(0xFF1E1E1E)).combinedClickable(onLongClick = { later = true }) {
+                    if (writes) ears.stop()
                     if (can && t.send(text.trim(), files.toList())) { text = ""; files.clear(); if (plus) { plus = false; aside.back() }; sent(); scope.launch { list.scrollToItem(0) } }
                 }, contentAlignment = Alignment.Center) { Icon(Icons.Outlined.ArrowUpward, L("Send"), tint = if (can) Color.Black else Dim) }
             }

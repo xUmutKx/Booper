@@ -39,6 +39,8 @@ internal object Kept {
         for (i in a.indices) { val d = kotlin.math.abs((a[i].toInt() and 255) - (all[at + i].toInt() and 255)); if (d > 14) return false; sum += d }
         return sum <= a.size * 3
     }
+    /** One picture, however it was packed. */
+    fun alike(a: Look, b: Look) = a.sum.contentEquals(b.sum) || a.grey != null && b.grey != null && same(a.grey, b.grey, 0)
     fun has(ctx: Context, l: Look): Boolean {
         val all = box(ctx).takeIf { it.exists() }?.readBytes() ?: return false
         for (n in 0 until all.size / SIZE) {

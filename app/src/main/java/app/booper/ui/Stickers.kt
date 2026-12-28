@@ -15,6 +15,17 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.SelectAll
+import androidx.compose.material.icons.outlined.StarBorder
+import app.booper.data.Extra
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.fillMaxSize
@@ -203,6 +214,17 @@ object StickerMaker {
         res
     }.getOrNull()
 
+    private val looks = java.util.concurrent.ConcurrentHashMap<String, app.booper.engine.Kept.Look>()
+    /** All stickers, each picture once, with every file it lies in; the newest first. */
+    internal fun groups(): List<List<File>> {
+        val out = ArrayList<Pair<app.booper.engine.Kept.Look, ArrayList<File>>>()
+        for (f in Engine.stickerDir().listFiles()?.filter { it.name.endsWith(".webp") }?.sortedByDescending { it.lastModified() }.orEmpty()) {
+            val at = f.name + f.length()
+            val l = looks[at] ?: runCatching { app.booper.engine.Kept.look(f, false) }.getOrNull()?.also { looks[at] = it } ?: continue
+            out.firstOrNull { app.booper.engine.Kept.alike(it.first, l) }?.second?.add(f) ?: out.add(l to arrayListOf(f))
+        }
+        return out.map { it.second }
+    }
     fun save(bytes: ByteArray): File = File(Engine.stickerDir(), "my_${System.currentTimeMillis()}.webp").also { it.writeBytes(bytes) }
 }
 
@@ -216,15 +238,25 @@ fun StickerPanel(chatKey: String, onSent: () -> Unit) {
     var mode by remember { mutableStateOf(StickerMaker.AUTO) }
     val sp = remember { Engine.appContext().getSharedPreferences("booper", 0) }
     var favs by remember(ver) { mutableStateOf(sp.getStringSet("favStickers", emptySet()).orEmpty()) }
-    var menu by remember { mutableStateOf<java.io.File?>(null) }
-    val files = remember(ver) { Engine.stickerDir().listFiles()?.filter { it.name.endsWith(".webp") }?.sortedByDescending { it.lastModified() }.orEmpty() }
-    val sorted = files.sortedByDescending { it.name in favs }
-    menu?.let { f -> androidx.compose.material3.AlertDialog(onDismissRequest = { menu = null }, text = {
-        Column {
-            androidx.compose.material3.TextButton({ val n = if (f.name in favs) favs - f.name else favs + f.name; sp.edit().putStringSet("favStickers", n).apply(); favs = n; menu = null }) { Text(if (f.name in favs) L("Remove from favorites") else L("Add to favorites")) }
-            androidx.compose.material3.TextButton({ f.delete(); ver++; menu = null }) { Text(L("Delete")) }
-        }
-    }, confirmButton = {}) }
+    // what others sent is only shown when it is wanted
+    var got by remember { mutableStateOf(Extra.flag("stickers_got")) }
+    var loved by remember { mutableStateOf(false) }
+    var tall by remember { mutableStateOf(Extra.flag("stickers_tall")) }
+    var bin by remember { mutableStateOf<List<File>>(emptyList()) }
+    var gone by remember { mutableStateOf(emptySet<String>()) }
+    // each picture once, with every file it lies in
+    var all by remember { mutableStateOf<List<List<File>>>(emptyList()) }
+    androidx.compose.runtime.LaunchedEffect(ver) { all = withContext(Dispatchers.IO) { StickerMaker.groups() }; if (bin.isEmpty()) gone = emptySet() }
+    fun id(g: List<File>) = g.first().name
+    fun fav(g: List<File>) = g.any { it.name in favs }
+    val sorted = all.filter { g -> id(g) !in gone && (got || fav(g) || g.any { it.name.startsWith("my_") || it.name.startsWith("sv_") }) && (!loved || fav(g)) }.sortedByDescending { fav(it) }
+    var picked by remember { mutableStateOf(emptySet<String>()) }
+    // taken away at once, but only deleted for good after a moment in which it can be brought back
+    androidx.compose.runtime.LaunchedEffect(bin) { if (bin.isNotEmpty()) { kotlinx.coroutines.delay(6000); val l = bin; withContext(Dispatchers.IO) { l.forEach { it.delete() } }; bin = emptyList(); ver++ } }
+    val still by androidx.compose.runtime.rememberUpdatedState(bin)
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { still.forEach { it.delete() } } }
+    fun love(l: List<List<File>>) { val on = l.any { !fav(it) }; val n = if (on) favs + l.map { it.first().name } else favs - l.flatten().map { it.name }.toSet(); sp.edit().putStringSet("favStickers", n).apply(); favs = n; picked = emptySet() }
+    fun drop(l: List<List<File>>) { bin.forEach { it.delete() }; gone = gone + l.map { id(it) }; bin = l.flatten(); picked = emptySet() }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { u ->
         if (u != null) scope.launch {
             val b = withContext(Dispatchers.IO) { StickerMaker.make(ctx, u, border, mode)?.also { StickerMaker.save(it) } }
@@ -241,7 +273,17 @@ fun StickerPanel(chatKey: String, onSent: () -> Unit) {
         }
     }
     Column(Modifier.fillMaxWidth().background(Color.Black).padding(8.dp)) {
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        val chosen = sorted.filter { id(it) in picked }
+        if (chosen.isNotEmpty()) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            androidx.compose.material3.IconButton({ picked = emptySet() }) { Icon(Icons.Outlined.Close, L("Cancel"), tint = Color.White) }
+            Text("${chosen.size}", Modifier.weight(1f), color = Color.White, fontSize = 17.sp)
+            androidx.compose.material3.IconButton({ picked = sorted.map { id(it) }.toSet() }) { Icon(Icons.Outlined.SelectAll, L("Select all"), tint = Color.White) }
+            androidx.compose.material3.IconButton({ love(chosen) }) { Icon(if (chosen.all { fav(it) }) Icons.Outlined.Star else Icons.Outlined.StarBorder, L("Favorites"), tint = Color(0xFFFFC107)) }
+            androidx.compose.material3.IconButton({ drop(chosen) }) { Icon(Icons.Outlined.Delete, L("Delete"), tint = Color.White) }
+        } else Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            FilterChip(loved, { loved = !loved }, { Text(L("Favorites"), fontSize = 13.sp) })
+            FilterChip(got, { got = !got; Extra.set("stickers_got", got) }, { Text(L("Received"), fontSize = 13.sp) })
             listOf(L("Auto"), L("Circle"), L("Rounded"), L("Original")).forEachIndexed { i, n ->
                 FilterChip(mode == i, { mode = i }, { Text(n, fontSize = 13.sp) })
             }
@@ -249,23 +291,43 @@ fun StickerPanel(chatKey: String, onSent: () -> Unit) {
             FilterChip(false, { pickAnim.launch("video/*") }, { Text(L("Video sticker"), fontSize = 13.sp) })
             FilterChip(false, { pickAnim.launch("image/gif") }, { Text(L("GIF sticker"), fontSize = 13.sp) })
         }
-        LazyVerticalGrid(GridCells.Fixed(4), Modifier.fillMaxWidth().heightIn(max = 300.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            androidx.compose.material3.IconButton({ tall = !tall; Extra.set("stickers_tall", tall) }) { Icon(if (tall) Icons.Outlined.ExpandMore else Icons.Outlined.ExpandLess, L(if (tall) "Smaller" else "Larger"), tint = Color.White) }
+        }
+        if (bin.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(L("Deleted"), Modifier.weight(1f), color = Color.Gray, fontSize = 13.sp)
+            androidx.compose.material3.TextButton({ bin = emptyList(); gone = emptySet() }) { Text(L("Undo"), color = Color.White) }
+        }
+        val grid = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+        val now by androidx.compose.runtime.rememberUpdatedState(sorted)
+        // the first place of the grid is the plus
+        fun at(o: androidx.compose.ui.geometry.Offset) = grid.layoutInfo.visibleItemsInfo.firstOrNull { o.x >= it.offset.x && o.x < it.offset.x + it.size.width && o.y >= it.offset.y && o.y < it.offset.y + it.size.height }?.index?.minus(1)?.takeIf { it in now.indices }
+        LazyVerticalGrid(GridCells.Fixed(4), Modifier.fillMaxWidth().heightIn(max = if (tall) 560.dp else 300.dp).pointerInput(Unit) {
+            var from = -1; var before = emptySet<String>()
+            // held and drawn over the others: everything between the first and the finger is chosen
+            detectDragGesturesAfterLongPress(onDragStart = { o -> from = at(o) ?: -1; before = picked; if (from >= 0) picked = before + id(now[from]) }, onDragEnd = { from = -1 }, onDragCancel = { from = -1 }) { c, _ ->
+                c.consume(); val to = at(c.position)
+                if (from >= 0 && to != null && from < now.size) picked = before + (minOf(from, to)..maxOf(from, to)).map { id(now[it]) }
+                if (from >= 0) { if (c.position.y > size.height - 70) grid.dispatchRawDelta(18f) else if (c.position.y < 70) grid.dispatchRawDelta(-18f) }
+            }
+        }, grid, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             item {
                 Box(Modifier.aspectRatio(1f).clip(RoundedCornerShape(14.dp)).background(Color(0xFF1C1C1E))
                     .combinedClickable(onClick = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }), contentAlignment = Alignment.Center) {
                     Icon(Icons.Outlined.Add, null, Modifier.size(30.dp), tint = Color.White)
                 }
             }
-            items(sorted.size) { i ->
-                val f = sorted[i]
+            items(sorted.size, key = { id(sorted[it]) }) { i ->
+                val g = sorted[i]; val f = g.first(); val on = id(g) in picked
                 Box(Modifier.aspectRatio(1f)) {
-                    AsyncImage(f, null, Modifier.fillMaxSize().combinedClickable(
-                        onClick = { scope.launch { val b = withContext(Dispatchers.IO) { f.readBytes() }; Native.sendSticker(chatKey, b); onSent() } },
-                        onLongClick = { menu = f }), contentScale = ContentScale.Fit)
-                    if (f.name in favs) Icon(Icons.Outlined.Star, null, Modifier.align(Alignment.TopEnd).size(16.dp), tint = Color(0xFFFFC107))
+                    AsyncImage(f, null, Modifier.fillMaxSize().padding(if (on) 6.dp else 0.dp).clickable {
+                        if (picked.isNotEmpty()) picked = if (on) picked - id(g) else picked + id(g)
+                        else scope.launch { val b = withContext(Dispatchers.IO) { f.readBytes() }; Native.sendSticker(chatKey, b); onSent() }
+                    }, contentScale = ContentScale.Fit)
+                    if (fav(g)) Icon(Icons.Outlined.Star, null, Modifier.align(Alignment.TopEnd).size(16.dp), tint = Color(0xFFFFC107))
+                    if (on) Icon(Icons.Outlined.CheckCircle, null, Modifier.align(Alignment.TopStart).size(22.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Color.Black), tint = Color.White)
                 }
             }
         }
-        Text(L("Tap to send · long-press for favorite/delete · + makes a sticker from a photo"), fontSize = 11.sp, color = Color.Gray, modifier = Modifier.padding(4.dp))
+        Text(L("Tap to send · hold and drag to select · + makes a sticker from a photo"), fontSize = 11.sp, color = Color.Gray, modifier = Modifier.padding(4.dp))
     }
 }

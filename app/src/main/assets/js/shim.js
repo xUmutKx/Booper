@@ -32,6 +32,40 @@
   // Hide "get the app" interstitials
   try { Object.defineProperty(navigator, 'standalone', { get: () => false }); } catch (e) {}
 
+  // A page out of sight gets no frames from the phone, and what it would draw word by word waits for them: a timer stands in.
+  if (/^(chatgpt|gemini)web$/.test(window.__BOOPER_NET || '')) try {
+    const raf = window.requestAnimationFrame.bind(window), caf = window.cancelAnimationFrame.bind(window), open = new Map(); let no = 1 << 24;
+    window.requestAnimationFrame = f => { const id = ++no; let done = false;
+      const go = t => { if (done) return; done = true; const x = open.get(id); open.delete(id); if (x) { clearTimeout(x.t); caf(x.r); } f(t); };
+      open.set(id, { r: raf(go), t: setTimeout(() => go(performance.now()), 60) }); return id; };
+    window.cancelAnimationFrame = id => { const x = open.get(id); if (!x) return caf(id); open.delete(id); clearTimeout(x.t); caf(x.r); };
+  } catch (e) {}
+  // ChatGPT's answer as it comes over the line, for as long as the page has not drawn it
+  if (window.__BOOPER_NET === 'chatgptweb') try {
+    const w = window.__booperWords = { id: '', text: '', at: 0, on: false }; let mine = false, p = '', o = '';
+    const whole = m => { const c = m.content || {}; mine = !!m.author && m.author.role === 'assistant' && c.content_type === 'text' && (!m.recipient || m.recipient === 'all') && (!m.channel || m.channel === 'final');
+      if (mine) { w.id = m.id || ''; w.text = String((c.parts || [])[0] || ''); w.at = Date.now(); } };
+    const one = e => {
+      if (!e || typeof e !== 'object') return;
+      if (e.message && e.message.author) return whole(e.message);
+      if (e.p !== undefined) p = e.p; if (e.o !== undefined) o = e.o;
+      if (e.v && e.v.message && e.v.message.author) return whole(e.v.message);
+      if (Array.isArray(e.v) && (o === 'patch' || e.v.every(x => x && x.p !== undefined))) { const p0 = p, o0 = o; e.v.forEach(one); p = p0; o = o0; return; }
+      if (mine && p === '/message/content/parts/0' && typeof e.v === 'string') { w.text = o === 'replace' ? e.v : w.text + e.v; w.at = Date.now(); }
+    };
+    const f0 = window.fetch;
+    window.fetch = function (a, b) {
+      const r = f0.apply(this, arguments), url = String((a && a.url) || a);
+      if (/\/backend-api\/(f\/)?conversation(\?|$)/.test(url)) r.then(async x => {
+        if (!/event-stream/.test(x.headers.get('content-type') || '')) return;
+        const rd = x.clone().body.getReader(), d = new TextDecoder(); let rest = ''; w.id = ''; w.text = ''; w.on = true; mine = false; p = o = '';
+        try { for (;;) { const y = await rd.read(); if (y.done) break; rest += d.decode(y.value, { stream: true }); const l = rest.split('\n'); rest = l.pop();
+          l.forEach(s => { if (s.startsWith('data:')) try { one(JSON.parse(s.slice(5))); } catch (e) {} }); } } finally { w.on = false; }
+      }).catch(() => {});
+      return r;
+    };
+  } catch (e) {}
+
   // What the page's own client receives is a better source than its markup: the adapters of these networks
   // read the answers and live messages as they come in, and learn the sign-in the page uses for its chat server.
   const net = window.__BOOPER_NET;

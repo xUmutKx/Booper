@@ -524,6 +524,8 @@ class ClaudeApp private constructor(val accId: String) {
     private fun bare(id: String) = id.removePrefix("cse_").removePrefix("session_")
     /** The session is open here, or still listened to. */
     fun listening(id: String) = talks.values.any { it.kind == "code" && bare(it.id) == bare(id) && it.listening }
+    /** The conversation of this address is on the screen. */
+    internal fun onScreen(address: String) = talks.values.any { it.visible && it.id.isNotEmpty() && address.endsWith(bare(it.id)) }
     fun looking(id: String) = talks.values.any { it.kind == "code" && bare(it.id) == bare(id) && it.visible }
     /** The last thing Claude said or asked in a session: its id and the words. Null while the last word is the user's. */
     suspend fun lastWords(id: String): Pair<String, String>? {

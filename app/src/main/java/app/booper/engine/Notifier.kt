@@ -391,6 +391,8 @@ object Notifier {
     private fun post(acc: Account, c: Chat, image: java.io.File? = null, named: Boolean = false, at: Long = 0) {
         val m = Store.meta(c.key)
         if (Engine.looking(c.key)) return
+        // a conversation with an assistant has a screen of its own
+        if (Engine.front.value > 0 && (acc.network == Network.CLAUDE_WEB && ClaudeApp.of(acc.id).onScreen(c.id) || PageAi.has(acc.network) && PageAi.of(acc.id).onScreen(c.id))) return
         if (m.hidden || isStoryChat(c.id)) return
         val urgent = Store.linked(c.key).any { k -> Extra.text("urgent_$k").split(',').map { it.trim() }.any { it.isNotEmpty() && c.preview.contains(it, true) } }
         // a web page only gives the text of the list: "@all" in it counts

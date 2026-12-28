@@ -79,6 +79,7 @@ object Native : Listener {
     private fun toGallery(key: String) {
         if (key.substringBefore('.') in voFiles) return
         if (Engine.isPreview("bm:$key")) return
+        if (key.endsWith(".webp") && !app.booper.data.Extra.flag("stickers_got")) return
         if (key.endsWith(".webp")) { // stickers go to Booper's own sticker collection, never the gallery
             runCatching { File(Engine.mediaDir(), key).takeIf { it.exists() }?.copyTo(File(Engine.stickerDir(), key), overwrite = true) }
             return

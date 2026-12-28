@@ -137,8 +137,14 @@ window.__bai = (function () {
   const note = () => line($$('[role="alert"], snack-bar-container, .mat-mdc-snack-bar-label').filter(e => e.getClientRects().length).map(e => e.innerText).filter(Boolean).join(' ')).slice(0, 300);
 
   /** The state of the page with its last [n] messages. */
+  // what came over the line is ahead of what the page has drawn
+  const ahead = l => { const w = window.__booperWords; if (X.gem || !w || !w.text || Date.now() - w.at > 20000) return l;
+    const s = w.text.replace(/\uE200[\s\S]*?(\uE201|$)/g, '').trim(), e = l[l.length - 1]; if (!s || !e) return l;
+    if (e.me) { if (w.on) l.push({ id: w.id || 'live', me: false, text: s, images: [], files: [], cards: [] }); }
+    else if ((w.on || e.id === w.id) && s.length > e.text.length) e.text = s;
+    return l; };
   X.snap = n => { const t = turns(); return JSON.stringify({ wall: wall(), host: location.hostname, path: location.pathname, id: convId(), box: !!composer(), busy: !!stopBtn() || !!$('li[data-message-role="assistant"]:not([data-message-complete])') || (X.gem && !!$('model-response .markdown[aria-busy="true"], section[data-test-id="model-response"][data-turn-status]:not([data-turn-status="settled"]):not([data-turn-status="error"])')), signed: signedIn(), count: t.length,
-    mine: t.filter(isMe).length, note: note(), temp: /temporary-chat=true/.test(location.search) || !!$('[data-test-id="temp-chat-on"], .temp-chat-on, temp-chat-indicator'), msgs: t.slice(Math.max(0, t.length - n)).map((e, i) => turn(e, Math.max(0, t.length - n) + i)) }); };
+    mine: t.filter(isMe).length, note: note(), temp: /temporary-chat=true/.test(location.search) || !!$('[data-test-id="temp-chat-on"], .temp-chat-on, temp-chat-indicator'), msgs: ahead(t.slice(Math.max(0, t.length - n)).map((e, i) => turn(e, Math.max(0, t.length - n) + i))) }); };
 
   // ---------- longer work; answers come through the bridge
   const F = {};
