@@ -1633,7 +1633,7 @@ private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, las
                     // over a moving background the time stands on a dark patch, or it is lost against the light
                     val lively = app.booper.data.Prefs.s.collectAsState().value.bgAnim != 0
                     // in a group the messages of the others tell as well who is known to have seen them; the ticks look the other way
-                    val theirs = !msg.out && msg.sender.isNotBlank() && remember(chatKey) { othersSeen(chatKey) } && othersKnown(msg, chatKey)
+                    val theirs = app.booper.data.Extra.flag("othersTicks") && !msg.out && msg.sender.isNotBlank() && remember(chatKey) { othersSeen(chatKey) } && othersKnown(msg, chatKey)
                     Row((if (msg.out || theirs) Modifier.clip(RoundedCornerShape(10.dp)).clickable { info = true }.padding(vertical = 3.dp) else Modifier)
                         .let { if (lively) it.background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(10.dp)).padding(horizontal = 6.dp) else it }, verticalAlignment = Alignment.CenterVertically) {
                         if (theirs) { Box(Modifier.graphicsLayer { scaleX = -1f }) { Ticks(true, Color(0xFF6B6B70)) }; Spacer(Modifier.width(4.dp)) }

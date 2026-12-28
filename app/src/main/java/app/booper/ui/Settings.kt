@@ -798,6 +798,7 @@ fun AppearanceScreen() {
             java.io.File(actx.filesDir, s.wallpaperImage).delete(); set { it.copy(wallpaperImage = "") } } }
         item { SwitchRow(Icons.Outlined.ColorLens, L("Use native network colors"), L("Outgoing bubbles take WhatsApp green, Telegram blue…"), s.nativeColors) { v -> set { it.copy(nativeColors = v) } } }
         item { SwitchRow(Icons.Outlined.ChatBubbleOutline, L("Bubble border"), L("Thin outline around messages"), s.bubbleBorder) { v -> set { it.copy(bubbleBorder = v) } } }
+        item { SwitchRow(Icons.Outlined.Visibility, L("Ticks on others' group messages"), L("A tap tells who wrote something after it. The network does not tell who has read it."), app.booper.data.Extra.flag("othersTicks")) { v -> app.booper.data.Extra.set("othersTicks", v) } }
         item { SwitchRow(Icons.Outlined.Search, L("Search everything"), L("Also Low Priority"), app.booper.data.Extra.flag("search_all")) { v -> app.booper.data.Extra.set("search_all", v) } }
         item { SwitchRow(Icons.Outlined.Search, L("Search AI chats too"), L("Otherwise only the ones you pinned or put in the inbox"), app.booper.data.Extra.flag("search_ai")) { v -> app.booper.data.Extra.set("search_ai", v) } }
         item { SwitchRow(Icons.Outlined.ChatBubbleOutline, L("See-through bubbles"), L("Only a line in the accent colour; in AI chats too"), app.booper.data.Extra.flag("glass")) { v -> app.booper.data.Extra.set("glass", v) } }

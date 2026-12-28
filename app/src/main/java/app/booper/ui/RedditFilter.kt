@@ -9,6 +9,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -34,9 +35,9 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Leaves out Reddit's NSFW posts by the words of their title, flair and subreddit, or by who wrote them. Other posts are never touched. */
+/** Leaves out NSFW posts of Reddit and Lemmy by the words of their title, flair and community, or by who wrote them. Other posts are touched only by the switch for topics. */
 object RedditFilter {
-    data class Rules(val on: Boolean, val redgifs: Boolean, val lists: Map<String, List<String>>) {
+    data class Rules(val on: Boolean, val redgifs: Boolean, val lists: Map<String, List<String>>, /** The gay and trans topics are left out of all posts, not only of the NSFW ones. */ val topics: Boolean = false) {
         fun of(kind: String) = lists[kind].orEmpty()
     }
 
@@ -52,12 +53,12 @@ object RedditFilter {
     private fun read(): Rules {
         val o = runCatching { JSONObject(sp().getString("rdFilter", "").orEmpty()) }.getOrNull() ?: return Rules(true, true, mapOf("word" to startWords))
         fun l(k: String) = o.optJSONArray(k)?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
-        return Rules(o.optBoolean("on", true), o.optBoolean("redgifs", true), (kinds.map { it.first } + "queue").associateWith { l(it) })
+        return Rules(o.optBoolean("on", true), o.optBoolean("redgifs", true), (kinds.map { it.first } + "queue").associateWith { l(it) }, o.optBoolean("topics", false))
     }
 
     fun save(r: Rules) {
         state.value = r
-        val o = JSONObject().put("on", r.on).put("redgifs", r.redgifs)
+        val o = JSONObject().put("on", r.on).put("redgifs", r.redgifs).put("topics", r.topics)
         r.lists.forEach { (k, v) -> o.put(k, JSONArray(v)) }
         sp().edit().putString("rdFilter", o.toString()).apply()
     }
@@ -94,12 +95,19 @@ object RedditFilter {
     private var memo = HashMap<String, Boolean>()
     private var memoFor: Rules? = null
 
-    internal fun hides(p: FeedPost): Boolean {
+    private val topicWords = setOf("gay", "gays", "trans", "transgender", "transsexual", "transfem", "transmasc", "transwoman", "transwomen", "transman", "transmen", "femboy", "femboys",
+        "sissy", "queer", "lgbt", "lgbtq", "lgbtqia", "ftm", "mtf", "enby", "nonbinary", "twink", "twinks", "tgirl", "tgirls", "yaoi")
+    /** Community names are written in one word, and one server is there for these topics alone. "transit" and "translate" do not count. */
+    private val topicPlaces = Regex("gay|lgbt|queer|femboy|sissy|twink|yaoi|tgirl|transgender|transsexual|transfem|transmasc|transwom|transmem|transtim|asktrans|egg_irl|traaa|blahaj", RegexOption.IGNORE_CASE)
+    private fun topic(p: FeedPost) = topicPlaces.containsMatchIn(p.user) || tokens(p.caption.substringBefore("\n\n") + " " + p.flair + " " + p.user.substringBefore('@')).any { it in topicWords }
+
+    /** [opened]: the community was opened on purpose, so only the rules for NSFW posts count. */
+    internal fun hides(p: FeedPost, opened: Boolean = false): Boolean {
         val r = rules
-        if (!r.on || !p.nsfw || p.net != Network.REDDIT) return false
+        if (p.net != Network.REDDIT || !(if (p.nsfw) r.on || (r.topics && !opened) else r.topics && !opened)) return false
         return synchronized(this) {
             if (memoFor !== r) { memoFor = r; memo = HashMap() }
-            memo.getOrPut(p.id) { matches(p, r) }
+            memo.getOrPut(p.id + opened) { (p.nsfw && r.on && matches(p, r)) || (!opened && (r.topics || p.nsfw) && topic(p)) }
         }
     }
 
@@ -139,8 +147,8 @@ object RedditFilter {
 @Composable
 internal fun RedditBlockEntries(p: FeedPost, close: () -> Unit, askWord: () -> Unit) {
     val user = p.extra.removePrefix("u/")
-    if (user.isNotBlank() && user != "[deleted]") DropdownMenuItem({ Text(L("Block") + " u/" + user) }, { close(); if (p.lemmy != 0L) RedditFilter.add("user", user) else RedditFilter.blockUser(user) })
-    DropdownMenuItem({ Text(L("Hide") + " " + p.user) }, { close(); RedditFilter.add("sub", p.user) })
+    if (user.isNotBlank() && user != "[deleted]") DropdownMenuItem({ Text(L("Block") + " " + Lemmy.shownName("u/" + user)) }, { close(); if (p.lemmy != 0L) RedditFilter.add("user", user) else RedditFilter.blockUser(user) })
+    DropdownMenuItem({ Text(L("Hide") + " " + Lemmy.shownName(p.user)) }, { close(); RedditFilter.add("sub", p.user) })
     if (p.flair.isNotBlank()) DropdownMenuItem({ Text(L("Hide flair") + ": " + p.flair.take(30)) }, { close(); RedditFilter.add("flair", p.flair) })
     DropdownMenuItem({ Text(L("Hide a word…")) }, { close(); askWord() })
 }
@@ -169,6 +177,7 @@ fun RedditFilterScreen() {
     SubPage(L("Reddit filter")) {
         item { SwitchRow(Icons.Outlined.Block, L("Filter NSFW posts"), L("Looks at the title, flair and subreddit, ages like 25M included. Other posts stay as they are."), r.on) { v -> RedditFilter.save(r.copy(on = v)) } }
         item { SwitchRow(Icons.Outlined.Movie, L("Hide RedGIFs"), null, r.redgifs) { v -> RedditFilter.save(r.copy(redgifs = v)) } }
+        item { SwitchRow(Icons.Outlined.VisibilityOff, L("Leave out gay and trans posts"), L("In the whole feed, also posts that are not NSFW. A community you open yourself shows everything."), r.topics) { v -> RedditFilter.save(r.copy(topics = v)) } }
         RedditFilter.kinds.forEach { (k, name) ->
             item(key = "h$k") { Header(L(name) + " (" + r.of(k).size + ")") }
             items(r.of(k), key = { "$k:$it" }) { v ->

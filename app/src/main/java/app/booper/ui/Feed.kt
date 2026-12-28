@@ -1088,7 +1088,7 @@ fun FeedScreen() {
     val person = asked.startsWith("u/", true)
     val sub = asked.startsWith("r/", true) || asked.startsWith("c/", true)
     val opened = person || sub
-    fun fits(p: FeedPost) = (opened || if (nsfwOnly) p.nsfw else s.feedNsfwMix || !p.nsfw || (Lemmy.adult && Lemmy.mine(p.user))) && ((if (p.net == Network.INSTAGRAM) igSuggest else suggest) || !p.suggested) && (person || !RedditFilter.hides(p)) && (opened || !board || !Places.closed(p.user)) &&
+    fun fits(p: FeedPost) = (opened || if (nsfwOnly) p.nsfw else s.feedNsfwMix || !p.nsfw || (Lemmy.adult && Lemmy.mine(p.user))) && ((if (p.net == Network.INSTAGRAM) igSuggest else suggest) || !p.suggested) && (person || !RedditFilter.hides(p, opened)) && (opened || !board || !Places.closed(p.user)) &&
         when (src) { "ig" -> p.net == Network.INSTAGRAM; "rd" -> p.net == Network.REDDIT && p.lemmy == 0L; "lm" -> p.lemmy != 0L; else -> true } &&
         when (kind) { "pic" -> p.media.any { !it.video }; "video" -> p.media.any { it.video }; "text" -> p.media.isEmpty(); else -> true }
     fun visible(p: FeedPost) = p.id !in cache.hiddenSeen.value && (p.twin.isEmpty() || p.twin !in cache.hiddenSeen.value) && fits(p)
