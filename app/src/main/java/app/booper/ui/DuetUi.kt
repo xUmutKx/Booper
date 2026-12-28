@@ -160,24 +160,41 @@ fun DuetScreen(accId: String) {
     // the conversation of the last visit opens at once, before the list was asked for
     var room by remember(accId) { mutableStateOf(Extra.text("duet_room_$accId").split('|', limit = 3).takeIf { it.size == 3 && it[0].isNotEmpty() }?.let { ClaudeRow(it[0], "duet", it[2], "", 0, org = it[1]) }) }
     fun choose(r: ClaudeRow) { room = r; Extra.put("duet_room_$accId", r.id + "|" + r.org + "|" + r.title) }
-    var tab by rememberSaveable { mutableStateOf("chat") }
+    // whoever used the page last finds the page again
+    var tab by rememberSaveable { mutableStateOf(if (Extra.flag("duet_web_$accId", false)) "web" else "chat") }
+    fun go(t: String) { tab = t; if (t == "web" || t == "chat") Extra.set("duet_web_$accId", t == "web") }
     var sheet by remember { mutableStateOf("") }
     LaunchedEffect(accId) { app.run { app.loadSpaces() } }
     val rooms = app.spaces.filter { it.kind == "duet" }
     LaunchedEffect(rooms) { if (rooms.isNotEmpty() && (room == null || rooms.none { it.id == room!!.id })) choose(rooms.first()) }
-    BackHandler(tab != "chat") { tab = "chat" }
+    val wide = rememberSaveable { mutableStateOf(false) }
+    // once opened the page stays loaded while the other tabs are looked at
+    var paged by remember(accId, room?.id) { mutableStateOf(false) }
+    if (tab == "web") paged = true
+    val page = if (paged) rememberLinkWeb("https://claude.ai/duet" + (room?.let { "/" + it.id } ?: ""), accId, wide) else null
+    BackHandler(tab != "chat") { if (tab == "web" && page?.canGoBack() == true) page.goBack() else if (tab == "web") Nav.pop() else go("chat") }
     val duet = remember(accId, room?.id) { room?.let { Duet.of(app, it.id, it.org) } }
     var error by remember(duet, tab) { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     suspend fun load() { val d = duet ?: return
-        try { app.start(); when (tab) { "made" -> d.loadThings(); "files" -> d.loadFiles(); else -> d.loadTasks() }; error = "" } catch (e: CancellationException) { throw e } catch (e: Throwable) { if (tab != "chat") error = e.message ?: L("Did not work") } }
+        try { app.start(); when (tab) { "web" -> Unit; "made" -> d.loadThings(); "files" -> d.loadFiles(); else -> d.loadTasks() }; error = "" } catch (e: CancellationException) { throw e } catch (e: Throwable) { if (tab != "chat") error = e.message ?: L("Did not work") } }
     LaunchedEffect(duet, tab) { while (true) { Engine.front.let { f -> if (f.value > 0) load() }; delay(if (tab == "tasks") 8_000 else 30_000) } }
-    val bar: @Composable () -> Unit = { DuetBar(tab, duet?.tasks.orEmpty().count { it.status == "needs_input" || it.status == "failed" }) { tab = it } }
+    val bar: @Composable () -> Unit = { DuetBar(tab, duet?.tasks.orEmpty().count { it.status == "needs_input" || it.status == "failed" }) { go(it) } }
     val r = room
     if (tab == "chat" && r != null) key(r.id) {
         ClaudeTalkScreen(accId, "duet", r.id, r.org, lead = { ClRound(Icons.Outlined.Menu, L("Conversations")) { sheet = "rooms" }; DuetMark(app.talk(r.id, "duet", r.org).working, 38) }, foot = bar, more = { sheet = "more" })
     } else Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding().imePadding()) {
         OfflineLine()
+        if (tab == "web" && page != null) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                androidx.compose.material3.IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, L("Back"), tint = Color.White) }
+                Text(r?.title ?: "Claude Duet", Modifier.weight(1f), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                WebKeys(page, true, wide)
+                androidx.compose.material3.IconButton({ sheet = "more" }) { Icon(Icons.Outlined.MoreVert, L("Info"), tint = Color.White) }
+            }
+            WebPane(page, Modifier.weight(1f).fillMaxWidth())
+            bar(); return@Column
+        }
         Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ClRound(Icons.AutoMirrored.Outlined.ArrowBack, L("Back")) { if (tab != "chat") tab = "chat" else Nav.pop() }
             ClRound(Icons.Outlined.Menu, L("Conversations")) { sheet = "rooms" }
@@ -191,13 +208,13 @@ fun DuetScreen(accId: String) {
             ClRound(Icons.Outlined.MoreVert, L("Info")) { sheet = "more" }
         }
         val wrong = error.ifBlank { if (r == null) app.problem else "" }
-        if (wrong.isNotBlank()) ClProblem(wrong, { if (r == null) app.run { app.loadSpaces() } else scope.launch { load() } }) { Nav.push(Screen.Link("https://claude.ai/duet", accId)) }
+        if (wrong.isNotBlank()) ClProblem(wrong, { if (r == null) app.run { app.loadSpaces() } else scope.launch { load() } }) { go("web") }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             AnimatedContent(tab, transitionSpec = { (fadeIn(tween(220)) + slideInVertically(tween(260)) { it / 24 }) togetherWith fadeOut(tween(120)) }, label = "duet") { at -> when {
                 duet == null || r == null -> Box(Modifier.fillMaxSize()) { Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                     if (app.busy) DuetMark(true, 64)
                     else { Text(L("Claude did not list a Duet conversation"), color = Dim); TextButton({ app.run { app.loadSpaces() } }) { Text(L("Try again"), color = Color.White) }
-                        TextButton({ Nav.push(Screen.Link("https://claude.ai/duet", accId)) }) { Text(L("Open Duet's page"), color = Color.White) } }
+                        TextButton({ go("web") }) { Text(L("Open Duet's page"), color = Color.White) } }
                 } }
                 at == "tasks" -> Tasks(accId, duet, r)
                 at == "made" -> Made(accId, duet)
@@ -213,7 +230,7 @@ fun DuetScreen(accId: String) {
         "rooms" -> ClSheet({ sheet = "" }) {
             Text(L("Conversations"), Modifier.padding(horizontal = 24.dp, vertical = 6.dp), fontSize = 20.sp, fontWeight = FontWeight.Bold)
             if (app.spaces.isEmpty()) Text(if (app.busy) L("Loading…") else L("Nothing here yet"), Modifier.padding(24.dp), color = Dim)
-            app.spaces.forEach { x -> Row(Modifier.fillMaxWidth().clickable { sheet = ""; if (x.kind == "duet") { choose(x); tab = "chat" } else Nav.push(Screen.ClaudeTalk(accId, x.kind, x.id, x.org)) }.padding(horizontal = 24.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+            app.spaces.forEach { x -> Row(Modifier.fillMaxWidth().clickable { sheet = ""; if (x.kind == "duet") { choose(x); if (tab != "web") go("chat") } else Nav.push(Screen.ClaudeTalk(accId, x.kind, x.id, x.org)) }.padding(horizontal = 24.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(if (x.kind == "duet") Icons.AutoMirrored.Outlined.Chat else Icons.Outlined.Code, null, Modifier.size(20.dp), tint = Dim); Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) { Text(x.title, color = Color.White, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = if (x.id == r?.id) FontWeight.SemiBold else FontWeight.Normal)
                     if (x.sub.isNotBlank()) Text(x.sub, color = Dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
@@ -231,7 +248,7 @@ fun DuetScreen(accId: String) {
                 MenuRow(Icons.Outlined.CreditCard, L("Billing")) { web("settings/billing") }
                 MenuRow(Icons.Outlined.Extension, L("Connectors")) { web("customize/connectors") }
                 MenuRow(Icons.Outlined.School, L("Skills")) { web("customize/skills") }
-                MenuRow(Icons.Outlined.OpenInBrowser, L("Open Duet's page")) { web("duet" + if (r != null) "/" + r.id else "") }
+                MenuRow(Icons.Outlined.OpenInBrowser, L("Open Duet's page")) { sheet = ""; go("web") }
             }
         }
         "model" -> { val ctx = LocalContext.current; ClSheet({ sheet = "" }) {
@@ -249,7 +266,7 @@ private fun DuetBar(tab: String, wait: Int, pick: (String) -> Unit) {
     // the keyboard needs the room
     if (WindowInsets.isImeVisible) return
     Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp).padding(top = 2.dp, bottom = 6.dp).clip(CircleShape).background(Card).border(1.dp, Line, CircleShape).padding(4.dp)) {
-        listOf(Triple("chat", L("Chat"), Icons.AutoMirrored.Outlined.Chat), Triple("tasks", L("Tasks"), Icons.Outlined.Checklist), Triple("made", L("Artifacts"), Icons.Outlined.AutoAwesomeMotion), Triple("files", L("Files"), Icons.Outlined.AttachFile)).forEach { (k, n, i) ->
+        listOf(Triple("chat", L("Chat"), Icons.AutoMirrored.Outlined.Chat), Triple("tasks", L("Tasks"), Icons.Outlined.Checklist), Triple("made", L("Artifacts"), Icons.Outlined.AutoAwesomeMotion), Triple("files", L("Files"), Icons.Outlined.AttachFile), Triple("web", "Web", Icons.Outlined.Language)).forEach { (k, n, i) ->
             val back by animateColorAsState(if (tab == k) Color(0xFF262626) else Color.Transparent, tween(220), label = "tab")
             Column(Modifier.weight(1f).clip(CircleShape).background(back).clickable { pick(k) }.padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Box { Icon(i, null, Modifier.size(21.dp), tint = if (tab == k) Color.White else Dim)

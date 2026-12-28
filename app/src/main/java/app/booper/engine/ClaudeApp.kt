@@ -402,7 +402,7 @@ class ClaudeApp private constructor(val accId: String) {
             if (most > 0 && f.bytes.size > most) throw Failed(0, f.name + ": " + L("Too large for Duet"))
             val mime = f.mime.substringBefore(';').ifBlank { "application/octet-stream" }
             send("/v1/filestore/fs/createFile", f.name, mime, f.bytes, org, JSONObject().put("filesystem_id", fs).put("path", to[i]).put("media_type", mime).toString(), jwt)
-            out.put(JSONObject().put("filename", f.name).put("mime_type", mime).put("size_bytes", f.bytes.size).put("staged_upload_path", to[i])); step(i + 1)
+            out.put(JSONObject().put("file_id", "").put("filename", f.name).put("mime_type", mime).put("size_bytes", f.bytes.size).put("staged_upload_path", to[i])); step(i + 1)
         }
         return out
     }

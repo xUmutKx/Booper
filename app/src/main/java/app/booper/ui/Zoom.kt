@@ -120,11 +120,27 @@ internal fun Modifier.zoomGestures(z: ZoomState, key: Any?): Modifier = pointerI
             if (down == 1) ev.changes.firstOrNull { it.pressed }?.let { speed.addPosition(it.uptimeMillis, it.position) } else if (down > 1) speed.resetTracking()
         } while (ev.changes.any { it.pressed })
         val v = speed.calculateVelocity()
-        if (moved) z.release(v.x, v.y, size.width, size.height)
+        // a touch that stopped the way back to the whole picture must not leave it smaller than it is
+        if (moved || z.zoom < 1f || z.zoom > 8f) z.release(v.x, v.y, size.width, size.height)
     }
 }
 
 internal fun Modifier.zoomed(z: ZoomState): Modifier = graphicsLayer { scaleX = z.zoom; scaleY = z.zoom; translationX = z.off.x; translationY = z.off.y }
+
+/** Words that two fingers make larger or smaller; the lines are broken anew, so nothing runs off the side. */
+@Composable
+internal fun PinchText(m: Modifier = Modifier, words: @Composable () -> Unit) {
+    var by by androidx.compose.runtime.saveable.rememberSaveable { mutableFloatStateOf(1f) }
+    val d = LocalDensity.current
+    Box(m.pointerInput(Unit) { awaitEachGesture {
+        awaitFirstDown(requireUnconsumed = false); var pinch = false
+        do {
+            val ev = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+            if (ev.changes.count { it.pressed } >= 2) { pinch = true; by = (by * ev.calculateZoom()).coerceIn(0.6f, 4f) }
+            if (pinch) ev.changes.forEach { it.consume() }
+        } while (ev.changes.any { it.pressed })
+    } }) { androidx.compose.runtime.CompositionLocalProvider(LocalDensity provides androidx.compose.ui.unit.Density(d.density, d.fontScale * by), content = words) }
+}
 
 /** A picture that fills the screen and can be zoomed; [tap] is a single tap on it. */
 @Composable

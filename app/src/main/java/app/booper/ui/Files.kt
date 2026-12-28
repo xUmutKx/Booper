@@ -10,7 +10,15 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.horizontalScroll
@@ -174,17 +182,41 @@ private fun PdfPages(f: File) {
     DisposableEffect(f) { onDispose { pdf?.let { p -> kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch { p.close() } } } }
     if (bad.isNotEmpty()) return Sorry(bad)
     val d = pdf ?: return Turning()
-    var wide by remember { mutableStateOf(false) }
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val w = if (wide) maxWidth * 2.2f else maxWidth
-        val px = with(LocalDensity.current) { w.roundToPx() }.coerceIn(1, 2600)
+    val scope = rememberCoroutineScope()
+    var zoom by remember { mutableFloatStateOf(1f) }; var left by remember { mutableFloatStateOf(0f) }
+    BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()) {
+        val room = constraints.maxWidth.toFloat()
         val state = androidx.compose.foundation.lazy.rememberLazyListState()
-        Box(Modifier.fillMaxSize().horizontalScroll(rememberScrollState())) {
-            LazyColumn(Modifier.width(w).fillMaxHeight().pointerInput(Unit) { detectTapGestures(onDoubleTap = { wide = !wide }) }, state, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(d.count) { i ->
-                    val pic by produceState<ImageBitmap?>(null, i, px) { value = d.draw(i, px) }
-                    Box(Modifier.fillMaxWidth().aspectRatio((1f / d.shape[i]).coerceIn(0.05f, 20f)).background(Color.White)) { pic?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds) } }
-                }
+        // drawn anew, and so sharp, once the fingers rest
+        var px by remember { mutableIntStateOf(room.toInt().coerceIn(1, 2600)) }
+        LaunchedEffect(zoom, room) { kotlinx.coroutines.delay(220); px = (room * zoom).toInt().coerceIn(1, 2600) }
+        /** Zooms so that what lies at [at] stays there, and moves by [pan]. */
+        fun turn(to: Float, at: Offset, pan: Offset) {
+            val z = to.coerceIn(1f, 6f); val k = z / zoom
+            left = ((left + at.x) * k - at.x - pan.x).coerceIn(0f, room * (z - 1f))
+            val l = state.layoutInfo.visibleItemsInfo; val p = l.firstOrNull { at.y < it.offset + it.size } ?: l.lastOrNull()
+            if (p != null) state.requestScrollToItem(p.index, ((at.y - p.offset) * k - at.y - pan.y).toInt())
+            zoom = z
+        }
+        LazyColumn(Modifier.fillMaxSize().pointerInput(d) {
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false); var pinch = false
+                do {
+                    val ev = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial); val down = ev.changes.count { it.pressed }
+                    if (down >= 2) { pinch = true; val at = ev.calculateCentroid(useCurrent = false); if (at != Offset.Unspecified) turn(zoom * ev.calculateZoom(), at, ev.calculatePan()) }
+                    // one finger goes up and down with the list, and sideways here
+                    else if (!pinch && zoom > 1.01f) left = (left - ev.calculatePan().x).coerceIn(0f, room * (zoom - 1f))
+                    if (pinch) ev.changes.forEach { it.consume() }
+                } while (ev.changes.any { it.pressed })
+            }
+        }.pointerInput(d) { detectTapGestures(onDoubleTap = { at -> scope.launch { val z0 = zoom; val z1 = if (z0 > 1.05f) 1f else 2.4f; androidx.compose.animation.core.animate(z0, z1) { v, _ -> turn(v, at, Offset.Zero) } } }) }, state, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(d.count) { i ->
+                val pic by produceState<ImageBitmap?>(null, i, px) { value = d.draw(i, px) ?: value }
+                // a page wider than the screen: laid out whole, shown from [left] on
+                Box(Modifier.layout { m, c ->
+                    val w = (room * zoom).toInt().coerceAtLeast(1); val h = (w * d.shape[i].coerceIn(0.05f, 20f)).toInt().coerceAtLeast(1)
+                    val p = m.measure(androidx.compose.ui.unit.Constraints.fixed(w, h)); layout(c.maxWidth, h) { p.place(-left.toInt(), 0) }
+                }.background(Color.White)) { pic?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds) } }
             }
         }
         val now by remember { derivedStateOf { state.firstVisibleItemIndex + 1 } }

@@ -967,6 +967,8 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         synchronized(posts) { root?.let { posts.putIfAbsent(task, it) }; r.optJSONArray("data").objects().forEach { posts[it.str("id")] = it } }
         if (cursor.isNotEmpty() || next.isEmpty()) next = r.str("next_cursor"); older = next.isNotEmpty()
         showPosts(room); keepPosts()
+        // tasks a notice only names by their number
+        if (task.isEmpty()) scope.launch { runCatching { val l = synchronized(posts) { posts.values.mapNotNull { m -> duetNotice(m)?.str("thread_root_id")?.takeIf { it.isNotEmpty() } } }.distinct(); if (room.meet(l.takeLast(12))) showPosts(room, false) } }
     }
     private fun keepPosts() {
         if (id.isEmpty()) return
@@ -978,21 +980,30 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         if (task.isNotEmpty()) l.firstOrNull { it.str("id") == task }?.let { title = duetTask(it).title; workers = duetWorkers(it) }
         val busy = l.flatMap { it.optJSONArray("bound_sessions").objects() }.lastOrNull { it.str("status_bucket").equals("working", true) || it.str("status").contains("running", true) }
         working = busy != null; doing = busy?.let { it.str("current_step").ifBlank { it.str("title") } }.orEmpty().ifBlank { if (working) L("Working…") else "" }
+        // the same task is not shown twice in a row
+        var cardFor = ""
         items = l.flatMap { m ->
             val t = m.str("body").trim(); val at = isoTime(m.str("created_at")); val mid = m.str("id")
             val given = m.optJSONArray("attachments").objects().filter { it.str("filename").isNotEmpty() }
             val person = m.str("author_account_id").isNotEmpty() && m.str("author_agent_id").isEmpty() && m.str("author_session_id").isEmpty()
             val out = ArrayList<ClaudeItem>()
-            if (person) { if (t.isNotEmpty() || given.isNotEmpty()) out += ClaudeItem.Said(mid, t, given.map { it.str("filename") }, at) }
+            // what the server itself put in between is written for apps, not for people
+            val told = if (person) null else duetNotice(m)
+            if (told != null) {
+                val to = told.str("thread_root_id")
+                if (to.isNotEmpty()) { if (task.isEmpty() && !told.optBoolean("retracted") && to != cardFor) { cardFor = to; out += ClaudeItem.Task("$mid-task", room.task(to)) } }
+                else duetNoticeText(told).let { if (it.isNotEmpty()) out += ClaudeItem.Note(mid, it, told.str("kind") == "error" && !told.optBoolean("resolved")) }
+            }
+            else if (person) { if (t.isNotEmpty() || given.isNotEmpty()) out += ClaudeItem.Said(mid, t, given.map { it.str("filename") }, at) }
             else {
                 if (t.isNotEmpty()) out += ClaudeItem.Answer(mid, t, at)
                 given.forEach { f -> f.str("file_id").let { if (it.isNotEmpty()) out += ClaudeItem.Sent("$mid-$it", f.str("filename"), "/v1/code/channels/$roomId/attachments/$it/content") } }
             }
             m.optJSONArray("attached_outputs").objects().map(::duetThing).forEach { x -> if (x.href.isNotEmpty()) out += ClaudeItem.Page("$mid-${x.id}", x.href) else if (x.id.isNotEmpty()) out += ClaudeItem.Sent("$mid-${x.id}", x.name, "/v1/code/channels/$roomId/attached_outputs/${x.id}") }
             val asked = duetAsk(m)
-            if (asked != null) out += ClaudeItem.Decide("$mid-ask", asked) else if (t.isEmpty() && !person) duetCard(m).let { if (it.isNotEmpty()) out += ClaudeItem.Answer("$mid-card", it, at) }
+            if (asked != null) out += ClaudeItem.Decide("$mid-ask", asked) else if (t.isEmpty() && !person && told == null) duetCard(m).let { if (it.isNotEmpty()) out += ClaudeItem.Answer("$mid-card", it, at) }
             duetReactions(m).let { if (it.isNotEmpty()) out += ClaudeItem.React("$mid-r", mid, it) }
-            if (task.isEmpty() && isDuetTask(m)) { room.know(m); out += ClaudeItem.Task("$mid-task", duetTask(m)) }
+            if (task.isEmpty() && told == null && isDuetTask(m)) { cardFor = mid; room.know(m); out += ClaudeItem.Task("$mid-task", duetTask(m)) }
             out
         }.also { drawnDuet = it } + synchronized(waiting) { waiting.values.toList() } + liveWords()
         if (fresh && shown && Engine.front.value > 0) l.lastOrNull()?.str("id")?.takeIf { it != readTo }?.let { last -> readTo = last
@@ -1030,14 +1041,21 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         goingId = u
         going = act {
             try {
-                val b = JSONObject().put("body", text.ifBlank { files.joinToString(", ") { it.name } }).put("broadcast_to_timeline", task.isEmpty()).put("client_message_id", u).put("sender_timezone", app.zone())
+                if (org.isEmpty()) { app.start(); org = app.org }
+                // whether an answer also stands in the main conversation is only said of an answer: elsewhere the server refuses the word
+                val b = JSONObject().put("body", text.ifBlank { files.joinToString(", ") { it.name } }).put("client_message_id", u).put("sender_timezone", app.zone())
                 if (task.isNotEmpty()) b.put("reply_to_message_id", task)
                 if (files.isNotEmpty()) {
-                    if (org.isEmpty()) org = app.org
                     uploading = u
                     try { b.put("attachments", app.roomFiles(roomId, org, files) { n -> if (files.size > 1) uploaded = "$n/${files.size}" }) } finally { uploading = ""; uploaded = "" }
                 }
-                app.room("POST", "/v1/code/channels/$roomId/messages", b, org); synchronized(waiting) { waiting.remove(u) }; timeline()
+                val to = "/v1/code/channels/$roomId/messages"
+                try { app.room("POST", to, b, org) } catch (e: ClaudeApp.Failed) {
+                    if (e.code != 400 && e.code != 422) throw e
+                    // refused, so not sent: once more with nothing but what has to be there; the first refusal is the one that is told
+                    try { app.ask("POST", to, JSONObject(b.toString()).apply { remove("sender_timezone") }, org) } catch (e2: ClaudeApp.Failed) { throw e }
+                }
+                synchronized(waiting) { waiting.remove(u) }; timeline()
             }
             catch (e: CancellationException) { throw e }
             catch (e: Throwable) { synchronized(waiting) { waiting[u]?.let { waiting[u] = it.copy(waiting = false, failed = true) } }; items = items.map { if (it.id == u && it is ClaudeItem.Said) it.copy(waiting = false, failed = true) else it }; throw e }

@@ -24,13 +24,18 @@ private fun plain(s: String) = s.lineSequence().map { it.trim().trimStart('#', '
 /** The state's name, however the server writes it. */
 internal fun duetStatus(s: String) = s.lowercase().substringAfterLast("status_").let { if (it == "blocked" || it == "needs_you" || it == "requires_action") "needs_input" else if (it == "completed" || it == "done") "resolved" else if (it.endsWith("unspecified")) "" else it }
 internal fun duetWorkers(m: JSONObject) = m.optJSONArray("bound_sessions").objects().filter { it.str("id").isNotEmpty() }.map { DuetWorker(it.str("id"), it.str("title"), it.str("current_step"), it.str("status_bucket").equals("working", true) || it.str("status").contains("running", true), it.optInt("steps_completed"), it.optInt("steps_total")) }
+/** What the server wrote for the apps: a kind and its fields in place of words. */
+internal fun duetNotice(m: JSONObject): JSONObject? { val b = m.str("body").trim(); if (!b.startsWith("{") || !b.endsWith("}")) return null; return runCatching { JSONObject(b) }.getOrNull()?.takeIf { it.str("kind").isNotEmpty() } }
+/** The words of a notice that are meant for people. */
+internal fun duetNoticeText(n: JSONObject): String = if (n.str("kind") in setOf("attached_outputs_updated", "setup_turn", "skipped", "thread_started", "message_routed")) "" else listOf("text", "card_text", "title", "card_title").firstNotNullOfOrNull { n.str(it).takeIf(String::isNotBlank) }
+    ?: if (n.str("kind") == "error" && !n.optBoolean("resolved")) n.str("code").replace('_', ' ').replaceFirstChar(Char::uppercase) else ""
 /** A message of the conversation that began a task, not one that belongs to another task. */
 internal fun isDuetTask(m: JSONObject) = m.str("thread_root_id").let { it.isEmpty() || it == m.str("id") } && (m.str("thread_status").isNotEmpty() || m.optJSONArray("bound_sessions").objects().isNotEmpty() || m.optInt("reply_count") > 0)
 internal fun duetTask(m: JSONObject, status: String = ""): DuetTask {
     val w = duetWorkers(m); val id = m.str("id")
     val last = m.opt("thread_preview").let { if (it is JSONObject) it.str("text").ifBlank { it.str("body") } else m.str("thread_preview") }.ifBlank { m.optJSONArray("replies").objects().lastOrNull().str("body") }
     val state = duetStatus(m.str("thread_status")).ifEmpty { duetStatus(status) }.ifEmpty { if (m.str("resolved_at").isNotEmpty()) "resolved" else if (w.any { it.working }) "working" else "" }
-    return DuetTask(id, m.str("display_name").ifBlank { w.firstOrNull { it.title.isNotBlank() }?.title.orEmpty() }.ifBlank { plain(m.str("body")).take(140) }.ifBlank { L("Task") }, w.firstOrNull { it.working && it.step.isNotBlank() }?.step ?: plain(last).take(200), state,
+    return DuetTask(id, m.str("display_name").ifBlank { w.firstOrNull { it.title.isNotBlank() }?.title.orEmpty() }.ifBlank { if (duetNotice(m) != null) "" else plain(m.str("body")).take(140) }.ifBlank { L("Task") }, w.firstOrNull { it.working && it.step.isNotBlank() }?.step ?: plain(last).take(200), state,
         isoTime(m.str("last_reply_at").ifBlank { m.str("created_at") }), m.optBoolean("has_unread"), m.optInt("reply_count"), w)
 }
 /** The objects inside [x], itself first. */
@@ -81,6 +86,17 @@ class Duet private constructor(val app: ClaudeApp, val id: String, private val o
     private val roots = ConcurrentHashMap<String, JSONObject>()
     fun root(task: String) = roots[task]
     fun know(m: JSONObject) { roots[m.str("id")] = m }
+    /** The task that began with this message, as far as it is known. */
+    fun task(root: String): DuetTask = roots[root]?.let { duetTask(it, tasks.firstOrNull { t -> t.id == root }?.status.orEmpty()) } ?: tasks.firstOrNull { it.id == root } ?: DuetTask(root, L("Task"), "", "", 0, false, 0, emptyList())
+    private val met = ConcurrentHashMap.newKeySet<String>()
+    /** Reads the beginnings of tasks not seen so far; true when one was found. */
+    suspend fun meet(l: List<String>): Boolean {
+        var new = false
+        for (t in l) if (!roots.containsKey(t) && met.add(t)) try {
+            app.room("GET", "$base/threads/$t", org = org).let { r -> (listOfNotNull(r.optJSONObject("root"), r.optJSONObject("message")) + r.optJSONArray("data").objects()).firstOrNull { it.str("id") == t } }?.let { know(it); new = true }
+        } catch (e: ClaudeApp.Failed) { if (e.code == 0 || e.code >= 500) met.remove(t) }
+        return new
+    }
 
     private fun take(l: List<JSONObject>, status: String) = l.filter { it.str("id").isNotEmpty() }.map { know(it); duetTask(it, status) }
     /** The answer is one list, or one per state. */
@@ -95,8 +111,24 @@ class Duet private constructor(val app: ClaudeApp, val id: String, private val o
         return out to on
     }
     private fun sorted(l: List<DuetTask>) = l.distinctBy { it.id }.sortedByDescending { it.at }
+    /** All tasks; where the server refuses the question as such, state by state, and at last out of the conversation itself. */
+    private suspend fun list(): Pair<List<DuetTask>, Map<String, String>> {
+        val why = try { return read(app.room("GET", "$base/threads", org = org)) } catch (e: ClaudeApp.Failed) { if (e.code != 400 && e.code != 404 && e.code != 422) throw e; e }
+        try { return read(app.ask("GET", "$base/threads", null, org)) } catch (e: ClaudeApp.Failed) { if (e.code == 0 || e.code >= 500) throw e }
+        val out = ArrayList<DuetTask>(); val on = HashMap<String, String>(); var some = false
+        for (s in listOf("needs_input", "failed", "working", "idle", "resolved")) try {
+            val (l, m) = read(app.room("GET", "$base/threads?status=$s", org = org)); some = true
+            out += l.map { if (it.status.isEmpty()) it.copy(status = s) else it }; (m[s] ?: m[""])?.let { on[s] = it }
+        } catch (e: ClaudeApp.Failed) { if (e.code == 0 || e.code >= 500) throw e; if (!some) break }
+        if (some) return out to on
+        val l = try { app.room("GET", "$base/timeline?thread_roots_only=true", org = org).optJSONArray("data").objects() } catch (e: ClaudeApp.Failed) { emptyList() }
+        // tasks the conversation showed count as well
+        val seen = (take(l.filter { isDuetTask(it) && duetNotice(it) == null }, "") + roots.values.filter { isDuetTask(it) && duetNotice(it) == null }.map { duetTask(it) }).distinctBy { it.id }
+        if (seen.isEmpty()) throw why
+        return seen to emptyMap()
+    }
     suspend fun loadTasks() {
-        val (l, on) = read(app.room("GET", "$base/threads", org = org))
+        val (l, on) = list()
         // pages that were turned to stay
         val had = tasks.filter { o -> l.none { it.id == o.id } }.takeIf { asked.contains("more") }.orEmpty()
         tasks = sorted(l + had); if (had.isEmpty()) more = on; asked = asked + "tasks"; keep()

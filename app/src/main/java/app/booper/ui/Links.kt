@@ -29,6 +29,9 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.getValue
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
@@ -69,37 +72,75 @@ internal fun openLink(link: String): Boolean {
     return true
 }
 
-/** One page of a link, with the sign-in of that network's account where its page has one. */
+/** Lets a page be zoomed by hand though it forbids it; [wide]: laid out as on a computer, so that what it hides on a phone is there. */
+private fun WebView.roomy(wide: Boolean) = evaluateJavascript("(function(w){window.__booperWide=w;function set(){var d=document,m=d.querySelector('meta[name=viewport]');if(!m){if(!window.__booperWide||!d.head)return;m=d.createElement('meta');m.name='viewport';d.head.appendChild(m)}" +
+    "var c=window.__booperWide?'width=1100':m.content.replace(/[,;]?\\s*(user-scalable|maximum-scale|minimum-scale)\\s*=\\s*[^,;]+/gi,'').replace(/^[\\s,;]+/,'');if(m.content!==c)m.content=c}set();" +
+    "if(!window.__booperRoomy&&document.head){window.__booperRoomy=1;new MutationObserver(set).observe(document.head,{childList:true,subtree:true,attributes:true,attributeFilter:['content']})}})(" + wide + ")", null)
+
+/** A page with the sign-in of [accId], there as long as the screen that asked for it. */
 @android.annotation.SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun LinkScreen(url: String, accId: String) {
+internal fun rememberLinkWeb(url: String, accId: String, wide: androidx.compose.runtime.State<Boolean>): WebView {
     val ctx = LocalContext.current
     // Duet has no page for phones: there claude.ai shows its ordinary start
     val claude = url.startsWith("https://claude.ai/"); val duet = url.startsWith("https://claude.ai/duet")
-    val web = remember(url) {
+    val waiting = remember(url) { arrayOfNulls<android.webkit.ValueCallback<Array<Uri>>>(1) }
+    val pick = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.GetMultipleContents()) { l -> waiting[0]?.onReceiveValue(l.toTypedArray()); waiting[0] = null }
+    val web = remember(url, accId) {
         WebView(ctx).apply {
             if (accId.isNotEmpty()) Engine.useProfile(this, accId)
             settings.javaScriptEnabled = true; settings.domStorageEnabled = true
-            settings.userAgentString = if (duet) Engine.DESKTOP_UA else Engine.MOBILE_UA
+            settings.userAgentString = if (duet || wide.value) Engine.DESKTOP_UA else Engine.MOBILE_UA
             if (claude) blackClaude()
             settings.useWideViewPort = true; settings.loadWithOverviewMode = true; settings.builtInZoomControls = true; settings.displayZoomControls = false
             webViewClient = object : WebViewClient() {
                 override fun onReceivedError(v: WebView, r: android.webkit.WebResourceRequest, e: android.webkit.WebResourceError) = v.trouble(r, e)
                 // the sites send to their own apps with addresses of their own: the page stays here
                 override fun shouldOverrideUrlLoading(v: WebView, r: android.webkit.WebResourceRequest) = r.url.scheme != "https" && r.url.scheme != "http"
-                override fun onPageCommitVisible(v: WebView, u: String) { if (claude) v.blacken() }
-                override fun onPageFinished(v: WebView, u: String) { v.blacken(); through(u) }
+                override fun onPageCommitVisible(v: WebView, u: String) { v.roomy(wide.value); if (claude) v.blacken() }
+                override fun onPageFinished(v: WebView, u: String) { v.roomy(wide.value); v.blacken(); through(u) }
                 override fun doUpdateVisitedHistory(v: WebView, u: String?, again: Boolean) = through(u.orEmpty())
                 private var gone = false
                 private fun through(u: String) { if (!gone && Sites.arrived(url, u)) { gone = true; Toast.makeText(ctx, L("Signed in"), Toast.LENGTH_SHORT).show(); post { Nav.pop() } } }
+            }
+            webChromeClient = object : android.webkit.WebChromeClient() {
+                override fun onShowFileChooser(v: WebView, cb: android.webkit.ValueCallback<Array<Uri>>, p: FileChooserParams): Boolean {
+                    waiting[0]?.onReceiveValue(null); waiting[0] = cb
+                    return runCatching { pick.launch("*/*") }.onFailure { waiting[0] = null }.isSuccess
+                }
             }
             blacken()
             holdLinks(); saves()
             loadUrl(url)
         }
     }
-    DisposableEffect(web) { onDispose { web.destroy() } }
-    var computer by remember(url) { mutableStateOf(duet) }
+    DisposableEffect(web) { onDispose { waiting[0]?.onReceiveValue(null); waiting[0] = null; web.destroy() } }
+    return web
+}
+
+/** Shows the page; it may have stood elsewhere before. */
+@Composable
+internal fun WebPane(web: WebView, m: Modifier) = AndroidView({ (web.parent as? android.view.ViewGroup)?.removeView(web); web }, m)
+
+/** Back, forward, anew, and the page as on a computer. */
+@Composable
+internal fun WebKeys(web: WebView, duet: Boolean, wide: androidx.compose.runtime.MutableState<Boolean>) {
+    IconButton({ if (web.canGoBack()) web.goBack() }) { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, L("Previous page"), tint = Color.White) }
+    IconButton({ if (web.canGoForward()) web.goForward() }) { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, L("Next page"), tint = Color.White) }
+    IconButton({ web.reload() }) { Icon(Icons.Outlined.Refresh, L("Refresh"), tint = Color.White) }
+    IconButton({
+        wide.value = !wide.value
+        if (!duet) web.settings.userAgentString = if (wide.value) Engine.DESKTOP_UA else Engine.MOBILE_UA
+        web.reload()
+    }) { Icon(if (wide.value) Icons.Outlined.PhoneAndroid else Icons.Outlined.Computer, if (wide.value) L("Phone page") else L("Computer page"), tint = Color.White) }
+}
+
+/** One page of a link, with the sign-in of that network's account where its page has one. */
+@Composable
+fun LinkScreen(url: String, accId: String) {
+    val ctx = LocalContext.current
+    val wide = remember(url) { mutableStateOf(false) }
+    val web = rememberLinkWeb(url, accId, wide)
     var typing by remember(url) { mutableStateOf(false) }
     if (typing) {
         var to by remember { mutableStateOf(web.url ?: url) }
@@ -114,14 +155,10 @@ fun LinkScreen(url: String, accId: String) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, L("Back"), tint = Color.White) }
             Text(url.substringAfter("://"), Modifier.weight(1f).clickable { typing = true }, color = Color.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            IconButton({
-                computer = !computer
-                web.settings.userAgentString = if (computer) Engine.DESKTOP_UA else Engine.MOBILE_UA
-                web.reload()
-            }) { Icon(if (computer) Icons.Outlined.PhoneAndroid else Icons.Outlined.Computer, if (computer) L("Phone page") else L("Computer page"), tint = Color.White) }
+            WebKeys(web, url.startsWith("https://claude.ai/duet"), wide)
             IconButton({ copyLink(ctx, web.url ?: url) }) { Icon(Icons.Outlined.ContentCopy, L("Copy link"), tint = Color.White) }
             IconButton({ shareLink(ctx, web.url ?: url) }) { Icon(Icons.Outlined.Share, L("Share"), tint = Color.White) }
         }
-        AndroidView({ web }, Modifier.weight(1f).fillMaxWidth())
+        WebPane(web, Modifier.weight(1f).fillMaxWidth())
     }
 }

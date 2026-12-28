@@ -207,15 +207,16 @@ private fun ArtifactView(title: String, kind: String, content: String, close: ()
                 IconButton({ keepBytes(ctx, artifactName(title, kind), content.toByteArray()) }) { Icon(Icons.Outlined.Download, L("Save"), tint = Color.White) }
             }
             when {
-                source -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) { CodeBlock(content, kind) }
+                source -> PinchText { Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) { CodeBlock(content, kind) } }
                 page -> AndroidView({ c ->
                     WebView(c).apply {
                         // what was written by a model gets no hand on the phone: no files, no bridge
                         settings.javaScriptEnabled = true; settings.domStorageEnabled = true; settings.allowFileAccess = false; settings.allowContentAccess = false
+                        settings.builtInZoomControls = true; settings.displayZoomControls = false; settings.useWideViewPort = true; settings.loadWithOverviewMode = true
                         loadDataWithBaseURL(null, content, "text/html", "utf-8", null)
                     }
                 }, Modifier.fillMaxSize(), onRelease = { it.destroy() })
-                else -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) { MarkdownText(content) }
+                else -> PinchText { Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) { MarkdownText(content) } }
             }
         }
     }

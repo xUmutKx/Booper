@@ -575,9 +575,9 @@ internal fun FileThumb(f: ClaudeFile, size: Int, remove: (() -> Unit)? = null, a
                 val mine = rememberZoom()
                 if (pics[p].isText()) {
                     val lines = remember(pics[p]) { String(pics[p].bytes, Charsets.UTF_8).lines() }
-                    androidx.compose.foundation.text.selection.SelectionContainer(Modifier.fillMaxSize().padding(top = 66.dp, bottom = 74.dp, start = 16.dp, end = 16.dp)) {
-                        LazyColumn { items(lines) { l -> Text(l, color = Color(0xFFE6E6E8), fontSize = 13.5.sp, lineHeight = 19.sp) } }
-                    }
+                    PinchText(Modifier.fillMaxSize().padding(top = 66.dp, bottom = 74.dp, start = 16.dp, end = 16.dp)) { androidx.compose.foundation.text.selection.SelectionContainer {
+                        LazyColumn(Modifier.fillMaxSize()) { items(lines) { l -> Text(l, color = Color(0xFFE6E6E8), fontSize = 13.5.sp, lineHeight = 19.sp) } }
+                    } }
                 } else ZoomPicture(pics[p].bytes, if (p == pager.settledPage) z else mine, pics[p].name)
             }
             // speaking goes on while a picture is looked at

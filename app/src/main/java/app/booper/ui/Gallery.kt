@@ -784,12 +784,12 @@ fun TextFileScreen(path: String, name: String) {
             Text(name, Modifier.weight(1f), fontSize = 18.sp, maxLines = 1)
             IconButton({ scope.launch { val ok = withContext(Dispatchers.IO) { saveFile(ctx, File(path), name, "text/plain") }; Toast.makeText(ctx, if (ok) L("Saved to Downloads") else L("Could not save"), Toast.LENGTH_SHORT).show() } }) { Icon(Icons.Outlined.Download, L("Download")) }
         }
-        SelectionContainer(Modifier.weight(1f)) {
+        PinchText(Modifier.weight(1f)) { SelectionContainer {
             androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize()) {
                 val l = lines.orEmpty()
                 items(l.size) { i -> Text(l[i], Modifier.fillMaxWidth().padding(horizontal = 16.dp), fontSize = 14.sp) }
             }
-        }
+        } }
         Spacer(Modifier.navigationBarsPadding())
     }
 }
