@@ -115,8 +115,27 @@ func (a *waAccount) groupAction(chat, action, arg string) (string, error) {
 		if len(list) == 0 {
 			return "", fmt.Errorf("no members")
 		}
-		_, err := a.client.UpdateGroupParticipants(ctx, jid, list, c)
-		return "ok", err
+		res, err := a.client.UpdateGroupParticipants(ctx, jid, list, c)
+		if err != nil {
+			return "", err
+		}
+		// WhatsApp answers "done" even when it left somebody out; why stands with the person
+		for _, p := range res {
+			switch p.Error {
+			case 0, 200:
+			case 403:
+				return "", fmt.Errorf("Only their contacts can add them; send the invite link")
+			case 404:
+				return "", fmt.Errorf("Not on WhatsApp")
+			case 408:
+				return "", fmt.Errorf("They left recently and cannot be added yet")
+			case 409:
+				return "", fmt.Errorf("Already in the group")
+			default:
+				return "", fmt.Errorf("WhatsApp: %d", p.Error)
+			}
+		}
+		return "ok", nil
 	}
 	switch action {
 	case "name":

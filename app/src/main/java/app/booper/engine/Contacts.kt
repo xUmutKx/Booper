@@ -41,19 +41,24 @@ object Contacts {
 
     private fun key(n: String): String = n.filter { it.isDigit() }.takeLast(10)
 
+    /** Everybody in the phone's contacts: the name and the number as it was saved. */
+    @Volatile var book: List<Pair<String, String>> = emptyList()
+        private set
+
     fun load(c: Context) {
         if (c.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) return
         runCatching {
-            val m = HashMap<String, String>()
+            val m = HashMap<String, String>(); val all = ArrayList<Pair<String, String>>()
             c.contentResolver.query(ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
                 arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER, ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME), null, null, null)?.use { cur ->
                 while (cur.moveToNext()) {
                     val n = cur.getString(0) ?: continue; val d = cur.getString(1) ?: continue
+                    all.add(d to n)
                     val k = key(n); if (k.length >= 7) m[k] = d
                     val k2 = n.filter { it.isDigit() }; if (k2.length >= 7) m[k2] = d
                 }
             }
-            map = m
+            map = m; book = all
         }
     }
 

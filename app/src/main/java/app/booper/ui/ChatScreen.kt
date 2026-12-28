@@ -1915,21 +1915,19 @@ fun ChatInfoScreen(key: String, from: Screen.Person? = null) {
             }
         }
     }
-    if (gEdit.isNotEmpty()) {
+    if (gEdit == "add" && acc != null) AddMembers(acc, key, gPeople.flatMap { p -> listOf(p.id, p.id.substringBefore('@'), p.phone.filter { it.isDigit() }) }.filter { it.isNotBlank() }.toSet()) { changed -> gEdit = ""; if (changed) gVer++ }
+    else if (gEdit.isNotEmpty()) {
         var v by remember(gEdit) { mutableStateOf(when (gEdit) { "name" -> gName.ifBlank { c?.title ?: "" }; "topic" -> gDesc; else -> "" }) }
         AlertDialog(onDismissRequest = { gEdit = "" },
-            title = { Text(when (gEdit) { "name" -> L("Group name"); "topic" -> L("Description"); else -> L("Add members") }) },
+            title = { Text(when (gEdit) { "name" -> L("Group name"); else -> L("Description") }) },
             text = {
                 Column {
-                    OutlinedTextField(v, { v = it }, Modifier.fillMaxWidth(), singleLine = gEdit != "topic", maxLines = if (gEdit == "topic") 8 else 1,
-                        placeholder = { if (gEdit == "add") Text(if (acc?.network == Network.TELEGRAM) "@username" else "+90 555 123 4567") })
-                    if (gEdit == "add") Text(L("Separate several with commas"), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
+                    OutlinedTextField(v, { v = it }, Modifier.fillMaxWidth(), singleLine = gEdit != "topic", maxLines = if (gEdit == "topic") 8 else 1)
                 }
             },
             confirmButton = { TextButton({
                 val a = gEdit; val t = v.trim(); gEdit = ""
-                if (a == "add") t.split(',').map { it.trim() }.filter { it.isNotEmpty() }.forEach { gRun("add", it) }
-                else gRun(a, t) { if (a == "name") Store.setChatField(key) { ch -> ch.copy(title = t) }; gVer++ }
+                gRun(a, t) { if (a == "name") Store.setChatField(key) { ch -> ch.copy(title = t) }; gVer++ }
             }) { Text(L("Save")) } },
             dismissButton = { TextButton({ gEdit = "" }) { Text(L("Cancel")) } })
     }

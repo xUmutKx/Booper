@@ -203,9 +203,45 @@ private fun StepButton(text: String, enabled: Boolean, onClick: () -> Unit) {
         colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)) { Text(text, fontSize = 16.sp) }
 }
 
+/** People for a group that is there already: chosen from a list, with search. */
+@Composable
+internal fun AddMembers(acc: Account, key: String, without: Set<String>, close: (Boolean) -> Unit) {
+    val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current.applicationContext
+    var picked by remember { mutableStateOf(listOf<String>()) }
+    var names by remember { mutableStateOf(mapOf<String, String>()) }
+    var busy by remember { mutableStateOf(false) }
+    var err by remember { mutableStateOf("") }
+    var added by remember { mutableStateOf(false) }
+    androidx.compose.ui.window.Dialog({ if (!busy) close(added) }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        WholeScreen()
+        androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = Color.Black, contentColor = Color.White) {
+            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton({ if (!busy) close(added) }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, L("Back")) }
+                    Text(L("Add members"), Modifier.padding(start = 8.dp), fontSize = 20.sp)
+                }
+                MemberList(acc, picked, Modifier.weight(1f), without, { names = it }) { if (!busy) picked = if (it in picked) picked - it else picked + it }
+                if (err.isNotEmpty()) Text(err, Modifier.padding(horizontal = 22.dp), color = Color(0xFFFF6B6B), maxLines = 6, overflow = TextOverflow.Ellipsis)
+                StepButton(if (busy) L("Working…") else L("Add") + if (picked.isNotEmpty()) " (${picked.size})" else "", !busy && picked.isNotEmpty()) {
+                    busy = true; err = ""
+                    scope.launch {
+                        // one by one: somebody who cannot be added does not hold up the others
+                        val bad = LinkedHashMap<String, String>()
+                        for (id in picked) withContext(Dispatchers.IO) { runCatching { Native.groupAction(key, "add", id) } }.onSuccess { added = true }.onFailure { bad[id] = it.message.orEmpty() }
+                        busy = false
+                        if (bad.isEmpty()) { Toast.makeText(ctx, L("Added"), Toast.LENGTH_SHORT).show(); close(true) }
+                        else { err = bad.entries.joinToString("\n") { (id, why) -> (names[id] ?: if (id.all { it.isDigit() }) "+$id" else id) + ": " + L(why) }; picked = bad.keys.toList() }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /** The people of this account's private chats (Discord: the friends), with search and check boxes. */
 @Composable
-private fun MemberList(acc: Account, picked: List<String>, modifier: Modifier, toggle: (String) -> Unit) {
+private fun MemberList(acc: Account, picked: List<String>, modifier: Modifier, /** Ids and numbers of who is in already. */ without: Set<String> = emptySet(), seen: (Map<String, String>) -> Unit = {}, toggle: (String) -> Unit) {
     val chatsMap by Store.chats.collectAsState()
     var q by rememberSaveable { mutableStateOf("") }
     var people by remember(acc.id) { mutableStateOf<List<Member>?>(null) }
@@ -241,14 +277,20 @@ private fun MemberList(acc: Account, picked: List<String>, modifier: Modifier, t
                     Network.TELEGRAM -> c.id.takeIf { it.startsWith("u") && it != "u777000" }?.let { Member(it, shown, "", c.avatar) }
                     else -> if (c.title.endsWith(" · Request")) null else Member("thread:${c.id}", shown, "", c.avatar)
                 }
-            }.distinctBy { it.id }.toList()
-        }.sortedBy { it.name.lowercase() }
+            }.distinctBy { it.id }.toList().let { l ->
+                // everybody in the phone's contacts too, whether there is a chat with them or not
+                if (acc.network != Network.WHATSAPP) l
+                else (l + Contacts.book.map { (n, p) -> Member(normDigits(p), n, "+" + normDigits(p), null) }.filter { it.id.length >= 10 }).distinctBy { it.id }
+            }
+        }.filter { it.id !in without && it.sub.filter { ch -> ch.isDigit() }.let { d -> d.isEmpty() || d !in without } }.sortedBy { it.name.lowercase() }
+        seen(people.orEmpty().associate { it.id to it.name })
     }
     val all = people.orEmpty()
     val digits = normDigits(q)
     // a WhatsApp number that has no chat yet can be added as well
-    val typed = if (acc.network == Network.WHATSAPP && q.all { it.isDigit() || it in "+ ()-" } && digits.length >= 10 && all.none { it.id == digits }) Member(digits, "+$digits", "", null) else null
-    val extra = if (acc.network == Network.WHATSAPP) picked.filter { p -> all.none { it.id == p } }.map { Member(it, "+$it", "", null) } else emptyList()
+    val typed = if (acc.network == Network.WHATSAPP && q.all { it.isDigit() || it in "+ ()-" } && digits.length >= 10 && all.none { it.id == digits }) Member(digits, "+$digits", "", null)
+        else if (acc.network == Network.TELEGRAM && q.trim().let { it.startsWith("@") && it.length >= 5 && ' ' !in it }) Member(q.trim(), q.trim(), "", null) else null
+    val extra = picked.filter { p -> (acc.network == Network.WHATSAPP || p.startsWith("@")) && all.none { it.id == p } }.map { Member(it, if (it.startsWith("@")) it else "+$it", "", null) }
     val shown = (listOfNotNull(typed) + extra.filter { it.id != typed?.id } + all).filter { m ->
         m.id == typed?.id || q.isBlank() || m.name.contains(q, true) || (digits.length >= 4 && m.sub.filter { it.isDigit() }.contains(digits))
     }
@@ -262,7 +304,8 @@ private fun MemberList(acc: Account, picked: List<String>, modifier: Modifier, t
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
                         Text(m.name, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (m.sub.isNotBlank() && m.sub != m.name) Text(m.sub, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        // a number tells nothing where the name is known
+                        if (m.sub.isNotBlank() && m.sub != m.name && m.name.none { it.isLetter() }) Text(m.sub, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Checkbox(m.id in picked, { toggle(m.id) })
                 }
