@@ -26,6 +26,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -394,6 +396,21 @@ fun BarDialog(close: () -> Unit) {
         dismissButton = { TextButton({ Extra.put("bar", ""); close() }) { Text(L("Default")) } })
 }
 
+/** What is set once and then left alone: the bar at the bottom, the icon and the language. */
+@Composable
+fun SmallRows() {
+    var dlg by remember { mutableStateOf("") }; val s by app.booper.data.Prefs.s.collectAsState()
+    MenuRow(Icons.Outlined.SpaceBar, L("Bottom bar"), sub = barOrder().joinToString(" · ") { id -> L(barItems.first { it.first == id }.second) }) { dlg = "bar" }
+    MenuRow(Icons.Outlined.Apps, L("App icon")) { Nav.push(Screen.AppIcon) }
+    MenuRow(Icons.Outlined.Language, L("Language"), sub = listOf(L("System"), "English", "Türkçe")[s.lang]) { dlg = "lang" }
+    if (dlg == "bar") BarDialog { dlg = "" }
+    if (dlg == "lang") AlertDialog(onDismissRequest = { dlg = "" }, confirmButton = { TextButton({ dlg = "" }) { Text(L("Close")) } }, title = { Text(L("Language")) }, text = {
+        Column { listOf(L("System"), "English", "Türkçe").forEachIndexed { i, n ->
+            Text((if (s.lang == i) "✓ " else "") + n, Modifier.fillMaxWidth().clickable { app.booper.data.Prefs.update { it.copy(lang = i) }; dlg = ""; Nav.activity?.recreate() }.padding(vertical = 14.dp), fontSize = 18.sp)
+        } }
+    })
+}
+
 /** The rows of the look and behaviour choices that have no page of their own. */
 @Composable
 fun ExtraRows(part: String) {
@@ -406,7 +423,6 @@ fun ExtraRows(part: String) {
     }
     if (part == "customize") {
         SwitchRow(Icons.Outlined.PanTool, L("One-hand mode"), L("Everything starts lower on the screen"), Extra.flag("oneHand")) { Extra.set("oneHand", it) }
-        MenuRow(Icons.Outlined.SpaceBar, L("Bottom bar"), sub = barOrder().joinToString(" · ") { id -> L(barItems.first { it.first == id }.second) }) { dlg = "bar" }
         SwitchRow(Icons.Outlined.Keyboard, L("Keep the keyboard open with the + menu"), L("Otherwise it makes room for the pictures and comes back afterwards"), Extra.flag("kbStay")) { Extra.set("kbStay", it) }
         SwitchRow(Icons.Outlined.Folder, L("AI chats: + opens the phone's file picker"), L("Otherwise the newest pictures, as in a chat"), Extra.flag("aiFiles")) { Extra.set("aiFiles", it) }
         SwitchRow(Icons.Outlined.Image, L("Load pictures in mails"), L("The sender can tell that the mail was opened"), !Extra.flag("mailPicsAsk")) { Extra.set("mailPicsAsk", !it) }
@@ -419,7 +435,6 @@ fun ExtraRows(part: String) {
         SwitchRow(Icons.Outlined.AccessTime, L("Reply later"), L("In the menu of a message; waiting ones stand on top of the chat"), Extra.flag("replyLater")) { Extra.set("replyLater", it) }
         SwitchRow(Icons.Outlined.ContentCopy, L("Copy with sender and time"), null, Extra.flag("copySign")) { Extra.set("copySign", it) }
     }
-    if (dlg == "bar") BarDialog { dlg = "" }
 }
 
 /** Where a shortcut of the bottom bar or of the corner leads. */

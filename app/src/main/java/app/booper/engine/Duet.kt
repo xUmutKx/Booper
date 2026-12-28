@@ -20,7 +20,9 @@ data class DuetAsk(val msg: String, val question: String, val about: String, val
 data class DuetReaction(val emoji: String, val sign: String, val count: Int, val mine: Boolean)
 data class DuetFile(val path: String, val folder: Boolean, val size: Long, val at: Long) { val name get() = path.trimEnd('/').substringAfterLast('/') }
 
-private fun plain(s: String) = s.lineSequence().map { it.trim().trimStart('#', '>', '-', '*', ' ').replace("**", "").replace("`", "") }.firstOrNull { it.isNotBlank() }.orEmpty()
+/** Links by their names only: [name](address). */
+private val named = Regex("!?\\[([^\\]\\n]+)]\\([^)\\s]*\\)?")
+private fun plain(s: String) = s.replace(named, "$1").lineSequence().map { it.trim().trimStart('#', '>', '-', '*', ' ').replace("**", "").replace("`", "") }.firstOrNull { it.isNotBlank() }.orEmpty()
 /** The state's name, however the server writes it. */
 internal fun duetStatus(s: String) = s.lowercase().substringAfterLast("status_").let { if (it == "blocked" || it == "needs_you" || it == "requires_action") "needs_input" else if (it == "completed" || it == "done") "resolved" else if (it.endsWith("unspecified")) "" else it }
 internal fun duetWorkers(m: JSONObject) = m.optJSONArray("bound_sessions").objects().filter { it.str("id").isNotEmpty() }.map { DuetWorker(it.str("id"), it.str("title"), it.str("current_step"), it.str("status_bucket").equals("working", true) || it.str("status").contains("running", true), it.optInt("steps_completed"), it.optInt("steps_total")) }
@@ -34,8 +36,8 @@ internal fun isDuetTask(m: JSONObject) = m.str("thread_root_id").let { it.isEmpt
 internal fun duetTask(m: JSONObject, status: String = ""): DuetTask {
     val w = duetWorkers(m); val id = m.str("id")
     val last = m.opt("thread_preview").let { if (it is JSONObject) it.str("text").ifBlank { it.str("body") } else m.str("thread_preview") }.ifBlank { m.optJSONArray("replies").objects().lastOrNull().str("body") }
-    val state = duetStatus(m.str("thread_status")).ifEmpty { duetStatus(status) }.ifEmpty { if (m.str("resolved_at").isNotEmpty()) "resolved" else if (w.any { it.working }) "working" else "" }
-    return DuetTask(id, m.str("display_name").ifBlank { w.firstOrNull { it.title.isNotBlank() }?.title.orEmpty() }.ifBlank { if (duetNotice(m) != null) "" else plain(m.str("body")).take(140) }.ifBlank { L("Task") }, w.firstOrNull { it.working && it.step.isNotBlank() }?.step ?: plain(last).take(200), state,
+    val state = duetStatus(m.str("thread_status")).ifEmpty { duetStatus(status) }.let { if ((it == "idle" || it.isEmpty()) && w.any { x -> x.working }) "working" else it }.ifEmpty { if (m.str("resolved_at").isNotEmpty()) "resolved" else if (w.any { it.working }) "working" else "" }
+    return DuetTask(id, m.str("display_name").replace(named, "$1").ifBlank { w.firstOrNull { it.title.isNotBlank() }?.title.orEmpty() }.ifBlank { if (duetNotice(m) != null) "" else plain(m.str("body")).take(140) }.ifBlank { L("Task") }, w.firstOrNull { it.working && it.step.isNotBlank() }?.step ?: plain(last).take(200), state,
         isoTime(m.str("last_reply_at").ifBlank { m.str("created_at") }), m.optBoolean("has_unread"), m.optInt("reply_count"), w)
 }
 /** The objects inside [x], itself first. */
@@ -102,33 +104,43 @@ class Duet private constructor(val app: ClaudeApp, val id: String, private val o
     /** The answer is one list, or one per state. */
     private fun read(r: JSONObject): Pair<List<DuetTask>, Map<String, String>> {
         val out = ArrayList<DuetTask>(); val on = HashMap<String, String>()
-        r.keys().forEach { k -> val a = r.opt(k) as? JSONArray ?: return@forEach
-            val l = a.objects()
-            if (l.any { it.opt("data") is JSONArray || it.has("count") && it.has("status") }) l.forEach { s -> out += take(s.optJSONArray("data").objects(), s.str("status")); s.str("next_cursor").let { if (it.isNotEmpty()) on[duetStatus(s.str("status"))] = it } }
-            else if (k == "data" || k == "threads") out += take(l, "")
+        // one list, a list of states, or states by their names: whatever holds messages counts
+        fun walk(o: JSONObject, state: String, deep: Int) {
+            val here = o.str("status").ifEmpty { state }
+            o.str("next_cursor").let { if (it.isNotEmpty()) on[duetStatus(here)] = it }
+            for (k in o.keys()) when (val v = o.opt(k)) {
+                is JSONArray -> { val l = v.objects(); val m = l.filter { it.has("body") || it.has("thread_status") || it.has("thread_preview") }
+                    out += take(m, here); if (deep < 4) (l - m.toSet()).forEach { walk(it, here, deep + 1) } }
+                is JSONObject -> if (deep < 4) walk(v, if (duetStatus(k) in setOf("needs_input", "failed", "working", "idle", "resolved", "archived")) k else here, deep + 1)
+            }
         }
-        r.str("next_cursor").let { if (it.isNotEmpty()) on[""] = it }
+        walk(r, "", 0)
         return out to on
     }
     private fun sorted(l: List<DuetTask>) = l.distinctBy { it.id }.sortedByDescending { it.at }
+    /** The task an address inside of Duet means (aibo://task/…); it may name it by another number than its message's. */
+    fun named(at: String): String? { val n = at.substringAfter("://task/", "").substringBefore('?').trim('/'); if (n.isEmpty()) return null
+        return n.takeIf { roots.containsKey(it) } ?: roots.entries.firstOrNull { (_, m) -> (m.keys().asSequence().any { k -> k != "body" && m.opt(k) == n }) }?.key ?: roots.entries.firstOrNull { (_, m) -> n in m.str("body") && isDuetTask(m) }?.key }
     private var paged = 0L; private var fromPage: List<DuetTask> = emptyList()
     /** All tasks; where the server refuses the question as such, state by state, and at last out of the conversation itself. */
     private suspend fun list(): Pair<List<DuetTask>, Map<String, String>> {
-        val why = try { return read(app.room("GET", "$base/threads", org = org)) } catch (e: ClaudeApp.Failed) { if (e.code != 400 && e.code != 404 && e.code != 422) throw e; e }
-        try { return read(app.ask("GET", "$base/threads", null, org)) } catch (e: ClaudeApp.Failed) { if (e.code == 0 || e.code >= 500) throw e }
+        // an answer without a single task is not believed at once either
+        var why: ClaudeApp.Failed? = null; var empty = false
+        try { read(app.room("GET", "$base/threads", org = org)).let { if (it.first.isNotEmpty()) return it }; empty = true } catch (e: ClaudeApp.Failed) { if (e.code != 400 && e.code != 404 && e.code != 422) throw e; why = e }
+        try { read(app.ask("GET", "$base/threads", null, org)).let { if (it.first.isNotEmpty()) return it }; empty = true } catch (e: ClaudeApp.Failed) { if (e.code == 0 || e.code >= 500) throw e }
         val out = ArrayList<DuetTask>(); val on = HashMap<String, String>(); var some = false
         for (s in listOf("needs_input", "failed", "working", "idle", "resolved")) try {
             val (l, m) = read(app.room("GET", "$base/threads?status=$s", org = org)); some = true
             out += l.map { if (it.status.isEmpty()) it.copy(status = s) else it }; (m[s] ?: m[""])?.let { on[s] = it }
         } catch (e: ClaudeApp.Failed) { if (e.code == 0 || e.code >= 500) throw e; if (!some) break }
-        if (some) return out to on
+        if (out.isNotEmpty()) return out to on
         // what Duet's own page is told, looked at out of sight
         if (System.currentTimeMillis() - paged > 120_000) { paged = System.currentTimeMillis(); app.duetTasks(id).map { read(it) }.filter { it.first.isNotEmpty() }.let { l -> if (l.isNotEmpty()) { fromPage = l.flatMap { it.first }.distinctBy { it.id }; return fromPage to l.last().second } } }
         else if (fromPage.isNotEmpty()) return fromPage to more
         val l = try { app.room("GET", "$base/timeline?thread_roots_only=true", org = org).optJSONArray("data").objects() } catch (e: ClaudeApp.Failed) { emptyList() }
         // tasks the conversation showed count as well
         val seen = (take(l.filter { isDuetTask(it) && duetNotice(it) == null }, "") + roots.values.filter { isDuetTask(it) && duetNotice(it) == null }.map { duetTask(it) }).distinctBy { it.id }
-        if (seen.isEmpty()) throw why
+        if (seen.isEmpty() && !empty && !some) why?.let { throw it }
         return seen to emptyMap()
     }
     suspend fun loadTasks() {

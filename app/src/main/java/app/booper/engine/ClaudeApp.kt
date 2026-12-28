@@ -316,6 +316,29 @@ class ClaudeApp private constructor(val accId: String) {
         return got.toByteArray()
     }
 
+    // ---------- the browser Claude works in
+    private fun cse(s: String) = if (s.startsWith("session_")) "cse_" + s.removePrefix("session_") else s
+    /** The browser windows a session has open now. */
+    suspend fun windows(session: String, org: String): List<ClaudeWindow> =
+        ask("GET", "/v1/code/sessions/${cse(session)}/browser-windows", null, org).optJSONArray("windows").objects().map { ClaudeWindow(session, it.str("name"), it.str("host").ifBlank { it.str("site") }) }
+    /** Shows a window until its line ends; [seen] gets each picture and the address of the page. Only looks, it never takes the browser over. */
+    suspend fun watch(w: ClaudeWindow, org: String, width: Int, seen: suspend (ByteArray, String) -> Unit) {
+        val of = org.ifEmpty { this.org }
+        val token = ask("POST", "/v1/code/sessions/${cse(w.session)}/browser-stream", JSONObject().put("drive", false).apply { if (w.name.isNotEmpty() && w.name != "main") put("window", w.name) }, of).str("token")
+        // it goes into the line's own header, where only plain signs may stand
+        if (!Regex("[!-+\\--~]{1,8192}").matches(token)) throw Failed(0, L("The browser shows no picture right now"))
+        val acc = Store.account(accId) ?: throw Failed(0, L("Account not connected"))
+        val id = UUID.randomUUID().toString()
+        // a slow phone shows the newest picture and leaves out those before it
+        val news = kotlinx.coroutines.channels.Channel<ByteArray>(kotlinx.coroutines.channels.Channel.CONFLATED)
+        val wait = Wait(CompletableDeferred()) { d -> if (d.startsWith("b")) news.trySend(Base64.decode(d.substring(1), Base64.DEFAULT)) }
+        waits[id] = wait; wait.done.invokeOnCompletion { news.close() }
+        fun q(s: String) = JSONObject.quote(s)
+        Engine.eval(acc, "window.__booperAsk&&__booperAsk.watch?(__booperAsk.watch(${q(id)},${q(of)},${q(token)},$width),'y'):''") { r -> if (r != "\"y\"") { waits.remove(id); wait.done.complete(0 to "") } }
+        try { for (b in news) browserPicture(b)?.let { (jpeg, url) -> seen(jpeg, url) } }
+        finally { if (waits.remove(id) != null) Engine.eval(acc, "window.__booperAsk&&__booperAsk.stop(${q(id)})") {} }
+    }
+
     /** A refusal that asking again will not change. */
     fun lasting(e: Throwable) = e is Failed && e.code in 400..499 && e.code != 408
 
@@ -823,3 +846,25 @@ class ClaudeApp private constructor(val accId: String) {
 }
 
 class ClaudeFile(val name: String, val mime: String, val bytes: ByteArray)
+
+/** A window of the browser Claude works in, in the session [session]. */
+data class ClaudeWindow(val session: String, val name: String, val host: String)
+
+/** The fields of a message in the protobuf form; those of one number keep the last. */
+private fun protoFields(b: ByteArray): Map<Int, ByteArray>? {
+    val out = HashMap<Int, ByteArray>(); var i = 0
+    fun num(): Long { var r = 0L; var s = 0; while (true) { if (i >= b.size || s > 63) throw IndexOutOfBoundsException(); val x = b[i++].toInt(); r = r or ((x and 127).toLong() shl s); if (x >= 0) return r; s += 7 } }
+    return try {
+        while (i < b.size) { val k = num(); val n = (k ushr 3).toInt()
+            when ((k and 7).toInt()) { 0 -> num(); 1 -> i += 8; 5 -> i += 4
+                2 -> { val l = num(); if (l < 0 || l > b.size - i) return null; out[n] = b.copyOfRange(i, i + l.toInt()); i += l.toInt() }
+                else -> return null } }
+        out
+    } catch (e: IndexOutOfBoundsException) { null }
+}
+/** The picture in what the browser's line brought, and the page's address. */
+internal fun browserPicture(b: ByteArray): Pair<ByteArray, String>? {
+    val f = protoFields(b)?.get(2)?.let(::protoFields) ?: return null
+    val pic = f[1]?.takeIf { it.isNotEmpty() } ?: return null
+    return pic to listOf(5, 4).map { f[it]?.toString(Charsets.UTF_8).orEmpty() }.let { l -> l.firstOrNull { it.startsWith("http") } ?: l.last() }
+}

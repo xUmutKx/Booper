@@ -56,6 +56,8 @@ sealed class ClaudeItem { abstract val id: String
     data class Choose(override val id: String, val questions: List<ClaudeQuestion>, val raw: JSONObject) : ClaudeItem()
 }
 
+/** Files that are shown where they stand. */
+internal fun isPicture(name: String) = name.substringAfterLast('.', "").lowercase() in setOf("png", "jpg", "jpeg", "webp", "gif", "bmp", "heic", "heif", "avif")
 private val SENT = Regex("(?m)^\\s*(.+?)\\s*(?:→|->)\\s*file_uuid:\\s*([0-9a-fA-F-]{36})")
 private val PAGE = Regex("https://claude\\.ai/(?:code/)?artifacts?/[A-Za-z0-9_-]{8,}")
 /** What a finished step handed to the person: files, or the address of a published page. */
@@ -1023,7 +1025,9 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
                 if (to.isNotEmpty()) { if (task.isEmpty() && !told.optBoolean("retracted") && to != cardFor) { cardFor = to; out += ClaudeItem.Task("$mid-task", room.task(to)) } }
                 else duetNoticeText(told).let { if (it.isNotEmpty()) out += ClaudeItem.Note(mid, it, told.str("kind") == "error" && !told.optBoolean("resolved")) }
             }
-            else if (person) { if (t.isNotEmpty() || given.isNotEmpty()) out += ClaudeItem.Said(mid, t, given.map { it.str("filename") }, at) }
+            else if (person) { if (t.isNotEmpty() || given.isNotEmpty()) { val pics = given.filter { isPicture(it.str("filename")) && it.str("file_id").isNotEmpty() }
+                out += ClaudeItem.Said(mid, t, (given - pics.toSet()).map { it.str("filename") }, at)
+                pics.forEach { out += ClaudeItem.Sent("$mid-" + it.str("file_id"), it.str("filename"), "/v1/code/channels/$roomId/attachments/${it.str("file_id")}/content") } } }
             else {
                 if (t.isNotEmpty()) out += ClaudeItem.Answer(mid, t, at)
                 given.forEach { f -> f.str("file_id").let { if (it.isNotEmpty()) out += ClaudeItem.Sent("$mid-$it", f.str("filename"), "/v1/code/channels/$roomId/attachments/$it/content") } }

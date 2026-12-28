@@ -25,6 +25,8 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
 import app.booper.engine.AiDrafts
+import app.booper.engine.Duet
+import app.booper.engine.isPicture
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -58,6 +60,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -613,6 +616,61 @@ private fun docOf(f: ClaudeFile): androidx.compose.ui.graphics.ImageBitmap? {
     return docPage(at, ext)
 }
 
+private fun sentAt(ctx: android.content.Context, x: ClaudeItem.Sent, t: ClaudeTalk) = java.io.File(java.io.File(ctx.cacheDir, "media/claude/" + app.booper.engine.Engine.hash(t.id + "|" + x.id)), x.name.substringAfterLast('/').trimStart('.').takeLast(80).ifBlank { "file" })
+private val bringing = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.sync.Mutex>()
+/** Brings a file over once, however many places ask for it. */
+private suspend fun bringSent(ctx: android.content.Context, x: ClaudeItem.Sent, t: ClaudeTalk): java.io.File {
+    val at = sentAt(ctx, x, t); val one = bringing.getOrPut(at.path) { kotlinx.coroutines.sync.Mutex() }
+    one.lock()
+    try {
+        if (at.length() > 0) return at
+        val bytes = if (x.file.startsWith("/")) t.app.file(x.file, t.id, t.org) else t.app.file(x.file)
+        withContext(Dispatchers.IO) { at.parentFile?.mkdirs(); val part = java.io.File(at.path + ".part"); part.writeBytes(bytes); part.renameTo(at) }
+        return at
+    } finally { one.unlock() }
+}
+
+/** A picture Claude handed over: it stands in the conversation, and a tap opens it large, with the others a swipe away. */
+@Composable
+private fun SentPicture(x: ClaudeItem.Sent, t: ClaudeTalk) {
+    val ctx = LocalContext.current
+    var here by remember(x.id) { mutableStateOf(sentAt(ctx, x, t).takeIf { it.length() > 0 }) }
+    var why by remember(x.id) { mutableStateOf("") }; var again by remember(x.id) { mutableStateOf(0) }; var big by remember { mutableStateOf(false) }
+    LaunchedEffect(x.id, again) { if (here == null) try { why = ""; here = bringSent(ctx, x, t) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { why = e.message ?: L("Did not work") } }
+    // its shape is known before it is drawn, so the list does not jump
+    val shape by androidx.compose.runtime.produceState(1.6f, here) { here?.let { f -> withContext(Dispatchers.IO) { val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }; android.graphics.BitmapFactory.decodeFile(f.path, o); if (o.outWidth > 0 && o.outHeight > 0) value = o.outWidth.toFloat() / o.outHeight } } }
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.Start) {
+        Box(Modifier.fillMaxWidth(if (shape < 0.8f) 0.62f else 1f).aspectRatio(shape.coerceIn(0.45f, 3f)).clip(RoundedCornerShape(16.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(16.dp)).clickable { if (here != null) big = true else if (why.isNotBlank()) again++ }, contentAlignment = Alignment.Center) {
+            val f = here
+            if (f != null) coil.compose.AsyncImage(f, x.name, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+            else if (why.isBlank()) CircularProgressIndicator(Modifier.size(26.dp), color = Clay, strokeWidth = 2.dp)
+            else Text(why + "\n" + L("Try again"), Modifier.padding(16.dp), color = Dim, fontSize = 13.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        }
+        Text(x.name, Modifier.padding(start = 6.dp, top = 3.dp), color = Dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+    val bars = WindowInsets.systemBars.union(WindowInsets.displayCutout).asPaddingValues()
+    if (big) androidx.compose.ui.window.Dialog({ big = false }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        WholeScreen()
+        val pics = remember { t.items.filterIsInstance<ClaudeItem.Sent>().filter { isPicture(it.name) }.let { l -> if (l.any { it.id == x.id }) l else listOf(x) } }
+        val pager = androidx.compose.foundation.pager.rememberPagerState(pics.indexOfFirst { it.id == x.id }.coerceAtLeast(0)) { pics.size }
+        val z = rememberZoom(); val scope = rememberCoroutineScope()
+        LaunchedEffect(pager.settledPage) { z.reset() }
+        Box(Modifier.fillMaxSize().background(Color.Black).padding(bars)) {
+            androidx.compose.foundation.pager.HorizontalPager(pager, Modifier.fillMaxSize(), userScrollEnabled = z.zoom <= 1.01f) { p ->
+                val mine = rememberZoom()
+                var f by remember { mutableStateOf(sentAt(ctx, pics[p], t).takeIf { it.length() > 0 }) }
+                LaunchedEffect(Unit) { if (f == null) f = try { bringSent(ctx, pics[p], t) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { null } }
+                f?.let { ZoomPicture(it, if (p == pager.settledPage) z else mine, pics[p].name) } ?: Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Color.White) }
+            }
+            if (pics.size > 1) Text("${pager.currentPage + 1} / ${pics.size}", Modifier.align(Alignment.BottomCenter).padding(16.dp), color = Color.White, fontSize = 14.sp)
+            Box(Modifier.align(Alignment.TopStart).padding(12.dp).size(46.dp).clip(CircleShape).background(Color(0xCC1E1E1E)).clickable { big = false }, contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Close, L("Close"), tint = Color.White) }
+            Box(Modifier.align(Alignment.TopEnd).padding(12.dp).size(46.dp).clip(CircleShape).background(Color(0xCC1E1E1E)).clickable {
+                val y = pics[pager.currentPage]; scope.launch { val ok = runCatching { val f = bringSent(ctx, y, t); withContext(Dispatchers.IO) { saveToDownloads(ctx, f, y.name) } }.getOrDefault(false); Toast.makeText(ctx, L(if (ok) "Saved to Download" else "Did not work"), Toast.LENGTH_SHORT).show() }
+            }, contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Download, L("Save"), tint = Color.White) }
+        }
+    }
+}
+
 /** A file Claude handed over: a tap keeps it in Download and opens it. A document shows its first page, on Wi-Fi by itself. */
 @Composable
 private fun SentCard(x: ClaudeItem.Sent, t: ClaudeTalk) {
@@ -816,7 +874,11 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
     }
     LaunchedEffect(Unit) { if (fresh && kind == "code" && ClaudeCarry.repo.isNotEmpty()) app.run { app.loadPlaces() } }
     val mouth: Pair<() -> Boolean, () -> Unit> = ({ app.hearing } to { if (app.hearing) app.stopHearing() else if (micFree(ctx)) listen() else allow.launch(android.Manifest.permission.RECORD_AUDIO) })
-    androidx.compose.runtime.CompositionLocalProvider(LocalMouth provides mouth, LocalPictures provides {
+    val outside = LocalLink.current
+    val follow: (String) -> Unit = { u -> if (u.startsWith("aibo://")) { val hall = Duet.of(app, t.id.substringBefore('#'), t.org)
+            hall.named(u)?.let { Nav.push(Screen.ClaudeTalk(accId, "duet", hall.id + "#" + it, t.org)) } ?: Toast.makeText(ctx, L("This task is not in the list yet"), Toast.LENGTH_SHORT).show() }
+        else if (outside != null) outside(u) else runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(u))) } }
+    androidx.compose.runtime.CompositionLocalProvider(LocalLink provides (if (kind == "duet") follow else outside), LocalMouth provides mouth, LocalPictures provides {
         shown.flatMap { (_, x) -> when (x) { is ClaudeItem.Said -> x.data; is ClaudeItem.Seen -> x.files; else -> emptyList() } }.filter { it.mime.startsWith("image/") }
     }) {
     Column(Modifier.fillMaxSize().background(aiBack()).statusBarsPadding().navigationBarsPadding().imePadding()) {
@@ -947,6 +1009,11 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
         if (kind == "duet" && t.workers.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             t.workers.forEach { w -> Tag(Icons.Outlined.Code, L("Session") + ": " + w.title.ifBlank { "Claude Code" }.take(40)) { Nav.push(Screen.ClaudeTalk(accId, "code", w.id, t.org)) } }
         }
+        // Duet's tasks that are being worked on now, and the browser Claude has open
+        val hall = if (kind == "duet") remember(t.id) { Duet.of(app, t.id.substringBefore('#'), t.org) } else null
+        val busy = hall?.tasks.orEmpty().filter { it.status == "working" || it.workers.any { w -> w.working } }
+        if (hall != null && '#' !in t.id && WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) == 0) busy.take(3).forEach { x -> DuetTaskCard(x, Modifier.padding(horizontal = 14.dp, vertical = 4.dp).clip(RoundedCornerShape(18.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(18.dp))) { Nav.push(Screen.ClaudeTalk(app.accId, "duet", hall.id + "#" + x.id, t.org)) } }
+        if ((kind == "code" || kind == "duet") && t.id.isNotEmpty()) LiveBrowsers(app, t.org, if (kind == "code") listOf(t.id) else (t.workers + busy.flatMap { it.workers }).map { it.id }.distinct(), t.working || busy.isNotEmpty())
         // what is running at this moment: agents and commands
         if (kind == "code" && t.running.isNotEmpty()) RunningCard(t.running)
         // the plan it works through
@@ -1258,7 +1325,7 @@ private fun ItemView(t: ClaudeTalk, x: ClaudeItem, app: ClaudeApp, back: (Claude
                 if (open && x.text.isNotBlank()) Text(x.text, Modifier.padding(start = 26.dp, top = 6.dp), color = Dim, fontSize = 14.sp, lineHeight = 20.sp, fontStyle = FontStyle.Italic)
             } }
         is ClaudeItem.Doc -> ArtifactCard(x.title, x.kind, x.body)
-        is ClaudeItem.Sent -> SentCard(x, t)
+        is ClaudeItem.Sent -> if (isPicture(x.name)) SentPicture(x, t) else SentCard(x, t)
         is ClaudeItem.Page -> { val ctx = LocalContext.current
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(16.dp)).clickable { runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(x.url))) } }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.Description, null, tint = Color.White); Spacer(Modifier.width(12.dp)); Text(L("Open artifact"), color = Color.White, fontSize = 15.sp) } }

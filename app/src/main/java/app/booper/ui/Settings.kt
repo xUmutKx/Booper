@@ -208,7 +208,6 @@ private fun set(f: (Settings) -> Settings) = Prefs.update(f)
 fun SettingsScreen() {
     val ctx = LocalContext.current
     val s by Prefs.s.collectAsState()
-    var lang by remember { mutableStateOf(false) }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { u ->
         if (u != null) ctx.contentResolver.openOutputStream(u)?.use { it.write(Prefs.v.toJson().toString(2).toByteArray()) }
     }
@@ -248,14 +247,7 @@ fun SettingsScreen() {
         }
         item { MenuRow(Icons.Outlined.Person, L("Accounts"), sub = "${Store.accounts.value.size}") { Nav.push(Screen.Accounts) } }
         item { MenuRow(Icons.Outlined.Palette, L("Appearance"), sub = L("Theme, AMOLED, accent color, bubbles")) { Nav.push(Screen.Appearance) } }
-        item { MenuRow(Icons.Outlined.Tune, L("Customize"), sub = L("Swipe actions, inbox layout, composer")) { Nav.push(Screen.Customize) } }
-        item {
-            var bar by remember { mutableStateOf(false) }
-            if (bar) BarDialog { bar = false }
-            MenuRow(Icons.Outlined.SpaceBar, L("Bottom bar"), sub = barOrder().joinToString(" · ") { id -> L(barItems.first { it.first == id }.second) }) { bar = true }
-        }
-        item { MenuRow(Icons.Outlined.Apps, L("App icon")) { Nav.push(Screen.AppIcon) } }
-        item { MenuRow(Icons.Outlined.Language, L("Language"), sub = listOf(L("System"), "English", "Türkçe")[s.lang]) { lang = true } }
+        item { MenuRow(Icons.Outlined.Tune, L("Customize"), sub = L("Bottom bar, app icon, language, swipes, inbox")) { Nav.push(Screen.Customize) } }
         item { MenuRow(Icons.Outlined.Notifications, L("Notifications"), sub = L("Keywords, noisy mode, quick reply, DND")) { Nav.push(Screen.Notifications) } }
         item { MenuRow(Icons.Outlined.Lock, L("Privacy & lock"), sub = L("App lock, chat lock, incognito")) { Nav.push(Screen.Privacy) } }
         item { MenuRow(Icons.Outlined.Storage, L("Storage"), sub = L("Per-network data, cache cleanup")) { Nav.push(Screen.Storage) } }
@@ -272,12 +264,6 @@ fun SettingsScreen() {
         item { MenuRow(Icons.Outlined.BugReport, L("Crash log"), sub = L("View, copy or share error logs")) { Nav.push(Screen.CrashLog) } }
         item { MenuRow(Icons.Outlined.Info, L("About"), sub = "Booper ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · GPL-3.0") { Nav.push(Screen.About) } }
     }
-    if (lang) AlertDialog(onDismissRequest = { lang = false }, confirmButton = { TextButton({ lang = false }) { Text(L("Close")) } }, title = { Text(L("Language")) }, text = {
-        Column { listOf(L("System"), "English", "Türkçe").forEachIndexed { i, n ->
-            Text(n, Modifier.fillMaxWidth().clickable { set { it.copy(lang = i) }; lang = false; Nav.activity?.recreate() }.padding(vertical = 14.dp), fontSize = 18.sp,
-                fontWeight = if (s.lang == i) FontWeight.Bold else FontWeight.Normal)
-        } }
-    })
 }
 
 /** A small icon button that names itself when it is held. */
@@ -916,6 +902,7 @@ fun CustomizeScreen() {
         })
     if (menuPick) MenuPicker { menuPick = false }
     SubPage(L("Customize")) {
+        item { SmallRows() }
         item { ExtraRows("customize") }
         item { Header(L("Swipe actions")) }
         item { SwitchRow(Icons.Outlined.Swipe, L("Swipe sideways to change the page"), L("Off: a chat has an action on both sides"), s.swipePages) { v -> Prefs.update { it.copy(swipePages = v) } } }
@@ -1659,7 +1646,7 @@ private fun settingsIndex(): List<Triple<String, String, Screen>> {
         Triple(L("Theme"), ap, Screen.Appearance), Triple(L("AMOLED black"), ap, Screen.Appearance), Triple("Material You", ap, Screen.Appearance),
         Triple(L("Accent color"), ap, Screen.Appearance), Triple(L("Outgoing bubble"), ap, Screen.Appearance), Triple(L("Incoming bubble"), ap, Screen.Appearance),
         Triple(L("Chat background"), ap, Screen.Appearance), Triple(L("Bubble corners"), ap, Screen.Appearance), Triple(L("Message text size"), ap, Screen.Appearance),
-        Triple(L("Font"), ap, Screen.Appearance), Triple(L("One-hand mode"), ap, Screen.Customize), Triple(L("Bottom bar"), ap, Screen.Customize), Triple(L("Double tap on a message"), ap, Screen.Customize),
+        Triple(L("Font"), ap, Screen.Appearance), Triple(L("One-hand mode"), ap, Screen.Customize), Triple(L("Bottom bar"), cu, Screen.Customize), Triple(L("Double tap on a message"), ap, Screen.Customize),
         Triple(L("Reply later"), ap, Screen.Customize), Triple(L("Show their time zone"), ap, Screen.Customize), Triple(L("Weekly card"), ap, Screen.Usage), Triple(L("My notes"), ap, Screen.Notes),
         Triple(L("App text scale"), ap, Screen.Appearance), Triple(L("Bubble tails"), ap, Screen.Appearance),
         Triple(L("Swipe right"), cu, Screen.Customize), Triple(L("Swipe left"), cu, Screen.Customize), Triple(L("Favorites row"), cu, Screen.Customize),
@@ -1667,7 +1654,7 @@ private fun settingsIndex(): List<Triple<String, String, Screen>> {
         Triple(L("Avatar size"), cu, Screen.Customize), Triple(L("Camera button in composer"), cu, Screen.Customize), Triple(L("Link previews"), cu, Screen.Customize),
         Triple(L("Date separators"), cu, Screen.Customize), Triple(L("Swipe message to reply"), cu, Screen.Customize), Triple(L("Send button"), cu, Screen.Customize),
         Triple(L("Send long texts as .txt"), cu, Screen.Customize), Triple(L("Collapse long messages after"), cu, Screen.Customize),
-        Triple(L("App icon"), L("Settings"), Screen.AppIcon), Triple(L("Language"), L("Settings"), Screen.Settings),
+        Triple(L("App icon"), cu, Screen.AppIcon), Triple(L("Language"), cu, Screen.Customize),
         Triple(L("Notifications"), no, Screen.Notifications), Triple(L("Nothing in the background"), no, Screen.Notifications), Triple(L("Quick reply popup"), no, Screen.Notifications), Triple(L("Notification keywords"), no, Screen.Notifications),
         Triple(L("Noisy mode"), no, Screen.Notifications), Triple(L("Remind me of people"), no, Screen.Notifications), Triple(L("Car mode"), L("Spaces"), Screen.Car), Triple(L("On this day"), L("Spaces"), Screen.Past), Triple(L("Background connection"), no, Screen.Notifications), Triple(L("Sync interval"), no, Screen.Notifications),
         Triple(L("App lock"), pr, Screen.Privacy), Triple(L("Chat lock"), pr, Screen.Privacy), Triple(L("Incognito mode"), pr, Screen.Privacy),

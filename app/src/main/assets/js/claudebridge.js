@@ -1,6 +1,6 @@
 // Lets the app's own Claude screens ask claude.ai with the sign-in of this page. Answers go back as they are.
 (function () {
-  if (window.__booperAsk && window.__booperAsk.ver === 4) return;
+  if (window.__booperAsk && window.__booperAsk.ver === 5) return;
   const running = {};
   const say = (o) => { try { BooperNative.post('claude', JSON.stringify(o)); } catch (e) {} };
   // a large file comes over in pieces: one string with all of it would not get through
@@ -122,5 +122,19 @@
       say({ id, end: 1, status: r.status, body: '' });
     } catch (e) { say({ id, end: 1, status: 0, body: String(e) }); }
   };
-  window.__booperAsk = { ver: 4, put, file: (...a) => { file(...a); }, ask: (...a) => { ask(...a); }, stop: (id) => { if (running[id]) running[id].abort(); } };
+  // The live picture of the browser Claude works in: one is asked for, and the next when it has come.
+  const watch = (id, org, token, width) => {
+    let s; try { s = new WebSocket('wss://' + location.host + '/api/ws/organizations/' + org + '/remote_browser/watch', ['remote-browser-view.v1', token]); } catch (e) { say({ id, end: 1, status: 0, body: String(e) }); return; }
+    s.binaryType = 'arraybuffer'; running[id] = { abort: () => s.close(1000) };
+    const next = () => { if (s.readyState === 1) s.send(JSON.stringify({ frame_request: { width } })); };
+    s.onopen = next;
+    s.onmessage = (e) => {
+      if (typeof e.data === 'string') { say({ id, data: ['t' + e.data] }); return; }
+      const u = new Uint8Array(e.data); let b = '';
+      for (let i = 0; i < u.length; i += 32768) b += String.fromCharCode.apply(null, u.subarray(i, i + 32768));
+      say({ id, data: ['b' + btoa(b)] }); setTimeout(next, 250);
+    };
+    s.onclose = (e) => { delete running[id]; say({ id, end: 1, status: e.code, body: e.reason || '' }); };
+  };
+  window.__booperAsk = { ver: 5, watch, put, file: (...a) => { file(...a); }, ask: (...a) => { ask(...a); }, stop: (id) => { if (running[id]) running[id].abort(); } };
 })();
