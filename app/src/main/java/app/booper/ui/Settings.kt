@@ -1186,6 +1186,7 @@ fun NotificationsScreen() {
             if (on) MenuRow(Icons.Outlined.Mail, L("How often mail is looked for"), sub = label(every)) { pick = true }
             if (pick) LanguageDialog(L("How often mail is looked for"), listOf(0, 15, 30, 60, 180).map { "$it" to label(it) }, "$every", { pick = false }) { v -> every = v.toInt(); app.booper.engine.MailWatch.minutes = every; app.booper.service.MailJob.plan(ctx); pick = false }
         }
+        if (Store.accounts.value.any { it.network in setOf(Network.CLAUDE_WEB, Network.CHATGPT, Network.GEMINI) }) item { AiLiveRows() }
         item { MenuRow(Icons.Outlined.Key, L("Notification keywords"), sub = s.keywords.ifBlank { L("None") }) { kw = true } }
         item {
             var ask by remember { mutableStateOf(false) }

@@ -93,6 +93,7 @@ object Notifier {
             enableVibration(true); vibrationPattern = longArrayOf(0, 800, 700, 800)
         })
         nm.createNotificationChannel(NotificationChannel(CH_CALL, L("Incoming calls (WhatsApp rings itself)"), NotificationManager.IMPORTANCE_HIGH).apply { setSound(null, null); enableVibration(true); vibrationPattern = longArrayOf(0, 800, 700, 800, 700, 800) })
+        nm.createNotificationChannel(NotificationChannel(CH_LIVE, L("Assistants at work"), NotificationManager.IMPORTANCE_DEFAULT).apply { setSound(null, null) })
         nm.createNotificationChannel(NotificationChannel(CH_UP, L("Uploads"), NotificationManager.IMPORTANCE_LOW))
         nm.createNotificationChannel(NotificationChannel(CH_TALK, L("Running call"), NotificationManager.IMPORTANCE_LOW))
         nm.createNotificationChannel(NotificationChannel(CH_SYNC, L("Background connection"), NotificationManager.IMPORTANCE_MIN))
@@ -352,6 +353,7 @@ object Notifier {
     }
 
     private const val CH_UP = "uploads"
+    const val CH_LIVE = "ailive"
     private fun up(accId: String) = NotificationCompat.Builder(app, CH_UP).setSmallIcon(R.drawable.ic_notify).setOnlyAlertOnce(true)
         .setContentIntent(app.packageManager.getLaunchIntentForPackage(app.packageName)?.let { PendingIntent.getActivity(app, ("up" + accId).hashCode(), it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT) })
     /** Files on their way into a notebook. */

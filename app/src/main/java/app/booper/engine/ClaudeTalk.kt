@@ -241,12 +241,12 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
     val visible get() = shown
     /** Its events are being listened to, so that it tells of its end by itself. */
     val listening get() = follow?.isActive == true
-    private val address get() = "/$kind/" + if (kind == "code") "session_" + id.removePrefix("cse_").removePrefix("session_") else id
+    internal val address get() = "/$kind/" + if (kind == "code") "session_" + id.removePrefix("cse_").removePrefix("session_") else id
     private var watch: Job? = null
     @Volatile private var halted = false
     private var told = ""
     /** The page is kept running while an answer is written, also with Booper out of sight. */
-    private fun awake() { if (watch?.isActive != true) watch = scope.launch { while (isActive && working) { Rest.answering(); if (Engine.front.value <= 0) Engine.wakeWeb(60_000); delay(20_000) } } }
+    private fun awake() { AiLive.poke(); if (watch?.isActive != true) watch = scope.launch { while (isActive && working) { Rest.answering(); if (Engine.front.value <= 0) Engine.wakeWeb(60_000); delay(20_000) } } }
     /** It stopped working: whoever is not looking hears of it, also when it waits for a yes. */
     private fun ended() {
         val last = items.lastOrNull { it is ClaudeItem.Answer || it is ClaudeItem.Ask || it is ClaudeItem.Choose }
@@ -356,6 +356,12 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
                 draw()
                 // whether it is at work now is not known yet
                 working = false; doing = ""
+            }
+            else if (kind == "duet") {
+                val t = TalkShelf.read(app.accId, "duet|$id"); if (t.isEmpty()) return
+                val o = JSONObject(t); if (title.isEmpty()) title = o.str("title"); if (org.isEmpty()) org = o.str("org")
+                synchronized(posts) { if (posts.isNotEmpty()) return; o.optJSONArray("posts").objects().forEach { posts[it.str("id")] = it } }
+                showPosts(Duet.of(app, roomId, org), false); working = false; doing = ""
             }
         }
     }
@@ -880,7 +886,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
 
     /** False when it cannot go out now, so that the text stays where it was typed. */
     fun send(text: String, files: List<ClaudeFile> = emptyList(), env: String = "", at: ClaudeRepo? = null, onBranch: String = ""): Boolean {
-        problem = ""
+        problem = ""; AiLive.poke()
         when (kind) {
             "chat" -> { if (answer?.isActive == true) return false; if (id in app.away) app.putAway(id, false); sendChat(text, files) }
             "duet" -> sendDuet(text, files)
@@ -951,7 +957,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
     private suspend fun timeline(cursor: String = "") {
         var got: JSONObject? = null; var err: Throwable? = null
         val path = "/v1/code/channels/$roomId/" + if (task.isEmpty()) "timeline?limit=50" else "threads/$task?limit=50&newest_first=true"
-        for (o in app.orgsFor(org)) try { got = app.ask("GET", path + (if (cursor.isEmpty()) "" else "&cursor=" + java.net.URLEncoder.encode(cursor, "UTF-8")), org = o, caps = "channel_rows_v1"); org = o; break }
+        for (o in app.orgsFor(org)) try { got = app.room("GET", path + (if (cursor.isEmpty()) "" else "&cursor=" + java.net.URLEncoder.encode(cursor, "UTF-8")), org = o); org = o; break }
             catch (e: ClaudeApp.Failed) { err = e; if (e.code !in 400..404) throw e }
         val r = got ?: throw (err ?: ClaudeApp.Failed(0, L("No answer")))
         if (task.isEmpty()) r.optJSONObject("channel").str("name").let { if (it.isNotBlank()) title = it }
@@ -960,6 +966,14 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         val root = if (task.isEmpty()) null else room.root(task)
         synchronized(posts) { root?.let { posts.putIfAbsent(task, it) }; r.optJSONArray("data").objects().forEach { posts[it.str("id")] = it } }
         if (cursor.isNotEmpty() || next.isEmpty()) next = r.str("next_cursor"); older = next.isNotEmpty()
+        showPosts(room); keepPosts()
+    }
+    private fun keepPosts() {
+        if (id.isEmpty()) return
+        val l = synchronized(posts) { posts.values.sortedByDescending { isoTime(it.str("created_at")) } }.take(120); val name = title
+        scope.launch { runCatching { TalkShelf.keep(app.accId, "duet|$id", JSONObject().put("title", name).put("org", org).put("posts", JSONArray(l)).toString()) } }
+    }
+    private fun showPosts(room: Duet, fresh: Boolean = true) {
         val l = synchronized(posts) { posts.values.sortedBy { isoTime(it.str("created_at")) } }
         if (task.isNotEmpty()) l.firstOrNull { it.str("id") == task }?.let { title = duetTask(it).title; workers = duetWorkers(it) }
         val busy = l.flatMap { it.optJSONArray("bound_sessions").objects() }.lastOrNull { it.str("status_bucket").equals("working", true) || it.str("status").contains("running", true) }
@@ -981,7 +995,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
             if (task.isEmpty() && isDuetTask(m)) { room.know(m); out += ClaudeItem.Task("$mid-task", duetTask(m)) }
             out
         }.also { drawnDuet = it } + synchronized(waiting) { waiting.values.toList() } + liveWords()
-        if (shown && Engine.front.value > 0) l.lastOrNull()?.str("id")?.takeIf { it != readTo }?.let { last -> readTo = last
+        if (fresh && shown && Engine.front.value > 0) l.lastOrNull()?.str("id")?.takeIf { it != readTo }?.let { last -> readTo = last
             scope.launch { runCatching { app.ask("POST", "/v1/code/channels/$roomId/mark_read", JSONObject().apply { if (task.isNotEmpty()) put("thread_id", task).put("last_read_message_id", last) }, org) } } }
     }
     private var readTo = ""
@@ -998,6 +1012,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         if (e.has("text")) { writes[who] = e.str("text"); working = true; doing = L("Writing…"); if (since == 0L) since = System.currentTimeMillis() }
         else if (e.optBoolean("working")) { if (!working) { working = true; since = System.currentTimeMillis() }; doing = e.str("reason").replace('_', ' ').replaceFirstChar(Char::uppercase).takeIf { it.contains(' ') }.orEmpty().ifEmpty { L("Working…") } }
         else { working = false; doing = ""; since = 0L; return false }
+        AiLive.poke()
         items = drawnDuet + synchronized(waiting) { waiting.values.toList() } + liveWords()
         return true
     }
@@ -1015,14 +1030,14 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         goingId = u
         going = act {
             try {
-                val b = JSONObject().put("body", text).put("broadcast_to_timeline", task.isEmpty()).put("client_message_id", u).put("sender_timezone", app.zone())
+                val b = JSONObject().put("body", text.ifBlank { files.joinToString(", ") { it.name } }).put("broadcast_to_timeline", task.isEmpty()).put("client_message_id", u).put("sender_timezone", app.zone())
                 if (task.isNotEmpty()) b.put("reply_to_message_id", task)
                 if (files.isNotEmpty()) {
                     if (org.isEmpty()) org = app.org
                     uploading = u
                     try { b.put("attachments", app.roomFiles(roomId, org, files) { n -> if (files.size > 1) uploaded = "$n/${files.size}" }) } finally { uploading = ""; uploaded = "" }
                 }
-                app.ask("POST", "/v1/code/channels/$roomId/messages", b, org); synchronized(waiting) { waiting.remove(u) }; timeline()
+                app.room("POST", "/v1/code/channels/$roomId/messages", b, org); synchronized(waiting) { waiting.remove(u) }; timeline()
             }
             catch (e: CancellationException) { throw e }
             catch (e: Throwable) { synchronized(waiting) { waiting[u]?.let { waiting[u] = it.copy(waiting = false, failed = true) } }; items = items.map { if (it.id == u && it is ClaudeItem.Said) it.copy(waiting = false, failed = true) else it }; throw e }

@@ -100,7 +100,12 @@ class SyncService : Service() {
         return if (Rest.all) START_NOT_STICKY else START_STICKY
     }
 
-    override fun onTaskRemoved(rootIntent: Intent?) { MainActivity.sessionUnlocked = false; super.onTaskRemoved(rootIntent) }
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        MainActivity.sessionUnlocked = false
+        // Samsung ends an app that is swiped away: it is brought back a moment later
+        if (!Rest.all) { MailJob.alarm(this, soon = 60_000); runCatching { getSystemService(AlarmManager::class.java).setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + 30_000, wakeIntent(this)) } }
+        super.onTaskRemoved(rootIntent)
+    }
     override fun onDestroy() {
         h.removeCallbacks(retry)
         netCallback?.let { runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) } }
@@ -133,6 +138,8 @@ class SyncService : Service() {
 
 class ActionReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
+        // swiped away: nothing has to wake up for that
+        if (i.action == LIVE_OFF) { app.booper.engine.AiLive.hide(i.getStringExtra("x").orEmpty()); return }
         Rest.wake()
         Engine.startAll()
         when (i.action) {
@@ -214,12 +221,13 @@ class ActionReceiver : BroadcastReceiver() {
         const val DECLINE = "app.booper.DECLINE"
         const val HANGUP = "app.booper.HANGUP"; const val CALL_MUTE = "app.booper.CALL_MUTE"; const val REPLY = "app.booper.REPLY"; const val PICK = "app.booper.PICK"; const val READ = "app.booper.READ"; const val MUTE = "app.booper.MUTE"
         const val MAIL_READ = "app.booper.MAIL_READ"; const val MAIL_REPLY = "app.booper.MAIL_REPLY"; const val GIT_REPLY = "app.booper.GIT_REPLY"
-        const val NUDGE_OFF = "app.booper.NUDGE_OFF"; const val REMIND = "app.booper.REMIND"; const val SEND_LATER = "app.booper.SEND_LATER"; const val AI_LATER = "app.booper.AI_LATER"; const val EXPIRE = "app.booper.EXPIRE"
+        const val NUDGE_OFF = "app.booper.NUDGE_OFF"; const val REMIND = "app.booper.REMIND"; const val SEND_LATER = "app.booper.SEND_LATER"; const val AI_LATER = "app.booper.AI_LATER"; const val LIVE_OFF = "app.booper.LIVE_OFF"; const val EXPIRE = "app.booper.EXPIRE"
     }
 }
 
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
+        if (i.action == MailJob.LOOK) MailJob.alarm(c)
         if (Rest.all) return
         SyncService.start(c); runCatching { Engine.startAll(); app.booper.engine.Streak.tick() }
         // mail is asked for right here: the phone stays awake until the receiver says it is done

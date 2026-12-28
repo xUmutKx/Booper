@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.booper.ui.L
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
@@ -95,46 +96,61 @@ class Duet private constructor(val app: ClaudeApp, val id: String, private val o
     }
     private fun sorted(l: List<DuetTask>) = l.distinctBy { it.id }.sortedByDescending { it.at }
     suspend fun loadTasks() {
-        val (l, on) = read(app.ask("GET", "$base/threads?limit=30", org = org, caps = "channel_rows_v1"))
+        val (l, on) = read(app.room("GET", "$base/threads", org = org))
         // pages that were turned to stay
         val had = tasks.filter { o -> l.none { it.id == o.id } }.takeIf { asked.contains("more") }.orEmpty()
-        tasks = sorted(l + had); if (had.isEmpty()) more = on; asked = asked + "tasks"
+        tasks = sorted(l + had); if (had.isEmpty()) more = on; asked = asked + "tasks"; keep()
     }
     suspend fun moreTasks(state: String) {
         val from = more[state] ?: return
-        val (l, on) = read(app.ask("GET", "$base/threads?limit=30&cursor=" + java.net.URLEncoder.encode(from, "UTF-8") + (if (state.isEmpty()) "" else "&status=$state"), org = org, caps = "channel_rows_v1"))
+        val (l, on) = read(app.room("GET", "$base/threads?cursor=" + java.net.URLEncoder.encode(from, "UTF-8") + (if (state.isEmpty()) "" else "&status=$state"), org = org))
         tasks = sorted(tasks + l.map { if (it.status.isEmpty()) it.copy(status = state) else it }); asked = asked + "more"
         more = (more - state) + listOfNotNull((on[state] ?: on[""])?.let { state to it })
     }
-    suspend fun resolve(t: DuetTask, done: Boolean) { app.ask("PATCH", "$base/threads/${t.id}", JSONObject().put("resolved", done), org); tasks = tasks.map { if (it.id == t.id) it.copy(status = if (done) "resolved" else "idle") else it }; runCatching { loadTasks() } }
+    suspend fun resolve(t: DuetTask, done: Boolean) { app.room("PATCH", "$base/threads/${t.id}", JSONObject().put("resolved", done), org); tasks = tasks.map { if (it.id == t.id) it.copy(status = if (done) "resolved" else "idle") else it }; runCatching { loadTasks() } }
     /** Out of the way until so many days have passed. */
-    suspend fun remind(t: DuetTask, days: Int) { app.ask("PATCH", "$base/threads/${t.id}", JSONObject().put("remind_in_days", days), org); runCatching { loadTasks() } }
-    suspend fun answer(a: DuetAsk, option: Int = -1, text: String = "") { app.ask("POST", "$base/decisions/${a.msg}/choose", JSONObject().apply { if (option >= 0) put("option_index", option) else if (text.isNotBlank()) put("answer_text", text.trim()) else put("skip", true) }, org) }
-    suspend fun react(msg: String, r: DuetReaction) { if (r.mine) app.ask("DELETE", "$base/messages/$msg/reactions/" + java.net.URLEncoder.encode(r.emoji, "UTF-8").replace("+", "%20"), null, org) else app.ask("POST", "$base/messages/$msg/reactions", JSONObject().put("emoji", r.emoji), org) }
-    suspend fun rename(t: DuetTask, name: String) { app.ask("PATCH", "$base/threads/${t.id}", JSONObject().put("display_name", name), org); tasks = tasks.map { if (it.id == t.id) it.copy(title = name) else it } }
+    suspend fun remind(t: DuetTask, days: Int) { app.room("PATCH", "$base/threads/${t.id}", JSONObject().put("remind_in_days", days), org); runCatching { loadTasks() } }
+    suspend fun answer(a: DuetAsk, option: Int = -1, text: String = "") { app.room("POST", "$base/decisions/${a.msg}/choose", JSONObject().apply { if (option >= 0) put("option_index", option) else if (text.isNotBlank()) put("answer_text", text.trim()) else put("skip", true) }, org) }
+    suspend fun react(msg: String, r: DuetReaction) { if (r.mine) app.room("DELETE", "$base/messages/$msg/reactions/" + java.net.URLEncoder.encode(r.emoji, "UTF-8").replace("+", "%20"), null, org) else app.room("POST", "$base/messages/$msg/reactions", JSONObject().put("emoji", r.emoji), org) }
+    suspend fun rename(t: DuetTask, name: String) { app.room("PATCH", "$base/threads/${t.id}", JSONObject().put("display_name", name), org); tasks = tasks.map { if (it.id == t.id) it.copy(title = name) else it } }
 
     suspend fun loadThings(next: Boolean = false) {
-        val r = app.ask("GET", "$base/artifacts?limit=50" + if (next && moreThings.isNotEmpty()) "&cursor=" + java.net.URLEncoder.encode(moreThings, "UTF-8") else "", org = org)
+        val r = app.room("GET", "$base/artifacts" + if (next && moreThings.isNotEmpty()) "?cursor=" + java.net.URLEncoder.encode(moreThings, "UTF-8") else "", org = org)
         val l = (r.optJSONArray("data") ?: r.optJSONArray("artifacts") ?: r.optJSONArray("items")).objects().map(::duetThing)
         if (next || things.size <= l.size || l.isEmpty()) moreThings = r.str("next_cursor")
-        things = (if (next) things + l else l + things.filter { o -> asked.contains("things") && things.size > l.size && l.none { it.id == o.id } }).distinctBy { it.id.ifEmpty { it.href + it.path } }; asked = asked + "things"
+        things = (if (next) things + l else l + things.filter { o -> asked.contains("things") && things.size > l.size && l.none { it.id == o.id } }).distinctBy { it.id.ifEmpty { it.href + it.path } }; asked = asked + "things"; keep()
     }
     suspend fun loadFiles(folder: String = "") {
         val out = ArrayList<DuetFile>(); var cursor = ""
         for (i in 0 until 5) {
-            val r = app.ask("POST", "$base/files:list", JSONObject().put("path", folder).put("limit", 200).apply { if (cursor.isNotEmpty()) put("cursor", cursor) }, org)
+            val r = app.room("POST", "$base/files:list", JSONObject().put("path", folder).apply { if (cursor.isNotEmpty()) put("cursor", cursor) }, org)
             r.optJSONArray("entries").objects().forEach { out += DuetFile(it.str("path"), it.optBoolean("is_directory"), it.optLong("size_bytes"), isoTime(it.str("created_at"))) }
             cursor = r.str("cursor"); if (cursor.isEmpty()) break
         }
-        files = files + (folder to out.filter { it.path.trim('/') != folder.trim('/') }.distinctBy { it.path }.sortedWith(compareByDescending<DuetFile> { it.folder }.thenByDescending { it.at }.thenBy { it.name.lowercase() })); asked = asked + "files"
+        files = files + (folder to out.filter { it.path.trim('/') != folder.trim('/') }.distinctBy { it.path }.sortedWith(compareByDescending<DuetFile> { it.folder }.thenByDescending { it.at }.thenBy { it.name.lowercase() })); asked = asked + "files"; keep()
     }
     suspend fun bytes(path: String) = app.file("$base/files:open", of = org, body = JSONObject().put("path", path))
     suspend fun bytes(t: DuetThing) = if (t.path.isNotEmpty()) runCatching { bytes(t.path) }.getOrElse { if (it is kotlinx.coroutines.CancellationException || t.id.isEmpty()) throw it; made(t.id) } else made(t.id)
     private suspend fun made(thing: String) = app.file("$base/attached_outputs/$thing", of = org)
 
-    suspend fun loadConfig() { app.ask("GET", "$base/config", org = org).let { it.optJSONObject("config") ?: it }.let { c -> model = c.str("channel_session_model").ifBlank { c.str("default_model") } } }
+    suspend fun loadConfig() { app.room("GET", "$base/config", org = org).let { it.optJSONObject("config") ?: it }.let { c -> model = c.str("channel_session_model").ifBlank { c.str("default_model") } } }
     /** For the conversation and the tasks it starts. */
-    suspend fun pickModel(m: String) { app.ask("PATCH", "$base/config", JSONObject().put("channel_session_model", m).put("default_model", m), org); model = m }
+    suspend fun pickModel(m: String) { app.room("PATCH", "$base/config", JSONObject().put("channel_session_model", m).put("default_model", m), org); model = m }
+
+    /** The lists as they were at the last visit stand there at once; only then is Claude asked. */
+    private fun keep() { val t = tasks; val th = things; val f = files[""].orEmpty()
+        app.scope.launch { runCatching { TalkShelf.keep(app.accId, "duetside|$id", JSONObject()
+            .put("tasks", JSONArray(t.take(120).map { x -> JSONObject().put("s", x.status).put("m", roots[x.id] ?: JSONObject().put("id", x.id).put("display_name", x.title)) }))
+            .put("things", JSONArray(th.take(150).map { x -> JSONObject().put("id", x.id).put("n", x.name).put("k", x.kind).put("h", x.href).put("p", x.path).put("s", x.size).put("a", x.at) }))
+            .put("files", JSONArray(f.take(300).map { x -> JSONObject().put("p", x.path).put("d", x.folder).put("s", x.size).put("a", x.at) })).toString()) } } }
+    private fun restore() = runCatching {
+        val o = JSONObject(TalkShelf.read(app.accId, "duetside|$id").ifEmpty { return@runCatching })
+        val t = o.optJSONArray("tasks").objects().mapNotNull { x -> x.optJSONObject("m")?.let { m -> roots.putIfAbsent(m.str("id"), m); duetTask(m, x.str("s")).copy(status = x.str("s")) } }
+        if ("tasks" !in asked && tasks.isEmpty()) tasks = sorted(t)
+        if ("things" !in asked && things.isEmpty()) things = o.optJSONArray("things").objects().map { DuetThing(it.str("id"), it.str("n"), it.str("k"), it.str("h"), it.str("p"), it.optLong("s"), it.optLong("a")) }
+        if ("files" !in asked && files.isEmpty()) files = o.optJSONArray("files").objects().map { DuetFile(it.str("p"), it.optBoolean("d"), it.optLong("s"), it.optLong("a")) }.let { if (it.isEmpty()) emptyMap() else mapOf("" to it) }
+    }
+    init { app.scope.launch { restore() } }
 
     companion object {
         private val all = ConcurrentHashMap<String, Duet>()

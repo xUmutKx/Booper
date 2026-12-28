@@ -205,6 +205,8 @@ class PageAi private constructor(val accId: String) {
     private val begun = LinkedHashMap<Long, AiTalk>()
     /** The same conversation again while its answer is still being written. */
     fun talk(id: String, title: String, path: String, temp: Boolean, no: Long = 0): AiTalk = if (id.isEmpty()) begun.getOrPut(no) { AiTalk(this, "", title, path, temp) }.also { while (begun.size > 8) begun.remove(begun.keys.first()) } else talks.getOrPut(id) { AiTalk(this, id, title, path, temp) }
+    internal fun atWork(): List<AiLive.Now> = (talks.values + synchronized(begun) { begun.values.toList() }).distinct().filter { (it.working || it.drawing) && !it.temp && it.id.isNotEmpty() && !(it.visible && Engine.front.value > 0) }
+        .map { AiLive.Now(accId + "|" + it.address, it.title.ifBlank { name }, L("Writing…"), 0L) }
     internal fun keep(t: AiTalk) { if (t.id.isNotEmpty() && !t.temp) talks[t.id] = t }
 }
 
@@ -229,7 +231,8 @@ class AiTalk(val app: PageAi, id0: String, title0: String, private val path: Str
     private var opening: Job? = null
     /** Its screen is there. */
     private var shown = false
-    private val address get() = (if (app.gem) "/app/" else "/c/") + id
+    internal val visible get() = shown
+    internal val address get() = (if (app.gem) "/app/" else "/c/") + id
     val fresh get() = id.isEmpty() && items.isEmpty()
 
     private fun turns(o: JSONObject?): List<AiTurn> {
@@ -391,7 +394,7 @@ class AiTalk(val app: PageAi, id0: String, title0: String, private val path: Str
         AiSent.keep(app.accId, text, files)
         val mine = AiTurn("me" + System.nanoTime(), true, text, files = files.map { it.name }, waiting = true)
         val before = items.filter { !it.failed }; items = before + mine
-        working = true; problem = ""; halted = false; asks = emptyList(); quiz = null; drawing = false
+        AiLive.poke(); working = true; problem = ""; halted = false; asks = emptyList(); quiz = null; drawing = false
         given = files; onWay = mine.id; upload = if (files.isEmpty()) -1f else 0f
         sending = app.scope.launch {
             var sent = false; var done = false

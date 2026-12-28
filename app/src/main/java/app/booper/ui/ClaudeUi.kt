@@ -187,6 +187,7 @@ private val Blue get() = tone(0xFF2F86EA)
 internal fun claudePath(id: String): Pair<String, String>? = when {
     id.startsWith("/chat/") -> "chat" to id.removePrefix("/chat/").substringBefore('/').substringBefore('?')
     id.startsWith("/code/session_") || id.startsWith("/code/cse_") -> "code" to id.removePrefix("/code/").substringBefore('/').substringBefore('?')
+    id.startsWith("/duet/chan_") -> "duet" to id.removePrefix("/duet/")
     else -> null
 }
 
@@ -966,6 +967,8 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                 Tag(Icons.Outlined.Folder, repo?.full ?: L("No repository")) { sheet = "repo" }
                 if (repo != null) Tag(Icons.Outlined.Code, branch.ifBlank { repo!!.branch.ifBlank { L("Branch") } }) { sheet = "branch" }
             }
+            // each account has a Duet of its own: a tap changes over to it
+            if (kind == "duet" && lead != null) AccountPills(accId, null, false, {}, { other -> Nav.replace(Screen.Duet(other)) })
             if (kind != "duet" && !temp) AccountPills(accId, join?.acc, toMate && mate != null, { picked = true; toMate = false }, { other ->
                 picked = true
                 when {

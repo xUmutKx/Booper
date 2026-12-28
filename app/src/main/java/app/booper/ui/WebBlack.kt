@@ -6,17 +6,29 @@ import android.webkit.WebView
 
 /** A light page is turned around, its pictures turned back, so that white is black; the dark greys of a dark one become black, also of what it draws later. */
 private const val BLACK = "(function(){if(window.__booperBlack||!document.documentElement)return;window.__booperBlack=1;" +
-    "function lum(c){var m=/rgba?\\((\\d+), (\\d+), (\\d+)(?:, ([\\d.]+))?/.exec(c);return m&&(m[4]===undefined||+m[4]>0.1)?(+m[1]*0.3+ +m[2]*0.59+ +m[3]*0.11):-1}" +
+    "var cx,seen={};function rgb(c){if(!c||c.indexOf('rgb')===0)return c;if(seen[c])return seen[c];cx=cx||document.createElement('canvas').getContext('2d',{willReadFrequently:true});cx.clearRect(0,0,1,1);cx.fillStyle='#000';cx.fillStyle=c;cx.fillRect(0,0,1,1);var p=cx.getImageData(0,0,1,1).data;return seen[c]='rgba('+p[0]+', '+p[1]+', '+p[2]+', '+(p[3]/255)+')'}" +
+    "function lum(c){c=rgb(c);var m=/rgba?\\((\\d+), (\\d+), (\\d+)(?:, ([\\d.]+))?/.exec(c);return m&&(m[4]===undefined||+m[4]>0.1)?(+m[1]*0.3+ +m[2]*0.59+ +m[3]*0.11):-1}" +
     "function turn(){if(window.__booperTurned||!document.body)return;var b=lum(getComputedStyle(document.body).backgroundColor);if(b<0)b=lum(getComputedStyle(document.documentElement).backgroundColor);" +
     "if(b<0)b=lum(getComputedStyle(document.body).color)>140?0:255;if(b<160)return;window.__booperTurned=1;var s=document.createElement('style');" +
     "s.textContent='html{filter:invert(1) hue-rotate(180deg)!important;background:#fff!important}img,video,picture,canvas,iframe,[style*=\"background-image\"]{filter:invert(1) hue-rotate(180deg)!important}picture img{filter:none!important}';" +
     "document.documentElement.appendChild(s)}turn();setTimeout(turn,1200);setTimeout(turn,4000);" +
-    "function f(e){if(window.__booperTurned)return;var m=/rgba?\\((\\d+), (\\d+), (\\d+)(?:, ([\\d.]+))?/.exec(getComputedStyle(e).backgroundColor);" +
+    "function f(e){if(window.__booperTurned)return;var m=/rgba?\\((\\d+), (\\d+), (\\d+)(?:, ([\\d.]+))?/.exec(rgb(getComputedStyle(e).backgroundColor));" +
     "if(m&&(m[4]===undefined||+m[4]>0.9)&&Math.max(+m[1],+m[2],+m[3])<=52)e.style.setProperty('background-color','#000','important')}" +
     "function all(r,n){if(r.nodeType!==1)return;f(r);var l=r.getElementsByTagName('*');for(var i=0;i<l.length&&i<n;i++)f(l[i])}" +
     "var q=[],t=0;new MutationObserver(function(a){a.forEach(function(m){[].forEach.call(m.addedNodes,function(n){q.push(n)})});" +
     "if(!t)t=setTimeout(function(){t=0;q.splice(0).slice(-40).forEach(function(e){all(e,120)})},600)}).observe(document.documentElement,{childList:true,subtree:true});" +
     "document.documentElement.style.colorScheme='dark';all(document.documentElement,2500)})()"
+
+/** claude.ai draws with colours of its own names: the dark set, its grounds black, there before the page draws. Runs on claude.ai only. */
+internal const val CLAUDE_BLACK = "(function(){if(!/(^|\\.)claude\\.ai$/.test(location.hostname)||window.__booperNight)return;window.__booperNight=1;" +
+    "function go(){var d=document.documentElement;if(!d)return setTimeout(go,0);" +
+    "function dark(){if(d.getAttribute('data-mode')!=='dark')d.setAttribute('data-mode','dark')}dark();new MutationObserver(dark).observe(d,{attributes:true,attributeFilter:['data-mode']});" +
+    "var s=document.createElement('style');s.textContent=':root,[data-mode],[data-theme],.dark{color-scheme:dark!important;--bg-000:0 0% 9%!important;--bg-100:0 0% 0%!important;--bg-200:0 0% 0%!important;--bg-300:0 0% 7%!important;--bg-400:0 0% 0%!important;--bg-500:0 0% 0%!important}html,body{background:#000!important}';" +
+    "d.appendChild(s)}go()})()"
+
+internal fun WebView.blackClaude() {
+    if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) androidx.webkit.WebViewCompat.addDocumentStartJavaScript(this, CLAUDE_BLACK, setOf("https://claude.ai"))
+}
 
 internal fun WebView.blacken() {
     setBackgroundColor(android.graphics.Color.BLACK)

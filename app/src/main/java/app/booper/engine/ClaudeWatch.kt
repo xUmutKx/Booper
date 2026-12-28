@@ -66,6 +66,7 @@ object ClaudeWatch {
             val (id, text) = app.lastWords(r.id) ?: continue
             if (tell(acc, r.id, id)) Store.account(acc)?.let { Notifier.answer(it, "/code/session_" + r.id.removePrefix("cse_").removePrefix("session_"), r.title, text) }
         }
+        if (l.any { it.state == "working" }) AiLive.poke()
         return when { l.any { it.state == "working" } -> 25_000L; l.any { now - it.at < 6 * 3600_000L } -> 3 * 60_000L; else -> 15 * 60_000L }
     }
 }

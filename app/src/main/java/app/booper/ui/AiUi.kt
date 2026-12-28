@@ -51,6 +51,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Checklist
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowDownward
@@ -350,9 +352,19 @@ fun AiHome(accId: String) {
     }
 }
 
+/** Whether an assistant at work stands at the top of the screen. */
+@Composable
+internal fun AiLiveRows() {
+    val ctx = LocalContext.current; val front by Engine.front.collectAsState(); val live = app.booper.engine.AiLive
+    val may = remember(front) { live.allowed(ctx) }
+    SwitchRow(Icons.Outlined.Notifications, L("Show at the top while it works"), L("A small live notification with the time, also over other apps, until the answer is there"), live.on) { live.on = it }
+    if (live.on) SwitchRow(Icons.Outlined.Checklist, L("Also what it is doing"), L("The current step stands in the notification"), live.steps) { live.steps = it }
+    if (live.on && may == false) MenuRow(Icons.Outlined.OpenInBrowser, L("Allow live notifications"), L("Android does not show Booper at the top yet")) { live.settings(ctx) }
+}
+
 /** The accounts of one assistant: change, add, sign in again; and how its conversations look. */
 @Composable
-internal fun AiAccounts(n: Network, accId: String, moving: () -> Unit = {}, done: () -> Unit) {
+internal fun AiAccounts(n: Network, accId: String, moving: () -> Unit = {}, home: (String) -> Screen = { aiHome(n, it) }, done: () -> Unit) {
     val accounts by Store.accounts.collectAsState(); val s by Prefs.s.collectAsState(); val ctx = LocalContext.current
     Below(done) {
         // the accounts stand side by side as pictures; a tap changes over, a long press changes picture and name
@@ -366,13 +378,14 @@ internal fun AiAccounts(n: Network, accId: String, moving: () -> Unit = {}, done
                     Text(t, Modifier.padding(top = 6.dp), color = if (on) Color.White else Color(0xFF9A9A9E), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             accounts.filter { it.network == n }.forEach { a ->
-                One(if (a.loggedIn) a.name.substringAfterLast(" · ") else L("Login required"), a.id == accId, { done(); if (a.id != accId) { moving(); Nav.replace(aiHome(n, a.id)) } }, { naming = a.id }) {
+                One(if (a.loggedIn) a.name.substringAfterLast(" · ") else L("Login required"), a.id == accId, { done(); if (a.id != accId) { moving(); Nav.replace(home(a.id)) } }, { naming = a.id }) {
                     AccountFace(a.id, 56); NetBadge(n, Modifier.align(Alignment.BottomEnd), 20.dp)
                 }
             }
             One(L("Add"), false, { done(); addAi(n, ctx) }) { Box(Modifier.size(56.dp).clip(CircleShape).background(Color(0xFF1C1C1E)), contentAlignment = Alignment.Center) { Icon(Icons.Outlined.PersonAdd, L("Add another account"), tint = Color.White) } }
         }
         SwitchRow(Icons.Outlined.ChatBubbleOutline, L("Look like a normal chat"), L("Bubbles in your colors instead of its own look"), s.aiBubbles) { v -> Prefs.update { it.copy(aiBubbles = v) } }
+        AiLiveRows()
         MenuRow(Icons.Outlined.OpenInBrowser, L("Login / connection")) { done(); Nav.push(Screen.Login(accId)) }
         MenuRow(Icons.Outlined.Refresh, L("Reconnect")) { done(); Engine.reload(accId) }
     }

@@ -320,8 +320,10 @@ class ClaudeApp private constructor(val accId: String) {
         if (r.first in 200..299) return r.second
         val e = runCatching { JSONObject(r.second) }.getOrNull()
         val m = e?.optJSONObject("error").str("message").ifBlank { e.str("message") }
+        // which field was refused, where the server says so
+        val more = if (r.first == 400 || r.first == 422) (e?.optJSONObject("error") ?: e)?.let { x -> listOf("details", "errors").firstNotNullOfOrNull { k -> x.opt(k)?.takeIf { it is JSONArray && it.length() > 0 || it is JSONObject && !it.has("error_visibility") } } }?.toString()?.take(200).orEmpty() else ""
         throw Failed(r.first, when {
-            m.isNotBlank() -> m
+            m.isNotBlank() -> if (more.isEmpty()) m else "$m · $more"
             r.first == 401 || r.first == 403 -> L("Claude wants you to sign in again")
             r.first == 0 -> L("No answer")
             else -> "HTTP ${r.first}"
@@ -331,6 +333,18 @@ class ClaudeApp private constructor(val accId: String) {
         // only reading is tried again by itself; what changes something is asked once
         val t = (if (method != "GET") check(raw(method, path, body, org, caps, null, null)) else quietly(::lasting) { check(raw(method, path, body, org, caps, null, null)) }).trim()
         return if (t.startsWith("[")) JSONObject().put("data", JSONArray(t)) else if (t.startsWith("{")) JSONObject(t) else JSONObject()
+    }
+    /** A question about a Duet conversation. A page size the server does not take is left out; what it still refuses is named. */
+    suspend fun room(method: String, path: String, body: JSONObject? = null, org: String = this.org): JSONObject {
+        suspend fun go(p: String, b: JSONObject?) = ask(method, p, b, org, "channel_rows_v1")
+        fun bad(e: Failed) = e.code == 400 || e.code == 422
+        fun named(e: Failed) = if (bad(e)) Failed(e.code, (e.message ?: "HTTP ${e.code}") + " (" + path.substringBefore('?').substringAfter("/channels/").split('/').drop(1).filter { !it.contains('_') || it == "mark_read" }.joinToString("/").ifEmpty { "channels" } + ")") else e
+        try { return go(path, body) } catch (e: Failed) {
+            val less = path.replace(Regex("(?<=[?&])limit=\\d+&?"), "").trimEnd('?', '&')
+            val b = if (body?.has("limit") == true && path.endsWith(":list")) JSONObject(body.toString()).apply { remove("limit") } else body
+            if (!bad(e) || less == path && b === body) throw named(e)
+            try { return go(less, b) } catch (e2: Failed) { throw named(e2) }
+        }
     }
     /** Returns when the stream has ended; cancelling the caller ends it. */
     suspend fun stream(method: String, path: String, body: JSONObject? = null, org: String = this.org, caps: String = "", data: (String) -> Unit) { check(raw(method, path, body, org, caps, null, data)) }
@@ -750,6 +764,13 @@ class ClaudeApp private constructor(val accId: String) {
     /** The same conversation again while its answer is still being written. */
     fun talk(id: String, kind: String, org: String, temp: Boolean = false, no: Long = 0): ClaudeTalk = if (id.isEmpty()) begun.getOrPut(no) { ClaudeTalk(this, "", kind, org, temp) }.also { while (begun.size > 8) begun.remove(begun.keys.first()) } else talks.getOrPut("$kind|$id") { ClaudeTalk(this, id, kind, org) }
     fun keep(t: ClaudeTalk) { if (t.id.isNotEmpty() && !t.temp) talks["${t.kind}|${t.id}"] = t }
+    /** Conversations being worked on that are not in front of somebody's eyes. */
+    internal fun atWork(): List<AiLive.Now> {
+        val t = (talks.values + synchronized(begun) { begun.values.toList() }).distinct().filter { it.working && !it.temp && it.id.isNotEmpty() && (it.kind == "chat" || it.listening) }
+        val open = t.map { bare(it.id) }.toSet()
+        return t.filter { !(it.visible && Engine.front.value > 0) }.map { AiLive.Now(accId + "|" + it.address, it.title.ifBlank { if (it.kind == "duet") "Claude Duet" else "Claude" }, it.doing, it.since) } +
+            sessions.filter { it.state == "working" && bare(it.id) !in open && !(looking(it.id) && Engine.front.value > 0) }.map { AiLive.Now(accId + "|/code/session_" + bare(it.id), it.title, "", 0L) }
+    }
     fun orgsFor(first: String) = (listOf(first, org) + orgs).filter { it.isNotEmpty() }.distinct()
     fun zone(): String = TimeZone.getDefault().id
 }

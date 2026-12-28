@@ -25,12 +25,23 @@ class MailJob : JobService() {
 
     companion object {
         private const val ID = 4243
+        const val LOOK = "app.booper.MAIL_LOOK"
+        /** Android puts the job off for hours once Booper was closed; an alarm comes also while the phone sleeps. */
+        fun alarm(c: Context, on: Boolean = MailWatch.enabled && !Rest.off(Rest.MAIL), soon: Long = 0L) { runCatching {
+            val am = c.getSystemService(android.app.AlarmManager::class.java)
+            val pi = android.app.PendingIntent.getBroadcast(c, ID, android.content.Intent(c, BootReceiver::class.java).setAction(LOOK), android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
+            if (!on) { am.cancel(pi); return }
+            val at = System.currentTimeMillis() + if (soon > 0) soon else MailWatch.minutes.coerceAtLeast(10) * 60_000L
+            // to the minute where Android allows it, which it does with the battery exception
+            if (android.os.Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()) am.setExactAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, at, pi) else am.setAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, at, pi)
+        } }
         fun plan(c: Context) { runCatching { arrange(c) } }
         private fun arrange(c: Context) {
             val js = c.getSystemService(JobScheduler::class.java)
             // also beside the connected chats: their service's own clock stands still while the phone sleeps
             val mail = MailWatch.enabled && !Rest.off(Rest.MAIL)
             val needed = mail || app.booper.engine.GitWatch.on && !Rest.off(Rest.GIT)
+            alarm(c, mail)
             if (!needed) { js.cancel(ID); return }
             val every = MailWatch.minutes.coerceAtLeast(15) * 60_000L
             if (js.getPendingJob(ID)?.intervalMillis == every) return

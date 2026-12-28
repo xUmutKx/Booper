@@ -54,6 +54,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.booper.data.Extra
+import app.booper.data.Network
 import app.booper.engine.ClaudeApp
 import app.booper.engine.ClaudeItem
 import app.booper.engine.ClaudeRow
@@ -185,6 +186,7 @@ fun DuetScreen(accId: String) {
                 if (r != null) Text(r.title, color = Dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             LaunchedEffect(accId) { runCatching { app.loadUsage() }.onFailure { if (it is CancellationException) throw it } }
+            if (ClaudeJoin.others(accId).isNotEmpty()) Box(Modifier.clip(CircleShape).clickable { sheet = "accounts" }) { AccountFace(accId, 40) }
             ClRing(app.limits.firstOrNull()?.percent) { sheet = "usage" }
             ClRound(Icons.Outlined.MoreVert, L("Info")) { sheet = "more" }
         }
@@ -207,6 +209,7 @@ fun DuetScreen(accId: String) {
     }
     when (sheet) {
         "usage" -> ClUsage(app) { sheet = "" }
+        "accounts" -> AiAccounts(Network.CLAUDE_WEB, accId, home = { Screen.Duet(it) }) { sheet = "" }
         "rooms" -> ClSheet({ sheet = "" }) {
             Text(L("Conversations"), Modifier.padding(horizontal = 24.dp, vertical = 6.dp), fontSize = 20.sp, fontWeight = FontWeight.Bold)
             if (app.spaces.isEmpty()) Text(if (app.busy) L("Loading…") else L("Nothing here yet"), Modifier.padding(24.dp), color = Dim)
@@ -222,6 +225,7 @@ fun DuetScreen(accId: String) {
             fun web(p: String) { sheet = ""; Nav.push(Screen.Link("https://claude.ai/$p", accId)) }
             ClSheet({ sheet = "" }) {
                 Text(L("Settings"), Modifier.padding(horizontal = 24.dp, vertical = 6.dp), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                MenuRow(Icons.Outlined.Group, L("Accounts"), ClaudeJoin.name(accId)) { sheet = "accounts" }
                 MenuRow(Icons.Outlined.DataUsage, L("Usage"), app.limits.firstOrNull()?.let { it.name + " · %" + it.percent }) { sheet = "usage" }
                 if (duet != null) MenuRow(Icons.Outlined.Tune, L("Model"), listOf(if (duet.model.isEmpty()) "" else app.modelName("code", duet.model), L("For the conversation and the tasks it starts")).filter { it.isNotBlank() }.joinToString(" · ")) { sheet = "model" }
                 MenuRow(Icons.Outlined.CreditCard, L("Billing")) { web("settings/billing") }

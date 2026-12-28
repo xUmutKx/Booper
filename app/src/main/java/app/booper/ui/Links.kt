@@ -74,16 +74,20 @@ internal fun openLink(link: String): Boolean {
 @Composable
 fun LinkScreen(url: String, accId: String) {
     val ctx = LocalContext.current
+    // Duet has no page for phones: there claude.ai shows its ordinary start
+    val claude = url.startsWith("https://claude.ai/"); val duet = url.startsWith("https://claude.ai/duet")
     val web = remember(url) {
         WebView(ctx).apply {
             if (accId.isNotEmpty()) Engine.useProfile(this, accId)
             settings.javaScriptEnabled = true; settings.domStorageEnabled = true
-            settings.userAgentString = Engine.MOBILE_UA
+            settings.userAgentString = if (duet) Engine.DESKTOP_UA else Engine.MOBILE_UA
+            if (claude) blackClaude()
             settings.useWideViewPort = true; settings.loadWithOverviewMode = true; settings.builtInZoomControls = true; settings.displayZoomControls = false
             webViewClient = object : WebViewClient() {
                 override fun onReceivedError(v: WebView, r: android.webkit.WebResourceRequest, e: android.webkit.WebResourceError) = v.trouble(r, e)
                 // the sites send to their own apps with addresses of their own: the page stays here
                 override fun shouldOverrideUrlLoading(v: WebView, r: android.webkit.WebResourceRequest) = r.url.scheme != "https" && r.url.scheme != "http"
+                override fun onPageCommitVisible(v: WebView, u: String) { if (claude) v.blacken() }
                 override fun onPageFinished(v: WebView, u: String) { v.blacken(); through(u) }
                 override fun doUpdateVisitedHistory(v: WebView, u: String?, again: Boolean) = through(u.orEmpty())
                 private var gone = false
@@ -95,7 +99,7 @@ fun LinkScreen(url: String, accId: String) {
         }
     }
     DisposableEffect(web) { onDispose { web.destroy() } }
-    var computer by remember(url) { mutableStateOf(false) }
+    var computer by remember(url) { mutableStateOf(duet) }
     var typing by remember(url) { mutableStateOf(false) }
     if (typing) {
         var to by remember { mutableStateOf(web.url ?: url) }
