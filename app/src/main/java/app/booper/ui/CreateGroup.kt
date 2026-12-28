@@ -114,6 +114,9 @@ fun CreateGroupScreen() {
         if (u != null) scope.launch { withContext(Dispatchers.IO) { squarePhoto(ctx, u) }?.let { photo = it.absolutePath } }
     }
 
+    var web by remember { mutableStateOf(false) }
+    if (web) WebPhotoPicker(name, { web = false }) { f -> web = false; scope.launch { withContext(Dispatchers.IO) { squarePhoto(ctx, android.net.Uri.fromFile(f)).also { f.delete() } }?.let { photo = it.absolutePath } } }
+
     fun create() {
         val a = acc ?: return
         if (busy || name.isBlank() || picked.size < atLeast) return
@@ -180,6 +183,7 @@ fun CreateGroupScreen() {
                             if (photo.isNotBlank()) AsyncImage(File(photo), L("Group photo"), Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                             else Icon(Icons.Outlined.AddAPhoto, L("Group photo"), Modifier.size(34.dp))
                         }
+                        androidx.compose.material3.TextButton({ web = true }, Modifier.padding(top = 4.dp)) { Text(L("Find on the web"), color = Color.White) }
                     }
                     Spacer(Modifier.height(16.dp))
                     OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text(L("Group name")) }, singleLine = true)

@@ -149,6 +149,12 @@ fun PhotosSheet(key: String, groupIcon: (() -> Unit)? = null, face: (() -> Unit)
             else runCatching { ctx.contentResolver.openInputStream(u)?.use { it.readBytes() } }.getOrNull()?.let { Engine.addPhoto(key, it) } } }
     }
     val chosen = pick.takeIf { it in mine } ?: mine.firstOrNull().orEmpty()
+    var web by remember { mutableStateOf(false) }
+    if (web) WebPhotoPicker(Store.chat(key)?.name().orEmpty(), { web = false }) { f ->
+        web = false; pick = ""
+        // chosen just now, so it is the one in use
+        scope.launch(Dispatchers.IO) { runCatching { Engine.addPhoto(key, f.readBytes()); f.delete(); Engine.photos(key).lastOrNull()?.let { Engine.usePhoto(key, it) } } }
+    }
     Sheet(L("Photos"), onDismiss) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(Modifier.size(84.dp).clip(CircleShape).background(Color(0xFF1C1C1E)).clickable { add.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }, contentAlignment = Alignment.Center) {
@@ -157,6 +163,7 @@ fun PhotosSheet(key: String, groupIcon: (() -> Unit)? = null, face: (() -> Unit)
             mine.forEach { src -> Box(Modifier.size(84.dp).clip(CircleShape).border(if (src == chosen) 3.dp else 0.dp, if (src == chosen) Color.White else Color.Transparent, CircleShape).clickable { pick = src }) { Avatar(src, "", 84.dp) } }
         }
         Text(if (mine.isEmpty()) L("Choose photos, GIFs or short videos. Only you see them.") else L("The first one is in use. Open the photo to swipe through all of them."), Modifier.padding(top = 14.dp), fontSize = 13.sp, color = Color(0xFFAAAAAA))
+        Row(Modifier.padding(top = 16.dp)) { Pill(L("Find on the web"), false) { web = true } }
         if (groupIcon != null) Row(Modifier.padding(top = 16.dp)) { Pill(L("Group icon"), false, groupIcon) }
         if (face != null) Row(Modifier.padding(top = 16.dp)) { Pill(L("Set profile picture"), false, face) }
         if (groupIcon != null) GroupPhotoForAll(key)
@@ -178,7 +185,10 @@ private fun GroupPhotoForAll(key: String) {
     var ready by remember { mutableStateOf<java.io.File?>(null) }
     var busy by remember { mutableStateOf(false) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { u -> if (u != null) scope.launch { ready = withContext(Dispatchers.IO) { squarePhoto(ctx, u) } } }
+    var web by remember { mutableStateOf(false) }
+    if (web) WebPhotoPicker(Store.chat(key)?.name().orEmpty(), { web = false }) { f -> web = false; scope.launch { ready = withContext(Dispatchers.IO) { squarePhoto(ctx, android.net.Uri.fromFile(f)).also { f.delete() } } } }
     Row(Modifier.padding(top = 16.dp)) { Pill(L("Change the group's photo for everyone"), false) { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) } }
+    Row(Modifier.padding(top = 10.dp)) { Pill(L("From the web, for everyone"), false) { web = true } }
     ready?.let { f ->
         androidx.compose.material3.AlertDialog({ if (!busy) ready = null }, containerColor = Color.Black,
             title = { Text(L("Change the group's photo for everyone")) },
