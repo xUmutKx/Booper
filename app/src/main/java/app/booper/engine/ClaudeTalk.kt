@@ -150,11 +150,16 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
     /** A long window is not used up: the session summarizes well before its end. Where, it tells itself, or shows by doing it. */
     private fun fits(max: Long) {
         whole = max
-        val at = Extra.text("ctx_" + model.substringBefore('[')).toLongOrNull() ?: if (max >= 900_000) 400_000L else max
+        val own = Extra.text("ctx_own").toLongOrNull() ?: 0L
+        if (own > 0) { room = if (max > 0) minOf(own, max) else own; return }
+        // a full number is easier to read than the exact place: 366k is shown as 400k
+        val at = Extra.text("ctx_" + model.substringBefore('[')).toLongOrNull()?.let { (it + 99_999) / 100_000 * 100_000 } ?: if (max >= 900_000) 400_000L else max
         // already beyond that: this one is set to go on
         room = if (max <= 0) max else if (at in 1 until max && used <= at + at / 20) at else max
     }
     private fun summarizedAt(n: Long) { if (n >= 100_000) { Extra.put("ctx_" + model.substringBefore('['), n.toString()); if (whole > 0) fits(whole) } }
+    /** The size of the context the person wants to see counted; 0: as the session tells. */
+    fun count(n: Long) { Extra.put("ctx_own", if (n > 0) n.toString() else ""); fits(whole) }
     private var askedFull = ""; private var sumAt = 0L
     /** Asks a session at work how far it goes; a sleeping one is not woken for that. */
     private fun askFull() {
@@ -1036,7 +1041,11 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
             val asked = duetAsk(m)
             if (asked != null) out += ClaudeItem.Decide("$mid-ask", asked) else if (t.isEmpty() && !person && told == null) duetCard(m).let { if (it.isNotEmpty()) out += ClaudeItem.Answer("$mid-card", it, at) }
             duetReactions(m).let { if (it.isNotEmpty()) out += ClaudeItem.React("$mid-r", mid, it) }
-            if (task.isEmpty() && told == null && isDuetTask(m)) { cardFor = mid; room.know(m); out += ClaudeItem.Task("$mid-task", duetTask(m)) }
+            if (task.isEmpty() && told == null && isDuetTask(m)) { cardFor = mid; room.know(m); val x = duetTask(m)
+                // without a name of its own its title is the message right above: that is not written twice
+                val named = m.str("display_name").isNotBlank() || x.workers.any { it.title.isNotBlank() } || t.isEmpty()
+                if (named) out += ClaudeItem.Task("$mid-task", x)
+                else if (x.replies > 0 || x.workers.isNotEmpty() || x.status !in setOf("", "idle")) out += ClaudeItem.Task("$mid-task", x.copy(title = L("Open this task"))) }
             out
         }.also { drawnDuet = it } + synchronized(waiting) { waiting.values.toList() } + liveWords()
         if (fresh && shown && Engine.front.value > 0) l.lastOrNull()?.str("id")?.takeIf { it != readTo }?.let { last -> readTo = last

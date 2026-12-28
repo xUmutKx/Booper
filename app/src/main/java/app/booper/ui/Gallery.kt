@@ -113,7 +113,7 @@ fun openChatMedia(key: String, src: String) {
 
 private fun imageModel(src0: String): Any? {
     val src = src0.substringBefore("#v=")
-    return Engine.mediaFile(src) ?: src.takeIf { it.startsWith("http") }
+    return Engine.mediaFile(src) ?: src.takeIf { it.startsWith("http") || it.startsWith("/") }
 }
 
 /** Playable address of a video item, or null while the file still has to be downloaded. */
@@ -232,12 +232,12 @@ private class TtSource(private val l: TtLoad) : android.media.MediaDataSource() 
 }
 
 /** Reddit keeps the sound of a video in a file of its own; the address in a post names only the silent picture. */
-private fun redditClip(url: String): String? = Regex("https://v\\.redd\\.it/([a-z0-9]+)/(?:DASH|CMAF)_\\d+").find(url)?.groupValues?.get(1)
+internal fun redditClip(url: String): String? = Regex("https://v\\.redd\\.it/([a-z0-9]+)/(?:DASH|CMAF)_\\d+").find(url)?.groupValues?.get(1)
 /** The list that holds both, for playing at once. */
 private fun withSound(url: String): String = redditClip(url)?.let { "https://v.redd.it/$it/HLSPlaylist.m3u8" } ?: url
 private fun redditFile(url: String) = File(Engine.mediaDir(), Engine.hash("$url+sound") + ".mp4")
 /** Picture and sound put together into one file, for keeping and sharing. */
-private fun redditWhole(url: String): File? {
+internal fun redditWhole(url: String): File? {
     val out = redditFile(url); if (out.exists()) return out
     val base = "https://v.redd.it/" + (redditClip(url) ?: return null) + "/"
     fun get(u: String, f: File): Boolean = runCatching {

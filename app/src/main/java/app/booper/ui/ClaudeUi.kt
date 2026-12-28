@@ -389,12 +389,12 @@ private fun Meter(name: String, percent: Int, sub: String, hot: Boolean) = Colum
 }
 
 @Composable
-private fun UsageSheet(app: ClaudeApp, talk: ClaudeTalk?, done: () -> Unit) {
-    LaunchedEffect(Unit) { app.run { app.loadUsage() } }
+private fun UsageSheet(app: ClaudeApp, talk: ClaudeTalk?, duet: ClaudeRow? = null, done: () -> Unit) {
+    LaunchedEffect(Unit) { app.run { if (duet != null) app.loadUsage(duet.id, duet.org) else if (talk?.kind == "duet") app.loadUsage(talk.id.substringBefore('#'), talk.org) else app.loadUsage() } }
     var stay by remember { mutableStateOf(Extra.flag("claude_stay")) }
     Sheet(done) {
         if (ClaudeJoin.others(app.accId).isNotEmpty()) Row(Modifier.padding(start = 24.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) { AccountFace(app.accId, 28); Spacer(Modifier.width(10.dp)); Text(ClaudeJoin.name(app.accId), color = Color.White, fontSize = 16.sp) }
-        UsageBody(app, talk)
+        UsageBody(app, talk, duet != null || talk?.kind == "duet")
         var more by rememberSaveable { mutableStateOf(false) }
         MenuRow(if (more) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, L("Settings")) { more = !more }
         if (more) {
@@ -409,13 +409,24 @@ private fun UsageSheet(app: ClaudeApp, talk: ClaudeTalk?, done: () -> Unit) {
     }
 }
 @Composable
-private fun UsageBody(app: ClaudeApp, talk: ClaudeTalk?) {
+private fun UsageBody(app: ClaudeApp, talk: ClaudeTalk?, duet: Boolean = false) {
     if (talk != null && talk.room > 0) { Small("   " + L("Context")); Meter(L("Context window"), (talk.used * 100 / talk.room).toInt(), "${short(talk.used)} / ${short(talk.room)} token" + (if (talk.whole > talk.room) " · " + L("summarized there; the model could take %s").format(short(talk.whole)) else ""), talk.used * 100 / talk.room > 75) }
-    else if (talk != null && talk.kind == "code") { Small("   " + L("Context")); Row(Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 8.dp)) { Text(L("Context window"), Modifier.weight(1f)); Text(if (talk.used > 0) short(talk.used) + " token" else "—", color = Dim) } }
+    if (talk != null && talk.kind == "code") {
+        val own = Extra.text("ctx_own").toLongOrNull() ?: 0L
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(0L to L("Automatic"), 200_000L to "200k", 300_000L to "300k", 400_000L to "400k", 500_000L to "500k", 1_000_000L to "1M").forEach { (n, name) ->
+                Text(name, Modifier.clip(CircleShape).background(if (own == n) Color.White else Card).border(1.dp, Line, CircleShape).clickable { talk.count(n) }.padding(horizontal = 14.dp, vertical = 8.dp), color = if (own == n) Color.Black else Color.White, fontSize = 14.sp) }
+        }
+        Text(L("What Booper counts against; where Claude summarizes stays its own choice"), Modifier.padding(horizontal = 24.dp, vertical = 2.dp), color = Dim, fontSize = 12.sp)
+    }
+    if (talk != null && talk.kind == "code" && talk.room <= 0) { Small("   " + L("Context")); Row(Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 8.dp)) { Text(L("Context window"), Modifier.weight(1f)); Text(if (talk.used > 0) short(talk.used) + " token" else "—", color = Dim) } }
     Small("   " + L("Plan usage"))
     if (app.limits.isEmpty()) Text(if (app.busy) L("Loading…") else app.problem.ifBlank { L("Nothing here yet") }, Modifier.padding(horizontal = 24.dp, vertical = 10.dp), color = Dim)
     app.limits.forEach { Meter(it.name, it.percent, whenResets(it.resets), it.hot) }
     ResetRow(app)
+    app.gifts.forEach { g -> Meter(L("Promotional credits"), if (g.given > 0) ((g.given - g.left) * 100 / g.given).toInt() else 0,
+        listOf(L("%s left").format("%.2f %s".format(g.left / 100.0, g.money)) + (if (g.given > 0) " / %.2f".format(g.given / 100.0) else ""), if (g.ends > 0) L("until") + " " + stamp(g.ends) else "").filter { it.isNotBlank() }.joinToString(" · "), false) }
+    if (duet) app.duetSpent?.let { (n, c) -> Row(Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 12.dp)) { Text(L("Used by this Duet"), Modifier.weight(1f)); Text(short(n) + " token" + if (c > 0) " · $c " + L("sessions") else "", color = Dim) } }
     if (app.credits.isNotBlank()) Row(Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 12.dp)) { Text(L("Credits left"), Modifier.weight(1f)); Text(app.credits, color = Dim) }
 }
 
@@ -1474,6 +1485,6 @@ internal class AskDraft private constructor(private val id: String) {
 @Composable internal fun ClSheet(done: () -> Unit, content: @Composable () -> Unit) = Sheet(done, content)
 @Composable internal fun ClDot(state: String, unread: Boolean) = StateDot(state, unread)
 @Composable internal fun ClRing(used: Int?, tap: () -> Unit) = UsageRing(used, 0f, tap)
-@Composable internal fun ClUsage(app: ClaudeApp, done: () -> Unit) = UsageSheet(app, null, done)
+@Composable internal fun ClUsage(app: ClaudeApp, duet: ClaudeRow?, done: () -> Unit) = UsageSheet(app, null, duet, done)
 @Composable internal fun ClChoice(name: String, sub: String, on: Boolean, onClick: () -> Unit) = Choice(name, sub, on, onClick = onClick)
 @Composable internal fun ClProblem(t: String, retry: () -> Unit, web: () -> Unit) = Problem(t, retry, web)

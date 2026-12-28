@@ -1,0 +1,4 @@
+<!-- Wikipedia. All status bar icons share one line: 2 of 24, round ends. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="2" android:strokeLineJoin="round" android:strokeLineCap="round" android:pathData="M2.5,5.5L8.5,19L15,5.5M9,5.5L15.5,19L21.5,5.5"/>
+</vector>

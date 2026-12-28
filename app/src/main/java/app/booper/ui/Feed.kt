@@ -209,6 +209,7 @@ internal fun SocialSheet(close: () -> Unit, open: () -> Unit) {
                     Open("tw", "X", l.map { a -> Triple(a.name, a.id == socialAcc(Network.TWITTER)?.id, { useSocial(Network.TWITTER, a.id); put("tw") }) }, l.map { a -> (L("Remove account") + ": " + a.name) to { app.booper.engine.Engine.logout(a.id); Store.removeAccount(a.id) } }) { app.booper.data.Extra.set("page_tw", true); add(Network.TWITTER, "tw") } },
                 SocialLine(page("tb")) { Open("tb", "Tumblr", siteUsers("tb").map { (n, _) -> Triple(n, true, { put("tb") }) }, siteUsers("tb").map { (_, out) -> L("Sign out") to out }) { site("tb") } },
                 SocialLine(page("px")) { Open("px", "Pixiv", siteUsers("px").map { (n, _) -> Triple(n, true, { put("px") }) }, siteUsers("px").map { (_, out) -> L("Sign out") to out }) { site("px") } },
+                SocialLine(page("wk")) { Line({ Mark(postMark("wk")) }, "Wikipedia", emptyList(), if (page("wk")) listOf(L("Remove from Social") to { app.booper.data.Extra.set("page_wk", false) }) else emptyList(), { put("wk") }, if (page("wk")) L("No account needed") else L("Off; a tap adds it"), null) },
                 SocialLine(app.booper.engine.GitHub.on && !app.booper.data.Extra.flag("hide_gh")) { Line({ Mark(app.booper.R.drawable.ic_net_github) }, "GitHub", app.booper.engine.GitHub.accounts.map { a -> Triple(a.user, a.user == app.booper.engine.GitHub.me?.user, { app.booper.engine.GitHub.use(a.user); show("gh") }) },
                     if (app.booper.engine.GitHub.on) listOf(L("Remove from Social") to { app.booper.data.Extra.set("hide_gh", true) }) else emptyList()) { form = "gh" } })
                 var more by remember { mutableStateOf(lines.none { it.on }) }
@@ -1161,6 +1162,8 @@ fun FeedScreen() {
             SeenPosts.add(if (src == "lm") on.toHashSet().let { h -> on + posts.filter { it.id in h }.map { it.twin }.filter { it.isNotEmpty() } } else on)
         }
     }
+    // the page of Wikipedia is there once by itself; taken away, it stays away
+    LaunchedEffect(Unit) { Shelf.ready(); if (!app.booper.data.Extra.flag("wk_new")) { app.booper.data.Extra.set("wk_new", true); app.booper.data.Extra.set("page_wk", true) } }
     LaunchedEffect(rd?.id) { if (rd != null) RedditFilter.flush() }
     LaunchedEffect(ig?.id, rd?.id) { while (true) { app.booper.engine.Engine.front.first { it > 0 }; SocialNews.load(); kotlinx.coroutines.delay(5 * 60_000L) } }
     val orange = androidx.compose.material3.FilterChipDefaults.filterChipColors(selectedContainerColor = Color(0xFFFF4500), selectedLabelColor = Color.White, selectedLeadingIconColor = Color.White)
@@ -1207,6 +1210,11 @@ fun FeedScreen() {
             Box(Modifier.size(44.dp).clip(CircleShape).clickable { adding = true }, contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Add, L("Add account"), Modifier.graphicsLayer { alpha = 0.7f }) }
             }
             if ((src == "ig" && ig != null) || (src == "rd" && rd != null)) IconButton({ savedOpen = !savedOpen }) { Icon(if (savedOpen) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder, L("Bookmarks")) }
+            if (board && (src == "lm" || !app.booper.data.Extra.flag("reddit_web"))) ShelfButton(src, if (src == "lm") "Lemmy" else "Reddit") { n ->
+                fun new() = posts.filter { visible(it) && it.link.isNotBlank() && !Shelf.has(it.link) }
+                var tries = 0
+                while (new().size < n && more() && tries++ < 40) { if (loading) { kotlinx.coroutines.delay(300); continue }; load(false); if (err.isNotBlank()) break }
+                new().take(n).map { Shelf.Take(src, it, null) } }
             if (!apart && (talk || ig != null || src == "lm")) IconButton({
                 searching = !searching
                 if (!searching) { typed = ""; query = "" } else scope.launch { cache.list.scrollToItem(0) }
@@ -1638,12 +1646,15 @@ internal fun PostCard(p: FeedPost, covered: Boolean, reveal: () -> Unit, openSub
                 IconButton({ talking = true }) { Icon(Icons.Outlined.ModeComment, L("Comments"), Modifier.size(22.dp)) }
             }
             if (p.net == Network.REDDIT) IconButton({ comments = true }) { Icon(Icons.Outlined.ModeComment, L("Comments"), Modifier.size(22.dp)) }
-            if (p.net == Network.INSTAGRAM || (p.net == Network.REDDIT && p.lemmy == 0L && p.id.startsWith("t3_"))) {
-                val kept = savedMarks[p.id] == true
-                IconButton({
-                    savedMarks[p.id] = !kept
+            if (p.net == Network.INSTAGRAM || p.net == Network.REDDIT) {
+                // Reddit's and Lemmy's posts are also kept on the phone; Reddit's go into the account as well
+                val local = p.net == Network.REDDIT && p.link.isNotBlank(); val site = p.net == Network.INSTAGRAM || (p.lemmy == 0L && p.id.startsWith("t3_"))
+                val kept = (site && savedMarks[p.id] == true) || (local && Shelf.saved(p.link))
+                if (local || site) IconButton({
+                    if (local) { if (kept) Shelf.unsave(p.link) else Shelf.save(Shelf.Take(if (p.lemmy != 0L) "lm" else "rd", p, null)) }
                     Toast.makeText(app.booper.engine.Engine.appContext(), if (kept) L("Removed from saved") else L("Saved"), Toast.LENGTH_SHORT).show()
-                    likes.launch { if (!savePost(p, !kept)) { savedMarks[p.id] = kept; Toast.makeText(app.booper.engine.Engine.appContext(), L("Could not save"), Toast.LENGTH_SHORT).show() } }
+                    if (site) { savedMarks[p.id] = !kept
+                        likes.launch { if (!runCatching { savePost(p, !kept) }.getOrDefault(false)) { savedMarks[p.id] = kept && !local; Toast.makeText(app.booper.engine.Engine.appContext(), if (local && !kept) L("Saved on this phone only") else L("Could not save"), Toast.LENGTH_SHORT).show() } } }
                 }) { Icon(if (kept) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder, L("Bookmarks"), Modifier.size(22.dp)) }
             }
             if (m != null || p.link.isNotBlank()) IconButton({ sharing = GalleryItem(m?.url.orEmpty(), m?.video == true, link = p.link) }) { Icon(Icons.Outlined.Share, L("Share"), Modifier.size(22.dp)) }
@@ -1731,6 +1742,14 @@ private fun readComments(list: org.json.JSONArray, depth: Int, out: MutableList<
     }
 }
 
+/** What is written under a post of Reddit, or of Lemmy where it has a number there. */
+internal suspend fun redditTalk(link: String, lemmy: Long): List<RComment> {
+    if (lemmy != 0L) return Lemmy.comments(lemmy)
+    val path = link.substringAfter("reddit.com/").trimEnd('/') + ".json?raw_json=1&limit=150&depth=6"
+    val children = org.json.JSONArray(redditGet(path)).getJSONObject(1).getJSONObject("data").getJSONArray("children")
+    return ArrayList<RComment>().also { readComments(children, 0, it) }
+}
+
 /** Comments of a post, read only. */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
@@ -1740,12 +1759,9 @@ fun RedditComments(link: String, lemmy: Long = 0, close: () -> Unit) {
     // folded comments, by their place in the list
     val folded = remember(link) { androidx.compose.runtime.mutableStateListOf<Int>() }
     LaunchedEffect(link) {
-        runCatching {
-            if (lemmy != 0L) return@runCatching Lemmy.comments(lemmy)
-            val path = link.substringAfter("reddit.com/").trimEnd('/') + ".json?raw_json=1&limit=150&depth=6"
-            val children = org.json.JSONArray(redditGet(path)).getJSONObject(1).getJSONObject("data").getJSONArray("children")
-            ArrayList<RComment>().also { readComments(children, 0, it) }
-        }.onSuccess { list = it }.onFailure { err = it.message ?: "Reddit"; list = emptyList() }
+        // what was kept is there at once, and stays when nothing newer can be had
+        val kept = Shelf.comments(link); if (kept != null) list = kept
+        runCatching { redditTalk(link, lemmy) }.onSuccess { list = it }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; if (kept == null) { err = it.message ?: "Reddit"; list = emptyList() } }
     }
     Amoled {
     androidx.compose.material3.ModalBottomSheet(close, containerColor = Color.Black, contentColor = Color.White, sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {

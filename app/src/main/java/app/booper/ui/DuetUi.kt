@@ -202,7 +202,7 @@ fun DuetScreen(accId: String) {
                 Text(when (tab) { "tasks" -> L("Tasks"); "made" -> L("Artifacts"); "files" -> L("Files"); else -> "Claude Duet" }, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 if (r != null) Text(r.title, color = Dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            LaunchedEffect(accId) { runCatching { app.loadUsage() }.onFailure { if (it is CancellationException) throw it } }
+            LaunchedEffect(accId, room?.id) { runCatching { app.loadUsage(room?.id.orEmpty(), room?.org.orEmpty()) }.onFailure { if (it is CancellationException) throw it } }
             if (ClaudeJoin.others(accId).isNotEmpty()) Box(Modifier.clip(CircleShape).clickable { sheet = "accounts" }) { AccountFace(accId, 40) }
             ClRing(app.limits.firstOrNull()?.percent) { sheet = "usage" }
             ClRound(Icons.Outlined.MoreVert, L("Info")) { sheet = "more" }
@@ -225,7 +225,7 @@ fun DuetScreen(accId: String) {
         bar()
     }
     when (sheet) {
-        "usage" -> ClUsage(app) { sheet = "" }
+        "usage" -> ClUsage(app, room) { sheet = "" }
         "accounts" -> AiAccounts(Network.CLAUDE_WEB, accId, home = { Screen.Duet(it) }) { sheet = "" }
         "rooms" -> ClSheet({ sheet = "" }) {
             Text(L("Conversations"), Modifier.padding(horizontal = 24.dp, vertical = 6.dp), fontSize = 20.sp, fontWeight = FontWeight.Bold)
@@ -243,7 +243,7 @@ fun DuetScreen(accId: String) {
             ClSheet({ sheet = "" }) {
                 Text(L("Settings"), Modifier.padding(horizontal = 24.dp, vertical = 6.dp), fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 MenuRow(Icons.Outlined.Group, L("Accounts"), ClaudeJoin.name(accId)) { sheet = "accounts" }
-                MenuRow(Icons.Outlined.DataUsage, L("Usage"), app.limits.firstOrNull()?.let { it.name + " · %" + it.percent }) { sheet = "usage" }
+                MenuRow(Icons.Outlined.DataUsage, L("Usage"), listOfNotNull(app.limits.firstOrNull()?.let { it.name + " · %" + it.percent }, app.gifts.takeIf { it.isNotEmpty() }?.let { l -> L("Promotional credits") + " " + l.groupBy { it.money }.map { (m, g) -> "%.2f %s".format(g.sumOf { it.left } / 100.0, m) }.joinToString(" + ") }).joinToString(" · ").ifBlank { null }) { sheet = "usage" }
                 if (duet != null) MenuRow(Icons.Outlined.Tune, L("Model"), listOf(if (duet.model.isEmpty()) "" else app.modelName("code", duet.model), L("For the conversation and the tasks it starts")).filter { it.isNotBlank() }.joinToString(" · ")) { sheet = "model" }
                 MenuRow(Icons.Outlined.CreditCard, L("Billing")) { web("settings/billing") }
                 MenuRow(Icons.Outlined.Extension, L("Connectors")) { web("customize/connectors") }

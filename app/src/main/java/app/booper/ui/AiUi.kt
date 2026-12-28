@@ -3,6 +3,7 @@ package app.booper.ui
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.School
+import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material.icons.outlined.TravelExplore
 import androidx.compose.material.icons.outlined.Brush
 import androidx.compose.material.icons.outlined.MusicNote
@@ -285,6 +286,7 @@ fun AiHome(accId: String) {
             if (acc.network == Network.CHATGPT_WEB) {
                 // Codex and the usage page (with the saved limit resets) are the site's own
                 Round(Icons.Outlined.Code, "Codex") { Engine.openPage(accId, "/codex"); Nav.push(Screen.Web(accId, "Codex")) }
+                Round(Icons.Outlined.SmartToy, "Dot") { Nav.push(Screen.Dot(accId)) }
                 Round(Icons.Outlined.DataUsage, L("Usage")) { Engine.openPage(accId, "/codex/settings/usage"); Nav.push(Screen.Web(accId, L("Usage"))) }
             }
             Round(Icons.Outlined.Forum, L("All AI chats")) { Nav.push(Screen.AiAll) }

@@ -93,6 +93,10 @@ sealed class Screen {
     data class Link(val url: String, val accId: String) : Screen()
     /** A post of Bluesky, Pixiv or Tumblr with its comments. */
     data class PostPage(val src: String, val id: String) : Screen()
+    /** ChatGPT's dot, the agent that works on its own, on its page for computers. */
+    data class Dot(val accId: String) : Screen()
+    /** What was kept on this phone from Social; [src] "" is all of it. */
+    data class Shelf(val src: String, val saved: Boolean) : Screen()
     data class Login(val accId: String, val fresh: Boolean = false) : Screen()
     data object Settings : Screen()
     data object Accounts : Screen()

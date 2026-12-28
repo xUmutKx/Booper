@@ -107,6 +107,9 @@ class ClaudeApp private constructor(val accId: String) {
     fun putAway(id: String, gone: Boolean) { away = if (gone) away + id else away - id; sp.edit().putStringSet("away", away).apply() }
     var limits by mutableStateOf<List<ClaudeLimit>>(emptyList())
     var credits by mutableStateOf("")
+    /** Credits that were given as a present, the soonest to end first; [duetSpent]: what a Duet conversation has used so far. */
+    var gifts by mutableStateOf<List<ClaudeGift>>(emptyList())
+    var duetSpent by mutableStateOf<Pair<Long, Int>?>(null)
     var environments by mutableStateOf<List<ClaudeOption>>(emptyList())
     var repos by mutableStateOf<List<ClaudeRepo>>(emptyList())
     var problem by mutableStateOf("")
@@ -644,8 +647,10 @@ class ClaudeApp private constructor(val accId: String) {
         return out.values.toList()
     }
 
-    suspend fun loadUsage() {
-        val u = ask("GET", "/api/organizations/$org/usage?skip_spend=1")
+    /** [room]: also what this Duet conversation has used; [from]: the organization it belongs to. */
+    suspend fun loadUsage(room: String = "", from: String = "") {
+        val of = from.ifEmpty { org }
+        val u = ask("GET", "/api/organizations/$of/usage?skip_spend=1", null, of)
         fun at(o: JSONObject, k: String) = isoTime(o.str(k))
         var l = u.optJSONArray("limits").objects().map { x ->
             val s = x.optJSONObject("scope")
@@ -656,11 +661,16 @@ class ClaudeApp private constructor(val accId: String) {
         if (l.isEmpty()) l = listOf("five_hour" to L("Current session"), "seven_day" to L("All models") + " · " + L("weekly"), "seven_day_opus" to "Opus · " + L("weekly"), "seven_day_sonnet" to "Sonnet · " + L("weekly")).mapNotNull { (k, n) ->
             u.optJSONObject(k)?.let { ClaudeLimit(n, it.optDouble("utilization", 0.0).toInt(), at(it, "resets_at"), it.optDouble("utilization", 0.0) >= 80) } }
         limits = l
-        credits = runCatching {
-            val c = ask("GET", "/api/organizations/$org/prepaid/credits")
-            (c.optJSONArray("tranches").objects() + c.optJSONArray("promo_tranches").objects()).filter { isoTime(it.str("expires_at")).let { t -> t == 0L || t > System.currentTimeMillis() } }
-                .groupBy { it.str("currency") }.map { (cur, t) -> "%.2f %s".format(t.sumOf { it.optLong("remaining_amount_minor_units") } / 100.0, cur.uppercase()) }.joinToString(" + ")
-        }.getOrDefault("")
+        try {
+            val c = ask("GET", "/api/organizations/$of/prepaid/credits", null, of)
+            fun live(k: String) = c.optJSONArray(k).objects().filter { isoTime(it.str("expires_at")).let { t -> t == 0L || t > System.currentTimeMillis() } }
+            credits = live("tranches").groupBy { it.str("currency") }.map { (cur, t) -> "%.2f %s".format(t.sumOf { it.optLong("remaining_amount_minor_units") } / 100.0, cur.uppercase()) }.joinToString(" + ")
+            gifts = live("promo_tranches").map { ClaudeGift(it.optLong("remaining_amount_minor_units"), it.optLong("granted_amount_minor_units"), it.str("currency").uppercase(), isoTime(it.str("expires_at"))) }.filter { it.left > 0 || it.given > 0 }.sortedBy { if (it.ends == 0L) Long.MAX_VALUE else it.ends }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { }
+        if (room.isNotEmpty()) try {
+            val t = ask("GET", "/v1/code/channels/$room/usage?top_limit=1", null, of)
+            duetSpent = (t.optJSONObject("totals")?.optLong("total_tokens") ?: 0L) to t.optInt("session_count")
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { }
     }
 
     /** "" not asked, "looking", "yes" one is waiting, "no", "unknown" the page could not be read, "using". */
@@ -868,3 +878,6 @@ internal fun browserPicture(b: ByteArray): Pair<ByteArray, String>? {
     val pic = f[1]?.takeIf { it.isNotEmpty() } ?: return null
     return pic to listOf(5, 4).map { f[it]?.toString(Charsets.UTF_8).orEmpty() }.let { l -> l.firstOrNull { it.startsWith("http") } ?: l.last() }
 }
+
+/** Credits given as a present, in hundredths of [money]. */
+data class ClaudeGift(val left: Long, val given: Long, val money: String, val ends: Long)

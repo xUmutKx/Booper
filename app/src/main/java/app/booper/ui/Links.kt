@@ -1,5 +1,8 @@
 package app.booper.ui
 
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.ContentCopy
 import android.net.Uri
@@ -159,6 +162,38 @@ fun LinkScreen(url: String, accId: String) {
             IconButton({ copyLink(ctx, web.url ?: url) }) { Icon(Icons.Outlined.ContentCopy, L("Copy link"), tint = Color.White) }
             IconButton({ shareLink(ctx, web.url ?: url) }) { Icon(Icons.Outlined.Share, L("Share"), tint = Color.White) }
         }
+        WebPane(web, Modifier.weight(1f).fillMaxWidth())
+    }
+}
+
+/** The dot's place in ChatGPT's side bar; it has no address that is written down anywhere, and phones get no page for it. */
+private const val DOT = "(function(){var no=/three|more|menu|option|close/i;var l=[].slice.call(document.querySelectorAll('a[href],button,[role=button]'));" +
+    "var a=l.find(function(e){return /^\\/dots?(\\/|\\?|$)/i.test((e.getAttribute('href')||'').replace(/^https:\\/\\/chatgpt\\.com/,''))})||" +
+    "l.find(function(e){var t=(e.getAttribute('aria-label')||'')+' '+(e.getAttribute('data-testid')||'').replace(/[-_]/g,' ');return /(^|\\s)dots?(\\s|$)/i.test(t)&&!no.test(t)})||" +
+    "l.find(function(e){return /^((your|my|meet|create|open)( your)? )?dots?$/i.test((e.textContent||'').trim())});" +
+    "if(!a)return '';a.click();return 'y'})()"
+
+/** ChatGPT's page for computers in this account, taken to its dot. */
+@Composable
+internal fun DotScreen(accId: String) {
+    val wide = remember { mutableStateOf(true) }; val web = rememberLinkWeb("https://chatgpt.com/", accId, wide)
+    var note by remember { mutableStateOf(L("Looking for your dot…")) }
+    LaunchedEffect(web) {
+        for (i in 0 until 25) {
+            kotlinx.coroutines.delay(1000)
+            val got = kotlinx.coroutines.suspendCancellableCoroutine { c -> web.evaluateJavascript(DOT) { r -> if (c.isActive) c.resumeWith(Result.success(r)) } }
+            if (got == "\"y\"") { note = ""; return@LaunchedEffect }
+        }
+        note = L("No dot was found in the side bar. ChatGPT gives it to paid plans; if you have one, open it from the page.")
+    }
+    BackHandler { if (web.canGoBack()) web.goBack() else Nav.pop() }
+    Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding().imePadding()) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, L("Back"), tint = Color.White) }
+            Text("Dot", Modifier.weight(1f), color = Color.White, fontSize = 18.sp)
+            WebKeys(web, false, wide)
+        }
+        if (note.isNotBlank()) Text(note, Modifier.fillMaxWidth().clickable { note = "" }.padding(horizontal = 16.dp, vertical = 8.dp), color = Color(0xFF9A9AA0), fontSize = 13.sp)
         WebPane(web, Modifier.weight(1f).fillMaxWidth())
     }
 }

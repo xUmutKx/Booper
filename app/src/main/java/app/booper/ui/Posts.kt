@@ -45,6 +45,9 @@ private suspend fun http(url: String, head: Map<String, String> = emptyMap(), me
     } finally { cn.disconnect() }
 }
 
+/** The text behind an open address. */
+internal suspend fun pageText(url: String) = http(url, mapOf("User-Agent" to Engine.MOBILE_UA))
+
 /** Who is followed on this phone only, without an account there: the id of each (a name, a number, a subreddit) with the name to show. */
 internal object Follow {
     fun of(src: String): List<Pair<String, String>> = if (src == "tb") Tumblr.blogs.map { it to it } else Extra.text("follow_$src").split('\n').filter { it.isNotBlank() }.map { it.substringBefore('\t') to it.substringAfter('\t') }
@@ -379,6 +382,7 @@ internal class PostList {
             val (l, n) = when (src) {
                 "bs" -> Bsky.page(tab, word, after)
                 "px" -> Pixiv.page(tab, word, after, adult)
+                "wk" -> Wiki.page(tab, word, after)
                 "rs" -> if (who.isEmpty() && tab == "mine") Follow.page("rs", after, 4) { w, _ -> reader!!.page("rs", "https://www.reddit.com/r/" + enc(w) + "/new/", true, emptySet()).first to "" }
                     else site("https://www.reddit.com/r/" + (if (who.isEmpty()) "popular" else enc(who)) + "/")
                 "tb" -> when {
@@ -411,6 +415,7 @@ internal class PostList {
 /** The post a web address stands for: where it is from and its id there. */
 internal fun postOf(url: String): Pair<String, String>? {
     val u = android.net.Uri.parse(url); val p = u.pathSegments; val h = u.host.orEmpty().removePrefix("www.")
+    Wiki.idOf(url)?.let { if (u.query == null) return "wk" to it }
     return when {
         (h == "x.com" || h == "twitter.com" || h == "mobile.twitter.com") && p.size >= 3 && p[1] == "status" && socialAcc(app.booper.data.Network.TWITTER) != null -> "tw" to "https://x.com/${p[0]}/status/${p[2]}"
         h == "bsky.app" && p.size >= 4 && p[0] == "profile" && p[2] == "post" -> "bs" to "at://${p[1]}/app.bsky.feed.post/${p[3]}"
