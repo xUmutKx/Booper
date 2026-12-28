@@ -14,6 +14,7 @@ import androidx.compose.material.icons.outlined.Summarize
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.AlternateEmail
 import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.History
@@ -46,6 +47,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.verticalScroll
 import kotlinx.coroutines.launch
@@ -393,20 +395,50 @@ fun InboxScreen() {
                 }
                 Box(Modifier.weight(1f)) {
                     var places by remember { mutableStateOf(false) }
-                    Row(Modifier.clip(RoundedCornerShape(14.dp)).clickable { places = true }, verticalAlignment = Alignment.CenterVertically) {
+                    var arrange by remember { mutableStateOf(false) }
+                    val buzz = LocalHapticFeedback.current
+                    fun change() { if (s.haptics) buzz.performHapticFeedback(HapticFeedbackType.LongPress); arrange = true; places = true }
+                    Row(Modifier.clip(RoundedCornerShape(14.dp)).combinedClickable(onLongClick = { change() }) { arrange = false; places = true }, verticalAlignment = Alignment.CenterVertically) {
                         Text(spaceTitle(Ui.space), fontSize = 27.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Spacer(Modifier.width(4.dp))
                         Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.size(20.dp))
                     }
-                    // only where chats are: everything else stands behind the last line
-                    DropdownMenu(places, { places = false }, containerColor = Color.Black, shape = RoundedCornerShape(22.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF3A3A3C))) {
-                        @Composable fun place(id: String, name: String, icon: @Composable () -> Unit) = DropdownMenuItem(leadingIcon = icon,
-                            text = { Text(name, fontSize = 17.sp, fontWeight = if (Ui.space == id) FontWeight.Bold else FontWeight.Normal) },
-                            onClick = { places = false; Ui.filter = "all"; Ui.query = ""; Ui.space = id })
-                        place("inbox", L("Inbox")) { Icon(Icons.Outlined.Inbox, null) }
-                        place("archive", L("Archive")) { Icon(Icons.Outlined.Archive, null) }
-                        accounts.filter { it.enabled && it.network !in aiSites && it.network.kind != Kind.AI }.forEach { a -> place("acc:${a.id}", a.name) { NetTile(a.network, 24.dp, a.id) } }
-                        DropdownMenuItem(leadingIcon = { Icon(Icons.Outlined.MoreHoriz, null) }, text = { Text(L("More"), fontSize = 17.sp) }, onClick = { places = false; Nav.push(Screen.Spaces) })
+                    // chats and assistants: everything else stands behind the last line. Holding a line opens the changes to the list
+                    DropdownMenu(places, { places = false; arrange = false }, containerColor = Color.Black, shape = RoundedCornerShape(22.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF3A3A3C))) {
+                        val off = app.booper.data.Extra.text("places_off").split(',').filter { it.isNotEmpty() }.toSet()
+                        val order = app.booper.data.Extra.text("places_order").split(',')
+                        val here = accounts.filter { it.enabled }
+                        fun assistant(a: app.booper.data.Account) = a.network in aiSites || a.network.kind == Kind.AI
+                        val natural = listOf("inbox", "archive") + here.filter { !assistant(it) }.map { "acc:" + it.id } + here.filter { assistant(it) }.map { "acc:" + it.id }
+                        val ids = order.filter { it in natural }.distinct().toMutableList()
+                        // an account that is new since then goes behind the line it normally follows
+                        natural.forEachIndexed { i, id -> if (id !in ids) ids.add(if (i == 0) 0 else ids.indexOf(natural[i - 1]) + 1, id) }
+                        ids.filter { arrange || it !in off }.forEach { id -> androidx.compose.runtime.key(id) {
+                            val a = here.firstOrNull { "acc:" + it.id == id }
+                            val gone = id in off
+                            Row(Modifier.fillMaxWidth().combinedClickable(onLongClick = { change() }) {
+                                if (arrange) return@combinedClickable
+                                places = false
+                                if (a != null && a.network in aiSites) Nav.push(aiScreen(a.network, a.id)) else { Ui.filter = "all"; Ui.query = ""; Ui.space = id }
+                            }.padding(start = 12.dp, end = if (arrange) 2.dp else 16.dp).height(48.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Row(Modifier.graphicsLayer { alpha = if (gone) 0.4f else 1f }.let { if (arrange) it.weight(1f) else it }, verticalAlignment = Alignment.CenterVertically) {
+                                    if (a != null) NetTile(a.network, 24.dp, a.id) else Icon(if (id == "inbox") Icons.Outlined.Inbox else Icons.Outlined.Archive, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Spacer(Modifier.width(12.dp))
+                                    Text(a?.name ?: if (id == "inbox") L("Inbox") else L("Archive"), Modifier.widthIn(max = if (arrange) 130.dp else 220.dp), fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        fontWeight = if (Ui.space == id) FontWeight.Bold else FontWeight.Normal)
+                                }
+                                if (arrange) {
+                                    fun move(by: Int) { val l = ids.toMutableList(); val i = l.indexOf(id); val to = i + by; if (to in l.indices) { l.removeAt(i); l.add(to, id); app.booper.data.Extra.put("places_order", l.joinToString(",")) } }
+                                    IconButton({ move(-1) }, Modifier.size(36.dp)) { Icon(Icons.Outlined.KeyboardArrowUp, L("Up")) }
+                                    IconButton({ move(1) }, Modifier.size(36.dp)) { Icon(Icons.Outlined.KeyboardArrowDown, L("Down")) }
+                                    // the inbox always stays
+                                    if (id != "inbox") IconButton({ app.booper.data.Extra.put("places_off", (if (gone) off - id else off + id).joinToString(",")) }, Modifier.size(36.dp)) { Icon(if (gone) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, if (gone) L("Show") else L("Hide")) }
+                                    else Spacer(Modifier.width(36.dp))
+                                }
+                            }
+                        } }
+                        if (arrange) DropdownMenuItem(leadingIcon = { Icon(Icons.Outlined.Check, null) }, text = { Text(L("Done"), fontSize = 17.sp) }, onClick = { arrange = false })
+                        else DropdownMenuItem(leadingIcon = { Icon(Icons.Outlined.MoreHoriz, null) }, text = { Text(L("More"), fontSize = 17.sp) }, onClick = { places = false; Nav.push(Screen.Spaces) })
                     }
                 }
                 if (Ui.space.startsWith("acc:")) IconButton({ Ui.searching = true }) { Icon(Icons.Outlined.Search, L("Search")) }
