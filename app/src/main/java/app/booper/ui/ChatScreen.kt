@@ -1972,6 +1972,8 @@ fun ChatInfoScreen(key: String, from: Screen.Person? = null) {
                     large?.let { l -> (if (l.startsWith("http")) l else Engine.mediaFile(l))?.let { coil.compose.AsyncImage(it, null, Modifier.size(88.dp).clip(CircleShape), contentScale = androidx.compose.ui.layout.ContentScale.Crop) } }
                 }
                 if (c?.group != true) OnlineDot(Store.linked(key), 20.dp, Modifier.align(Alignment.TopEnd))
+                // the network is told by its mark, not in words
+                acc?.let { NetBadge(it.network, Modifier.align(Alignment.BottomStart).offset(x = (-4).dp, y = 4.dp), 30.dp) }
                 Box(Modifier.align(Alignment.BottomEnd).offset(x = 4.dp, y = 4.dp).size(30.dp).clip(CircleShape).background(Color.White)
                     .clickable { dlg = "photos" }, contentAlignment = Alignment.Center) {
                     Icon(Icons.Outlined.PhotoCamera, null, tint = Color.Black, modifier = Modifier.size(16.dp))
@@ -1979,15 +1981,19 @@ fun ChatInfoScreen(key: String, from: Screen.Person? = null) {
             }
             Spacer(Modifier.height(10.dp))
             Row(Modifier.padding(horizontal = 24.dp).clip(RoundedCornerShape(14.dp)).clickable { dlg = "nick" }.padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                // as wide as the pencil on the other side, so that the name stands in the middle
+                Spacer(Modifier.width(28.dp))
                 Text(c?.name() ?: "", Modifier.weight(1f, false), fontSize = 22.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Icon(Icons.Outlined.Edit, L("Nickname"), Modifier.padding(start = 10.dp).size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             val digits = c?.id?.substringBefore("@").orEmpty()
-            val sub = listOfNotNull(if (acc?.network == Network.WHATSAPP && digits.isNotEmpty() && digits.all(Char::isDigit) && c?.group != true) "+$digits" else null,
-                acc?.network?.title, acc?.name).joinToString(" · ")
+            val number = if (acc?.network == Network.WHATSAPP && digits.isNotEmpty() && digits.all(Char::isDigit) && c?.group != true) "+$digits" else null
             val subClip = LocalClipboardManager.current
-            Text(sub, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp).clickable(enabled = sub.startsWith("+")) {
-                subClip.setText(androidx.compose.ui.text.AnnotatedString(sub.substringBefore(" · "))); Toast.makeText(ctx, L("Copied"), Toast.LENGTH_SHORT).show() })
+            if (number != null) Text(number, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(top = 4.dp).clickable {
+                subClip.setText(androidx.compose.ui.text.AnnotatedString(number)); Toast.makeText(ctx, L("Copied"), Toast.LENGTH_SHORT).show() })
+            // which account it is matters only where there are several of the network
+            val several = Store.accounts.collectAsState().value.count { it.enabled && it.network == acc?.network } > 1
+            if (several) Text(acc?.name.orEmpty(), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
             if (c?.group != true) seenText(Store.linked(key))?.let { Text(it, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp)) }
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp)) {
                 if (from != null) Column(Modifier.weight(1f).clickable { Nav.openChat(key) }, horizontalAlignment = Alignment.CenterHorizontally) {
