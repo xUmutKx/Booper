@@ -88,6 +88,10 @@ object Nav {
         private set
     fun pushFrom(s: Screen, way: Int) { push(s); turn = way }
     fun turnTo(s: Screen, way: Int) { replace(s); turn = way }
+    /** The page that grew out of a picture, and where that stands on the screen; it goes back into it. */
+    var grown: Pair<Screen, androidx.compose.ui.graphics.TransformOrigin>? = null
+        private set
+    fun grow(s: Screen, from: androidx.compose.ui.graphics.TransformOrigin) { push(s); grown = s to from }
     fun home() { while (stack.size > 1) stack.removeAt(stack.lastIndex) }
     var activity: MainActivity? = null
 
@@ -460,6 +464,12 @@ private fun OnePane(stack: androidx.compose.runtime.snapshots.SnapshotStateList<
     AnimatedContent(stack.last(), transitionSpec = {
         // Inbox, Mail and Social change in place: the bar below them stands still
         if (initialState in tabs && targetState in tabs) return@AnimatedContent androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
+        Nav.grown?.let { (page, at) ->
+            val time = androidx.compose.animation.core.tween<Float>(300, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+            if (targetState === page) return@AnimatedContent (androidx.compose.animation.scaleIn(time, 0.08f, at) + fadeIn(time)) togetherWith fadeOut(time)
+            // on the way back the list lies under the page that shrinks
+            if (initialState === page && !forward) return@AnimatedContent (fadeIn(time) togetherWith (androidx.compose.animation.scaleOut(time, 0.08f, at) + fadeOut(time))).apply { targetContentZIndex = -1f }
+        }
         val way = Nav.turn
         if (way != 0) {
             // the next conversation pushes this one out, the way the finger went

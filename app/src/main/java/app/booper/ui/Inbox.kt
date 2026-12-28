@@ -147,6 +147,8 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -754,8 +756,26 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
         verticalAlignment = Alignment.Top
     ) {
         val gsrc = if (mv >= 0) c.avatarSrc() else null
-        Box(Modifier.padding(top = if (s.compact) 8.dp else 11.dp).paneSource(Screen.Chat(c.key), app.booper.engine.Contacts.name(c.name()), { if (Ui.selected.isNotEmpty()) Ui.toggle(c.key) else Nav.openChat(c.key) },
-            { if (Ui.selected.isNotEmpty()) Ui.toggle(c.key) else Ui.sheetFor = c.key }) { if (c.group && gsrc == null) GroupHead(c.key, 44.dp) else Avatar(gsrc, c.name(), 44.dp, acc?.network, m.locked, true, c.accountId) }) {
+        // a tap on the picture shows it large, holding it opens the page about the chat; both grow out of it
+        val spot = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
+        val screen = androidx.compose.ui.platform.LocalView.current
+        var big by remember(c.key) { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+        fun place() = spot[0]?.takeIf { it.isAttached }?.let { l -> androidx.compose.ui.geometry.Rect(l.positionInWindow(), androidx.compose.ui.geometry.Size(l.size.width.toFloat(), l.size.height.toFloat())) }
+        fun about() {
+            val at = place()
+            if (at == null || (m.locked && Prefs.v.chatLock)) runAction("info", c)
+            else Nav.grow(Screen.ChatInfo(c.key), androidx.compose.ui.graphics.TransformOrigin((at.center.x / screen.width.coerceAtLeast(1)).coerceIn(0f, 1f), (at.center.y / screen.height.coerceAtLeast(1)).coerceIn(0f, 1f)))
+        }
+        fun tapFace() {
+            if (Ui.selected.isNotEmpty()) { Ui.toggle(c.key); return }
+            val at = if (gsrc == null || m.locked || m.obscure || s.obscureAll) null else place()
+            if (at != null) big = at else Nav.openChat(c.key)
+        }
+        fun holdFace() { if (Ui.selected.isNotEmpty()) Ui.toggle(c.key) else about() }
+        big?.let { r -> if (gsrc != null) FaceFly(c, gsrc, r, { about() }) { big = null } }
+        Box(Modifier.padding(top = if (s.compact) 8.dp else 11.dp).onGloballyPositioned { spot[0] = it }
+            .combinedClickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null, onClick = { tapFace() }, onLongClick = { if (s.haptics) hap.performHapticFeedback(HapticFeedbackType.LongPress); holdFace() })
+            .paneSource(Screen.Chat(c.key), app.booper.engine.Contacts.name(c.name()), { tapFace() }, { holdFace() }) { if (c.group && gsrc == null) GroupHead(c.key, 44.dp) else Avatar(gsrc, c.name(), 44.dp, acc?.network, m.locked, true, c.accountId) }) {
             if (c.group && gsrc == null) GroupHead(c.key, av)
             else Avatar(gsrc, c.name(), av, acc?.network, m.locked, s.netBadges, c.accountId)
             if (s.inboxRings) ringed(c)?.let { Box(Modifier.matchParentSize().storyEdge(it)) }
@@ -793,6 +813,11 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
                     val reacted = note != null && pv == note.text
                     val mm = if (s.senderDots && !m.locked && !reacted) senderRe.find(app.booper.engine.Contacts.preview(pv))?.takeUnless { app.booper.engine.Contacts.isLid(it.groupValues[1]) } else null
                     val shownPreview = app.booper.engine.Contacts.preview(pv).let { p -> senderRe.find(p)?.takeIf { app.booper.engine.Contacts.isLid(it.groupValues[1]) }?.groupValues?.get(2) ?: p }
+                    // my own last message tells how far it came without opening the chat
+                    val mine = remember(allMsgs, c.key) { (listOf(c.key) + Store.linked(c.key)).distinct().flatMap { allMsgs[it].orEmpty() }.maxByOrNull { it.ts } }
+                    if (ai == null && draft == null && !reacted && !m.locked && mine != null && mine.out && !mine.deleted && mine.ts > 0 && !mine.text.startsWith("\u26A0") && !c.id.endsWith("@newsletter")
+                        && acc?.network?.kind == app.booper.data.Kind.NATIVE && !app.booper.engine.Native.typingNow.containsKey(c.key))
+                        Box(Modifier.padding(top = 4.dp, end = 6.dp)) { Ticks(mine.seen || mine.delivered, if (mine.seen) MaterialTheme.colorScheme.onSurface else Color(0xFF6B6B70)) }
                     Row(Modifier.weight(1f).let { if (hidden && !m.locked && Build.VERSION.SDK_INT >= 31) it.blur(6.dp) else it }, verticalAlignment = Alignment.Top) {
                         // photos and stickers show themselves instead of their name
                         val typing = app.booper.engine.Native.typingNow.containsKey(c.key)
