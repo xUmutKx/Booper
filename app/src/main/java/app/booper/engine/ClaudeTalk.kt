@@ -612,10 +612,10 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
     }
 
     /** The session itself told how full it is. */
-    private var told = false
+    private var roomTold = false
     /** Without that it is read from the newest answer: what went in and what came out of it stand in the conversation. */
     private fun measure() {
-        if (told) return
+        if (roomTold) return
         val l = synchronized(events) { events.values.toList() }.sortedByDescending { it.optLong("_n") }
         l.firstOrNull { it.str("type") == "assistant" && it.str("parent_tool_use_id").isEmpty() && it.optJSONObject("message")?.optJSONObject("usage") != null }?.optJSONObject("message")?.optJSONObject("usage")?.let { u ->
             val n = listOf("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens").sumOf { u.optLong(it) }
@@ -638,7 +638,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         if (effort.isEmpty()) effort = c.str("effort_level"); if (permission.isEmpty()) permission = c.str("permission_mode")
         repo = c?.optJSONArray("sources").objects().firstOrNull().str("url").trimEnd('/').removeSuffix(".git").split('/').takeLast(2).joinToString("/")
         val x = s.optJSONObject("external_metadata")
-        x?.optJSONObject("context_usage")?.let { used = it.optLong("used_tokens"); room = it.optLong("max_tokens"); told = room > 0 }
+        x?.optJSONObject("context_usage")?.let { used = it.optLong("used_tokens"); room = it.optLong("max_tokens"); roomTold = room > 0 }
         x?.optJSONObject("usage")?.let { tokensIn = it.optLong("input_tokens") + it.optLong("cache_read_tokens") + it.optLong("cache_write_tokens"); tokensOut = it.optLong("output_tokens"); if (spentFrom >= 0) spent = (tokensOut - spentFrom).coerceAtLeast(0) }
         branch = x?.optJSONObject("current_branches")?.let { b -> b.keys().asSequence().map { b.str(it) }.firstOrNull { it.isNotEmpty() } } ?: c?.optJSONArray("outcomes").objects().firstOrNull()?.optJSONObject("git_info")?.optJSONArray("branches").strings().firstOrNull().orEmpty()
         val list = x?.opt("task_list").let { (it as? JSONObject)?.optJSONArray("items") ?: it as? JSONArray }.objects().map { ClaudeTodo(it.str("content"), it.str("status").lowercase()) }
