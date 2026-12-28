@@ -1296,23 +1296,27 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
         text = ""; Ui.setDraft(key, "")
         scope.launch { l.forEachIndexed { i, p -> if (i > 0) kotlinx.coroutines.delay(700); Engine.send(key, p) } }
     }
-    if (holdSend) AlertDialog(onDismissRequest = { holdSend = false }, confirmButton = {}, title = { Text(L("Send")) }, text = {
-        Column {
+    // the times stand behind one row, or the list is all about deleting
+    var gone by remember(holdSend) { mutableStateOf(false) }
+    if (holdSend) AlertDialog(onDismissRequest = { holdSend = false }, confirmButton = {}, modifier = Modifier.border(1.dp, Color(0xFF3A3A3C), RoundedCornerShape(28.dp)), shape = RoundedCornerShape(28.dp),
+        title = { Text(if (gone) L("Delete for everyone after") else L("Send")) }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
             @Composable fun row(t: String, go: () -> Unit) = Text(t, Modifier.fillMaxWidth().clickable { holdSend = false; go() }.padding(vertical = 11.dp), fontSize = 16.sp)
-            row(L("Send later")) { schedule = true }
-            if (text.length > 200 && editing == null) row(L("Split into several messages…")) { splitting = true }
-            if (text.isNotBlank()) row(L("Improve with AI")) { ask = text to true }
-            if (text.trim().split(Regex("\\n\\s*\\n")).size > 1) row(L("Send each paragraph on its own")) {
-                val parts = text.trim().split(Regex("\\n\\s*\\n")).map { it.trim() }.filter { it.isNotEmpty() }
-                text = ""; Ui.setDraft(key, "")
-                scope.launch { parts.forEachIndexed { i, p -> if (i > 0) kotlinx.coroutines.delay(700); Engine.send(key, p) } }
-            }
-            if (acc?.network?.kind == Kind.NATIVE && Store.chat(key)?.group != true) row(L("Send when they are online")) {
-                val t = text.trim()
-                if (t.isNotEmpty()) { app.booper.engine.Later.whenOnline(key, t); text = ""; Toast.makeText(ctx, L("It goes when they come online"), Toast.LENGTH_SHORT).show() }
-            }
-            listOf(1L to L("Delete for everyone after 1 minute"), 60L to L("Delete for everyone after 1 hour"), 480L to L("Delete for everyone after 8 hours"),
-                1440L to L("Delete for everyone after 1 day"), 2880L to L("Delete for everyone after 2 days")).forEach { (min, label) ->
+            if (!gone) {
+                row(L("Send later")) { schedule = true }
+                if (text.length > 200 && editing == null) row(L("Split into several messages…")) { splitting = true }
+                if (text.isNotBlank()) row(L("Improve with AI")) { ask = text to true }
+                if (text.trim().split(Regex("\\n\\s*\\n")).size > 1) row(L("Send each paragraph on its own")) {
+                    val parts = text.trim().split(Regex("\\n\\s*\\n")).map { it.trim() }.filter { it.isNotEmpty() }
+                    text = ""; Ui.setDraft(key, "")
+                    scope.launch { parts.forEachIndexed { i, p -> if (i > 0) kotlinx.coroutines.delay(700); Engine.send(key, p) } }
+                }
+                if (acc?.network?.kind == Kind.NATIVE && Store.chat(key)?.group != true) row(L("Send when they are online")) {
+                    val t = text.trim()
+                    if (t.isNotEmpty()) { app.booper.engine.Later.whenOnline(key, t); text = ""; Toast.makeText(ctx, L("It goes when they come online"), Toast.LENGTH_SHORT).show() }
+                }
+                if (editing == null) Text(L("Delete after sending…"), Modifier.fillMaxWidth().clickable { gone = true }.padding(vertical = 11.dp), fontSize = 16.sp)
+            } else listOf(1L to L("1 minute"), 60L to L("1 hour"), 480L to L("8 hours"), 1440L to L("1 day"), 2880L to L("2 days")).forEach { (min, label) ->
                 row(label) {
                     val t = text.trim(); val files = pending.isNotEmpty()
                     if (editing == null && (files || t.isNotEmpty())) { send(); app.booper.engine.Expire.watch(key, if (files) "" else app.booper.engine.Clean.text(t), files, min * 60_000L) }
