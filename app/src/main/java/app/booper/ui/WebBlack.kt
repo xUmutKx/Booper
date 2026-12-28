@@ -24,7 +24,14 @@ internal const val CLAUDE_BLACK = "(function(){if(!/(^|\\.)claude\\.ai$/.test(lo
     "function go(){var d=document.documentElement;if(!d)return setTimeout(go,0);" +
     "function dark(){if(d.getAttribute('data-mode')!=='dark')d.setAttribute('data-mode','dark')}dark();new MutationObserver(dark).observe(d,{attributes:true,attributeFilter:['data-mode']});" +
     "var s=document.createElement('style');s.textContent=':root,[data-mode],[data-theme],.dark{color-scheme:dark!important;--bg-000:0 0% 9%!important;--bg-100:0 0% 0%!important;--bg-200:0 0% 0%!important;--bg-300:0 0% 7%!important;--bg-400:0 0% 0%!important;--bg-500:0 0% 0%!important}html,body{background:#000!important}';" +
-    "d.appendChild(s)}go()})()"
+    "d.appendChild(s);" +
+    // whatever its colours are called: every dark ground among the page's own names becomes black, also after it changes its look
+    "var o=document.createElement('style'),seen='',cx;d.appendChild(o);" +
+    "function tone(v){v=v.trim();var t=/^[\\d.]+(deg)? +[\\d.]+% +[\\d.]+%$/.test(v);cx=cx||document.createElement('canvas').getContext('2d',{willReadFrequently:true});var c=t?'hsl('+v+')':v;if(!window.CSS||!CSS.supports('color',c)||/^(inherit|initial|unset|currentcolor|transparent)$/i.test(c))return null;" +
+    "cx.clearRect(0,0,1,1);cx.fillStyle='#000';cx.fillStyle=c;cx.fillRect(0,0,1,1);var p=cx.getImageData(0,0,1,1).data;return p[3]>229&&Math.max(p[0],p[1],p[2])<=44?(t?'0 0% 0%':'#000'):null}" +
+    "function names(){if(!d.computedStyleMap)return;var r='',l=document.body?[d,document.body]:[d];o.disabled=true;l.forEach(function(e){try{e.computedStyleMap().forEach(function(v,k){if(k.indexOf('--')||!/bg|background|surface|canvas|sidebar|panel|page|base|ground/i.test(k)||/text|fg|foreground|border|ring|shadow|on-/i.test(k))return;var b=tone(String(v[0]));if(b&&r.indexOf(k+':')<0)r+=k+':'+b+'!important;'})}catch(x){}});o.disabled=false;" +
+    "if(r&&r!==seen){seen=r;o.textContent=':root,body,[data-mode],[data-theme],.dark{'+r+'}'}}" +
+    "document.addEventListener('DOMContentLoaded',names);window.addEventListener('load',function(){names();setTimeout(names,1500);setTimeout(names,5000)})}go()})()"
 
 internal fun WebView.blackClaude() {
     if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) androidx.webkit.WebViewCompat.addDocumentStartJavaScript(this, CLAUDE_BLACK, setOf("https://claude.ai"))

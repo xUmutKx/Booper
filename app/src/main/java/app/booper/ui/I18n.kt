@@ -1005,6 +1005,8 @@ private val TR: Map<String, String> = hashMapOf(
     "Smaller" to "Küçült",
     "Larger" to "Büyüt",
     "Tap to send · hold and drag to select · + makes a sticker from a photo" to "Göndermek için dokun · seçmek için basılı tutup sürükle · + fotoğraftan sticker yapar",
+    "summarized there; the model could take %s" to "orada özetlenir, model %s alabilir",
+    "Duet's page did not say whether the message went out. Look before you send it again." to "Duet'in sayfası mesajın gidip gitmediğini söylemedi. Tekrar göndermeden önce bak.",
     "Server behind the names" to "Adların arkasında sunucu",
     "recording a voice message…" to "ses kaydediyor…",
     "Forwarded many times" to "Çok kez iletildi",

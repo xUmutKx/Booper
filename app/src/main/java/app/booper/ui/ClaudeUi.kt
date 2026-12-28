@@ -407,7 +407,7 @@ private fun UsageSheet(app: ClaudeApp, talk: ClaudeTalk?, done: () -> Unit) {
 }
 @Composable
 private fun UsageBody(app: ClaudeApp, talk: ClaudeTalk?) {
-    if (talk != null && talk.room > 0) { Small("   " + L("Context")); Meter(L("Context window"), (talk.used * 100 / talk.room).toInt(), "${short(talk.used)} / ${short(talk.room)} token", talk.used * 100 / talk.room > 75) }
+    if (talk != null && talk.room > 0) { Small("   " + L("Context")); Meter(L("Context window"), (talk.used * 100 / talk.room).toInt(), "${short(talk.used)} / ${short(talk.room)} token" + (if (talk.whole > talk.room) " · " + L("summarized there; the model could take %s").format(short(talk.whole)) else ""), talk.used * 100 / talk.room > 75) }
     else if (talk != null && talk.kind == "code") { Small("   " + L("Context")); Row(Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 8.dp)) { Text(L("Context window"), Modifier.weight(1f)); Text(if (talk.used > 0) short(talk.used) + " token" else "—", color = Dim) } }
     Small("   " + L("Plan usage"))
     if (app.limits.isEmpty()) Text(if (app.busy) L("Loading…") else app.problem.ifBlank { L("Nothing here yet") }, Modifier.padding(horizontal = 24.dp, vertical = 10.dp), color = Dim)

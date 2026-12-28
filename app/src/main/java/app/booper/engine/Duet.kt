@@ -111,6 +111,7 @@ class Duet private constructor(val app: ClaudeApp, val id: String, private val o
         return out to on
     }
     private fun sorted(l: List<DuetTask>) = l.distinctBy { it.id }.sortedByDescending { it.at }
+    private var paged = 0L; private var fromPage: List<DuetTask> = emptyList()
     /** All tasks; where the server refuses the question as such, state by state, and at last out of the conversation itself. */
     private suspend fun list(): Pair<List<DuetTask>, Map<String, String>> {
         val why = try { return read(app.room("GET", "$base/threads", org = org)) } catch (e: ClaudeApp.Failed) { if (e.code != 400 && e.code != 404 && e.code != 422) throw e; e }
@@ -121,6 +122,9 @@ class Duet private constructor(val app: ClaudeApp, val id: String, private val o
             out += l.map { if (it.status.isEmpty()) it.copy(status = s) else it }; (m[s] ?: m[""])?.let { on[s] = it }
         } catch (e: ClaudeApp.Failed) { if (e.code == 0 || e.code >= 500) throw e; if (!some) break }
         if (some) return out to on
+        // what Duet's own page is told, looked at out of sight
+        if (System.currentTimeMillis() - paged > 120_000) { paged = System.currentTimeMillis(); app.duetTasks(id).map { read(it) }.filter { it.first.isNotEmpty() }.let { l -> if (l.isNotEmpty()) { fromPage = l.flatMap { it.first }.distinctBy { it.id }; return fromPage to l.last().second } } }
+        else if (fromPage.isNotEmpty()) return fromPage to more
         val l = try { app.room("GET", "$base/timeline?thread_roots_only=true", org = org).optJSONArray("data").objects() } catch (e: ClaudeApp.Failed) { emptyList() }
         // tasks the conversation showed count as well
         val seen = (take(l.filter { isDuetTask(it) && duetNotice(it) == null }, "") + roots.values.filter { isDuetTask(it) && duetNotice(it) == null }.map { duetTask(it) }).distinctBy { it.id }

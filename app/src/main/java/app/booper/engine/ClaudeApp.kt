@@ -18,6 +18,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -170,6 +171,8 @@ class ClaudeApp private constructor(val accId: String) {
         val id = UUID.randomUUID().toString()
         val h = JSONObject()
         if (path.startsWith("/v1/")) { codeHeads(org).let { c -> c.keys().forEach { h.put(it, c.get(it)) } }; if (caps.isNotEmpty()) h.put("anthropic-client-capabilities", caps) }
+        // a conversation of Duet is asked as its own page was seen to ask; which organization stays as it is
+        if ("/code/channels/" in path) learnt("heads")?.let { l -> l.keys().forEach { k -> if (k != "x-organization-uuid") h.put(k, l.str(k)) } }
         val w = Wait(CompletableDeferred(), data); w.up = up; waits[id] = w
         fun q(s: String) = JSONObject.quote(s)
         Engine.eval(acc, "window.__booperAsk?(__booperAsk.ask(${q(id)},${q(method)},${q(path)},$h,${if (body == null) "null" else q(body.toString())},${data != null},${file ?: "null"}),'y'):''") { r -> if (r != "\"y\"") { waits.remove(id); w.done.complete(0 to UNSENT) } }
@@ -560,6 +563,48 @@ class ClaudeApp private constructor(val accId: String) {
         sessions.filter { it.title.contains("duet", true) }.forEach { found[it.id] = it }
         if (found.isEmpty()) err?.let { throw it }
         spaces = found.values.sortedWith(compareByDescending<ClaudeRow> { it.title.contains("duet", true) }.thenByDescending { it.at })
+    }
+    // ---------- Duet's own page as a second way
+    private fun learnt(what: String) = runCatching { JSONObject(app.booper.data.Extra.text("duet_${what}_$accId")) }.getOrNull()
+    /** How Duet's page itself asked and was answered: from then on Booper asks the same way. */
+    private fun learn(o: JSONObject) {
+        o.optJSONObject("heads")?.takeIf { it.length() > 0 }?.let { app.booper.data.Extra.put("duet_heads_$accId", it.toString()) }
+        o.optJSONObject("shape")?.let { s -> val keep = JSONObject()
+            // only what says nothing about the message itself
+            s.keys().forEach { k -> val v = s.opt(k); if (v is Boolean && !k.startsWith("only_") && k != "awaited_on_voice_call" || k == "sender_timezone") keep.put(k, v) }
+            s.str("client_message_id").let { keep.put("client_message_id", if (Regex("[0-9a-fA-F-]{36}").matches(it)) "" else it.replace(Regex("[0-9a-fA-F-]{36}$"), "").takeIf { p -> p != it }.orEmpty()) }
+            app.booper.data.Extra.put("duet_shape_$accId", keep.toString()) }
+    }
+    /** The fields of a message as the page sends them; null while it was not seen sending. */
+    internal fun duetShape() = learnt("shape")
+    private val pageOnce = kotlinx.coroutines.sync.Mutex()
+    /** The tasks as Duet's page was told them; empty when it was told nothing. */
+    internal suspend fun duetTasks(room: String): List<JSONObject> = pageOnce.withLock {
+        val out = ArrayList<JSONObject>()
+        runCatching { Engine.aside(accId, "https://claude.ai/duet/$room", Engine.asset("js/duetpage.js")) { js -> withTimeoutOrNull(30_000) {
+            var calm = 0
+            while (calm < 3) { delay(1000); val s = js("window.__duet?__duet.state():''")?.takeIf { it.startsWith("{") }?.let { JSONObject(it) } ?: continue; if (s.optInt("threads") > 0) { calm++; learn(s) } }
+            js("__duet.list()")?.let { JSONArray(it) }.objects().let { out += it }
+        } } }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+        out
+    }
+    /** Writes a message into the box of Duet's page and sends it there. True once it is out, false when it certainly is not. */
+    internal suspend fun duetWrite(room: String, text: String): Boolean = pageOnce.withLock {
+        var pressed = false; var out = false; var refused = false
+        runCatching { Engine.aside(accId, "https://claude.ai/duet/$room", Engine.asset("js/duetpage.js")) { js ->
+            if (withTimeoutOrNull(35_000) { while (js("window.__duet?__duet.ready():''") != "y") delay(500); delay(700); true } != true) return@aside
+            // the page may have put an unsent draft of its own there: only exactly this text goes out
+            if (js("__duet.write(${JSONObject.quote(text)})") != "y") return@aside
+            delay(300); pressed = true; js("__duet.press()")
+            for (i in 0 until 60) {
+                delay(350); val s = js("__duet.state()")?.let { JSONObject(it) } ?: continue
+                val r = s.optJSONObject("sent")
+                if (r != null) { if (r.optInt("status") in 200..299) { out = true; learn(s) } else if (r.optInt("status") >= 400) refused = true; if (out || refused) break }
+            }
+        } }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+        // pressed and heard nothing of it: it may be out, a second one would be worse than looking
+        if (pressed && !out && !refused) throw Failed(0, L("Duet's page did not say whether the message went out. Look before you send it again."))
+        out
     }
     /** Duet's own page knows its rooms: from its side bar, and from what it asked Claude for. Opening it starts nothing. */
     private suspend fun duetPage(): List<ClaudeRow> {

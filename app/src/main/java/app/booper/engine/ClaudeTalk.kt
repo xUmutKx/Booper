@@ -1,5 +1,6 @@
 package app.booper.engine
 
+import app.booper.data.Extra
 import app.booper.data.Store
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -141,7 +142,34 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
     var effort by mutableStateOf("")
     var permission by mutableStateOf("")
     var used by mutableLongStateOf(0L)
+    /** How much fits before the earlier messages are summarized; [whole]: what the model itself could take. */
     var room by mutableLongStateOf(0L)
+    var whole by mutableLongStateOf(0L)
+    /** A long window is not used up: the session summarizes well before its end. Where, it tells itself, or shows by doing it. */
+    private fun fits(max: Long) {
+        whole = max
+        val at = Extra.text("ctx_" + model.substringBefore('[')).toLongOrNull() ?: if (max >= 900_000) 400_000L else max
+        // already beyond that: this one is set to go on
+        room = if (max <= 0) max else if (at in 1 until max && used <= at + at / 20) at else max
+    }
+    private fun summarizedAt(n: Long) { if (n >= 100_000) { Extra.put("ctx_" + model.substringBefore('['), n.toString()); if (whole > 0) fits(whole) } }
+    private var askedFull = ""; private var sumAt = 0L
+    /** Asks a session at work how far it goes; a sleeping one is not woken for that. */
+    private fun askFull() {
+        if (kind != "code" || !working || askedFull == "$id|$model" || id.isEmpty()) return
+        askedFull = "$id|$model"
+        scope.launch { runCatching {
+            val rid = UUID.randomUUID().toString(); val done = kotlinx.coroutines.CompletableDeferred<JSONObject>(); replies[rid] = done
+            try {
+                post(JSONObject().put("type", "control_request").put("request_id", rid).put("uuid", UUID.randomUUID().toString()).put("request", JSONObject().put("subtype", "get_context_usage")))
+                val o = withTimeoutOrNull(60_000) { done.await() }?.optJSONObject("response") ?: return@runCatching
+                fun n(vararg k: String) = k.firstNotNullOfOrNull { o.optLong(it).takeIf { v -> v > 0 } } ?: 0L
+                val max = n("rawMaxTokens", "raw_max_tokens", "maxTokens", "max_tokens")
+                if (o.optBoolean("isAutoCompactEnabled", true)) summarizedAt(n("autoCompactThreshold", "auto_compact_threshold"))
+                if (max > 0) { n("totalTokens", "total_tokens").let { if (it > 0) used = it }; fits(max); roomTold = true }
+            } finally { replies.remove(rid) }
+        } }
+    }
     var branch by mutableStateOf("")
     var repo by mutableStateOf("")
     var tokensIn by mutableLongStateOf(0L)
@@ -631,7 +659,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
             val n = listOf("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens").sumOf { u.optLong(it) }
             if (n > 0) used = n
         }
-        l.firstNotNullOfOrNull { e -> e.optJSONObject("modelUsage")?.let { m -> m.keys().asSequence().maxOfOrNull { m.optJSONObject(it)?.optLong("contextWindow") ?: 0L } }?.takeIf { it > 0 } }?.let { room = it }
+        l.firstNotNullOfOrNull { e -> e.optJSONObject("modelUsage")?.let { m -> m.keys().asSequence().maxOfOrNull { m.optJSONObject(it)?.optLong("contextWindow") ?: 0L } }?.takeIf { it > 0 } }?.let { fits(it) }
     }
 
     private suspend fun page(cursor: String): Boolean {
@@ -648,7 +676,8 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         if (effort.isEmpty()) effort = c.str("effort_level"); if (permission.isEmpty()) permission = c.str("permission_mode")
         repo = c?.optJSONArray("sources").objects().firstOrNull().str("url").trimEnd('/').removeSuffix(".git").split('/').takeLast(2).joinToString("/")
         val x = s.optJSONObject("external_metadata")
-        x?.optJSONObject("context_usage")?.let { used = it.optLong("used_tokens"); room = it.optLong("max_tokens"); roomTold = room > 0 }
+        x?.optJSONObject("context_usage")?.let { used = it.optLong("used_tokens"); fits(it.optLong("max_tokens")); roomTold = room > 0 }
+        askFull()
         x?.optJSONObject("usage")?.let { tokensIn = it.optLong("input_tokens") + it.optLong("cache_read_tokens") + it.optLong("cache_write_tokens"); tokensOut = it.optLong("output_tokens"); if (spentFrom >= 0) spent = (tokensOut - spentFrom).coerceAtLeast(0) }
         branch = x?.optJSONObject("current_branches")?.let { b -> b.keys().asSequence().map { b.str(it) }.firstOrNull { it.isNotEmpty() } } ?: c?.optJSONArray("outcomes").objects().firstOrNull()?.optJSONObject("git_info")?.optJSONArray("branches").strings().firstOrNull().orEmpty()
         val list = x?.opt("task_list").let { (it as? JSONObject)?.optJSONArray("items") ?: it as? JSONArray }.objects().map { ClaudeTodo(it.str("content"), it.str("status").lowercase()) }
@@ -771,7 +800,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
                     }
                 }
                 "system" -> when (p.str("subtype")) {
-                    "compact_boundary" -> { flush(); out += ClaudeItem.Note(uuid, L("Earlier messages were summarized")) }
+                    "compact_boundary" -> { p.optJSONObject("compact_metadata")?.let { if (it.str("trigger") == "auto") it.optLong("pre_tokens").let { n -> if (n != sumAt) { sumAt = n; summarizedAt(n) } } }; flush(); out += ClaudeItem.Note(uuid, L("Earlier messages were summarized")) }
                     "status" -> liveStatus = p.str("status")
                     "init" -> { if (p.str("model").isNotEmpty() && model.isEmpty()) model = p.str("model") }
                 }
@@ -1044,6 +1073,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
                 if (org.isEmpty()) { app.start(); org = app.org }
                 // whether an answer also stands in the main conversation is only said of an answer: elsewhere the server refuses the word
                 val b = JSONObject().put("body", text.ifBlank { files.joinToString(", ") { it.name } }).put("client_message_id", u).put("sender_timezone", app.zone())
+                app.duetShape()?.let { s -> s.keys().forEach { k -> if (k == "client_message_id") b.put(k, s.str(k) + u) else if (k != "broadcast_to_timeline" || task.isNotEmpty()) b.put(k, s.get(k)) } }
                 if (task.isNotEmpty()) b.put("reply_to_message_id", task)
                 if (files.isNotEmpty()) {
                     uploading = u
@@ -1053,7 +1083,10 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
                 try { app.room("POST", to, b, org) } catch (e: ClaudeApp.Failed) {
                     if (e.code != 400 && e.code != 422) throw e
                     // refused, so not sent: once more with nothing but what has to be there; the first refusal is the one that is told
-                    try { app.ask("POST", to, JSONObject(b.toString()).apply { remove("sender_timezone") }, org) } catch (e2: ClaudeApp.Failed) { throw e }
+                    try { app.ask("POST", to, JSONObject(b.toString()).apply { listOf("sender_timezone", "broadcast_to_timeline").forEach(::remove) }, org) } catch (e2: ClaudeApp.Failed) {
+                        // at last through Duet's own page, out of sight; it takes words for the main conversation only
+                        if (e2.code != 400 && e2.code != 422 || task.isNotEmpty() || files.isNotEmpty() || text.isBlank() || !app.duetWrite(roomId, text)) throw if (e2.code == 400 || e2.code == 422) e else e2
+                    }
                 }
                 synchronized(waiting) { waiting.remove(u) }; timeline()
             }
