@@ -407,6 +407,7 @@ private fun UsageSheet(app: ClaudeApp, talk: ClaudeTalk?, done: () -> Unit) {
 @Composable
 private fun UsageBody(app: ClaudeApp, talk: ClaudeTalk?) {
     if (talk != null && talk.room > 0) { Small("   " + L("Context")); Meter(L("Context window"), (talk.used * 100 / talk.room).toInt(), "${short(talk.used)} / ${short(talk.room)} token", talk.used * 100 / talk.room > 75) }
+    else if (talk != null && talk.kind == "code") { Small("   " + L("Context")); Row(Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 8.dp)) { Text(L("Context window"), Modifier.weight(1f)); Text(if (talk.used > 0) short(talk.used) + " token" else "—", color = Dim) } }
     Small("   " + L("Plan usage"))
     if (app.limits.isEmpty()) Text(if (app.busy) L("Loading…") else app.problem.ifBlank { L("Nothing here yet") }, Modifier.padding(horizontal = 24.dp, vertical = 10.dp), color = Dim)
     app.limits.forEach { Meter(it.name, it.percent, whenResets(it.resets), it.hot) }
@@ -420,13 +421,12 @@ private fun ResetRow(app: ClaudeApp) {
     var sure by remember { mutableStateOf(false) }
     val ctx = LocalContext.current.applicationContext
     LaunchedEffect(Unit) { app.scope.launch { app.lookReset() } }
-    var brief by remember { mutableStateOf(true) }
-    LaunchedEffect(Unit) { delay(3000); brief = false }
     when (app.reset) {
         "yes" -> MenuRow(Icons.Outlined.Refresh, L("Reset the limit"), L("A saved reset is waiting; it can be used once")) { sure = true }
-        "using", "looking" -> if (app.reset == "using" || brief) Row(Modifier.padding(horizontal = 24.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        // the search for one says nothing: only what it finds counts
+        "using" -> Row(Modifier.padding(horizontal = 24.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             CircularProgressIndicator(Modifier.size(16.dp), color = Clay, strokeWidth = 2.dp); Spacer(Modifier.width(12.dp))
-            Text(if (app.reset == "using") L("Resetting…") else L("Looking for a saved reset…"), color = Dim, fontSize = 13.sp)
+            Text(L("Resetting…"), color = Dim, fontSize = 13.sp)
         }
     }
     if (sure) AlertDialog({ sure = false }, containerColor = Color.Black, title = { Text(L("Reset the limit")) },
@@ -952,9 +952,9 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
             } }
         AiPickBar { l -> text = l.joinToString("") { quoted(it, "") } + text }
         // how full the conversation is, and what the last message cost
-        if (kind == "code" && t.room > 0) Text(L("Context") + " " + (t.used * 100 / t.room) + "% · " + short(t.used) + " / " + short(t.room) +
+        if (kind == "code" && (t.room > 0 || t.used > 0)) Text(L("Context") + " " + (if (t.room > 0) "${t.used * 100 / t.room}% · " + short(t.used) + " / " + short(t.room) else short(t.used) + " token") +
             (if (t.spent > 0) " · " + L("last message") + " " + short(t.spent) + " token" else ""),
-            Modifier.fillMaxWidth().clickable { sheet = "usage" }.padding(horizontal = 24.dp, vertical = 2.dp), color = if (t.used * 100 / t.room > 75) Warn else Dim, fontSize = 12.sp, maxLines = 1)
+            Modifier.fillMaxWidth().clickable { sheet = "usage" }.padding(horizontal = 24.dp, vertical = 2.dp), color = if (t.room > 0 && t.used * 100 / t.room > 75) Warn else Dim, fontSize = 12.sp, maxLines = 1)
         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).clip(RoundedCornerShape(28.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(28.dp)).padding(8.dp)) {
             if (kind == "code" && fresh) Row(Modifier.horizontalScroll(rememberScrollState()).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Tag(Icons.Outlined.Cloud, app.environments.firstOrNull { it.id == env }?.name ?: L("Environment")) { sheet = "env" }

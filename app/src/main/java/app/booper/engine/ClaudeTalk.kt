@@ -346,7 +346,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
             if (kind == "chat") { val t = TalkShelf.read(app.accId, "chat|$id"); if (t.isNotEmpty()) { showChat(JSONObject(t), false); stale = true } }
             else if (kind == "code") {
                 val t = TalkShelf.read(app.accId, "code|" + bare()); if (t.isEmpty()) return
-                val o = JSONObject(t); if (title.isEmpty()) title = o.str("title"); if (model.isEmpty()) model = o.str("model")
+                val o = JSONObject(t); if (title.isEmpty()) title = o.str("title"); if (model.isEmpty()) model = o.str("model"); if (used == 0L) { used = o.optLong("used"); room = o.optLong("room") }
                 val l = o.optJSONArray("events").objects().associateBy { it.str("_k") }.filterKeys { it.isNotEmpty() }
                 synchronized(events) { if (events.isNotEmpty()) return; events.putAll(l); old = l }
                 draw()
@@ -360,9 +360,10 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
     private fun keepCode() {
         if (id.isEmpty() || temp) return
         val l = synchronized(events) { events.entries.map { it.key to it.value } }.sortedByDescending { it.second.optLong("_n") }
+        val room0 = this.room
         var room = 1_500_000; val a = ArrayList<String>()
         for ((k, p) in l) { val s = JSONObject(p, p.keys().asSequence().toList().toTypedArray()).put("_k", k).toString(); room -= s.length; if (room < 0 || a.size >= 200) break; a += s }
-        val head = JSONObject().put("title", title).put("model", model).toString().dropLast(1)
+        val head = JSONObject().put("title", title).put("model", model).put("used", used).put("room", room0).toString().dropLast(1)
         TalkShelf.keep(app.accId, "code|" + bare(), head + ",\"events\":[" + a.joinToString(",") + "]}")
     }
 
@@ -610,10 +611,23 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         return System.currentTimeMillis() - drawnAt > 70
     }
 
+    /** The session itself told how full it is. */
+    private var told = false
+    /** Without that it is read from the newest answer: what went in and what came out of it stand in the conversation. */
+    private fun measure() {
+        if (told) return
+        val l = synchronized(events) { events.values.toList() }.sortedByDescending { it.optLong("_n") }
+        l.firstOrNull { it.str("type") == "assistant" && it.str("parent_tool_use_id").isEmpty() && it.optJSONObject("message")?.optJSONObject("usage") != null }?.optJSONObject("message")?.optJSONObject("usage")?.let { u ->
+            val n = listOf("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens").sumOf { u.optLong(it) }
+            if (n > 0) used = n
+        }
+        l.firstNotNullOfOrNull { e -> e.optJSONObject("modelUsage")?.let { m -> m.keys().asSequence().maxOfOrNull { m.optJSONObject(it)?.optLong("contextWindow") ?: 0L } }?.takeIf { it > 0 } }?.let { room = it }
+    }
+
     private suspend fun page(cursor: String): Boolean {
         val r = app.ask("GET", "/v1/code/sessions/${cse()}/events?limit=200&sort_order=desc" + (if (cursor.isEmpty()) "" else "&cursor=" + java.net.URLEncoder.encode(cursor, "UTF-8")), org = org, caps = caps)
         val l = r.optJSONArray("data").objects()
-        l.forEach { take(it) }; next = r.str("next_cursor"); older = next.isNotEmpty(); return l.isNotEmpty()
+        l.forEach { take(it) }; if (cursor.isEmpty()) measure(); next = r.str("next_cursor"); older = next.isNotEmpty(); return l.isNotEmpty()
     }
     private fun cse() = if (id.startsWith("session_")) "cse_" + id.removePrefix("session_") else id
 
@@ -624,7 +638,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         if (effort.isEmpty()) effort = c.str("effort_level"); if (permission.isEmpty()) permission = c.str("permission_mode")
         repo = c?.optJSONArray("sources").objects().firstOrNull().str("url").trimEnd('/').removeSuffix(".git").split('/').takeLast(2).joinToString("/")
         val x = s.optJSONObject("external_metadata")
-        x?.optJSONObject("context_usage")?.let { used = it.optLong("used_tokens"); room = it.optLong("max_tokens") }
+        x?.optJSONObject("context_usage")?.let { used = it.optLong("used_tokens"); room = it.optLong("max_tokens"); told = room > 0 }
         x?.optJSONObject("usage")?.let { tokensIn = it.optLong("input_tokens") + it.optLong("cache_read_tokens") + it.optLong("cache_write_tokens"); tokensOut = it.optLong("output_tokens"); if (spentFrom >= 0) spent = (tokensOut - spentFrom).coerceAtLeast(0) }
         branch = x?.optJSONObject("current_branches")?.let { b -> b.keys().asSequence().map { b.str(it) }.firstOrNull { it.isNotEmpty() } } ?: c?.optJSONArray("outcomes").objects().firstOrNull()?.optJSONObject("git_info")?.optJSONArray("branches").strings().firstOrNull().orEmpty()
         val list = x?.opt("task_list").let { (it as? JSONObject)?.optJSONArray("items") ?: it as? JSONArray }.objects().map { ClaudeTodo(it.str("content"), it.str("status").lowercase()) }
@@ -670,6 +684,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
             // only what is not known: an old answer read again would wipe the words being written now
             if (key.isNotEmpty() && p.str("type") != "stream_event" && synchronized(events) { key !in events }) news = take(e) || news
         }
+        if (news) measure()
         return news
     }
 

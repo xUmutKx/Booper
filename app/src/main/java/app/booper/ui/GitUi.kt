@@ -54,6 +54,7 @@ import app.booper.engine.GitHub
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -221,17 +222,18 @@ private fun NoteRow(o: JSONObject, seen: () -> Unit) {
 private fun Overview(tick: Int, all: (String) -> Unit) {
     // GitHub has no one address for this: the repositories pushed to last are asked one by one
     val recent = gitData("user/repos?sort=pushed&per_page=12", tick)
-    val running = remember { mutableStateListOf<Pair<String, JSONObject>>() }
-    var looked by remember { mutableStateOf(false) }
-    LaunchedEffect(recent.text, tick) {
-        val names = list(recent.arr).map { it.str("full_name") }
+    val names = remember(recent.text) { list(recent.arr).map { it.str("full_name") } }
+    fun at(repo: String) = "repos/$repo/actions/runs?per_page=10"
+    fun busy(repo: String, t: String) = runCatching { list(JSONObject(t).optJSONArray("workflow_runs")).filter { it.str("status") != "completed" }.map { repo to it } }.getOrDefault(emptyList())
+    // what was known the last time stands there at once
+    val before = remember { names.mapNotNull { n -> GitHub.known(at(n))?.let { n to it } } }
+    val running = remember { mutableStateListOf<Pair<String, JSONObject>>().apply { addAll(before.flatMap { (n, t) -> busy(n, t) }) } }
+    var looked by remember { mutableStateOf(before.isNotEmpty()) }
+    LaunchedEffect(names, tick) {
         while (names.isNotEmpty()) {
             Engine.front.first { it > 0 }
-            val found = ArrayList<Pair<String, JSONObject>>()
-            names.forEach { n ->
-                try { found += list(JSONObject(GitHub.get("repos/$n/actions/runs?per_page=10")).optJSONArray("workflow_runs")).filter { it.str("status") != "completed" }.map { n to it } }
-                catch (e: CancellationException) { throw e } catch (e: Exception) { }
-            }
+            // all at the same time; one that did not change costs nothing of the limit
+            val found = kotlinx.coroutines.coroutineScope { names.map { n -> async { try { busy(n, GitHub.get(at(n))) } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyList() } } }.map { it.await() }.flatten() }
             running.clear(); running.addAll(found); looked = true
             delay(if (found.isEmpty()) 60_000L else 20_000L)
         }

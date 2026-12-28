@@ -449,7 +449,6 @@ private val TR: Map<String, String> = hashMapOf(
     "Ask" to "Sor:",
     "A saved reset is waiting; it can be used once" to "Bekleyen bir sıfırlama var; bir kez kullanılabilir",
     "Resetting…" to "Sıfırlanıyor…",
-    "Looking for a saved reset…" to "Kayıtlı sıfırlama aranıyor…",
     "No saved limit reset right now" to "Şu an kayıtlı bir limit sıfırlaması yok",
     "Could not check for a saved reset. Tap to try again." to "Sıfırlama kontrol edilemedi. Tekrar denemek için dokun.",
     "The saved reset is used up by this." to "Bu işlem kayıtlı sıfırlamayı harcar.",

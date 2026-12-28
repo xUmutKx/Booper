@@ -40,7 +40,7 @@ object GitHub {
         sp().edit().putString("accounts", Safe.lock(JSONArray(l.map { JSONObject().put("u", it.user).put("t", it.token).put("p", it.pic) }).toString())).apply()
     }
     fun use(user: String) { val a = accounts.firstOrNull { it.user == user } ?: return; keep(listOf(a) + (accounts - a)) }
-    fun remove(user: String) = keep(accounts.filterNot { it.user == user })
+    fun remove(user: String) { keep(accounts.filterNot { it.user == user }); runCatching { shelf().deleteRecursively() } }
     /** Checks the token with GitHub before it is kept. */
     suspend fun signIn(token: String) {
         val t = token.trim()
@@ -51,7 +51,28 @@ object GitHub {
     private class Kept(val etag: String, val text: String)
     /** The last answers: a page opened again is there at once, and an unchanged one costs nothing of the hourly limit. */
     private val kept = object : LinkedHashMap<String, Kept>(32, 0.75f, true) { override fun removeEldestEntry(e: MutableMap.MutableEntry<String, Kept>?) = size > 80 }
-    fun known(path: String): String? = synchronized(kept) { kept[path]?.text }
+    fun known(path: String): String? = last(path)?.text
+
+    /** The same answers on the phone, sealed: after a restart too the pages stand there at once and only what changed is loaded. */
+    private fun shelf() = File(Engine.appContext().cacheDir, "gitkept")
+    private fun place(key: String) = File(shelf(), Engine.hash(me?.user.orEmpty() + " " + key))
+    private fun last(key: String): Kept? {
+        synchronized(kept) { kept[key] }?.let { return it }
+        if (me == null || key.isEmpty()) return null
+        val k = runCatching { place(key).takeIf { it.exists() }?.let { Safe.unlock(it.readText()) }?.takeIf { '\n' in it }?.let { Kept(it.substringBefore('\n'), it.substringAfter('\n')) } }.getOrNull() ?: return null
+        return synchronized(kept) { kept.getOrPut(key) { k } }
+    }
+    private var writes = 0
+    private fun store(key: String, k: Kept) {
+        // questions about a moment are never asked twice, and without the key nothing is written in the open
+        if (Safe.locked || "since=" in key || k.text.length > 1_200_000) return
+        runCatching {
+            shelf().mkdirs()
+            val to = place(key); val part = File(to.path + "." + System.nanoTime())
+            part.writeText(Safe.lock(k.etag + "\n" + k.text)); part.renameTo(to)
+            if (writes++ % 25 == 0) shelf().listFiles()?.sortedByDescending { it.lastModified() }?.drop(150)?.forEach { it.delete() }
+        }
+    }
 
     private inline fun <T> HttpURLConnection.use(f: (HttpURLConnection) -> T): T = try { f(this) } finally { disconnect() }
     private fun problem(cn: HttpURLConnection): GitError {
@@ -87,12 +108,12 @@ object GitHub {
     /** A text file such as a readme the way GitHub itself draws it. */
     suspend fun html(path: String): String = fetch(path, "html $path", "application/vnd.github.html")
     private suspend fun fetch(path: String, key: String, form: String): String = withContext(Dispatchers.IO) {
-        val t = token(); val old = synchronized(kept) { kept[key] }
+        val t = token(); val old = last(key)
         open("GET", path, null, t, old?.etag.orEmpty(), form).use { cn ->
             if (cn.responseCode == 304 && old != null) return@use old.text
             val s = String(cn.inputStream.readBytes())
             // the account may have changed meanwhile: its answers do not belong to the other one
-            if (s.length < 2_000_000 && me?.token == t) synchronized(kept) { kept[key] = Kept(cn.getHeaderField("ETag").orEmpty(), s) }
+            if (s.length < 2_000_000 && me?.token == t) { val k = Kept(cn.getHeaderField("ETag").orEmpty(), s); synchronized(kept) { kept[key] = k }; store(key, k) }
             s
         }
     }
