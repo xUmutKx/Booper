@@ -42,12 +42,13 @@ enum class Network(
     CLAUDE("claude", "Claude", "https://api.anthropic.com/v1/messages", 0xFFD97757, Kind.AI, "C"),
     GEMINI("gemini", "Gemini", "https://generativelanguage.googleapis.com/v1beta/models/", 0xFF4285F4, Kind.AI, "G"),
     ANTIGRAVITY("antigravity", "Antigravity", "https://generativelanguage.googleapis.com/v1beta/interactions", 0xFF3186FF, Kind.AI, "AG"),
-    JULES("jules", "Jules", "https://jules.googleapis.com/v1alpha/", 0xFF715CD7, Kind.AI, "J");
+    JULES("jules", "Jules", "https://jules.googleapis.com/v1alpha/", 0xFF715CD7, Kind.AI, "J"),
+    OPENCODE("opencode", "OpenCode", "https://opencode.ai/inference", 0xFF8A8A8A, Kind.AI, "OC");
 
     val native get() = kind == Kind.NATIVE
     /** Max characters per text message; longer texts go out as several messages. */
     val textLimit get() = when (this) { WHATSAPP -> 60000; TELEGRAM -> 4096; INSTAGRAM -> 1000; TIKTOK -> 6000; TWITTER -> 10000; DISCORD -> 2000; else -> 20000 }
-    val defaultModel get() = when (this) { CHATGPT -> "gpt-5-mini"; CLAUDE -> "claude-sonnet-5-5"; GEMINI -> "gemini-2.5-flash"; ANTIGRAVITY -> "antigravity-preview-09-2026"; else -> "" }
+    val defaultModel get() = when (this) { CHATGPT -> "gpt-5-mini"; CLAUDE -> "claude-sonnet-5-5"; GEMINI -> "gemini-2.5-flash"; ANTIGRAVITY -> "antigravity-preview-09-2026"; OPENCODE -> "glm-5.3"; else -> "" }
 
     companion object { fun of(id: String) = entries.firstOrNull { it.id == id } ?: WHATSAPP }
 }
@@ -216,6 +217,7 @@ val Network.glyph: Int get() = when (this) {
     Network.GEMINI_WEB, Network.GEMINI -> app.booper.R.drawable.ic_net_gemini
     Network.ANTIGRAVITY -> app.booper.R.drawable.ic_net_antigravity
     Network.JULES -> app.booper.R.drawable.ic_net_jules
+    Network.OPENCODE -> app.booper.R.drawable.ic_net_opencode
 }
 
 /** Full network tile (black squircle with a white line logo); 0 = none. */
@@ -237,6 +239,7 @@ val Network.tile: Int get() = when (this) {
     Network.GEMINI_WEB -> app.booper.R.drawable.net_gemini
     Network.ANTIGRAVITY -> app.booper.R.drawable.net_antigravity
     Network.JULES -> app.booper.R.drawable.net_jules
+    Network.OPENCODE -> app.booper.R.drawable.net_opencode
     Network.CHATGPT -> app.booper.R.drawable.net_chatgpt
     Network.CLAUDE -> app.booper.R.drawable.net_claude
     Network.GEMINI -> app.booper.R.drawable.net_gemini

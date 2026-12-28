@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Edit
@@ -95,7 +96,8 @@ fun AiInfoScreen(key: String) {
             } } }
         item { Header(L("Behaviour")) }
         item { MenuRow(Icons.Outlined.Description, L("Instructions"), s.rules.ifBlank { L("How it should answer in this chat") }.take(120)) { dlg = "rules" } }
-        if (acc.network != Network.CHATGPT) item { SwitchRow(Icons.Outlined.Language, L("Web search"), L("The provider may charge extra for searches"), s.web) { on -> Ai.edit(key) { it.copy(web = on) } } }
+        if (acc.network == Network.OPENCODE) item { MenuRow(Icons.Outlined.Code, L("GitHub repository"), app.booper.engine.OpenCode.repo(key).ifBlank { L("Choose one and it can read it and write to a branch of its own") }) { dlg = "repo" } }
+        else if (acc.network != Network.CHATGPT) item { SwitchRow(Icons.Outlined.Language, L("Web search"), L("The provider may charge extra for searches"), s.web) { on -> Ai.edit(key) { it.copy(web = on) } } }
         item { Header(L("Conversation")) }
         item { MenuRow(Icons.Outlined.Edit, L("Rename")) { dlg = "name" } }
         item { SwitchRow(Icons.Outlined.NotificationsOff, L("Mute"), null, m.muted) { on -> Store.editMeta(key) { it.copy(muted = on) } } }
@@ -108,6 +110,15 @@ fun AiInfoScreen(key: String) {
         "rules", "name" -> { val name = dlg == "name"; var t by remember { mutableStateOf(if (name) c?.title.orEmpty() else s.rules) }
             AlertDialog({ dlg = "" }, containerColor = Color.Black, title = { Text(if (name) L("Rename") else L("Instructions")) }, text = { OutlinedTextField(t, { t = it }, Modifier.fillMaxWidth(), singleLine = name, minLines = if (name) 1 else 5, maxLines = if (name) 1 else 12) },
                 confirmButton = { TextButton({ if (name) { if (t.isNotBlank()) Store.setChatField(key) { it.copy(title = t.trim()) } } else Ai.edit(key) { it.copy(rules = t.trim()) }; dlg = "" }) { Text(L("Save")) } }, dismissButton = { TextButton({ dlg = "" }) { Text(L("Cancel")) } }) }
+        "repo" -> { var repos by remember { mutableStateOf<List<String>?>(null) }; var why by remember { mutableStateOf("") }; var find by remember { mutableStateOf("") }
+            LaunchedEffect(Unit) { if (app.booper.engine.GitHub.on) try { val a = org.json.JSONArray(app.booper.engine.GitHub.get("user/repos?sort=pushed&per_page=100")); repos = (0 until a.length()).map { a.getJSONObject(it).getString("full_name") } } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { why = e.message ?: "GitHub" } }
+            AlertDialog({ dlg = "" }, containerColor = Color.Black, title = { Text(L("GitHub repository")) }, text = { Column {
+                if (!app.booper.engine.GitHub.on) Text(L("Sign in to GitHub first: Social, GitHub"), color = Soft)
+                else { OutlinedTextField(find, { find = it }, Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text(L("Search")) })
+                    if (repos == null) Text(why.ifBlank { L("Loading…") }, Modifier.padding(12.dp), color = Soft)
+                    androidx.compose.foundation.lazy.LazyColumn { items((listOf("") + repos.orEmpty()).filter { find.isBlank() || it.contains(find.trim(), true) }) { r ->
+                        Text(r.ifBlank { L("No repository") }, Modifier.fillMaxWidth().clickable { app.booper.engine.OpenCode.setRepo(key, r); dlg = "" }.padding(vertical = 12.dp), color = if (r == app.booper.engine.OpenCode.repo(key)) Color.White else Soft, fontSize = 15.sp) } } }
+            } }, confirmButton = { TextButton({ dlg = "" }) { Text(L("Cancel")) } }) }
         "del" -> AlertDialog({ dlg = "" }, containerColor = Color.Black, title = { Text(L("Delete this conversation?")) }, confirmButton = { TextButton({ dlg = ""; Store.removeChat(key); Nav.home(); Toast.makeText(ctx, L("Deleted"), Toast.LENGTH_SHORT).show() }) { Text(L("Delete"), color = Color(0xFFFF5C6E)) } }, dismissButton = { TextButton({ dlg = "" }) { Text(L("Cancel")) } })
     }
 }

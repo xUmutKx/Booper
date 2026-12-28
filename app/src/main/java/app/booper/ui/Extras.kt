@@ -277,7 +277,7 @@ fun RandomDialog(names: List<String>, close: () -> Unit) {
 // ---------- asking an assistant
 
 /** The assistants that can be asked: accounts with an API key, and ChatGPT or Gemini signed in on their pages. */
-fun askable(): List<Account> = Store.accounts.value.filter { it.loggedIn && it.enabled && (it.network.kind == Kind.AI && it.network.id in setOf("claude", "chatgpt", "gemini") || PageAi.has(it.network)) }
+fun askable(): List<Account> = Store.accounts.value.filter { it.loggedIn && it.enabled && (it.network.kind == Kind.AI && it.network.id in setOf("claude", "chatgpt", "gemini", "opencode") || PageAi.has(it.network)) }
 
 fun askedOne(): Account? = askable().let { l -> l.firstOrNull { it.id == Extra.text("askWith") } ?: l.firstOrNull { PageAi.has(it.network) } ?: l.firstOrNull() }
 

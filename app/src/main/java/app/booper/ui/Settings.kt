@@ -666,13 +666,22 @@ private fun AiSetup(accId: String) {
     var key by remember { mutableStateOf(acc.key) }
     var model by remember { mutableStateOf(acc.model.ifBlank { acc.network.defaultModel }) }
     val ctx = LocalContext.current
-    val keyUrl = when (acc.network) { Network.CHATGPT -> "https://platform.openai.com/api-keys"; Network.CLAUDE -> "https://console.anthropic.com/settings/keys"; Network.JULES -> "https://jules.google.com/settings/api"; else -> "https://aistudio.google.com/apikey" }
+    val keyUrl = when (acc.network) { Network.CHATGPT -> "https://platform.openai.com/api-keys"; Network.CLAUDE -> "https://console.anthropic.com/settings/keys"; Network.JULES -> "https://jules.google.com/settings/api"; Network.OPENCODE -> "https://opencode.ai/console"; else -> "https://aistudio.google.com/apikey" }
     SubPage(acc.network.title) {
         item { Row(Modifier.padding(24.dp), verticalAlignment = Alignment.CenterVertically) { NetTile(acc.network, 56.dp); Spacer(Modifier.width(16.dp)); Text(acc.name, fontSize = 22.sp) } }
         item { Hint(L("Messages go from your phone straight to the provider with your own key. The key is stored only on this device.")) }
         item { TextButton({ ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(keyUrl))) }, Modifier.padding(horizontal = 16.dp)) { Text(L("Get an API key")) } }
         item { Field(key, "API key", secret = true) { key = it } }
         item { Field(model, L("Model")) { model = it } }
+        if (acc.network == Network.OPENCODE) {
+            item { SwitchRow(Icons.Outlined.Check, L("Go subscription"), L("On: the key belongs to OpenCode Go. Off: pay as you go"), app.booper.engine.OpenCode.go(accId)) { app.booper.engine.OpenCode.setGo(accId, it) } }
+            item { Hint(L("Choose a GitHub repository in the chat's info and it can read it, write to a branch of its own and open pull requests. Its free models only work in OpenCode's own program.")) }
+            item { Header(L("OpenCode on your computer")) }
+            item { var link by remember { mutableStateOf(app.booper.data.Extra.text("oc_site_$accId")) }
+                Hint(L("Run \"opencode pair --remote\" on the computer and put the link here; its own page opens in Booper."))
+                Field(link, L("Link")) { link = it }
+                TextButton({ val u = Uri.parse(link.trim()); if (u.scheme == "https" && !u.host.isNullOrBlank()) { app.booper.data.Extra.put("oc_site_$accId", "https://" + u.authority + "/"); Nav.push(Screen.Link(link.trim(), accId)) } else Toast.makeText(ctx, L("The link has to begin with https://"), Toast.LENGTH_LONG).show() }, Modifier.padding(horizontal = 16.dp)) { Text(L("Open")) } }
+        }
         item {
             Button({
                 Store.updateAccount(acc.copy(key = key.trim(), model = model.trim(), loggedIn = key.isNotBlank()))
@@ -841,6 +850,11 @@ fun AppearanceScreen() {
                 Text(L("Bubble animation"))
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(L("Off"), L("Shine"), L("Rainbow edge"), L("Breathing edge")).forEachIndexed { i, n -> androidx.compose.material3.FilterChip(s.bubbleMotion == i, { set { it.copy(bubbleMotion = i) } }, { Text(n) }) }
+                }
+                Text(L("Pinned messages"))
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val look = app.booper.data.Extra.text("pin_look")
+                    pinLooks().forEach { (k, n) -> androidx.compose.material3.FilterChip(look == k, { app.booper.data.Extra.put("pin_look", k) }, { Text(n) }) }
                 }
                 Text(L("Bubble opacity") + ": " + (s.bubbleAlpha * 100).toInt() + "%")
                 BSlider(s.bubbleAlpha, { v -> set { it.copy(bubbleAlpha = v) } }, 0.15f..1f)

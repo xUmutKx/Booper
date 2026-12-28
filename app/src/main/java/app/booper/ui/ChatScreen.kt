@@ -426,13 +426,23 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     // a message that is only a heart, a flame or the like, sent or just come in, fills the screen for a moment
     var greeted by remember(key) { mutableStateOf(msgs.lastOrNull()?.id) }
     var burstAt by remember(key) { mutableStateOf(0L) }
+    // one that came while nobody looked plays when the chat is opened: once
+    LaunchedEffect(key, msgs.isEmpty()) {
+        val last = msgs.lastOrNull() ?: return@LaunchedEffect; if (quick) return@LaunchedEffect
+        val seen = app.booper.data.Extra.long("burst_$key")
+        val m0 = msgs.takeLast(30).lastOrNull { !it.out && it.media.isEmpty() && it.ts > seen && System.currentTimeMillis() - it.ts < 3 * 86_400_000L && burstOf(it.text) != null } ?: return@LaunchedEffect
+        // the first time only what still counts as new is played, or old ones would come again after the update
+        app.booper.data.Extra.put("burst_$key", last.ts.coerceAtLeast(m0.ts))
+        if (seen == 0L && System.currentTimeMillis() - m0.ts > 86_400_000L) return@LaunchedEffect
+        kotlinx.coroutines.delay(450); burstAt = System.currentTimeMillis(); burst = burstOf(m0.text)
+    }
     LaunchedEffect(key, msgs.lastOrNull()?.id) {
         val n = msgs.lastOrNull() ?: return@LaunchedEffect
         val first = greeted == null; if (n.id == greeted) return@LaunchedEffect
         greeted = n.id
         // the id changes once more when the network has taken it
         if (first || quick || n.media.isNotEmpty() || (n.ts > 0 && System.currentTimeMillis() - n.ts > 60_000) || System.currentTimeMillis() - burstAt < 6000) return@LaunchedEffect
-        burstOf(n.text)?.let { burstAt = System.currentTimeMillis(); burst = it }
+        burstOf(n.text)?.let { burstAt = System.currentTimeMillis(); burst = it; app.booper.data.Extra.put("burst_$key", n.ts) }
     }
     var emojis by remember { mutableStateOf(false) }
     var schedule by remember { mutableStateOf(false) }
@@ -882,7 +892,11 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
             if (pins.isNotEmpty()) {
                 val (pk, id) = pins[pins.size - 1 - (pinAt % pins.size)]
                 val m0 = msgs.firstOrNull { it.id == id }
-                Row(Modifier.fillMaxWidth().background(Color(0xFF101012)).clickable { if (m0 != null) seek = m0; pinAt++ }.padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                val look = app.booper.data.Extra.text("pin_look"); var pick by remember { mutableStateOf(false) }
+                androidx.compose.material3.DropdownMenu(pick, { pick = false }, containerColor = Color.Black, border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF333333))) { pinLooks().forEach { (k, n) ->
+                    androidx.compose.material3.DropdownMenuItem({ Text((if (k == look) "✓ " else "") + n) }, { pick = false; app.booper.data.Extra.put("pin_look", k) }) } }
+                Row((if (look.isEmpty()) Modifier.fillMaxWidth().background(Color(0xFF101012)) else Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 3.dp).clip(RoundedCornerShape(16.dp)).background(Color.Black).bubbleFx(pinSettings(look, s), RoundedCornerShape(16.dp)).border(0.8.dp, Color(0xFF2C2C2E), RoundedCornerShape(16.dp)))
+                    .combinedClickable(onLongClick = { pick = true }) { if (m0 != null) seek = m0; pinAt++ }.padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Outlined.PushPin, null, Modifier.size(16.dp)); Spacer(Modifier.width(8.dp))
                     Text(m0?.text?.ifBlank { L("Attachment") } ?: L("Pinned message"), Modifier.weight(1f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Color.White)
                     if (pins.size > 1) Text("${pinAt % pins.size + 1}/${pins.size}", Modifier.padding(horizontal = 8.dp), fontSize = 11.sp, color = Color.Gray)
@@ -1457,15 +1471,18 @@ internal fun marked(a: androidx.compose.ui.text.AnnotatedString): androidx.compo
 }
 
 @Composable
-private fun Bubble(msg: Message, m: ChatMeta, s: Settings, grouped: Boolean, lastOfRun: Boolean, group: Boolean, bookmarked: Boolean, quick: Boolean, mv: Int,
+private fun Bubble(msg: Message, m: ChatMeta, s0: Settings, grouped: Boolean, lastOfRun: Boolean, group: Boolean, bookmarked: Boolean, quick: Boolean, mv: Int,
                    onLong: () -> Unit, onReply: () -> Unit, net: Network? = null, chatKey: String = LocalChat.current.ifEmpty { Ui.chatKey }, onQuote: () -> Unit = {}) {
     val hap = LocalHapticFeedback.current
-    val solid = if (msg.out) (if (m.bubbleColor != 0L) m.bubbleColor else if (s.nativeColors && net != null) nativeBubble(net) else s.bubbleOut).color() else (if (m.bubbleIn != 0L) m.bubbleIn else s.bubbleIn).color()
+    // a pinned one may look different from the rest
+    val pinLook = if (msg.id in app.booper.data.Extra.pins(chatKey)) app.booper.data.Extra.text("pin_look") else ""
+    val s = pinSettings(pinLook, s0)
+    val solid = if (pinLook == "black") Color.Black else if (msg.out) (if (m.bubbleColor != 0L) m.bubbleColor else if (s.nativeColors && net != null) nativeBubble(net) else s.bubbleOut).color() else (if (m.bubbleIn != 0L) m.bubbleIn else s.bubbleIn).color()
     val glass = app.booper.data.Extra.flag("glass")
-    val bg = solid.copy(alpha = if (glass) 0f else s.bubbleAlpha.coerceIn(0.1f, 1f))
+    val bg = solid.copy(alpha = if (pinLook == "black") 1f else if (glass) 0f else s.bubbleAlpha.coerceIn(0.1f, 1f))
     // a bubble that is seen through has its writing picked against what shows behind it
     val behind = bg.compositeOver(if (m.wall != 0L) m.wall.color() else if (s.chatWallpaper != 0L) s.chatWallpaper.color() else MaterialTheme.colorScheme.background)
-    val fg = (if (msg.out) s.bubbleOutText else s.bubbleInText).color().let { if ((if (msg.out) m.bubbleColor else m.bubbleIn) != 0L) readable(it, behind) else if (glass || s.bubbleAlpha < 0.7f) readable(it, behind) else it }
+    val fg = if (pinLook == "black") Color.White else (if (msg.out) s.bubbleOutText else s.bubbleInText).color().let { if ((if (msg.out) m.bubbleColor else m.bubbleIn) != 0L) readable(it, behind) else if (glass || s.bubbleAlpha < 0.7f) readable(it, behind) else it }
     val shape = bubbleShape(msg.out, s.bubbleRadius, s.bubbleTails, grouped)
     val obscure = s.obscureAll || m.obscure
     var reveal by remember { mutableStateOf(false) }

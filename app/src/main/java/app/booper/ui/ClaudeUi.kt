@@ -382,10 +382,23 @@ private fun RowMenu(app: ClaudeApp, r: ClaudeRow, start: String = "", done: () -
 }
 
 @Composable
-private fun Meter(name: String, percent: Int, sub: String, hot: Boolean) = Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp).clip(RoundedCornerShape(18.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(18.dp)).padding(16.dp)) {
+private fun Meter(name: String, percent: Int, sub: String, hot: Boolean, tail: (@Composable () -> Unit)? = null) = Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp).clip(RoundedCornerShape(18.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(18.dp)).padding(16.dp)) {
     Row { Text(name, Modifier.weight(1f), fontSize = 16.sp); Text("%$percent", color = Dim, fontSize = 15.sp) }
     Box(Modifier.padding(vertical = 10.dp).fillMaxWidth().height(7.dp).clip(CircleShape).background(Color(0xFF1E1E1E))) { Box(Modifier.fillMaxWidth((percent / 100f).coerceIn(0f, 1f)).fillMaxHeight().clip(CircleShape).background(if (percent >= 95) Minus else if (hot || percent >= 75) Warn else Blue)) }
-    if (sub.isNotBlank()) Text(sub, color = Dim, fontSize = 13.sp)
+    if (sub.isNotBlank() || tail != null) Row(verticalAlignment = Alignment.CenterVertically) { Text(sub, Modifier.weight(1f), color = Dim, fontSize = 13.sp); tail?.invoke() }
+}
+
+/** What the context is counted against: one short word that opens the list. */
+@Composable
+private fun RoomPick(talk: ClaudeTalk) {
+    val own = Extra.text("ctx_own").toLongOrNull() ?: 0L; var open by remember { mutableStateOf(false) }
+    fun name(n: Long) = if (n == 0L) L("Automatic") else if (n >= 1_000_000) "1M" else "${n / 1000}k"
+    Box {
+        Row(Modifier.clip(CircleShape).clickable { open = true }.padding(start = 10.dp, end = 4.dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) { Text(name(own), color = Color.White, fontSize = 13.sp); Icon(Icons.Outlined.ExpandMore, null, Modifier.size(17.dp), tint = Dim) }
+        androidx.compose.material3.DropdownMenu(open, { open = false }, containerColor = Color.Black, border = androidx.compose.foundation.BorderStroke(1.dp, Line)) {
+            listOf(0L, 200_000L, 300_000L, 400_000L, 500_000L, 1_000_000L).forEach { n -> androidx.compose.material3.DropdownMenuItem({ Text((if (n == own) "✓ " else "") + name(n), color = Color.White) }, { open = false; talk.count(n) }) }
+        }
+    }
 }
 
 @Composable
@@ -410,15 +423,7 @@ private fun UsageSheet(app: ClaudeApp, talk: ClaudeTalk?, duet: ClaudeRow? = nul
 }
 @Composable
 private fun UsageBody(app: ClaudeApp, talk: ClaudeTalk?, duet: Boolean = false) {
-    if (talk != null && talk.room > 0) { Small("   " + L("Context")); Meter(L("Context window"), (talk.used * 100 / talk.room).toInt(), "${short(talk.used)} / ${short(talk.room)} token" + (if (talk.whole > talk.room) " · " + L("summarized there; the model could take %s").format(short(talk.whole)) else ""), talk.used * 100 / talk.room > 75) }
-    if (talk != null && talk.kind == "code") {
-        val own = Extra.text("ctx_own").toLongOrNull() ?: 0L
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(0L to L("Automatic"), 200_000L to "200k", 300_000L to "300k", 400_000L to "400k", 500_000L to "500k", 1_000_000L to "1M").forEach { (n, name) ->
-                Text(name, Modifier.clip(CircleShape).background(if (own == n) Color.White else Card).border(1.dp, Line, CircleShape).clickable { talk.count(n) }.padding(horizontal = 14.dp, vertical = 8.dp), color = if (own == n) Color.Black else Color.White, fontSize = 14.sp) }
-        }
-        Text(L("What Booper counts against; where Claude summarizes stays its own choice"), Modifier.padding(horizontal = 24.dp, vertical = 2.dp), color = Dim, fontSize = 12.sp)
-    }
+    if (talk != null && talk.room > 0) { Small("   " + L("Context")); Meter(L("Context window"), (talk.used * 100 / talk.room).toInt(), "${short(talk.used)} / ${short(talk.room)} token" + (if (talk.whole > talk.room) " · " + L("summarized there; the model could take %s").format(short(talk.whole)) else ""), talk.used * 100 / talk.room > 75) { if (talk.kind == "code") RoomPick(talk) } }
     if (talk != null && talk.kind == "code" && talk.room <= 0) { Small("   " + L("Context")); Row(Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 8.dp)) { Text(L("Context window"), Modifier.weight(1f)); Text(if (talk.used > 0) short(talk.used) + " token" else "—", color = Dim) } }
     Small("   " + L("Plan usage"))
     if (app.limits.isEmpty()) Text(if (app.busy) L("Loading…") else app.problem.ifBlank { L("Nothing here yet") }, Modifier.padding(horizontal = 24.dp, vertical = 10.dp), color = Dim)

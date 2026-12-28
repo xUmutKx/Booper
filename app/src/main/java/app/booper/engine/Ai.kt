@@ -55,6 +55,7 @@ object Ai {
     fun models(a: Account): List<Model> {
         val l = when (a.network) {
             Network.ANTIGRAVITY -> listOf(Model(GoogleAgents.ANTIGRAVITY, "Antigravity"))
+            Network.OPENCODE -> OpenCode.models(a)
             // for Jules the "model" is the repository it works on
             Network.JULES -> listOf(Model("none", L("No repository"))) + GoogleAgents.repos(a).map { Model(it.first, it.second) }
             Network.CLAUDE -> get("https://api.anthropic.com/v1/models?limit=100", heads(a)).optJSONArray("data").objects().map { m ->
@@ -86,7 +87,7 @@ object Ai {
         val history = Store.messages.value[key].orEmpty().filter { it.text.isNotBlank() && !it.text.startsWith("⚠️") }.takeLast(60)
         Store.setStatus(acc.id, L("Typing…"))
         writing.value = writing.value + key
-        if (acc.network == Network.ANTIGRAVITY || acc.network == Network.JULES) working.add(key)
+        if (acc.network == Network.ANTIGRAVITY || acc.network == Network.JULES || acc.network == Network.OPENCODE) working.add(key)
         io.launch {
             // the answer grows on the screen while it is written
             val m = msg(false, "…"); Store.mergeMessages(key, listOf(m))
@@ -158,6 +159,7 @@ object Ai {
                 }
             }
             Network.ANTIGRAVITY -> GoogleAgents.antigravity(a, key, h.lastOrNull()?.second.orEmpty(), s.rules, { running.containsKey(key) || key in working }, add)
+            Network.OPENCODE -> OpenCode.talk(a, key, model, s.rules, h, { key in working }, add).let { used = it.first; made = it.second }
             Network.JULES -> GoogleAgents.jules(a, key, model, h.lastOrNull()?.second.orEmpty(), { key in working }, add)
             else -> error("not an AI network")
         }
@@ -170,7 +172,7 @@ object Ai {
     }
 
     /** Posts and hands over every "data:" line of the answer as it comes. */
-    private fun lines(key: String, url: String, body: JSONObject, headers: Map<String, String>, each: (JSONObject) -> Unit) {
+    internal fun lines(key: String, url: String, body: JSONObject, headers: Map<String, String>, each: (JSONObject) -> Unit) {
         val c = URL(url).openConnection() as HttpURLConnection
         c.requestMethod = "POST"; c.doOutput = true; c.connectTimeout = 20_000; c.readTimeout = 300_000
         c.setRequestProperty("Content-Type", "application/json"); headers.forEach { (k, v) -> c.setRequestProperty(k, v) }
@@ -179,7 +181,7 @@ object Ai {
         if (c.responseCode !in 200..299) { answer(c); return }
         c.inputStream.bufferedReader().useLines { l -> l.forEach { x -> if (x.startsWith("data:")) { val d = x.drop(5).trim(); if (d.startsWith("{")) each(JSONObject(d)) } } }
     }
-    private fun get(url: String, headers: Map<String, String>): JSONObject {
+    internal fun get(url: String, headers: Map<String, String>): JSONObject {
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 20_000; c.readTimeout = 30_000; headers.forEach { (k, v) -> c.setRequestProperty(k, v) }
         return answer(c)

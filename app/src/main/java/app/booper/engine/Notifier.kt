@@ -428,7 +428,7 @@ object Notifier {
         // Chat photo when there is one, otherwise an AMOLED circle with the first letter.
         val photo = avatarBitmap(Engine.avatarOverride(c.key) ?: c.avatar ?: Store.chat(c.key)?.avatar)
         // an assistant without a picture shows its own mark
-        val ai = photo == null && acc.network in setOf(Network.CLAUDE, Network.CLAUDE_WEB, Network.CHATGPT, Network.CHATGPT_WEB, Network.GEMINI, Network.GEMINI_WEB, Network.ANTIGRAVITY, Network.JULES)
+        val ai = photo == null && acc.network in setOf(Network.CLAUDE, Network.CLAUDE_WEB, Network.CHATGPT, Network.CHATGPT_WEB, Network.GEMINI, Network.GEMINI_WEB, Network.ANTIGRAVITY, Network.JULES, Network.OPENCODE)
         val avatar = photo ?: if (ai) markBitmap(acc.network.glyph) else initialsBitmap(chatTitle)
         val canBubble = Build.VERSION.SDK_INT >= 30 && ((s.bubbles && m.bubble != 2 && !s.customNotif) || m.bubble == 1)
         val custom = s.customNotif && !canBubble

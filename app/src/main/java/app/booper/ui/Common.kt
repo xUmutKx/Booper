@@ -550,7 +550,7 @@ internal fun sparing(c: android.content.Context): Boolean {
     return p.isPowerSaveMode || android.os.Build.VERSION.SDK_INT >= 29 && p.currentThermalStatus >= android.os.PowerManager.THERMAL_STATUS_MODERATE
 }
 
-private val bursting = listOf("❤️‍🔥", "❤️", "❤", "💖", "💗", "💓", "💕", "💞", "💘", "💙", "💚", "💛", "🧡", "💜", "🖤", "🤍", "😍", "🥰", "😘", "🔥", "🎉", "🥳", "😂", "🤣", "👏", "✨", "🎂", "🌹")
+private val bursting = listOf("❤️‍🔥", "❤️", "❤", "💖", "💗", "💓", "💕", "💞", "💘", "💙", "💚", "💛", "🧡", "💜", "🖤", "🤍", "😍", "🥰", "😘", "🔥", "🎉", "🥳", "😂", "🤣", "👏", "✨", "🎂", "🌹", "🎈", "🎊", "🎁", "💐", "🌸", "⭐", "🌟", "😭", "😱", "👻", "🎆", "🎇")
 /** The emoji that fills the screen when [t] is made only of such ones. */
 fun burstOf(t: String): String? {
     var left = t.filterNot { it.isWhitespace() }; if (left.isEmpty() || left.length > 24) return null
@@ -563,9 +563,20 @@ fun burstOf(t: String): String? {
 @androidx.compose.runtime.Composable
 fun EmojiBurst(emoji: String, onDone: () -> Unit) {
     val prog = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(0f) }
-    androidx.compose.runtime.LaunchedEffect(emoji) { prog.animateTo(1f, androidx.compose.animation.core.tween(1400, easing = androidx.compose.animation.core.FastOutSlowInEasing)); onDone() }
+    val balloon = emoji == "🎈"
+    androidx.compose.runtime.LaunchedEffect(emoji) { prog.animateTo(1f, androidx.compose.animation.core.tween(if (balloon) 3600 else 1400, easing = androidx.compose.animation.core.FastOutSlowInEasing)); onDone() }
     val big = if (emoji == "🔥") 22 else 18
-    androidx.compose.ui.window.Popup(alignment = androidx.compose.ui.Alignment.BottomCenter) {
+    if (balloon) androidx.compose.ui.window.Popup(alignment = androidx.compose.ui.Alignment.BottomCenter, properties = androidx.compose.ui.window.PopupProperties(flags = android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or android.view.WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)) {
+        // balloons fly slowly over the whole screen and sway on the way; what lies below can still be touched
+        val high = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp
+        androidx.compose.foundation.layout.BoxWithConstraints(androidx.compose.ui.Modifier.fillMaxSize()) { val wide = maxWidth
+            repeat(16) { i ->
+                androidx.compose.material3.Text(emoji, fontSize = (38 + (i * 29) % 44).sp, modifier = androidx.compose.ui.Modifier.align(androidx.compose.ui.Alignment.BottomStart).graphicsLayer {
+                    val late = (i * 7 % 16) / 40f; val p = ((prog.value - late) / 0.6f).coerceIn(0f, 1f)
+                    translationX = ((i * 61) % 100) / 100f * (wide - 60.dp).toPx() + kotlin.math.sin(p * 9f + i) * 16.dp.toPx(); translationY = 90.dp.toPx() - p * (high + 260).dp.toPx(); rotationZ = kotlin.math.sin(p * 8f + i) * 9f })
+            }
+        }
+    } else androidx.compose.ui.window.Popup(alignment = androidx.compose.ui.Alignment.BottomCenter) {
         androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.size(320.dp, 520.dp)) {
             // a heart also beats twice, large, before it goes
             if (emoji.first() == '❤' || emoji in setOf("💖", "💗", "💓", "💕", "💞", "💘", "💙", "💚", "💛", "🧡", "💜", "🖤", "🤍", "😍", "🥰"))

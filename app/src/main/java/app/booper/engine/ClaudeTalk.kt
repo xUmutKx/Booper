@@ -151,12 +151,14 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
     private fun fits(max: Long) {
         whole = max
         val own = Extra.text("ctx_own").toLongOrNull() ?: 0L
-        if (own > 0) { room = if (max > 0) minOf(own, max) else own; return }
+        if (own > 0) { room = own; return }
         // a full number is easier to read than the exact place: 366k is shown as 400k
-        val at = Extra.text("ctx_" + model.substringBefore('[')).toLongOrNull()?.let { (it + 99_999) / 100_000 * 100_000 } ?: if (max >= 900_000) 400_000L else max
+        val at = Extra.text("ctx_" + model.substringBefore('[')).toLongOrNull()?.let { (it + 99_999) / 100_000 * 100_000 } ?: if (max >= 900_000) 400_000L else full(max)
         // already beyond that: this one is set to go on
-        room = if (max <= 0) max else if (at in 1 until max && used <= at + at / 20) at else max
+        room = if (max <= 0) max else if (at in 1 until max && used <= at + at / 20) at else full(max)
     }
+    /** The server itself may tell 376.6k: the same full number there. */
+    private fun full(n: Long) = if (n in 210_000L..899_999L) (n + 99_999) / 100_000 * 100_000 else n
     private fun summarizedAt(n: Long) { if (n >= 100_000) { Extra.put("ctx_" + model.substringBefore('['), n.toString()); if (whole > 0) fits(whole) } }
     /** The size of the context the person wants to see counted; 0: as the session tells. */
     fun count(n: Long) { Extra.put("ctx_own", if (n > 0) n.toString() else ""); fits(whole) }

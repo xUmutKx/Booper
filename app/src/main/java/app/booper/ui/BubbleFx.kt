@@ -21,6 +21,11 @@ import kotlin.math.cos
 
 private fun white(a: Float) = Color.White.copy(alpha = a)
 
+/** How pinned messages and their bar may look; kept as "pin_look". */
+internal fun pinLooks() = listOf("" to L("Normal"), "black" to L("AMOLED black"), "rainbow" to L("Rainbow edge"), "shine" to L("Shine"), "breath" to L("Breathing edge"))
+internal fun pinSettings(look: String, s: Settings) = when (look) { "" -> s; "black" -> s.copy(bubbleLook = 0, bubbleMotion = 0, bubbleBorder = true)
+    else -> s.copy(bubbleMotion = when (look) { "rainbow" -> 2; "shine" -> 1; else -> 3 }) }
+
 /** What a message bubble wears over its colour: [Settings.bubbleLook] stays still, [Settings.bubbleMotion] moves. */
 @Composable
 internal fun Modifier.bubbleFx(s: Settings, shape: Shape): Modifier {
