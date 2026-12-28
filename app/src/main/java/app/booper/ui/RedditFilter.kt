@@ -37,7 +37,7 @@ import org.json.JSONObject
 
 /** Leaves out NSFW posts of Reddit and Lemmy by the words of their title, flair and community, or by who wrote them. Other posts are touched only by the switch for topics. */
 object RedditFilter {
-    data class Rules(val on: Boolean, val redgifs: Boolean, val lists: Map<String, List<String>>, /** The gay and trans topics are left out of all posts, not only of the NSFW ones. */ val topics: Boolean = false) {
+    data class Rules(val on: Boolean, val redgifs: Boolean, val lists: Map<String, List<String>>, /** The gay and trans topics are left out of all posts, not only of the NSFW ones. */ val topics: Boolean = true) {
         fun of(kind: String) = lists[kind].orEmpty()
     }
 
@@ -53,7 +53,7 @@ object RedditFilter {
     private fun read(): Rules {
         val o = runCatching { JSONObject(sp().getString("rdFilter", "").orEmpty()) }.getOrNull() ?: return Rules(true, true, mapOf("word" to startWords))
         fun l(k: String) = o.optJSONArray(k)?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
-        return Rules(o.optBoolean("on", true), o.optBoolean("redgifs", true), (kinds.map { it.first } + "queue").associateWith { l(it) }, o.optBoolean("topics", false))
+        return Rules(o.optBoolean("on", true), o.optBoolean("redgifs", true), (kinds.map { it.first } + "queue").associateWith { l(it) }, o.optBoolean("topics", true))
     }
 
     fun save(r: Rules) {
