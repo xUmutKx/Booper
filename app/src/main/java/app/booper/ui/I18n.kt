@@ -988,6 +988,8 @@ private val TR: Map<String, String> = hashMapOf(
     "Everything else" to "Diğer her şey",
     "Nothing counted yet" to "Henüz sayılan bir şey yok",
     "WhatsApp, Telegram, Instagram, Signal and Discord are counted exactly. For networks that are web pages it is an estimate. The list by network begins with this version; Android's own count goes further back." to "WhatsApp, Telegram, Instagram, Signal ve Discord gerçek sayımdır. Web sayfasıyla çalışan ağlarda tahmindir. Ağlara göre liste bu sürümle başlar, Android'in kendi sayımı daha geriye gider.",
+    "API key or Go subscription" to "API anahtarı ya da Go aboneliği",
+    "With an API key" to "API anahtarıyla",
     "Votes" to "Oylar",
     "Votes are anonymous" to "Oylar gizli",
     "Color by sender" to "Gönderene göre renk",

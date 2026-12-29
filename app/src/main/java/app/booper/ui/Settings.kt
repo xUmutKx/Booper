@@ -415,6 +415,8 @@ fun AccountsScreen() {
     if (git) GitAccounts { git = false; add = false }
     if (add) AlertDialog(onDismissRequest = { add = false }, confirmButton = { TextButton({ add = false }) { Text(L("Close")) } }, title = { Text(L("Choose network")) }, text = {
         val open = remember { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
+        var find by remember { mutableStateOf("") }
+        fun hit(name: String) = find.isBlank() || name.contains(find.trim(), true)
         val main = Network.entries.filter { it.kind == Kind.NATIVE || it == Network.TIKTOK }
         @Composable fun NetRow(n: Network) {
             val blocked = n.kind == Kind.WEB && !Engine.multiProfile && accounts.any { it.network == n }
@@ -424,44 +426,68 @@ fun AccountsScreen() {
                 SyncService.start(ctx); Nav.push(Screen.Login(a.id, fresh = true))
             }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 NetTile(n, 26.dp); Spacer(Modifier.width(14.dp))
-                Text(n.title, fontSize = 17.sp, color = if (blocked) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
+                Column {
+                    Text(n.title, fontSize = 17.sp, color = if (blocked) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
+                    if (n.kind == Kind.AI) Text(if (n == Network.OPENCODE) L("API key or Go subscription") else L("With an API key"), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         }
+        @Composable fun SiteRow(mark: Int, name: String, tap: () -> Unit) = Row(Modifier.fillMaxWidth().clickable(onClick = tap).padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(androidx.compose.ui.res.painterResource(mark), null, Modifier.size(26.dp).padding(1.dp), tint = markColor()); Spacer(Modifier.width(14.dp)); Text(name, fontSize = 17.sp, color = MaterialTheme.colorScheme.onSurface)
+        }
+        // read by everyone: its page in Social opens at once
+        fun guest(k: String) {
+            add = false
+            if (k == "lm") Lemmy.shown = true else app.booper.data.Extra.set("page_$k", true)
+            // a page that was locked asks for its lock here too
+            Places.enter("page:$k") {
+                FeedCache.query.value = ""; FeedCache.typed.value = ""; FeedCache.searching.value = false
+                FeedCache.src.value = k; rsp().edit().putString("feedSrc", k).apply(); app.booper.data.Extra.set("hide_$k", false); Nav.home(); Nav.push(Screen.Feed)
+            }
+        }
+        Column {
+        OutlinedTextField(find, { find = it }, Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text(L("Search")) }, leadingIcon = { Icon(Icons.Outlined.Search, null) }, shape = RoundedCornerShape(28.dp))
         LazyColumn {
-            items(main) { n -> NetRow(n) }
-            fun part(k: String, name: String) = item(key = "part$k") {
+            items(main.filter { hit(it.title) }) { n -> NetRow(n) }
+            // a search looks into the closed parts too
+            fun shows(k: String) = find.isNotBlank() || open[k] == true
+            fun part(k: String, name: String) = if (find.isNotBlank()) Unit else item(key = "part$k") {
                 Row(Modifier.fillMaxWidth().clickable { open[k] = open[k] != true }.padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(name, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 15.sp)
                     Icon(if (open[k] == true) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null)
                 }
             }
+            val free = listOf("rs" to "Reddit", "lm" to "Lemmy", "bs" to "Bluesky", "tw" to "X", "tb" to "Tumblr", "px" to "Pixiv", "wk" to "Wikipedia").filter { hit(it.second) }
+            part("free", L("No account needed"))
+            if (shows("free")) items(free, key = { "free" + it.first }) { (k, n) -> SiteRow(if (k == "lm") app.booper.R.drawable.ic_net_lemmy else postMark(k), if (find.isBlank()) n else n + " · " + L("No account needed")) { guest(k) } }
             part("social", L("Social"))
-            if (open["social"] == true) {
-            items(listOf(Network.REDDIT, Network.TWITTER)) { n -> NetRow(n) }
-            items(listOf("bs", "tb", "px")) { k ->
+            if (shows("social")) {
+            items(listOf(Network.REDDIT, Network.TWITTER).filter { hit(it.title) }) { n -> NetRow(n) }
+            items(listOf("bs", "tb", "px").filter { k -> hit(postNets.first { it.first == k }.second) }) { k ->
                 Row(Modifier.fillMaxWidth().clickable { add = false; if (k == "bs") bsky = true else siteLogin(k) }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(androidx.compose.ui.res.painterResource(postMark(k)), null, Modifier.size(26.dp).padding(1.dp), tint = markColor()); Spacer(Modifier.width(14.dp)); Text(postNets.first { it.first == k }.second, fontSize = 17.sp, color = MaterialTheme.colorScheme.onSurface)
                 }
             }
-            item {
+            if (hit("Lemmy")) item {
                 Row(Modifier.fillMaxWidth().clickable { lemmy = true }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(androidx.compose.ui.res.painterResource(app.booper.R.drawable.ic_net_lemmy), null, Modifier.size(26.dp).padding(1.dp), tint = markColor()); Spacer(Modifier.width(14.dp)); Text("Lemmy", fontSize = 17.sp, color = MaterialTheme.colorScheme.onSurface)
                 }
             }
-            item {
+            if (hit("GitHub")) item {
                 Row(Modifier.fillMaxWidth().clickable { git = true }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(androidx.compose.ui.res.painterResource(app.booper.R.drawable.ic_net_github), null, Modifier.size(26.dp).padding(1.dp), tint = markColor()); Spacer(Modifier.width(14.dp)); Text("GitHub", fontSize = 17.sp, color = MaterialTheme.colorScheme.onSurface)
                 }
             }
             }
             part("others", L("Other networks"))
-            if (open["others"] == true) items(Network.entries.filter { it.kind == Kind.WEB && it !in main && it !in aiSites && it != Network.REDDIT && it != Network.TWITTER }) { n -> NetRow(n) }
+            if (shows("others")) items(Network.entries.filter { it.kind == Kind.WEB && it !in main && it !in aiSites && it != Network.REDDIT && it != Network.TWITTER && hit(it.title) }) { n -> NetRow(n) }
             part("ai", L("AI"))
-            if (open["ai"] == true) {
-                items(aiSites) { n -> NetRow(n) }
-                item { Text(kindLabel(Kind.AI), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)) }
-                items(Network.entries.filter { it.kind == Kind.AI }) { n -> NetRow(n) }
+            if (shows("ai")) {
+                items(aiSites.filter { hit(it.title) }) { n -> NetRow(n) }
+                if (find.isBlank()) item { Text(kindLabel(Kind.AI), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)) }
+                items(Network.entries.filter { it.kind == Kind.AI && hit(it.title) }) { n -> NetRow(n) }
             }
+        }
         }
     })
     confirm?.let { id ->

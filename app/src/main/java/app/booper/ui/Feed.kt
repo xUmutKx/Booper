@@ -236,7 +236,7 @@ private suspend fun redditCookie() = withContext(Dispatchers.Main) { runCatching
 private fun unesc(u: String) = u.replace("&amp;", "&")
 
 /** Home feed of the signed-in Reddit web session (newest first), read with the WebView's cookies. */
-private fun rsp() = app.booper.engine.Engine.appContext().getSharedPreferences("booper", 0)
+internal fun rsp() = app.booper.engine.Engine.appContext().getSharedPreferences("booper", 0)
 private var rToken = "" ; private var rTokenUntil = 0L
 
 private fun rp(k: String) = app.booper.engine.Safe.unlock(rsp().getString(k, "").orEmpty())
