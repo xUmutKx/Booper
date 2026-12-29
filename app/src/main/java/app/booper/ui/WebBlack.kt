@@ -5,19 +5,24 @@ import android.webkit.URLUtil
 import android.webkit.WebView
 
 /** A light page is turned around, its pictures turned back, so that white is black; the dark greys of a dark one become black, also of what it draws later. */
-private const val BLACK = "(function(){if(window.__booperBlack||!document.documentElement)return;window.__booperBlack=1;" +
+private const val BLACK = "(function(){if(window.__booperBlack){if(window.__booperCheck)__booperCheck();return}if(!document.documentElement)return;window.__booperBlack=1;" +
     "var cx,seen={};function rgb(c){if(!c||c.indexOf('rgb')===0)return c;if(seen[c])return seen[c];cx=cx||document.createElement('canvas').getContext('2d',{willReadFrequently:true});cx.clearRect(0,0,1,1);cx.fillStyle='#000';cx.fillStyle=c;cx.fillRect(0,0,1,1);var p=cx.getImageData(0,0,1,1).data;return seen[c]='rgba('+p[0]+', '+p[1]+', '+p[2]+', '+(p[3]/255)+')'}" +
     "function lum(c){c=rgb(c);var m=/rgba?\\((\\d+), (\\d+), (\\d+)(?:, ([\\d.]+))?/.exec(c);return m&&(m[4]===undefined||+m[4]>0.1)?(+m[1]*0.3+ +m[2]*0.59+ +m[3]*0.11):-1}" +
     "function turn(){if(window.__booperTurned||!document.body)return;var b=lum(getComputedStyle(document.body).backgroundColor);if(b<0)b=lum(getComputedStyle(document.documentElement).backgroundColor);" +
     "if(b<0)b=lum(getComputedStyle(document.body).color)>140?0:255;if(b<160)return;window.__booperTurned=1;var s=document.createElement('style');" +
     "s.textContent='html{filter:invert(1) hue-rotate(180deg)!important;background:#fff!important}img,video,picture,canvas,iframe,[style*=\"background-image\"]{filter:invert(1) hue-rotate(180deg)!important}picture img{filter:none!important}';" +
     "document.documentElement.appendChild(s)}turn();setTimeout(turn,1200);setTimeout(turn,4000);" +
+    // a check for a person: its white box is turned around too, its pictures keep their colours, or the puzzle could not be told apart. Only looks change.
+    "window.__booperCheck=function(){var d=document;if(!d.getElementById('booperCheck')){var s=d.createElement('style');s.id='booperCheck';var a='iframe[src*=\"recaptcha\"][src*=\"anchor\"],iframe[src*=\"hcaptcha.com\"][src*=\"checkbox\"]',i='invert(1) hue-rotate(180deg)!important';" +
+    "s.textContent='[data-booper-black]{filter:'+i+'}[data-booper-black] :is(img,canvas,video,[style*=\"background-image\"]){filter:'+i+'}'+(window.__booperTurned?a+'{filter:none!important}.captcha_verify_container,[id^=\"captcha-verify-container\"],.captcha-verify-container{background-color:rgba(255,255,255,.9)!important}':a+'{filter:'+i+'}');d.documentElement.appendChild(s)}" +
+    "if(window.__booperTurned)return;[].forEach.call(d.querySelectorAll('.captcha_verify_container,[id^=\"captcha-verify-container\"],.captcha-verify-container'),function(c){if(c.querySelector('[data-booper-black]')||c.closest('[data-booper-black]'))return;" +
+    "var l=[c].concat([].slice.call(c.getElementsByTagName('*'),0,80));for(var k=0;k<l.length;k++){var r=l[k].getBoundingClientRect();if(r.width>=200&&r.height>=150&&!/^(IMG|CANVAS|VIDEO|IFRAME)$/.test(l[k].tagName)&&lum(getComputedStyle(l[k]).backgroundColor)>160){l[k].setAttribute('data-booper-black','');break}}})};" +
     "function f(e){if(window.__booperTurned)return;var m=/rgba?\\((\\d+), (\\d+), (\\d+)(?:, ([\\d.]+))?/.exec(rgb(getComputedStyle(e).backgroundColor));" +
     "if(m&&(m[4]===undefined||+m[4]>0.9)&&Math.max(+m[1],+m[2],+m[3])<=52)e.style.setProperty('background-color','#000','important')}" +
     "function all(r,n){if(r.nodeType!==1)return;f(r);var l=r.getElementsByTagName('*');for(var i=0;i<l.length&&i<n;i++)f(l[i])}" +
     "var q=[],t=0;new MutationObserver(function(a){a.forEach(function(m){[].forEach.call(m.addedNodes,function(n){q.push(n)})});" +
     "if(!t)t=setTimeout(function(){t=0;q.splice(0).slice(-40).forEach(function(e){all(e,120)})},600)}).observe(document.documentElement,{childList:true,subtree:true});" +
-    "document.documentElement.style.colorScheme='dark';all(document.documentElement,2500)})()"
+    "document.documentElement.style.colorScheme='dark';all(document.documentElement,2500);__booperCheck()})()"
 
 /** claude.ai draws with colours of its own names: the dark set, its grounds black, there before the page draws. Runs on claude.ai only. */
 internal const val CLAUDE_BLACK = "(function(){if(!/(^|\\.)claude\\.ai$/.test(location.hostname)||window.__booperNight)return;window.__booperNight=1;" +

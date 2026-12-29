@@ -976,6 +976,7 @@ private val TR: Map<String, String> = hashMapOf(
     "%s wants to see that you are a person" to "%s insan olduğunu doğrulamak istiyor",
     "Until then no messages come. Pass its check yourself; Booper goes on by itself afterwards." to "O zamana kadar mesaj gelmez. Doğrulamayı kendin geç, sonrasını Booper kendisi sürdürür.",
     "Wants to see that you are a person" to "İnsan olduğunu doğrulamak istiyor",
+    "Until then no messages come. Tap to pass its check." to "O zamana kadar mesaj gelmez. Doğrulamayı geçmek için dokun.",
     "Votes" to "Oylar",
     "Votes are anonymous" to "Oylar gizli",
     "Color by sender" to "Gönderene göre renk",

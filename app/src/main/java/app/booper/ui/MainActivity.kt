@@ -267,6 +267,7 @@ class MainActivity : FragmentActivity() {
             val uid = i.getLongExtra("uid", 0)
             if (uid > 0) Nav.push(Screen.MailView("INBOX", uid, i.getStringExtra("from").orEmpty(), i.getStringExtra("subject").orEmpty(), i.getLongExtra("date", 0), i.getStringExtra("mailAcc").orEmpty()))
         }
+        i?.getStringExtra("human")?.takeIf { Store.account(it) != null }?.let { Nav.home(); openCheck(it) }
         i?.getStringExtra("chat")?.let {
             Nav.home(); Nav.openChat(it)
             // opened from a lock-screen notification: ask to unlock the phone right away, chat is already open behind it

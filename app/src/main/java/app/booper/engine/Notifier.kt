@@ -201,6 +201,19 @@ object Notifier {
     }
     fun callEnd(id: String) = worker.execute { runCatching { NotificationManagerCompat.from(app).cancel(callId(id)) } }
 
+    private fun humanId(id: String) = "human_$id".hashCode()
+    /** A site wants to see a person before it hands out messages: the tap opens its page. */
+    fun human(acc: Account) {
+        if (!canPost()) return
+        val n = humanId(acc.id)
+        val open = PendingIntent.getActivity(app, n, Intent(app, MainActivity::class.java).putExtra("human", acc.id)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        runCatching { NotificationManagerCompat.from(app).notify(n, NotificationCompat.Builder(app, CH_REM).setSmallIcon(acc.network.glyph.takeIf { it != 0 && Prefs.v.netBadge } ?: R.drawable.ic_notify).setColor(0xFF000000.toInt())
+            .setContentTitle(L("%s wants to see that you are a person").format(acc.network.title)).setContentText(L("Until then no messages come. Tap to pass its check."))
+            .setAutoCancel(true).setContentIntent(open).build()) }
+    }
+    fun humanGone(id: String) { runCatching { NotificationManagerCompat.from(app).cancel(humanId(id)) } }
+
     /** A new mail; [uid] is its number in the inbox, 0 when it can only be opened on the mail page. */
     fun mail(id: String, from: String, subject: String, text: String, uid: Long, date: Long, account: String = "") {
         if (GitWatch.doubles(from, subject)) return

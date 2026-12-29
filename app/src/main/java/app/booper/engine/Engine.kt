@@ -243,6 +243,7 @@ object Engine {
     /** Something new is there: the page is opened, or let run, to take it in. Any thread. */
     fun look(accId: String) { main.post {
         val a = Store.account(accId)?.takeIf { it.enabled && !it.network.native } ?: return@post
+        if (front.value <= 0 && Checks.waits(accId)) return@post
         called[accId] = android.os.SystemClock.uptimeMillis() + 45_000
         runCatching { ensure(a) }; wakeWeb(45_000)
     } }
@@ -266,13 +267,13 @@ object Engine {
     }
     private fun close(s: Session) { sessions.remove(s.account.id); runCatching { cookies(s).flush() }; runCatching { s.web.destroy() } }
     /** May go: nobody looks at it and nothing is under way in it. ChatGPT's would ask again whether a person is there. */
-    private fun free(s: Session) = !s.visible && s.web.parent == null && s.activeChat == null && s.account.loggedIn && s.account.network != Network.CHATGPT_WEB && !(s.account.network == Network.CLAUDE_WEB && ClaudeApp.busy())
+    private fun free(s: Session) = !s.visible && s.web.parent == null && s.activeChat == null && s.account.loggedIn && !Checks.fresh(s.account.id) && s.account.network != Network.CHATGPT_WEB && !(s.account.network == Network.CLAUDE_WEB && ClaudeApp.busy())
     /** Long out of sight: two chat pages at a time are opened, looked at and closed again. */
     private fun oneByOne() {
         roundAt = android.os.SystemClock.uptimeMillis()
         val now = roundAt
         // two at a time, and none that is listened to anyway: so nobody waits long for a turn
-        val l = chatPages().filter { inBack(it.network) != "open" && !Bell.covers(it) && !(Bell.vouches(it.network) && now - (turnAt[it.id] ?: -SELDOM) < SELDOM) }
+        val l = chatPages().filter { inBack(it.network) != "open" && !Bell.covers(it) && !Checks.waits(it.id) && !(Bell.vouches(it.network) && now - (turnAt[it.id] ?: -SELDOM) < SELDOM) }
         val next = (0 until minOf(2, l.size)).map { l[(turn + it) % l.size] }; turn += 2
         sessions.values.filter { (called[it.account.id] ?: 0L) < now && next.none { n -> n.id == it.account.id } && it.account.network !in helpers && inBack(it.account.network) != "keep" && free(it) }.forEach { close(it) }
         next.forEach { turnAt[it.id] = now; ensure(it) }
@@ -290,7 +291,7 @@ object Engine {
         if (front.value > 0) return
         val now = android.os.SystemClock.uptimeMillis()
         // ChatGPT's page would be asked again whether a person is there
-        val old = sessions.values.firstOrNull { now - it.born > 2 * 3600_000L && it.web.parent == null && it.activeChat == null && it.account.network != Network.CHATGPT_WEB && !(it.account.network == Network.CLAUDE_WEB && ClaudeApp.sendingFiles) } ?: return
+        val old = sessions.values.firstOrNull { now - it.born > 2 * 3600_000L && !Checks.fresh(it.account.id) && it.web.parent == null && it.activeChat == null && it.account.network != Network.CHATGPT_WEB && !(it.account.network == Network.CLAUDE_WEB && ClaudeApp.sendingFiles) } ?: return
         sessions.remove(old.account.id)
         runCatching { old.web.destroy() }
         Store.account(old.account.id)?.takeIf { it.enabled && !it.network.native }?.let { ensure(it) }
@@ -577,8 +578,8 @@ object Engine {
     }
     /** Another page of the network, in the same sign-in: making an account, or getting one back. */
     fun openSign(accId: String, url: String) { val a = Store.account(accId) ?: return; main.post { runCatching { ensure(a).also { it.bare = false }.web.loadUrl(url) } } }
-    /** Accounts whose site wants to see a person before it goes on. */
-    val asked = kotlinx.coroutines.flow.MutableStateFlow<Set<String>>(emptySet())
+    /** What a page was just given for its sign-in outlives the app. */
+    fun keepSign(accId: String) = main.post { runCatching { sessions[accId]?.let { cookies(it).flush() } } }
     /** Accounts whose page did not come at all the last time. */
     val unreached: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     fun reload(accId: String) = main.post { unreached.remove(accId); wakeWeb(45_000); sessions[accId]?.bare = false; sessions[accId]?.web?.loadUrl(sessions[accId]!!.account.network.url) }
@@ -732,7 +733,7 @@ object Engine {
             "claude" -> ClaudeApp.hear(json)
             "human" -> {
                 val on = JSONObject(json).optBoolean("on")
-                synchronized(asked) { asked.value = if (on) asked.value + accId else asked.value - accId }
+                Checks.hear(accId, on)
                 if (on) Store.setStatus(accId, L("Wants to see that you are a person"))
             }
             "bell" -> JSONObject(json).let { Bell.learn(accId, it.optString("key"), it.optString("me")) }
