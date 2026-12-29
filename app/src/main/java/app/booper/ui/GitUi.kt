@@ -128,7 +128,7 @@ private fun Page(title: String, sub: String = "", actions: @Composable RowScope.
     }
 }
 /** A link of a text on these pages: to GitHub's own pages inside Booper, anywhere else in the browser. */
-private val gitLink: (String) -> Unit = { u -> if (!gitOpen(u)) runCatching { Engine.appContext().startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(u)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } }
+internal val gitLink: (String) -> Unit = { u -> if (!gitOpen(u)) runCatching { Engine.appContext().startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(u)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } }
 @Composable private fun Chips(all: List<Pair<String, String>>, on: String, pick: (String) -> Unit) =
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { all.forEach { (k, n) -> Pill(n, on == k) { pick(k) } } }
 
@@ -395,6 +395,12 @@ internal fun gitOpen(url: String): Boolean {
         "issues", "pull", "pulls" -> rest?.toIntOrNull()?.let { Screen.GitTalk(repo, it) } ?: Screen.GitRepo(repo, if (kind == "issues") "issues" else "pulls")
         "actions" -> (if (rest == "runs") p.getOrNull(4)?.toLongOrNull() else null)?.let { Screen.GitRun(repo, it) } ?: Screen.GitRepo(repo, "builds")
         "commits" -> Screen.GitRepo(repo, "commits")
+        // two branches side by side: where a pull request is made. Of another's copy of the repository, or of single versions, GitHub's own page is shown
+        "compare" -> {
+            val two = p.drop(3).joinToString("/"); val base = if ("..." in two) two.substringBefore("...") else ""; val head = two.substringAfter("...")
+            if (head.isBlank() || ".." in head || ':' in two) return false
+            Screen.GitJoin(repo, base, head)
+        }
         "commit" -> if (rest == null) return false else Screen.GitDiff(repo, "commits/$rest", rest.take(7))
         "blob" -> if (rest == null || p.size < 5) return false else Screen.GitFile(repo, p.drop(4).joinToString("/"), rest, false)
         else -> return false
@@ -759,6 +765,63 @@ private fun Issues(repo: String, pulls: Boolean, tick: Int) {
     }
 }
 
+/** What a branch brings, and one button that takes it over: the pull request is made if there is none, merged, and the build that follows is shown. */
+@Composable
+internal fun GitJoinScreen(repo: String, base: String, head: String) {
+    val home = gitData("repos/$repo"); val push = home.obj?.optJSONObject("permissions")?.optBoolean("push") == true
+    val into = base.ifEmpty { home.obj?.str("default_branch").orEmpty() }
+    var busy by remember { mutableStateOf("") }
+    val tip = gitData("repos/$repo/commits/" + GitHub.ref(head)) { if (busy.isEmpty()) 20 else 60 }
+    val sha = tip.obj?.str("sha").orEmpty()
+    // exactly the version shown is taken over, not one pushed since
+    val d = gitData(if (sha.isEmpty() || into.isEmpty()) "" else "repos/$repo/compare/" + GitHub.ref(into) + "..." + sha)
+    val commits = remember(d.obj) { list(d.obj?.optJSONArray("commits")).asReversed() }; val files = remember(d.obj) { list(d.obj?.optJSONArray("files")) }
+    val ahead = d.obj?.optInt("ahead_by") ?: 0
+    fun approve() { val seen = sha; busy = L("Opening the pull request…")
+        // goes on when this screen is left: half of it would be a request nobody merges
+        feedScope.launch {
+        try {
+            val there = list(JSONArray(GitHub.get("repos/$repo/pulls?state=open&base=" + GitHub.ref(into) + "&head=" + GitHub.ref(repo.substringBefore('/') + ":" + head)))).firstOrNull()
+            val title = commits.firstOrNull()?.optJSONObject("commit")?.str("message").orEmpty().lineSequence().firstOrNull().orEmpty().take(200).ifBlank { head }
+            val made = there ?: JSONObject(GitHub.send("POST", "repos/$repo/pulls", JSONObject().put("title", title).put("head", head).put("base", into)))
+            val n = made.optInt("number")
+            busy = L("Merging…")
+            // GitHub first works out whether it fits, which takes it a moment
+            var o = made; var look = 0
+            while (o.isNull("mergeable") && look++ < 15) { delay(1000); o = JSONObject(GitHub.get("repos/$repo/pulls/$n")) }
+            if (o.optBoolean("draft")) throw java.io.IOException(L("It is still a draft."))
+            if (o.str("mergeable_state") == "dirty") throw java.io.IOException(L("It has conflicts, GitHub will refuse."))
+            val done = JSONObject(GitHub.send("PUT", "repos/$repo/pulls/$n/merge", JSONObject().put("merge_method", "merge").put("sha", seen))).str("sha")
+            busy = L("Waiting for the build…")
+            var run = 0L; look = 0
+            while (run == 0L && look++ < 12) { delay(2000); run = runCatching { list(JSONObject(GitHub.get("repos/$repo/actions/runs?per_page=5&head_sha=$done")).optJSONArray("workflow_runs")).firstOrNull()?.optLong("id") ?: 0L }.getOrDefault(0L) }
+            toast(L("Merged"))
+            // left meanwhile: whatever is open now stays
+            if ((Nav.stack.lastOrNull() as? Screen.GitJoin)?.head == head) Nav.replace(if (run > 0) Screen.GitRun(repo, run, true) else Screen.GitTalk(repo, n))
+        } catch (e: CancellationException) { throw e } catch (e: Exception) { toast(e.message) } finally { busy = "" }
+    } }
+    Page("$head → ${into.ifEmpty { "…" }}", repo) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+            if (d.obj != null) {
+                item { Text(if (ahead == 0) L("Nothing new in it: everything is there already.") else "$ahead " + L("changes") + " · ${files.size}${if (files.size >= 300) "+" else ""} " + L("files") + " · +${files.sumOf { it.optInt("additions") }} −${files.sumOf { it.optInt("deletions") }}",
+                    Modifier.padding(horizontal = 20.dp, vertical = 8.dp), color = Dim, fontSize = 14.sp) }
+                items(commits, key = { it.str("sha") }) { c -> val m = c.optJSONObject("commit")
+                    Entry({ Mark(Icons.Outlined.Commit) }, m?.str("message").orEmpty().lineSequence().firstOrNull().orEmpty(), c.str("sha").take(7) + " · " + ago(m?.optJSONObject("author")?.str("date").orEmpty())) { Nav.push(Screen.GitDiff(repo, "commits/" + c.str("sha"), c.str("sha").take(7))) } }
+                if (files.isNotEmpty()) { item { Header(L("Changed files")) }
+                    items(files, key = { "f" + it.str("filename") }) { f -> Entry({ Mark(Icons.Outlined.Description) }, f.str("filename"), "+${f.optInt("additions")} −${f.optInt("deletions")}") { Nav.push(Screen.GitDiff(repo, "compare/" + GitHub.ref(into) + "..." + sha, "$head → $into")) } } }
+            } else item { val e = listOf(home, tip, d).firstOrNull { it.err.isNotBlank() }; if (e != null) Note(e.err, true) else Wheel() }
+        }
+        if (home.obj != null && !push) Note(L("This GitHub account may not merge here."))
+        val can = push && ahead > 0 && busy.isEmpty()
+        if (push && ahead > 0) Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(L("Goes into %s. A build or release that runs there starts by itself.").format(into), Modifier.padding(bottom = 8.dp), color = Dim, fontSize = 13.sp)
+            Box(Modifier.fillMaxWidth().clip(CircleShape).background(if (can) Color.White else Color(0xFF26272B)).clickable(enabled = can) { approve() }.padding(vertical = 14.dp), contentAlignment = Alignment.Center) {
+                Text(busy.ifEmpty { L("Approve and merge") }, color = if (can) Color.Black else Color.White, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            }
+        }
+    }
+}
+
 /** An issue or a pull request as a chat. */
 @Composable
 internal fun GitTalkScreen(repo: String, n: Int) {
@@ -842,6 +905,9 @@ internal fun GitTalkScreen(repo: String, n: Int) {
                 if (err.isNotBlank()) item { Note(err, true) }
             }
         }
+        val from0 = more.obj?.optJSONObject("head"); val to0 = more.obj?.optJSONObject("base")
+        if (pr && open && push && o?.optBoolean("draft") == false && from0?.optJSONObject("repo")?.str("full_name").equals(repo, true)) Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp).clip(CircleShape).background(Color.White)
+            .clickable { Nav.push(Screen.GitJoin(repo, to0?.str("ref").orEmpty(), from0?.str("ref").orEmpty())) }.padding(vertical = 12.dp), contentAlignment = Alignment.Center) { Text(L("Look and approve"), color = Color.Black, fontWeight = FontWeight.SemiBold) }
         Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.Bottom) {
             OutlinedTextField(text, { text = it }, Modifier.weight(1f), placeholder = { Text(L("Message")) }, shape = RoundedCornerShape(26.dp), maxLines = 6)
             IconButton({ busy = true; scope.launch {

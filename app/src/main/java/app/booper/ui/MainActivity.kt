@@ -550,6 +550,7 @@ internal fun ScreenOf(s: Screen) {
         is Screen.GitTalk -> GitTalkScreen(s.repo, s.n)
         is Screen.GitRun -> GitRunScreen(s.repo, s.id, s.get)
         is Screen.GitFile -> GitFileScreen(s.repo, s.path, s.ref, s.push, s.fresh)
+        is Screen.GitJoin -> GitJoinScreen(s.repo, s.base, s.head)
         is Screen.GitDiff -> GitDiffScreen(s.repo, s.what, s.title)
         is Screen.IgProfile -> IgProfileScreen(s.accId, s.user)
         is Screen.IgPost -> IgPostScreen(s.accId, s.id)

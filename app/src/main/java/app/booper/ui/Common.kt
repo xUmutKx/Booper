@@ -146,6 +146,8 @@ sealed class Screen {
     /** [get]: opened from a notification, the APK is downloaded without asking. */
     data class GitRun(val repo: String, val id: Long, val get: Boolean = false) : Screen()
     data class GitFile(val repo: String, val path: String, val ref: String, val push: Boolean, val fresh: Boolean = false) : Screen()
+    /** Branch [head] on its way into [base] (empty: the main one), to be approved with one tap. */
+    data class GitJoin(val repo: String, val base: String, val head: String) : Screen()
     data class GitDiff(val repo: String, val what: String, val title: String) : Screen()
     data class IgProfile(val accId: String, val user: String) : Screen()
     data class IgPost(val accId: String, val id: String) : Screen()
