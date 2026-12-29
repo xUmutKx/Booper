@@ -58,10 +58,14 @@ internal object Wiki {
     @Volatile private var closedUntil = 0L
     private const val HOUR = 3600_000L
     /** One question at a time and under Booper's own name, as Wikipedia asks of apps; when it wants a pause, it gets one. */
-    private suspend fun fetch(url: String): String = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { line.withLock {
+    class Busy : Exception(L("Wikipedia asks for a short pause. Try again in a minute."))
+    /** The article as its site shows it, in its own dark look: that is open when the interface for apps wants a pause. */
+    fun pageOf(id: String) = link(id).replaceFirst(".wikipedia.org", ".m.wikipedia.org") + "?minervanightmode=1"
+    /** [patient]: how many seconds a pause may last before it is given up. */
+    private suspend fun fetch(url: String, patient: Long): String = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { line.withLock {
         var got: String? = null; var n = 0
         while (got == null) {
-            (closedUntil - System.currentTimeMillis()).let { if (it > 0) kotlinx.coroutines.delay(it.coerceAtMost(20_000)) }
+            (closedUntil - System.currentTimeMillis()).let { if (it > patient * 1000) throw Busy(); if (it > 0) kotlinx.coroutines.delay(it) }
             val cn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
             try {
                 cn.connectTimeout = 12_000; cn.readTimeout = 20_000
@@ -71,20 +75,20 @@ internal object Wiki {
                 else if (code == 429 || code == 503) {
                     val wait = (cn.getHeaderField("Retry-After")?.trim()?.toLongOrNull() ?: 0L).coerceAtLeast(2L shl n)
                     closedUntil = System.currentTimeMillis() + wait.coerceAtMost(120) * 1000
-                    if (++n > 3 || wait > 20) error(L("Wikipedia asks for a short pause. Try again in a minute."))
+                    if (++n > 3) throw Busy()
                 } else error("HTTP $code")
             } finally { cn.disconnect() }
         }
         got!!
     } }
     /** What was asked not longer than [fresh] ago is not asked again; what is older still serves when Wikipedia does not answer. */
-    private suspend fun ask(l: String, path: String, fresh: Long = 0): JSONObject {
-        val url = "https://$l.wikipedia.org/$path"; if (fresh <= 0) return JSONObject(fetch(url))
+    private suspend fun ask(l: String, path: String, fresh: Long = 0, patient: Long = 60): JSONObject {
+        val url = "https://$l.wikipedia.org/$path"; if (fresh <= 0) return JSONObject(fetch(url, patient))
         val f = java.io.File(java.io.File(app.booper.engine.Engine.appContext().cacheDir, "wiki").apply { mkdirs() }, app.booper.engine.Engine.hash(url).toString())
         suspend fun had() = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { JSONObject(f.readText()) }.getOrNull() }
         if (System.currentTimeMillis() - f.lastModified() < fresh) had()?.let { return it }
         return try {
-            val t = fetch(url); val o = JSONObject(t)
+            val t = fetch(url, patient); val o = JSONObject(t)
             if (!o.has("error")) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching {
                 f.parentFile?.listFiles()?.let { all -> if (all.size > 150) all.sortedBy { it.lastModified() }.take(50).forEach { it.delete() } }
                 f.writeText(t)
@@ -131,8 +135,8 @@ internal object Wiki {
     private val sets = Regex("\\s(?:srcset|loading|decoding)=\"[^\"]*\"")
     private val source = Regex("<img[^>]*?\\ssrc=\"([^\"]+)\"")
     /** The body of an article as the site writes it. */
-    suspend fun body(id: String): String {
-        val o = ask(id.substringBefore(':'), "w/api.php?action=parse&format=json&formatversion=2&prop=text&redirects=1&disableeditsection=1&disabletoc=1&page=" + q(id.substringAfter(':')), 24 * HOUR)
+    suspend fun body(id: String, patient: Long = 60): String {
+        val o = ask(id.substringBefore(':'), "w/api.php?action=parse&format=json&formatversion=2&prop=text&redirects=1&disableeditsection=1&disabletoc=1&page=" + q(id.substringAfter(':')), 24 * HOUR, patient)
         o.optJSONObject("error")?.let { error(it.str("info").ifBlank { "Wikipedia" }) }
         return o.getJSONObject("parse").getString("text").replace(sets, "").replace("src=\"//", "src=\"https://")
     }
@@ -163,11 +167,11 @@ internal fun WikiCard(p: Post) {
 @Composable
 internal fun WikiScreen(id: String) {
     val ctx = LocalContext.current; val link = remember(id) { Wiki.link(id) }
-    var body by remember(id) { mutableStateOf<String?>(null) }; var err by remember(id) { mutableStateOf("") }; var tick by remember { mutableIntStateOf(0) }
+    var body by remember(id) { mutableStateOf<String?>(null) }; var page by remember(id) { mutableStateOf(false) }; var err by remember(id) { mutableStateOf("") }; var tick by remember { mutableIntStateOf(0) }
     LaunchedEffect(id, tick) {
         err = ""; Shelf.ready()
         val had = Shelf.article(link); if (had != null) body = had
-        else try { body = Wiki.body(id) } catch (e: CancellationException) { throw e } catch (e: java.io.IOException) { err = L("No connection to the site") } catch (e: Exception) { err = e.message ?: "Error" }
+        else try { body = Wiki.body(id, 3) } catch (e: CancellationException) { throw e } catch (e: Wiki.Busy) { page = true } catch (e: java.io.IOException) { err = L("No connection to the site") } catch (e: Exception) { err = e.message ?: "Error" }
     }
     Amoled { Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -179,7 +183,7 @@ internal fun WikiScreen(id: String) {
             IconButton({ shareLink(ctx, link) }) { Icon(Icons.Outlined.Share, L("Share"), tint = Color.White) }
         }
         val b = body
-        if (b != null) AndroidView({ c -> WebView(c).apply {
+        if (b != null || page) AndroidView({ c -> WebView(c).apply {
             setBackgroundColor(android.graphics.Color.BLACK); settings.javaScriptEnabled = false; settings.builtInZoomControls = true; settings.displayZoomControls = false
             webViewClient = object : WebViewClient() {
                 override fun shouldInterceptRequest(v: WebView, r: WebResourceRequest): WebResourceResponse? {
@@ -195,7 +199,8 @@ internal fun WikiScreen(id: String) {
                     return true
                 }
             }
-            loadDataWithBaseURL(link, Wiki.dressed(id, b), "text/html", "utf-8", null)
+            if (b != null) loadDataWithBaseURL(link, Wiki.dressed(id, b), "text/html", "utf-8", null)
+            else { settings.userAgentString = app.booper.engine.Engine.OWN_UA; loadUrl(Wiki.pageOf(id)) }
         } }, Modifier.weight(1f).fillMaxWidth(), onRelease = { it.destroy() })
         else Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             if (err.isBlank()) CircularProgressIndicator(Modifier.size(26.dp), color = Color.White, strokeWidth = 2.dp)

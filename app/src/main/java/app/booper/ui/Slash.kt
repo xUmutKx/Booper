@@ -36,6 +36,7 @@ internal class Slash(private val t: ClaudeTalk, private val may: List<ClaudeOpti
     class Line(val key: String, val name: String, val about: String, val on: Boolean = false, val act: () -> Unit)
 
     private val app = t.app
+    private val always = setOf("compact", "context", "clear")
     private val surface = if (t.kind == "chat") "chat" else "code"
     private val now = t.model.ifEmpty { app.model[surface].orEmpty() }
     private val model = app.find(surface, now)
@@ -61,10 +62,46 @@ internal class Slash(private val t: ClaudeTalk, private val may: List<ClaudeOpti
         own += open("usage", L("Plan usage"))
         if (surface != "code") return own
         // what goes to the session as it is written
-        val known = linkedMapOf("compact" to L("Summarizes the conversation so far"), "context" to L("What fills the context"), "init" to L("Writes a CLAUDE.md for the repository"),
-            "review" to L("Looks through a pull request"), "security-review" to L("Looks for security holes in the changes"))
+        val known = linkedMapOf(
+            "compact" to L("Summarizes the conversation so far"),
+            "context" to L("What fills the context"),
+            "clear" to L("Begins again with an empty conversation"),
+            "plan" to L("Plans first, changes nothing yet"),
+            "goal" to L("Works on until a goal is reached"),
+            "fast" to L("Turns fast mode on or off"),
+            "init" to L("Writes a CLAUDE.md for the repository"),
+            "code-review" to L("Looks for mistakes in the changes"),
+            "review" to L("Looks through a pull request"),
+            "security-review" to L("Looks for security holes in the changes"),
+            "simplify" to L("Tidies up the changed code"),
+            "run" to L("Starts the app to see a change work"),
+            "verify" to L("Checks that a change really works"),
+            "ship" to L("Commits, pushes and opens a pull request"),
+            "steward" to L("Watches the pull request and repairs it"),
+            "batch" to L("Large changes, worked on side by side"),
+            "subtask" to L("Gives a task to a helper"),
+            "loop" to L("Repeats a task"),
+            "schedule" to L("Plans tasks for later"),
+            "deep-research" to L("Researches a question on the web"),
+            "big-bets" to L("Looks for the work that is worth most"),
+            "design" to L("Draws screens and posters"),
+            "slides" to L("Makes a presentation"),
+            "motion" to L("Makes an animation"),
+            "whiteboard" to L("Makes a whiteboard"),
+            "dataviz" to L("Makes charts"),
+            "claude-api" to L("Knows the Claude API"),
+            "debug" to L("Looks into problems of the session"),
+            "doctor" to L("Checks the setup"),
+            "update-config" to L("Changes the settings of Claude Code"),
+            "output-style" to L("Changes how Claude answers"),
+            "recap" to L("The session in one line"),
+            "rename" to L("Gives the session another name"),
+            "reload-skills" to L("Reads the skills again"),
+            "teleport" to L("How to go on in a terminal"))
         val here = own.map { it.key }.toSet()
-        return own + (known.keys + t.slashes).filter { it.isNotBlank() && it !in here }.distinct().map { pick(it, known[it].orEmpty()) }
+        // a session that says what it knows is believed; until then all that Claude Code has in the cloud is offered
+        val there = if (t.slashes.isEmpty()) known.keys.toList() else known.keys.filter { it in t.slashes || it in always } + t.slashes
+        return own + there.filter { it.isNotBlank() && it !in here }.distinct().map { pick(it, known[it].orEmpty()) }
     }
 
     /** What fits [text] as it stands; empty when it is no command. */
