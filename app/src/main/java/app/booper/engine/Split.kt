@@ -10,7 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
-/** A file over the size a message can carry goes as numbered parts (.001, .002 …); 7-Zip and ZArchiver join them. */
+/** A file over the size a message can carry goes as numbered parts (.001, .002 …); Booper, 7-Zip and ZArchiver join them. */
 object Split {
     /** The most one message takes: Discord stops at 10 MB without Nitro; for the others it is what the phone can hold at once. */
     fun limit(key: String): Long = if (discord(key)) 10L * 1024 * 1024 else 90L * 1024 * 1024
@@ -31,7 +31,7 @@ object Split {
                     var got = 0
                     while (got < most) { val r = input.read(buf, got, most - got); if (r < 0) break; got += r }
                     if (got == 0) break
-                    val note = if (i == 1) L("%d parts; open the .001 file with 7-Zip or ZArchiver").format(n) else ""
+                    val note = if (i == 1) L("%d parts; a tap on one joins them in Booper, elsewhere open the .001 file with 7-Zip or ZArchiver").format(n) else ""
                     Native.sendMedia(key, "doc:application/octet-stream", "$name.%03d".format(i), buf.copyOf(got), note).join()
                 }
             }

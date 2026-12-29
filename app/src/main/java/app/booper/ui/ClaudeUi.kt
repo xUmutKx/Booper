@@ -510,8 +510,11 @@ internal fun readFiles(ctx: Context, u: Uri): List<ClaudeFile> {
         var name = "file"; var size = 0L
         cr.query(u, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { if (it.moveToFirst()) { name = it.getString(0) ?: name; size = it.getLong(1) } }
         // all of it is in memory until it is sent
-        if (size <= PART || size > 8L * PART) return emptyList()
-        val all = cr.openInputStream(u)!!.use { it.readBytes() }
+        // some apps do not say how large it is, or say nothing: then it is counted while it is read
+        if (size > 8L * PART) return emptyList()
+        val out = java.io.ByteArrayOutputStream(); val b = ByteArray(1 shl 16)
+        cr.openInputStream(u)!!.use { i -> while (true) { val r = i.read(b); if (r < 0) break; out.write(b, 0, r); if (out.size() > 8L * PART) return emptyList() } }
+        val all = out.toByteArray()
         val n = (all.size + PART - 1) / PART
         (0 until n).map { i -> ClaudeFile("$name.part${i + 1}of$n", "application/octet-stream", all.copyOfRange(i * PART, minOf(all.size, (i + 1) * PART))) }
     }.getOrDefault(emptyList())

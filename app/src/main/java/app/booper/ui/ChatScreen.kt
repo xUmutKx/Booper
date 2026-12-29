@@ -2324,20 +2324,23 @@ private fun FileCard(md: app.booper.data.Media, bg: Color, fg: Color, shape: Sha
     val here = LocalChat.current.ifEmpty { Ui.chatKey }
     fun fetch(thenOpen: Boolean) { waiting = true; openAfter = thenOpen; Native.downloadMedia(here, md.src) }
     fun stop() { waiting = false; openAfter = false; Native.cancelDownload(md.src) }
+    // one of the numbered parts of a larger file: a tap brings them all and puts them together
+    val piece = remember(name) { Joined.of(name) }
+    val whole = "join|" + md.src; val joining = Brings.busy.containsKey(whole)
     // a document that is not too large comes by itself on Wi-Fi, so that one sees what it is
     LaunchedEffect(md.src) { if (f == null && DocPreview.can(ext) && fewMb(size) && Native.freeNet() && docsAsked.add(md.src)) { kotlinx.coroutines.delay(400); Native.downloadMedia(here, md.src) } }
     Column(Modifier.padding(vertical = 2.dp).widthIn(max = 330.dp).then(if (thumb != null || DocPreview.can(ext)) Modifier.fillMaxWidth() else Modifier).clip(shape).background(bg).bubbleFx(app.booper.data.Prefs.s.collectAsState().value, shape).glassEdge(shape)
-        .combinedClickable(onClick = { if (f != null) openFile(ctx, f, name) else if (waiting) stop() else fetch(true) }, onLongClick = onLong)) {
+        .combinedClickable(onClick = { if (piece != null) Brings.keep(ctx, whole, piece.first) { Joined.whole(here, md.src, piece.first) } else if (f != null) openFile(ctx, f, name) else if (waiting) stop() else fetch(true) }, onLongClick = onLong)) {
         if (thumb != null) androidx.compose.foundation.Image(thumb, null, Modifier.fillMaxWidth().aspectRatio((thumb.width.toFloat() / thumb.height).coerceIn(1.2f, 2.4f)).background(Color.White), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
         Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
-                if (waiting) androidx.compose.material3.CircularProgressIndicator(Modifier.size(24.dp), color = fg, strokeWidth = 2.5.dp)
+                if (waiting || joining) androidx.compose.material3.CircularProgressIndicator(Modifier.size(24.dp), color = fg, strokeWidth = 2.5.dp)
                 else Icon(Icons.Outlined.Description, null, tint = fg, modifier = Modifier.size(24.dp))
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f, fill = false)) {
                 Text(name, color = fg, fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
-                Text(if (waiting) L("Downloading…") + (if (size.isNotBlank()) " · $size" else "")
+                Text(if (joining) L("Putting the parts together…") else if (piece != null && !waiting) L("Part %d").format(piece.second) + (if (size.isNotBlank()) " · $size" else "") + " · " + L("Tap to join") else if (waiting) L("Downloading…") + (if (size.isNotBlank()) " · $size" else "")
                     else listOf(ext.uppercase().ifBlank { null }, size.ifBlank { null }).filterNotNull().joinToString(" · "), color = fg.copy(alpha = 0.65f), fontSize = 13.sp)
             }
             Spacer(Modifier.width(6.dp))
