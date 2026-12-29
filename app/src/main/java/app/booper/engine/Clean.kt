@@ -83,3 +83,10 @@ open class QuietClient : android.webkit.WebViewClient() {
     override fun shouldInterceptRequest(view: android.webkit.WebView, request: WebResourceRequest): WebResourceResponse? = Clean.answer(request)
     override fun onPageStarted(view: android.webkit.WebView, url: String?, favicon: android.graphics.Bitmap?) { view.evaluateJavascript(Clean.NO_BEACON, null) }
 }
+
+/** For a page that is only read and never seen: no video is loaded in it. The address of the first one it asked for is kept. */
+open class UnseenClient : QuietClient() {
+    @Volatile var film: String? = null
+    override fun shouldInterceptRequest(view: android.webkit.WebView, request: WebResourceRequest): WebResourceResponse? =
+        super.shouldInterceptRequest(view, request) ?: Clean.unseen(request)?.also { if (film == null) film = request.url.toString() }
+}

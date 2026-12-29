@@ -594,7 +594,7 @@ class ClaudeApp private constructor(val accId: String) {
     internal fun onScreen(address: String) = talks.values.any { it.visible && it.id.isNotEmpty() && address.endsWith(bare(it.id)) }
     fun looking(id: String) = talks.values.any { it.kind == "code" && bare(it.id) == bare(id) && it.visible }
     /** The last thing Claude said or asked in a session: its id and the words. Null while the last word is the user's. */
-    suspend fun lastWords(id: String): Pair<String, String>? = lastWords(id, 8) ?: lastWords(id, 40)
+    suspend fun lastWords(id: String): Pair<String, String>? = lastWords(id, 3) ?: lastWords(id, 12) ?: lastWords(id, 40)
     private suspend fun lastWords(id: String, limit: Int): Pair<String, String>? {
         val l = ask("GET", "/v1/code/sessions/cse_${bare(id)}/events?limit=$limit&sort_order=desc", caps = "foreground_v1,sable_curlew_v1").optJSONArray("data").objects().map { it.optJSONObject("payload") ?: it }
         val closed = l.filter { it.str("type") == "control_response" }.map { it.optJSONObject("response").str("request_id") }

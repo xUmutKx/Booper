@@ -388,6 +388,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         for (o in app.orgsFor(org)) try { c = app.ask("GET", "/api/organizations/$o/chat_conversations/$id?tree=True&rendering_mode=messages&render_all_tools=true", org = o); org = o; break } catch (e: ClaudeApp.Failed) { err = e; if (e.code != 404 && e.code != 403) throw e }
         val o = c ?: throw (err ?: ClaudeApp.Failed(0, L("No answer")))
         val was = leaf
+        TalkShelf.pack(app.accId, o)
         showChat(o, mine)
         if (stale || was != leaf || m.isNotEmpty() && m != chatMark) { stale = false; o.put("_mark", m); if (!temp) scope.launch { TalkShelf.keep(app.accId, "chat|$id", o.toString()) } }
     }
@@ -396,14 +397,18 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
     private fun restore() {
         if (id.isEmpty() || temp || items.isNotEmpty()) return
         runCatching {
-            if (kind == "chat") { val t = TalkShelf.read(app.accId, "chat|$id"); if (t.isNotEmpty()) { val o = JSONObject(t); showChat(o, false); stale = true
+            if (kind == "chat") { val t = TalkShelf.read(app.accId, "chat|$id"); if (t.isNotEmpty()) { val o = JSONObject(t); if (!TalkShelf.complete(app.accId, o)) return; showChat(o, false); stale = true
                 // unchanged since then: it is not fetched again
                 if (items.isNotEmpty()) { chatMark = o.str("_mark"); if (chatMark.isNotEmpty()) chatAt = 1 } } }
             else if (kind == "code") {
                 val t = TalkShelf.read(app.accId, "code|" + bare()); if (t.isEmpty()) return
-                val o = JSONObject(t); if (title.isEmpty()) title = o.str("title"); if (model.isEmpty()) model = o.str("model"); if (used == 0L) { used = o.optLong("used"); room = o.optLong("room") }
+                val o = JSONObject(t); TalkShelf.pack(app.accId, o); if (!TalkShelf.complete(app.accId, o)) return
+                if (title.isEmpty()) title = o.str("title"); if (model.isEmpty()) model = o.str("model"); if (used == 0L) { used = o.optLong("used"); room = o.optLong("room") }
                 val l = o.optJSONArray("events").objects().associateBy { it.str("_k") }.filterKeys { it.isNotEmpty() }
                 synchronized(events) { if (events.isNotEmpty()) return; events.putAll(l); old = l }
+                // from where on something new can come: without it the line would tell the whole session again
+                seq = maxOf(seq, o.optLong("seq")); newest = maxOf(newest, l.values.maxOfOrNull { it.optLong("_at") } ?: 0L); readFor = o.optLong("seen")
+                next = o.str("next"); older = o.optBoolean("older", true)
                 draw()
                 // whether it is at work now is not known yet
                 working = false; doing = ""
@@ -418,14 +423,17 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
     }
     /** The events that came from the last visit, until the newest page was read. */
     private var old: Map<String, JSONObject> = emptyMap()
+    private var keptAs = ""
     private fun keepCode() {
         if (id.isEmpty() || temp) return
         val l = synchronized(events) { events.entries.map { it.key to it.value } }.sortedByDescending { it.second.optLong("_n") }
-        val room0 = this.room
+        val room0 = this.room; val at = "$seq|${l.size}|$readFor|$title"; if (at == keptAs) return
         var room = 6_000_000; val a = ArrayList<String>()
-        for ((k, p) in l) { val s = JSONObject(p, p.keys().asSequence().toList().toTypedArray()).put("_k", k).toString(); room -= s.length; if (room < 0 || a.size >= 200) break; a += s }
-        val head = JSONObject().put("title", title).put("model", model).put("used", used).put("room", room0).toString().dropLast(1)
-        TalkShelf.keep(app.accId, "code|" + bare(), head + ",\"events\":[" + a.joinToString(",") + "]}")
+        for ((k, p) in l) { val s = JSONObject(p, p.keys().asSequence().toList().toTypedArray()).put("_k", k).toString(); room -= s.length; if (room < 0 || a.size >= 400) break; a += s }
+        val all = a.size == l.size
+        val head = JSONObject().put("title", title).put("model", model).put("used", used).put("room", room0).put("seq", seq).put("seen", readFor)
+            .put("next", if (all) next else "").put("older", older || !all).toString().dropLast(1)
+        TalkShelf.keep(app.accId, "code|" + bare(), head + ",\"events\":[" + a.joinToString(",") + "]}"); keptAs = at
     }
 
     private fun showChat(o: JSONObject, mine: Boolean) {
@@ -655,6 +663,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         val at = isoTime(e.str("created_at")).takeIf { it > 0 } ?: isoTime(p.str("timestamp"))
         if (at > 0) p.put("_at", at); if (at > newest) newest = at
         p.put("_n", if (n > 0) n else Long.MAX_VALUE)
+        TalkShelf.pack(app.accId, p)
         synchronized(events) { events[key] = p }
         if (p.str("type") == "assistant" || p.str("type") == "result") { live.setLength(0); liveKind = "" }
         return true
@@ -723,8 +732,10 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
 
     private suspend fun followCode() {
         // after a break only the newest page is read again; what is known stays
-        runCatching { about() }.onFailure { if (it is CancellationException || it is ClaudeApp.Failed && it.code == 404) throw it }
-        catchUp()
+        val told = runCatching { about() }.onFailure { if (it is CancellationException || it is ClaudeApp.Failed && it.code == 404) throw it }.isSuccess
+        // nothing has happened since the last visit, or since the line broke off: nothing is read again
+        if (told && seq > 0 && lastEvent > 0 && (lastEvent <= newest + 1_500 || lastEvent == readFor) && (read || old.isNotEmpty())) { read = true; old = emptyMap() }
+        else { catchUp(); if (told) readFor = lastEvent; readAt = System.currentTimeMillis() }
         draw(); loading = false; problem = ""; fine = true; asked = System.currentTimeMillis()
         scope.launch { runCatching { keepCode() } }
         // the stream alone falls behind now and then (it can stall without ending): the session is asked when its last event was,
@@ -777,15 +788,14 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
     private var gap = false
     /** Brings what is missing here. Events carry whole pictures, so what is known already is not read again. */
     private suspend fun catchUp() {
-        if (read) {
-            // what was known before this look: the first ten, just taken in, say nothing about what lies below them
+        if (read || old.isNotEmpty()) {
+            // what was known before this look: the first few, just taken in, say nothing about what lies below them
             val had = synchronized(events) { events.keys.toHashSet() }
-            latest(10, had); if (gap) latest(40, had); if (gap) page(""); return
-        }
-        if (old.isNotEmpty()) {
-            page("", 30)
-            // it reaches down to what is kept from the last visit: nothing is missing in between
-            if (synchronized(events) { old.any { (k, v) -> events[k].let { it != null && it !== v } } }) { old = emptyMap(); read = true; return }
+            latest(4, had); if (gap) latest(12, had); if (gap) latest(40, had)
+            // it reaches down to what is known: nothing is missing in between
+            if (!gap) { old = emptyMap(); read = true; return }
+            // more than that is new: what was known goes too where the newest page does not reach down to it
+            if (read) old = synchronized(events) { HashMap(events) }
         }
         page("")
         // more may have happened than one page holds: what is from the last visit and not on it would leave a hole
@@ -801,6 +811,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         r.optJSONArray("data").objects().asReversed().forEach { e ->
             val p = e.optJSONObject("payload") ?: e
             val key = p.str("uuid").ifBlank { e.str("event_id") }.ifBlank { p.str("request_id") }
+            e.optLong("sequence_num").let { if (it > seq) seq = it }
             if (key.isNotEmpty() && p.str("type") != "stream_event") { met++; if (key in had) known++ }
             // only what is not known: an old answer read again would wipe the words being written now
             if (key.isNotEmpty() && p.str("type") != "stream_event" && synchronized(events) { key !in events }) news = take(e) || news
@@ -810,7 +821,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         return news
     }
 
-    fun more() { if (!older || loading) return; loading = true; act { try { if (kind == "code") { page(next); draw() } else if (kind == "duet") timeline(next) } finally { loading = false } } }
+    fun more() { if (!older || loading) return; loading = true; act { try { if (kind == "code") { val from = next; try { page(from) } catch (e: ClaudeApp.Failed) { if (from.isEmpty() || e.code !in 400..499) throw e; page("") }; draw() } else if (kind == "duet") timeline(next) } finally { loading = false } } }
 
     /** Read once per step: the list is redrawn often, and a picture is long to decode. */
     private val pictures = HashMap<String, List<ClaudeFile>>()
@@ -819,7 +830,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         return pictures.getOrPut(id) {
             (result.opt("content") as? JSONArray).objects().filter { it.str("type") == "image" }.mapIndexedNotNull { n, x ->
                 val from = x.optJSONObject("source") ?: return@mapIndexedNotNull null
-                val data = from.str("data"); if (data.isEmpty()) return@mapIndexedNotNull null
+                val data = TalkShelf.picture(app.accId, from); if (data.isEmpty()) return@mapIndexedNotNull null
                 val mime = from.str("media_type").ifBlank { "image/png" }
                 runCatching { ClaudeFile(L("Photo") + " ${n + 1}." + mime.substringAfter('/'), mime, android.util.Base64.decode(data, android.util.Base64.DEFAULT)) }.getOrNull()
             }
@@ -957,7 +968,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         var n = 0
         return b.mapNotNull { x ->
             when (x.str("type")) {
-                "image" -> x.optJSONObject("source")?.let { s -> runCatching { ClaudeFile(L("Photo") + " ${++n}." + s.str("media_type").substringAfter('/'), s.str("media_type"), android.util.Base64.decode(s.str("data"), android.util.Base64.DEFAULT)) }.getOrNull() }?.takeIf { it.bytes.isNotEmpty() }
+                "image" -> x.optJSONObject("source")?.let { s -> runCatching { ClaudeFile(L("Photo") + " ${++n}." + s.str("media_type").substringAfter('/'), s.str("media_type"), android.util.Base64.decode(TalkShelf.picture(app.accId, s), android.util.Base64.DEFAULT)) }.getOrNull() }?.takeIf { it.bytes.isNotEmpty() }
                 "text" -> FILE.find(x.str("text"))?.let { m -> ClaudeFile(m.groupValues[1], "text/plain", x.str("text").substring(m.range.last + 1).toByteArray()) }
                 else -> null
             }
