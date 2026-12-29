@@ -69,7 +69,8 @@ class SyncService : Service() {
                 val changed = current != null && current != network
                 val back = lost
                 current = network; lost = false
-                h.post { stayAwake(); Engine.startAll(); if (back || changed) Engine.reloadHidden() }
+                // a moment later: Net has to know of it first
+                h.postDelayed({ stayAwake(); Engine.startAll(); if (back || changed) Engine.reloadHidden() }, 500)
             }
             override fun onLost(network: android.net.Network) { lost = true }
         }

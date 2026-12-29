@@ -322,7 +322,7 @@ private fun rememberOpener(d: Duet): Pair<String, (String, String, suspend () ->
     return busy to { id, name, get -> if (busy.isEmpty()) { busy = id
         val from = Nav.stack.lastOrNull()
         feedScope.launch { try {
-            val f = java.io.File(java.io.File(ctx.cacheDir, "media/claude/" + Engine.hash(d.id + "|" + id)), name.substringAfterLast('/').trimStart('.').takeLast(80).ifBlank { "file" })
+            val f = java.io.File(java.io.File(ctx.cacheDir, "claudefiles/" + Engine.hash(d.id + "|" + id)), name.substringAfterLast('/').trimStart('.').takeLast(80).ifBlank { "file" })
             Brings.once(f, get)
             if (Nav.stack.lastOrNull() == from) openFile(ctx, f, name)
         } catch (e: CancellationException) { throw e } catch (e: Throwable) { Toast.makeText(ctx, e.message ?: L("Did not work"), Toast.LENGTH_LONG).show() } finally { busy = "" } } } }

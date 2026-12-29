@@ -448,6 +448,13 @@ func (a *igAccount) startPolling() {
 		case <-kick:
 		case <-wait:
 		}
+		if g := netGate(); g != nil {
+			select {
+			case <-stop:
+				return
+			case <-g:
+			}
+		}
 	}
 }
 

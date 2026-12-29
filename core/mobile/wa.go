@@ -130,6 +130,7 @@ func (a *waAccount) init() error {
 	a.db = db
 	a.client = whatsmeow.NewClient(device, nil)
 	a.client.EnableAutoReconnect = true
+	a.client.AutoReconnectHook = func(error) bool { waitNet(context.Background()); return true }
 	// what can not be read is asked of the sender, who may be offline for hours; the own phone has it too
 	a.client.AutomaticMessageRerequestFromPhone = true
 	a.client.GetClientPayload = a.payload

@@ -42,7 +42,7 @@ object Native : Listener {
             Mobile.init(File(c.filesDir, "core").absolutePath, Engine.mediaDir().absolutePath, this)
             ready = true
             runCatching { Mobile.instagramLocale(java.util.Locale.getDefault().toString()) }
-            applyAutoDownload(); watchNetwork()
+            applyAutoDownload(); watchNetwork(); Net.on
         }.onFailure { android.util.Log.e("Booper", "core init", it) }
     }
 

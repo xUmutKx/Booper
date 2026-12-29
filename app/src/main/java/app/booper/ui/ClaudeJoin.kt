@@ -121,7 +121,7 @@ internal fun AccountPills(accId: String, mate: String?, toMate: Boolean, onSelf:
     androidx.compose.runtime.LaunchedEffect(accId) {
         // this account first; the others only once the conversation is there, their pages would slow it down
         ClaudeApp.of(accId).let { o -> o.run { o.loadUsage() } }; kotlinx.coroutines.delay(5_000)
-        while (true) { app.booper.engine.Engine.front.first { it > 0 }; (others.map { it.id } + accId).forEach { id -> val o = ClaudeApp.of(id); o.run { o.loadUsage() } }; kotlinx.coroutines.delay(120_000) }
+        while (true) { app.booper.engine.Engine.front.first { it > 0 }; app.booper.engine.Net.until(); (others.map { it.id } + accId).forEach { id -> val o = ClaudeApp.of(id); o.run { o.loadUsage() } }; kotlinx.coroutines.delay(120_000) }
     }
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         var naming by remember { mutableStateOf<String?>(null) }

@@ -100,6 +100,9 @@ object Engine {
     fun mediaDir() = File(app.filesDir, "media").apply { mkdirs() }
     /** They were in the cache folder before. */
     private fun moveMedia() {
+        // what Claude handed over was swept along at every start, and so fetched again each time: it has a folder of its own now
+        val mine = File(app.cacheDir, "claudefiles")
+        listOf(File(app.cacheDir, "media/claude"), File(app.filesDir, "media/claude")).forEach { d -> if (d.isDirectory) runCatching { if (!mine.exists()) d.renameTo(mine) else { d.listFiles()?.forEach { f -> File(mine, f.name).let { if (!it.exists()) f.renameTo(it) } }; d.deleteRecursively() } } }
         val old = File(app.cacheDir, "media"); val new = File(app.filesDir, "media")
         if (!old.isDirectory) return
         if (!new.exists() && old.renameTo(new)) {
@@ -237,7 +240,7 @@ object Engine {
     private val helpers = setOf(Network.CLAUDE_WEB, Network.CHATGPT_WEB, Network.GEMINI_WEB)
     /** The chat networks that are pages; an assistant's page is opened when it is asked something. */
     private fun chatPages() = Store.accounts.value.filter { it.enabled && it.network.kind == Kind.WEB && it.network !in helpers }
-    private fun openChats() { chatPages().filter { Rest.may(it.network.id) && !sleeps(it.network) }.forEach { ensure(it) }; nap() }
+    private fun openChats() { if (!Net.on) return; chatPages().filter { Rest.may(it.network.id) && !sleeps(it.network) }.forEach { ensure(it) }; nap() }
     /** With Booper open its page is not held either, only opened in turns for a look. Warmth alone is a reason only where [Bell] listens: messages must not come late for it. */
     fun sleeps(n: Network) = Extra.flag("sleep_" + n.id) || (Warm.level(app) > 0 && Store.accounts.value.filter { it.enabled && it.network == n }.let { l -> l.isNotEmpty() && l.all { Bell.covers(it) } })
     /** Pages that [Bell] opened stay until then, whoever's turn it is. */
@@ -272,6 +275,7 @@ object Engine {
     private fun free(s: Session) = !s.visible && s.web.parent == null && s.activeChat == null && s.account.loggedIn && !Checks.fresh(s.account.id) && s.account.network != Network.CHATGPT_WEB && !(s.account.network == Network.CLAUDE_WEB && ClaudeApp.busy())
     /** Long out of sight: two chat pages at a time are opened, looked at and closed again. */
     private fun oneByOne() {
+        if (!Net.on) return
         roundAt = android.os.SystemClock.uptimeMillis()
         val now = roundAt
         // two at a time, and none that is listened to anyway: so nobody waits long for a turn
@@ -285,13 +289,15 @@ object Engine {
         DataUse.turn()
         val now = android.os.SystemClock.uptimeMillis(); val idle = if (front.value > 0) 5 * 60_000L else 2 * 60_000L
         sessions.values.filter { it.account.network in helpers && now - it.used > idle && free(it) }.forEach { close(it) }
+        // claude.ai answers without its page: the page, loaded for something else, does not go on asking for itself
+        sessions.values.filter { it.account.network == Network.CLAUDE_WEB && !it.bare && !it.visible && it.web.parent == null && now - it.used > 60_000 && !ClaudeApp.busy() && ClaudeApp.of(it.account.id).direct }.forEach { bare(it) }
         // three minutes for each: long enough to load and to take the new messages in
         if (front.value > 0 && begun && ++minutes % 3 == 0) openChats()
         main.postDelayed(this, 60_000)
     } }
     /** A page of a chat site grows the longer it lives, to hundreds of MB: out of sight, an old one is made anew, one per round. */
     private fun renew() {
-        if (front.value > 0) return
+        if (front.value > 0 || !Net.on) return
         val now = android.os.SystemClock.uptimeMillis()
         // ChatGPT's page would be asked again whether a person is there
         val old = sessions.values.firstOrNull { now - it.born > 2 * 3600_000L && !Checks.fresh(it.account.id) && it.web.parent == null && it.activeChat == null && it.account.network != Network.CHATGPT_WEB && !(it.account.network == Network.CLAUDE_WEB && ClaudeApp.sendingFiles) } ?: return
@@ -315,6 +321,8 @@ object Engine {
     /** Lets the hidden pages run for at least [ms]; any thread. */
     fun wakeWeb(ms: Long = 30_000) {
         if (Looper.myLooper() != Looper.getMainLooper()) { main.post { wakeWeb(ms) }; return }
+        // without a connection hidden pages only try again and again
+        if (front.value <= 0 && !Net.on) return
         awakeUntil = maxOf(awakeUntil, android.os.SystemClock.uptimeMillis() + ms)
         sessions.values.firstOrNull()?.web?.resumeTimers()
         if (front.value <= 0) {
@@ -622,6 +630,8 @@ object Engine {
 
     /** Runs code in an account's own page, starting it when needed. Null: the page is not there yet. */
     fun eval(acc: Account, code: String, done: (String?) -> Unit) = main.post { runCatching { val s = ensure(acc); s.used = android.os.SystemClock.uptimeMillis(); val w = s.web; wakeWeb(90_000); w.evaluateJavascript(code) { done(it) } }.onFailure { done(null) } }
+    /** Tells the open pages whether there is a connection, so that they stop trying by themselves; main thread. */
+    fun online(on: Boolean) = sessions.values.forEach { runCatching { it.web.setNetworkAvailable(on) } }
     /** The hidden page of [acc] from the beginning. */
     fun home(acc: Account) = main.post { runCatching { val s = ensure(acc); wakeWeb(90_000); s.web.stopLoading(); s.web.loadUrl(acc.network.url) } }
     fun asset(name: String) = runCatching { app.assets.open(name).bufferedReader().readText() }.getOrDefault("")

@@ -159,11 +159,18 @@ class ClaudeApp private constructor(val accId: String) {
     val direct get() = own.open
     /** Looks in a row that nothing came of. */
     @Volatile private var silent = 0
+    @Volatile private var renewed = 0L
     /** The hidden page may be alive and yet not answer any more: it is loaded anew then, unless something else still comes through it. */
     internal suspend fun renew() {
         // a file on its way would be lost with the page
         if (sendingFiles || waits.isNotEmpty() && ++silent < 3) return
         silent = 0
+        // no connection is no fault of the page
+        if (!Net.on) { Net.until(); return }
+        val now = android.os.SystemClock.elapsedRealtime()
+        // loading it is several MB
+        if (renewed > 0 && now - renewed < 60_000) return
+        renewed = now
         dropped()
         Engine.reload(accId)
         delay(3000)
@@ -181,15 +188,16 @@ class ClaudeApp private constructor(val accId: String) {
         if (path.startsWith("/v1/")) { codeHeads(org).let { c -> c.keys().forEach { h.put(it, c.get(it)) } }; if (caps.isNotEmpty()) h.put("anthropic-client-capabilities", caps) }
         // a conversation of Duet is asked as its own page was seen to ask; which organization stays as it is
         if ("/code/channels/" in path) learnt("heads")?.let { l -> l.keys().forEach { k -> if (k != "x-organization-uuid") h.put(k, l.str(k)) } }
+        body?.let { b -> if (b.has("events") || b.has("prompt")) DataUse.detail("sent", b.toString().length.toLong()) }
         if (file == null) { Rest.until(Rest.CLAUDE); own.ask(method, path, h, body?.toString(), data)?.let { return it } }
         ready()
         val acc = Store.account(accId) ?: throw Failed(0, L("Account not connected"))
         val id = UUID.randomUUID().toString()
-        val w = Wait(CompletableDeferred(), data); w.up = up; waits[id] = w
+        val w = Wait(CompletableDeferred(), data?.let { f -> { d: String -> DataUse.detail("live", d.length.toLong()); f(d) } }); w.up = up; waits[id] = w
         fun q(s: String) = JSONObject.quote(s)
         Engine.eval(acc, "window.__booperAsk?(__booperAsk.ask(${q(id)},${q(method)},${q(path)},$h,${if (body == null) "null" else q(body.toString())},${data != null},${file ?: "null"}),'y'):''") { r -> if (r != "\"y\"") { waits.remove(id); w.done.complete(0 to UNSENT) } }
         try {
-            return if (data != null) w.done.await() else withTimeoutOrNull(if (file != null) 60 * 60_000L else if (method == "GET") 30_000L else 60_000L) { w.done.await() }?.also { if (it.first in setOf(403, 503) && it.second.trimStart().startsWith("<")) Engine.wholePage(accId) } ?: (0 to L("No answer"))
+            return if (data != null) w.done.await() else withTimeoutOrNull(if (file != null) 60 * 60_000L else if (method == "GET") 30_000L else 60_000L) { w.done.await() }?.also { r -> DataUse.detail(DataUse.claudeKind(path), r.second.length.toLong().let { n -> if ("\"base64\"" in r.second) n * 3 / 4 else n / 4 }) }?.also { if (it.first in setOf(403, 503) && it.second.trimStart().startsWith("<")) Engine.wholePage(accId) } ?: (0 to L("No answer"))
         } finally {
             if (waits.remove(id) != null) Engine.eval(acc, "window.__booperAsk&&__booperAsk.stop(${q(id)})") {}
         }
@@ -247,7 +255,12 @@ class ClaudeApp private constructor(val accId: String) {
             val w = Wait(CompletableDeferred()) { d ->
                 val e = runCatching { JSONObject(d) }.getOrNull() ?: return@Wait
                 when (e.optString("type")) {
-                    "TranscriptText", "transcript_text" -> { part = e.optString("data").ifEmpty { e.optString("text") }; spoke = true }
+                    "TranscriptText", "transcript_text" -> {
+                        val x = e.optString("data").ifEmpty { e.optString("text") }
+                        // a new sentence begun without the old one being ended: the old one is kept, not written over
+                        if (part.isNotBlank() && x.isNotBlank() && x.length < part.length && firstWord(x) != firstWord(part)) done = (done + " " + part).trim()
+                        part = x; spoke = true
+                    }
                     // words that may still change: the whole sentence so far, or only what came after the settled part
                     "TranscriptInterim", "transcript_interim" -> { val x = e.optString("data").ifEmpty { e.optString("text") }; loose = if (x.startsWith(part)) x.drop(part.length) else x; spoke = true }
                     "TranscriptEndpoint", "transcript_endpoint" -> { done = (done + " " + part.ifEmpty { loose }).trim(); part = "" }
@@ -278,7 +291,8 @@ class ClaudeApp private constructor(val accId: String) {
                         if (n <= 0) break
                         // a real microphone always has some noise; three seconds of nothing at all means that it is blocked
                         if (silent >= 0) { if ((0 until n).any { buf[it].toInt() != 0 }) silent = -1 else if (++silent >= 30) { deaf = true; w.done.complete(0 to ""); break } }
-                        heardNow.send(Base64.encodeToString(buf, 0, n, Base64.NO_WRAP))
+                        // all of it goes, quiet too: leaving that out cut low voices and the ends of words
+                        heardNow.send(Base64.encodeToString(buf, 0, n, Base64.NO_WRAP)); DataUse.detail("voice", n.toLong())
                     }
                     heardNow.close()
                 }
@@ -312,6 +326,7 @@ class ClaudeApp private constructor(val accId: String) {
         }
     }
 
+    private fun firstWord(s: String) = s.trim().substringBefore(' ').lowercase().filter { it.isLetterOrDigit() }
     private fun codeHeads(org: String) = JSONObject().put("anthropic-version", "2023-06-01").put("anthropic-beta", "ccr-byoc-2025-07-29").put("anthropic-client-feature", "ccr").put("x-organization-uuid", org)
     /** The bytes of a file Claude handed over. */
     suspend fun file(uuid: String, chat: String = "", of: String = "", body: JSONObject? = null): ByteArray {
@@ -321,7 +336,7 @@ class ClaudeApp private constructor(val accId: String) {
         val own = uuid.startsWith("/v1/")
         val at = if (own) uuid else "/api/organizations/${of.ifEmpty { org }}/" + if (uuid.startsWith("/")) "conversations/$chat/wiggle/download-file?path=" + java.net.URLEncoder.encode(uuid, "UTF-8").replace("+", "%20") else "files/$uuid/contents"
         val id = UUID.randomUUID().toString(); val got = java.io.ByteArrayOutputStream()
-        val w = Wait(CompletableDeferred()) { d -> got.write(Base64.decode(d, Base64.DEFAULT)) }; waits[id] = w
+        val w = Wait(CompletableDeferred()) { d -> Base64.decode(d, Base64.DEFAULT).let { got.write(it); DataUse.detail("files", it.size.toLong()) } }; waits[id] = w
         Engine.eval(acc, "window.__booperAsk&&__booperAsk.file(${JSONObject.quote(id)},${JSONObject.quote(at)},${if (own) codeHeads(of.ifEmpty { org }).toString() else "null"},${body?.let { JSONObject.quote(it.toString()) } ?: "null"})") {}
         val r = try { withTimeoutOrNull(120_000) { w.done.await() } ?: (0 to "") } finally { waits.remove(id) }
         if (r.first !in 200..299) throw Failed(r.first, L("Did not work") + " (" + r.first + ")")
@@ -343,7 +358,7 @@ class ClaudeApp private constructor(val accId: String) {
         val id = UUID.randomUUID().toString()
         // a slow phone shows the newest picture and leaves out those before it
         val news = kotlinx.coroutines.channels.Channel<ByteArray>(kotlinx.coroutines.channels.Channel.CONFLATED)
-        val wait = Wait(CompletableDeferred()) { d -> if (d.startsWith("b")) news.trySend(Base64.decode(d.substring(1), Base64.DEFAULT)) }
+        val wait = Wait(CompletableDeferred()) { d -> DataUse.detail("browser", d.length * 3L / 4); if (d.startsWith("b")) news.trySend(Base64.decode(d.substring(1), Base64.DEFAULT)) }
         waits[id] = wait; wait.done.invokeOnCompletion { news.close() }
         fun q(s: String) = JSONObject.quote(s)
         Engine.eval(acc, "window.__booperAsk&&__booperAsk.watch?(__booperAsk.watch(${q(id)},${q(of)},${q(token)},$width),'y'):''") { r -> if (r != "\"y\"") { waits.remove(id); wait.done.complete(0 to "") } }
@@ -394,7 +409,7 @@ class ClaudeApp private constructor(val accId: String) {
     /** Keeps the phone, the service and the page going while a file goes up, whatever is on the screen; tells of it in a notification once Booper is left. */
     private suspend fun <T> lasting(name: String, bytes: ByteArray, f: suspend () -> T): T = kotlinx.coroutines.coroutineScope {
         val c = Engine.appContext(); val lock = c.getSystemService(android.os.PowerManager::class.java).newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "booper:upload").apply { setReferenceCounted(false) }
-        ups.incrementAndGet()
+        ups.incrementAndGet(); DataUse.detail("sent", bytes.size.toLong())
         app.booper.service.SyncService.start(c)
         val keep = launch { var told = false
             try { while (true) {
@@ -527,9 +542,14 @@ class ClaudeApp private constructor(val accId: String) {
     /** Runs [f] and keeps what went wrong for the screen. */
     fun run(f: suspend () -> Unit): Job = scope.launch {
         busy = true
+        if (!Net.on) problem = L("You're offline")
         try { start(); f(); problem = "" } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { problem = e.message ?: L("Did not work") } finally { busy = false }
     }
 
+    /** When a chat was last changed; empty when it is not among the newest. */
+    internal suspend fun changed(id: String, org: String): String = try {
+        ask("GET", "/api/organizations/$org/chat_conversations?limit=15", org = org).optJSONArray("data").objects().firstOrNull { it.str("uuid") == id }.str("updated_at")
+    } catch (e: Failed) { if (e.code in 400..499) "" else throw e }
     suspend fun loadChats() {
         val out = ArrayList<ClaudeRow>(); var err: Throwable? = null
         for (o in listOf(org) + (orgs - org)) try {
@@ -550,9 +570,10 @@ class ClaudeApp private constructor(val accId: String) {
         val what = if (state == "working") task else sum.str("needs_action").ifBlank { sum.str("recent_action") }.ifBlank { task }
         return ClaudeRow(s.str("id"), "code", s.str("title").ifBlank { L("New session") }, listOf(repo, what).filter { it.isNotBlank() }.joinToString(" · "), isoTime(s.str("last_event_at").ifBlank { s.str("updated_at") }), state, s.optBoolean("unread"), s.optJSONObject("config").str("model"), org, repo = full)
     }
-    suspend fun loadSessions() {
+    /** [few]: only the newest are asked for, the others stay as they are known. */
+    suspend fun loadSessions(few: Boolean = false) {
         // the list also carries what was archived: that stays out, as does what was archived from here
-        val all = ask("GET", "/v1/code/sessions?limit=80").optJSONArray("data").objects()
+        val all = ask("GET", "/v1/code/sessions?limit=" + (if (few && sessions.isNotEmpty()) 20 else 80)).optJSONArray("data").objects(); val part = few && sessions.isNotEmpty()
         // brought back on the web or another phone: what the account says counts more than what was noted here, except right after archiving
         val back = all.filter { s -> s.str("archived_at").isEmpty() && listOf("status", "session_status").map { s.str(it) }.filter { it.isNotEmpty() }.let { l -> l.isNotEmpty() && l.none { it.contains("archived", true) } } &&
             System.currentTimeMillis() - (putAt[bare(s.str("id"))] ?: 0L) > 120_000L }.mapTo(HashSet()) { bare(it.str("id")) }
@@ -560,8 +581,10 @@ class ClaudeApp private constructor(val accId: String) {
         if (gone.size != noted.size) sp.edit().putStringSet("archived", gone).apply()
         val (put, open) = all
             .partition { s -> s.str("id") in gone || s.str("archived_at").isNotEmpty() || listOf("status", "session_status", "status_bucket").any { s.str(it).equals("archived", true) } }
-        sessions = open.map(::row).sortedByDescending { it.at }
-        shelved = put.map(::row).sortedByDescending { it.at }
+        val told = all.mapTo(HashSet()) { bare(it.str("id")) }
+        fun rest(l: List<ClaudeRow>) = if (part) l.filter { bare(it.id) !in told } else emptyList()
+        sessions = (open.map(::row) + rest(sessions)).sortedByDescending { it.at }
+        shelved = (put.map(::row) + rest(shelved)).sortedByDescending { it.at }
     }
     private val putAt = ConcurrentHashMap<String, Long>()
     private fun bare(id: String) = id.removePrefix("cse_").removePrefix("session_")
@@ -571,8 +594,9 @@ class ClaudeApp private constructor(val accId: String) {
     internal fun onScreen(address: String) = talks.values.any { it.visible && it.id.isNotEmpty() && address.endsWith(bare(it.id)) }
     fun looking(id: String) = talks.values.any { it.kind == "code" && bare(it.id) == bare(id) && it.visible }
     /** The last thing Claude said or asked in a session: its id and the words. Null while the last word is the user's. */
-    suspend fun lastWords(id: String): Pair<String, String>? {
-        val l = ask("GET", "/v1/code/sessions/cse_${bare(id)}/events?limit=40&sort_order=desc", caps = "foreground_v1,sable_curlew_v1").optJSONArray("data").objects().map { it.optJSONObject("payload") ?: it }
+    suspend fun lastWords(id: String): Pair<String, String>? = lastWords(id, 8) ?: lastWords(id, 40)
+    private suspend fun lastWords(id: String, limit: Int): Pair<String, String>? {
+        val l = ask("GET", "/v1/code/sessions/cse_${bare(id)}/events?limit=$limit&sort_order=desc", caps = "foreground_v1,sable_curlew_v1").optJSONArray("data").objects().map { it.optJSONObject("payload") ?: it }
         val closed = l.filter { it.str("type") == "control_response" }.map { it.optJSONObject("response").str("request_id") }
         for (p in l) {
             if (p.str("type") == "control_request" && p.str("request_id") !in closed) p.optJSONObject("request")?.takeIf { it.str("subtype") == "can_use_tool" }?.let { r ->
@@ -601,7 +625,7 @@ class ClaudeApp private constructor(val accId: String) {
         } catch (e: Failed) { err = e }
         // a whole page has to be opened for that: what it said is kept, and it is not opened again and again for nothing
         if (found.isEmpty()) {
-            if (System.currentTimeMillis() - duetLooked > 5 * 60_000L) { duetLooked = System.currentTimeMillis(); duetPage().let { if (it.isNotEmpty()) duetRooms = it } }
+            if (System.currentTimeMillis() - duetLooked > 30 * 60_000L) { duetLooked = System.currentTimeMillis(); duetPage().let { if (it.isNotEmpty()) duetRooms = it } }
             duetRooms.forEach { found[it.id] = it }
         }
         // Duet also works in sessions of its own, such as its inbox: they open here like any session

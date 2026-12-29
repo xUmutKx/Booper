@@ -60,6 +60,7 @@ object AiQueue {
         app.booper.service.SyncService.start(Engine.appContext())
         scope.launch {
             try {
+                Net.until()
                 Engine.wakeWeb(180_000)
                 val files = AiDrafts.files(filesKey(id))
                 val error = runCatching { if (i.claude) claude(i, files) else page(i, files) }.getOrElse { it.message ?: L("Did not work") }

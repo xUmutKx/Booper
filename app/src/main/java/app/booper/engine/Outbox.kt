@@ -88,6 +88,8 @@ object Outbox {
 
     private fun pump() {
         main.removeCallbacks(round)
+        // without a connection nothing is tried, and no try is used up: start() is called when it is back
+        if (!Net.on) return
         val now = System.currentTimeMillis()
         // the first of each account goes; the others wait behind it
         items.distinctBy { acc(it.key) }.forEach { item ->

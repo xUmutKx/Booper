@@ -31,6 +31,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import app.booper.engine.AiDrafts
 import app.booper.engine.Duet
+import app.booper.engine.Net
 import app.booper.engine.isPicture
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -241,11 +242,11 @@ fun ClaudeHome(accId: String) {
     var menu by remember { mutableStateOf<ClaudeRow?>(null) }
     var acting by remember { mutableStateOf<Pair<ClaudeRow, String>?>(null) }
     val others = ClaudeJoin.others(accId)
-    fun load() {
-        app.run { when (tab) { "chat" -> app.loadChats(); "code" -> app.loadSessions(); "duet" -> app.loadSpaces(); else -> app.loadProjects() } }
-        others.forEach { a -> val o = ClaudeApp.of(a.id); o.run { when (tab) { "chat" -> o.loadChats(); "code" -> o.loadSessions() } } }
+    fun load(few: Boolean = false) {
+        app.run { when (tab) { "chat" -> app.loadChats(); "code" -> app.loadSessions(few); "duet" -> app.loadSpaces(); else -> app.loadProjects() } }
+        others.forEach { a -> val o = ClaudeApp.of(a.id); o.run { when (tab) { "chat" -> o.loadChats(); "code" -> o.loadSessions(few) } } }
     }
-    LaunchedEffect(tab) { while (true) { Engine.front.first { it > 0 }; load(); delay(if (tab == "code") 8_000 else 25_000) } }
+    LaunchedEffect(tab) { var n = 0; while (true) { Engine.front.first { it > 0 }; Net.until(); load(n++ % 20 != 0); delay(if (tab == "code") 15_000 else 60_000) } }
     BackHandler(find != null) { find = null }
     BackHandler(shelf) { shelf = false }
     LaunchedEffect(app.showProjects) { if (!app.showProjects && tab == "projects") tab = "chat" }
@@ -499,8 +500,8 @@ internal fun readFile(ctx: Context, u: Uri): ClaudeFile? = runCatching {
     val mime = cr.getType(u) ?: android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.').lowercase()) ?: "application/octet-stream"
     val raw = cr.openInputStream(u)!!.use { it.readBytes() }
     if (raw.size > PART) return null
-    if (mime.startsWith("image/") && (raw.size > 3_000_000 || mime !in setOf("image/jpeg", "image/png", "image/webp", "image/gif"))) {
-        ClaudeFile(name.substringBeforeLast('.') + ".jpg", "image/jpeg", app.booper.engine.Upright.jpeg(raw, 2400, 88)!!)
+    if (mime.startsWith("image/") && (raw.size > (if (mime == "image/gif") 3_000_000 else 1_500_000) || mime !in setOf("image/jpeg", "image/png", "image/webp", "image/gif"))) {
+        ClaudeFile(name.substringBeforeLast('.') + ".jpg", "image/jpeg", app.booper.engine.Upright.jpeg(raw, 2400, 85)!!)
     } else ClaudeFile(name, mime, raw)
 }.getOrNull()
 
@@ -543,7 +544,7 @@ internal fun FileThumb(f: ClaudeFile, size: Int, remove: (() -> Unit)? = null, a
     Box {
         Box(Modifier.size(size.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFF161616)).combinedClickable(onLongClick = { called = true }) {
             if (picture || words) big = true else runCatching {
-                val out = java.io.File(java.io.File(ctx.cacheDir, "media/claude").apply { mkdirs() }, f.name.substringAfterLast('/')); out.writeBytes(f.bytes); openFile(ctx, out, out.name)
+                val out = java.io.File(java.io.File(ctx.cacheDir, "claudefiles").apply { mkdirs() }, f.name.substringAfterLast('/')); out.writeBytes(f.bytes); openFile(ctx, out, out.name)
             }.onFailure { Toast.makeText(ctx, L("Did not work"), Toast.LENGTH_SHORT).show() }
         }, contentAlignment = Alignment.Center) {
             if (picture) coil.compose.AsyncImage(f.bytes, f.name, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
@@ -618,7 +619,7 @@ internal fun FileThumb(f: ClaudeFile, size: Int, remove: (() -> Unit)? = null, a
 /** Puts what is at hand into the phone's Download folder. */
 internal fun keepBytes(ctx: android.content.Context, name: String, bytes: ByteArray) {
     val ok = runCatching {
-        val f = java.io.File(java.io.File(ctx.cacheDir, "media/claude").apply { mkdirs() }, name.replace('/', '_').take(80)); f.writeBytes(bytes); saveToDownloads(ctx, f, f.name)
+        val f = java.io.File(java.io.File(ctx.cacheDir, "claudefiles").apply { mkdirs() }, name.replace('/', '_').take(80)); f.writeBytes(bytes); saveToDownloads(ctx, f, f.name)
     }.getOrDefault(false)
     Toast.makeText(ctx, if (ok) L("Saved to Download") else L("Couldn't save"), Toast.LENGTH_SHORT).show()
 }
@@ -630,11 +631,11 @@ private fun docOf(f: ClaudeFile): androidx.compose.ui.graphics.ImageBitmap? {
     if (!DocPreview.can(ext)) return null
     val ctx = LocalContext.current
     val at by androidx.compose.runtime.produceState<java.io.File?>(null, f) { value = withContext(Dispatchers.IO) { runCatching {
-        java.io.File(java.io.File(ctx.cacheDir, "media/claude").apply { mkdirs() }, app.booper.engine.Engine.hash(f.name + "|" + f.bytes.size + "|" + f.bytes.contentHashCode()) + "." + ext).also { if (it.length() != f.bytes.size.toLong()) it.writeBytes(f.bytes) } }.getOrNull() } }
+        java.io.File(java.io.File(ctx.cacheDir, "claudefiles").apply { mkdirs() }, app.booper.engine.Engine.hash(f.name + "|" + f.bytes.size + "|" + f.bytes.contentHashCode()) + "." + ext).also { if (it.length() != f.bytes.size.toLong()) it.writeBytes(f.bytes) } }.getOrNull() } }
     return docPage(at, ext)
 }
 
-private fun sentAt(ctx: android.content.Context, x: ClaudeItem.Sent, t: ClaudeTalk) = java.io.File(java.io.File(ctx.cacheDir, "media/claude/" + app.booper.engine.Engine.hash(t.id + "|" + x.id)), x.name.substringAfterLast('/').trimStart('.').takeLast(80).ifBlank { "file" })
+private fun sentAt(ctx: android.content.Context, x: ClaudeItem.Sent, t: ClaudeTalk) = java.io.File(java.io.File(ctx.cacheDir, "claudefiles/" + app.booper.engine.Engine.hash(t.id + "|" + x.id)), x.name.substringAfterLast('/').trimStart('.').takeLast(80).ifBlank { "file" })
 /** Brings a file over once, however many places ask for it. */
 private suspend fun bringSent(ctx: android.content.Context, x: ClaudeItem.Sent, t: ClaudeTalk): java.io.File =
     Brings.once(sentAt(ctx, x, t)) { if (x.file.startsWith("/")) t.app.file(x.file, t.id, t.org) else t.app.file(x.file) }

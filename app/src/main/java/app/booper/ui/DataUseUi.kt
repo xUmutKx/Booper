@@ -14,6 +14,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Mail
+import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.Upload
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -51,6 +57,16 @@ private fun Used(name: String, all: Long, behind: Long, most: Long, mark: @Compo
     }
 }
 
+private fun forWhat(k: String) = when (k) {
+    "talk" -> "Conversations and the pictures in them" to Icons.Outlined.Forum
+    "live" -> "Answers while they are written" to Icons.Outlined.Bolt
+    "sent" -> "Messages and files sent" to Icons.Outlined.Upload
+    "files" -> "Files and pictures brought" to Icons.Outlined.Download
+    "voice" -> "Speech typing" to Icons.Outlined.Mic
+    "browser" -> "Claude's browser, live" to Icons.Outlined.Language
+    else -> "Lists and limits" to Icons.Outlined.MoreHoriz
+}
+
 /** How much data each network used. */
 @Composable
 fun DataUseScreen() {
@@ -58,13 +74,14 @@ fun DataUseScreen() {
     var days by remember { mutableStateOf(1) }
     var sums by remember { mutableStateOf<List<Triple<String, Long, Long>>>(emptyList()) }
     var parts by remember { mutableStateOf<List<DataUse.Part>>(emptyList()) }
+    var kinds by remember { mutableStateOf<List<DataUse.Part>>(emptyList()) }
     LaunchedEffect(days) {
         while (true) {
             withContext(Dispatchers.IO) {
                 val from = java.util.Calendar.getInstance().apply { listOf(java.util.Calendar.HOUR_OF_DAY, java.util.Calendar.MINUTE, java.util.Calendar.SECOND, java.util.Calendar.MILLISECOND).forEach { set(it, 0) }; add(java.util.Calendar.DAY_OF_YEAR, 1 - days) }.timeInMillis
                 val l = listOf("Wi-Fi" to false, L("Mobile data") to true).mapNotNull { (n, mobile) -> DataUse.total(ctx, mobile, from)?.let { Triple(n, it.open + it.behind, it.behind) } }
-                val p = DataUse.parts(days)
-                withContext(Dispatchers.Main) { sums = l; parts = p }
+                val p = DataUse.parts(days); val k = DataUse.kinds(days)
+                withContext(Dispatchers.Main) { sums = l; parts = p; kinds = k }
             }
             kotlinx.coroutines.delay(5000)
         }
@@ -81,6 +98,12 @@ fun DataUseScreen() {
                 if (n != null) NetTile(n, 28.dp) else Icon(if (p.who == DataUse.MAIL) Icons.Outlined.Mail else Icons.Outlined.MoreHoriz, null, Modifier.size(28.dp))
             }
         } }
+        if (kinds.isNotEmpty()) {
+            item { Header(L("What Claude used it for")) }
+            val high = kinds.maxOf { it.all }
+            kinds.forEach { k -> item(key = "k" + k.who) { val (n, i) = forWhat(k.who); Used(L(n), k.all, k.behind, high) { Icon(i, null, Modifier.size(24.dp)) } } }
+            item { Hint(L("Counted from this version on. Where Claude's own page does the asking it is an estimate.")) }
+        }
         item { Header(L("Counted by Android")) }
         val most = sums.maxOfOrNull { it.second } ?: 0L
         sums.forEach { (n, all, behind) -> item { Used(n, all, behind, most) {} } }

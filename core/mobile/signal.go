@@ -235,6 +235,7 @@ func (a *sgAccount) run(ctx context.Context, cli *signalmeow.Client) {
 		case <-ctx.Done():
 		case <-time.After(wait):
 		}
+		waitNet(ctx)
 	}
 }
 

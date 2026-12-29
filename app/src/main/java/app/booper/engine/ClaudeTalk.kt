@@ -10,6 +10,7 @@ import app.booper.ui.L
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -300,11 +301,16 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         if (id.isEmpty()) { loading = false; app.run { }; return }
         follow = scope.launch {
             restore()
+            if (!Net.on && items.isEmpty()) problem = L("You're offline")
             var wait = 1500L; var bad = 0L
             while (isActive) {
                 try {
                     app.start(); if (org.isEmpty()) org = app.org
-                    when (kind) { "code" -> followCode(); "duet" -> followDuet(); else -> { if (answer?.isActive != true) loadChat(); problem = ""; loading = false; delay(if (working) 3000 else 9_000) } }
+                    when (kind) { "code" -> followCode(); "duet" -> followDuet(); else -> {
+                        // the whole conversation comes over each time it is read: only with somebody looking, and only when it changed
+                        if (!loading) Engine.front.first { it > 0 }
+                        if (answer?.isActive != true) freshChat(); problem = ""; loading = false
+                        delay(if (working) 5_000 else 12_000L shl minOf(same, 2)) } }
                     wait = 1500L; bad = 0L
                 } catch (e: CancellationException) { throw e } catch (e: Throwable) {
                     if (fine) { fine = false; bad = 0L; wait = 1500L }
@@ -370,20 +376,29 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         return out
     }
 
-    private suspend fun loadChat(mine: Boolean = false) {
+    /** When the chat was last changed, as the account said, when it was read for that, and how often nothing was new since. */
+    private var chatMark = ""; private var chatAt = 0L; private var same = 0
+    private suspend fun freshChat() {
+        val m = if (temp || org.isEmpty() || id.isEmpty()) "" else app.changed(id, org); val now = System.currentTimeMillis()
+        if (chatAt > 0 && (if (m.isNotEmpty()) m == chatMark else now - chatAt < 120_000)) { same++; return }
+        loadChat(m = m); chatMark = m; chatAt = now; same = 0
+    }
+    private suspend fun loadChat(mine: Boolean = false, m: String = "") {
         var c: JSONObject? = null; var err: Throwable? = null
         for (o in app.orgsFor(org)) try { c = app.ask("GET", "/api/organizations/$o/chat_conversations/$id?tree=True&rendering_mode=messages&render_all_tools=true", org = o); org = o; break } catch (e: ClaudeApp.Failed) { err = e; if (e.code != 404 && e.code != 403) throw e }
         val o = c ?: throw (err ?: ClaudeApp.Failed(0, L("No answer")))
         val was = leaf
         showChat(o, mine)
-        if (stale || was != leaf) { stale = false; if (!temp) scope.launch { TalkShelf.keep(app.accId, "chat|$id", o.toString()) } }
+        if (stale || was != leaf || m.isNotEmpty() && m != chatMark) { stale = false; o.put("_mark", m); if (!temp) scope.launch { TalkShelf.keep(app.accId, "chat|$id", o.toString()) } }
     }
     /** What stands here is from the last visit; the page has not been asked yet. */
     @Volatile private var stale = false
     private fun restore() {
         if (id.isEmpty() || temp || items.isNotEmpty()) return
         runCatching {
-            if (kind == "chat") { val t = TalkShelf.read(app.accId, "chat|$id"); if (t.isNotEmpty()) { showChat(JSONObject(t), false); stale = true } }
+            if (kind == "chat") { val t = TalkShelf.read(app.accId, "chat|$id"); if (t.isNotEmpty()) { val o = JSONObject(t); showChat(o, false); stale = true
+                // unchanged since then: it is not fetched again
+                if (items.isNotEmpty()) { chatMark = o.str("_mark"); if (chatMark.isNotEmpty()) chatAt = 1 } } }
             else if (kind == "code") {
                 val t = TalkShelf.read(app.accId, "code|" + bare()); if (t.isEmpty()) return
                 val o = JSONObject(t); if (title.isEmpty()) title = o.str("title"); if (model.isEmpty()) model = o.str("model"); if (used == 0L) { used = o.optLong("used"); room = o.optLong("room") }
@@ -407,7 +422,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         if (id.isEmpty() || temp) return
         val l = synchronized(events) { events.entries.map { it.key to it.value } }.sortedByDescending { it.second.optLong("_n") }
         val room0 = this.room
-        var room = 1_500_000; val a = ArrayList<String>()
+        var room = 6_000_000; val a = ArrayList<String>()
         for ((k, p) in l) { val s = JSONObject(p, p.keys().asSequence().toList().toTypedArray()).put("_k", k).toString(); room -= s.length; if (room < 0 || a.size >= 200) break; a += s }
         val head = JSONObject().put("title", title).put("model", model).put("used", used).put("room", room0).toString().dropLast(1)
         TalkShelf.keep(app.accId, "code|" + bare(), head + ",\"events\":[" + a.joinToString(",") + "]}")
@@ -638,7 +653,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         if (p.str("type") == "control_response") p.optJSONObject("response")?.let { r -> replies.remove(r.str("request_id"))?.complete(r) }
         val key = p.str("uuid").ifBlank { e.str("event_id") }.ifBlank { p.str("request_id") }.ifBlank { return false }
         val at = isoTime(e.str("created_at")).takeIf { it > 0 } ?: isoTime(p.str("timestamp"))
-        if (at > 0) p.put("_at", at)
+        if (at > 0) p.put("_at", at); if (at > newest) newest = at
         p.put("_n", if (n > 0) n else Long.MAX_VALUE)
         synchronized(events) { events[key] = p }
         if (p.str("type") == "assistant" || p.str("type") == "result") { live.setLength(0); liveKind = "" }
@@ -680,8 +695,8 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         l.firstNotNullOfOrNull { e -> e.optJSONObject("modelUsage")?.let { m -> m.keys().asSequence().maxOfOrNull { m.optJSONObject(it)?.optLong("contextWindow") ?: 0L } }?.takeIf { it > 0 } }?.let { fits(it) }
     }
 
-    private suspend fun page(cursor: String): Boolean {
-        val r = app.ask("GET", "/v1/code/sessions/${cse()}/events?limit=200&sort_order=desc" + (if (cursor.isEmpty()) "" else "&cursor=" + java.net.URLEncoder.encode(cursor, "UTF-8")), org = org, caps = caps)
+    private suspend fun page(cursor: String, limit: Int = 100): Boolean {
+        val r = app.ask("GET", "/v1/code/sessions/${cse()}/events?limit=$limit&sort_order=desc" + (if (cursor.isEmpty()) "" else "&cursor=" + java.net.URLEncoder.encode(cursor, "UTF-8")), org = org, caps = caps)
         val l = r.optJSONArray("data").objects()
         l.forEach { take(it) }; if (cursor.isEmpty()) measure(); next = r.str("next_cursor"); older = next.isNotEmpty(); return l.isNotEmpty()
     }
@@ -701,6 +716,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         val list = x?.opt("task_list").let { (it as? JSONObject)?.optJSONArray("items") ?: it as? JSONArray }.objects().map { ClaudeTodo(it.str("content"), it.str("status").lowercase()) }
         if (list.isNotEmpty()) todos = list
         liveTask = x.str("task_summary").takeIf { !it.startsWith("{") }.orEmpty()
+        lastEvent = isoTime(s.str("last_event_at").ifBlank { s.str("updated_at") })
         serverSays = s.str("status_bucket").lowercase().ifBlank { null }
     }
     private var serverSays: String? = null
@@ -708,45 +724,88 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
     private suspend fun followCode() {
         // after a break only the newest page is read again; what is known stays
         runCatching { about() }.onFailure { if (it is CancellationException || it is ClaudeApp.Failed && it.code == 404) throw it }
+        catchUp()
+        draw(); loading = false; problem = ""; fine = true; asked = System.currentTimeMillis()
+        scope.launch { runCatching { keepCode() } }
+        // the stream alone falls behind now and then (it can stall without ending): the session is asked when its last event was,
+        // which is little to read; the events themselves, with all pictures in them, only when some are missing here.
+        // words held back by the drawing limit are drawn a moment later
+        val watch = scope.launch {
+            launch { while (isActive) {
+                val near = shown && Engine.front.value > 0; delay(if (near) 1_000 else 10_000)
+                val sent = synchronized(waiting) { waiting.isNotEmpty() }; val busy = working || sent
+                if (!near && !busy) continue
+                val now = System.currentTimeMillis(); val live = now - heardAt < 20_000
+                if (now - asked < (if (!near) 60_000 else if (live) 30_000 else if (sent) 4_000 else if (working) 12_000 else 30_000)) continue
+                asked = now
+                runCatching {
+                    if (!near) Engine.wakeWeb(30_000)
+                    about()
+                    if (!live && (lastEvent > newest + 1_500 && lastEvent != readFor || busy && now - readAt > 60_000)) { readFor = lastEvent; readAt = now; catchUp() }
+                    draw(); problem = ""; fine = true
+                }.onFailure { if (it is CancellationException) throw it }
+            } }
+            while (isActive) {
+                // out of sight nobody sees the words come: they are drawn now and then only
+                delay(if (shown && Engine.front.value > 0) 250 else 5_000)
+                if (late) { late = false; if (!grow()) draw() }
+            }
+        }
+        val began = System.currentTimeMillis()
+        try {
+            try {
+                app.stream("GET", "/v1/code/sessions/${cse()}/events/stream?from_sequence_num=$seq", null, org, caps) { d ->
+                    heardAt = System.currentTimeMillis()
+                    val e = JSONObject(d); val p = e.optJSONObject("payload") ?: e; mute = false
+                    if (take(e)) { if (p.str("type") != "stream_event" || !grow()) draw() } else if (!mute) late = true
+                }
+            } catch (e: CancellationException) { throw e } catch (e: Throwable) { if (app.lasting(e)) throw e }
+            // a line that ends at once is not opened again every second; meanwhile the watch above goes on
+            brief = if (System.currentTimeMillis() - began < 20_000) minOf(brief + 1, 6) else 0
+            if (!Net.on) { Net.until(); brief = 0 }
+            delay(if (brief == 0) 800L else minOf(1_000L shl brief, 60_000L))
+        } finally { watch.cancel() }
+    }
+    /** When something last came over the stream, when the session was last asked, and how often in a row its stream ended at once. */
+    @Volatile private var heardAt = 0L
+    @Volatile private var asked = 0L
+    private var brief = 0
+    /** The time of the session's last event as it says itself, that of the newest one here, and what was last read for it. */
+    private var lastEvent = 0L; @Volatile private var newest = 0L; private var readFor = 0L; private var readAt = 0L
+    private var read = false
+    /** Of the events asked for none was known: there may be more in between. */
+    private var gap = false
+    /** Brings what is missing here. Events carry whole pictures, so what is known already is not read again. */
+    private suspend fun catchUp() {
+        if (read) {
+            // what was known before this look: the first ten, just taken in, say nothing about what lies below them
+            val had = synchronized(events) { events.keys.toHashSet() }
+            latest(10, had); if (gap) latest(40, had); if (gap) page(""); return
+        }
+        if (old.isNotEmpty()) {
+            page("", 30)
+            // it reaches down to what is kept from the last visit: nothing is missing in between
+            if (synchronized(events) { old.any { (k, v) -> events[k].let { it != null && it !== v } } }) { old = emptyMap(); read = true; return }
+        }
         page("")
         // more may have happened than one page holds: what is from the last visit and not on it would leave a hole
         if (old.isNotEmpty()) { synchronized(events) { events.entries.removeAll { old[it.key] === it.value } }; old = emptyMap() }
-        draw(); loading = false; problem = ""; fine = true
-        scope.launch { runCatching { keepCode() } }
-        // the stream alone falls behind now and then (it can stall without ending): the newest events are asked for too,
-        // and words held back by the drawing limit are drawn a moment later
-        val watch = scope.launch {
-            var n = 0
-            launch { while (isActive) {
-                val near = shown && Engine.front.value > 0; val busy = working || synchronized(waiting) { waiting.isNotEmpty() }
-                delay(if (near) (if (synchronized(waiting) { waiting.isNotEmpty() }) 1_500 else if (working) 4_000 else 5_000) else 15_000); if (near || busy) runCatching { if (!near) Engine.wakeWeb(30_000); if (latest()) draw(); problem = ""; fine = true } } }
-            while (isActive) {
-                // out of sight nobody sees the words come: they are drawn now and then only
-                val seen = shown && Engine.front.value > 0; delay(if (seen) 250 else 5_000); n += if (seen) 1 else 20
-                if (late) { late = false; if (!grow()) draw() }
-                if (n >= 60) { n = 0; runCatching { about() }; draw() }
-            }
-        }
-        try {
-            app.stream("GET", "/v1/code/sessions/${cse()}/events/stream?from_sequence_num=$seq", null, org, caps) { d ->
-                val e = JSONObject(d); val p = e.optJSONObject("payload") ?: e; mute = false
-                if (take(e)) { if (p.str("type") != "stream_event" || !grow()) draw() } else if (!mute) late = true
-            }
-            delay(800)
-        } finally { watch.cancel() }
+        read = true
     }
 
     @Volatile private var late = false
     /** Events that have not arrived over the stream; true when there were any. */
-    private suspend fun latest(): Boolean {
-        val r = app.ask("GET", "/v1/code/sessions/${cse()}/events?limit=40&sort_order=desc", org = org, caps = caps)
-        var news = false
+    private suspend fun latest(limit: Int, had: Set<String>): Boolean {
+        val r = app.ask("GET", "/v1/code/sessions/${cse()}/events?limit=$limit&sort_order=desc", org = org, caps = caps)
+        var news = false; var met = 0; var known = 0
         r.optJSONArray("data").objects().asReversed().forEach { e ->
             val p = e.optJSONObject("payload") ?: e
             val key = p.str("uuid").ifBlank { e.str("event_id") }.ifBlank { p.str("request_id") }
+            if (key.isNotEmpty() && p.str("type") != "stream_event") { met++; if (key in had) known++ }
             // only what is not known: an old answer read again would wipe the words being written now
             if (key.isNotEmpty() && p.str("type") != "stream_event" && synchronized(events) { key !in events }) news = take(e) || news
         }
+        gap = met > 0 && known == 0
         if (news) measure()
         return news
     }
@@ -1087,12 +1146,13 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         return true
     }
     private suspend fun followDuet() {
+        if (fine) Engine.front.first { it > 0 }
         timeline(); loading = false; problem = ""; fine = true
         var due: Job? = null; val began = System.currentTimeMillis(); var read = began
-        try { app.stream("GET", "/v1/code/channels/$roomId/messages/stream", null, org, "channel_rows_v1") { d -> if (!heardDuet(d)) { due?.cancel(); due = scope.launch { delay((read + 3_000 - System.currentTimeMillis()).coerceAtLeast(300)); read = System.currentTimeMillis(); writes.clear(); runCatching { timeline() } } } } }
+        try { app.stream("GET", "/v1/code/channels/$roomId/messages/stream", null, org, "channel_rows_v1") { d -> if (!heardDuet(d)) { due?.cancel(); due = scope.launch { delay((read + 5_000 - System.currentTimeMillis()).coerceAtLeast(300)); Engine.front.first { it > 0 }; read = System.currentTimeMillis(); writes.clear(); runCatching { timeline() } } } } }
         catch (e: CancellationException) { throw e } catch (e: Throwable) { delay(5000) }
         // a line that ends at once is not opened again every second
-        writes.clear(); delay(if (System.currentTimeMillis() - began < 15_000) 8_000 else 1_500)
+        writes.clear(); brief = if (System.currentTimeMillis() - began < 15_000) minOf(brief + 1, 4) else 0; delay(if (brief == 0) 1_500L else 4_000L shl brief)
     }
     private fun sendDuet(text: String, files: List<ClaudeFile>) {
         val u = UUID.randomUUID().toString()

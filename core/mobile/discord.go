@@ -423,6 +423,9 @@ func (a *dcAccount) connect() {
 			case <-time.After(wait + time.Duration(rand.Intn(1000))*time.Millisecond):
 			}
 			wait = min(wait*2, 2*time.Minute)
+			if waitNet(ctx) {
+				wait = time.Second
+			}
 		}
 	}()
 }

@@ -1,1 +1,1 @@
-<paths><cache-path name="media" path="media/"/><files-path name="files" path="."/></paths>
+<paths><cache-path name="media" path="media/"/><cache-path name="claudefiles" path="claudefiles/"/><files-path name="files" path="."/></paths>
