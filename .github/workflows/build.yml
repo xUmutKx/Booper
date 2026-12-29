@@ -43,7 +43,7 @@ jobs:
         with: { gradle-version: "8.11.1" }
       # well above the run's number: phones carry a build numbered 179, so run 140 has to be 180
       - name: Number the build
-        run: echo "BUILD_NUMBER=$((GITHUB_RUN_NUMBER + 40))" >> "$GITHUB_ENV"
+        run: echo "BUILD_NUMBER=$((GITHUB_RUN_NUMBER + 43))" >> "$GITHUB_ENV"
       - name: Build
         env:
           TG_API_ID: ${{ secrets.TG_API_ID }}
