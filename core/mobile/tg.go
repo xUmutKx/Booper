@@ -197,6 +197,7 @@ func (a *tgAccount) start() error {
 	})
 	a.client = telegram.NewClient(a.appID, a.appHash, telegram.Options{
 		SessionStorage: sealedSession(a.sessionPath()),
+		Resolver:       countedTelegram(),
 		UpdateHandler:  d,
 		Device:         telegram.DeviceConfig{DeviceModel: "Booper", SystemVersion: "Android", AppVersion: "0.2", SystemLangCode: "en", LangCode: "en"},
 	})

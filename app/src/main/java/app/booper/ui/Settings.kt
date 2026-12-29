@@ -252,6 +252,7 @@ fun SettingsScreen() {
         item { MenuRow(Icons.Outlined.Notifications, L("Notifications"), sub = L("Keywords, noisy mode, quick reply, DND")) { Nav.push(Screen.Notifications) } }
         item { MenuRow(Icons.Outlined.Lock, L("Privacy & lock"), sub = L("App lock, chat lock, incognito")) { Nav.push(Screen.Privacy) } }
         item { MenuRow(Icons.Outlined.Storage, L("Storage"), sub = L("Per-network data, cache cleanup")) { Nav.push(Screen.Storage) } }
+        item { MenuRow(Icons.Outlined.BarChart, L("Data use"), sub = L("How much internet each network used")) { Nav.push(Screen.DataUse) } }
         item { MenuRow(Icons.Outlined.Science, L("Labs")) { Nav.push(Screen.Labs) } }
         // export, backup and restore are needed once in a while: they open out of one row
         item { MenuRow(Icons.Outlined.Backup, L("Backup and restore"), trailing = { Icon(if (backups) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null) }) { backups = !backups } }
@@ -495,7 +496,7 @@ private fun Field(v: String, label: String, kb: KeyboardType = KeyboardType.Text
 }
 
 @Composable
-private fun Hint(t: String) = Text(t, Modifier.padding(horizontal = 28.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 15.sp, lineHeight = 21.sp)
+internal fun Hint(t: String) = Text(t, Modifier.padding(horizontal = 28.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 15.sp, lineHeight = 21.sp)
 
 @Composable
 private fun NativeLogin(accId: String) {
@@ -1161,7 +1162,6 @@ fun NotificationsScreen() {
         item { SwitchRow(Icons.Outlined.Link, L("Open links in Booper"), L("Android asks you to switch the addresses on: tap, then Add link"), false) {
             runCatching { ctx.startActivity(android.content.Intent(if (android.os.Build.VERSION.SDK_INT >= 31) android.provider.Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS else android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:" + ctx.packageName))) }
         } }
-        item { MenuRow(Icons.Outlined.BarChart, L("Data use"), sub = L("How much, and which part of Booper used it")) { Nav.push(Screen.DataUse) } }
         item {
             Column(Modifier.padding(horizontal = 32.dp)) {
                 Text(L("Sync interval") + ": ${s.syncIntervalSec} s")
@@ -1684,7 +1684,7 @@ private fun settingsIndex(): List<Triple<String, String, Screen>> {
         Triple(L("Noisy mode"), no, Screen.Notifications), Triple(L("Remind me of people"), no, Screen.Notifications), Triple(L("Car mode"), L("Spaces"), Screen.Car), Triple(L("On this day"), L("Spaces"), Screen.Past), Triple(L("Background connection"), no, Screen.Notifications), Triple(L("Sync interval"), no, Screen.Notifications),
         Triple(L("App lock"), pr, Screen.Privacy), Triple(L("Chat lock"), pr, Screen.Privacy), Triple(L("Incognito mode"), pr, Screen.Privacy),
         Triple(L("Hidden vault"), pr, Screen.Privacy), Triple(L("Remove location from photos"), pr, Screen.Privacy), Triple(L("Skip silence"), cu, Screen.Customize), Triple(L("Continue where I left off"), cu, Screen.Customize), Triple(L("Favorite pulled up"), cu, Screen.Customize), Triple(L("Favorite pulled down"), cu, Screen.Customize), Triple(L("Bookmarks"), L("Spaces"), Screen.Starred("")), Triple(L("Encryption"), pr, Screen.Privacy), Triple(L("Blur all messages"), pr, Screen.Privacy), Triple(L("Block screenshots"), pr, Screen.Privacy),
-        Triple(L("Storage"), st, Screen.Storage), Triple(L("Clear media cache"), st, Screen.Storage),
+        Triple(L("Data use"), L("Settings"), Screen.DataUse), Triple(L("Storage"), st, Screen.Storage), Triple(L("Clear media cache"), st, Screen.Storage),
         Triple(L("Advanced haptic feedback"), lb, Screen.Labs), Triple(L("Enter to send"), lb, Screen.Labs), Triple(L("Archive in composer"), lb, Screen.Labs),
         Triple(L("Send Later"), L("Spaces"), Screen.SendLater), Triple(L("About"), L("Settings"), Screen.About)
     )

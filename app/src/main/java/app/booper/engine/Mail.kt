@@ -44,7 +44,9 @@ class ImapSession(private val host: String, private val user: String, private va
         val raw = java.net.Socket().apply { connect(java.net.InetSocketAddress(host, 993), 12_000); soTimeout = 20_000 }
         val s = (SSLSocketFactory.getDefault() as SSLSocketFactory).createSocket(raw, host, 993, true)
         s.soTimeout = 30000
-        sock = s; ins = BufferedInputStream(s.getInputStream(), 1 shl 16); out = s.getOutputStream()
+        sock = s; ins = BufferedInputStream(object : java.io.FilterInputStream(s.getInputStream()) {
+            override fun read(b: ByteArray, o: Int, l: Int) = super.read(b, o, l).also { DataUse.add(DataUse.MAIL, it.toLong()) }
+        }, 1 shl 16); out = s.getOutputStream()
         readLine() // greeting
         val r = cmd("LOGIN ${q(user)} ${q(pass)}")
         if (!r.first) throw java.io.IOException("Login failed — use an app password (Google account › Security › App passwords)")

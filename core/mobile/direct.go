@@ -348,6 +348,7 @@ type directConn struct {
 func (c *directConn) inner() net.Conn { c.mu.Lock(); defer c.mu.Unlock(); return c.Conn }
 
 func (c *directConn) Write(b []byte) (int, error) {
+	usedBy("discord").Add(int64(len(b)))
 	if in := c.inner(); in != nil {
 		return in.Write(b)
 	}
@@ -372,6 +373,7 @@ func (c *directConn) Read(b []byte) (int, error) {
 		n := copy(b, c.first)
 		c.first = c.first[n:]
 		c.mu.Unlock()
+		usedBy("discord").Add(int64(n))
 		return n, nil
 	}
 	in := c.Conn
@@ -379,7 +381,9 @@ func (c *directConn) Read(b []byte) (int, error) {
 	if in == nil {
 		return 0, io.ErrUnexpectedEOF
 	}
-	return in.Read(b)
+	n, err := in.Read(b)
+	usedBy("discord").Add(int64(n))
+	return n, err
 }
 
 func (c *directConn) Close() error {
@@ -421,7 +425,7 @@ var directHTTP = &http.Client{Timeout: 90 * time.Second, Transport: &http.Transp
 			return nil, err
 		}
 		if !directHost(host) {
-			return (&net.Dialer{Timeout: 15 * time.Second}).DialContext(ctx, network, addr)
+			return countingDial("discord")(ctx, network, addr)
 		}
 		return &directConn{ctx: context.WithoutCancel(ctx), host: host, port: port}, nil
 	},
@@ -499,7 +503,7 @@ func proxyServe(c net.Conn) {
 			_ = t.CloseWrite()
 		}
 	}()
-	_, _ = io.Copy(c, out)
+	_, _ = io.Copy(c, counted(out, "discord"))
 }
 
 // readRecord reads the first TLS record (the whole ClientHello, which may arrive in several packets).

@@ -75,7 +75,7 @@ internal class ClaudeLine(private val accId: String) {
         val JSON = "application/json".toMediaType()
         /** Cloudflare's marks for the browser they were given to. */
         fun browsers(name: String) = name.trim().let { it.startsWith("cf_") || it.startsWith("__cf") || it.startsWith("_cf") }
-        val short by lazy { OkHttpClient.Builder().connectTimeout(12, TimeUnit.SECONDS).readTimeout(40, TimeUnit.SECONDS).retryOnConnectionFailure(false).followRedirects(false).build() }
+        val short by lazy { OkHttpClient.Builder().eventListener(DataUse.listener).connectTimeout(12, TimeUnit.SECONDS).readTimeout(40, TimeUnit.SECONDS).retryOnConnectionFailure(false).followRedirects(false).build() }
         val long by lazy { short.newBuilder().readTimeout(5, TimeUnit.MINUTES).build() }
     }
 }

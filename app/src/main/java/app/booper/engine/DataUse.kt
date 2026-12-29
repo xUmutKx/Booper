@@ -7,38 +7,77 @@ import android.net.ConnectivityManager
 import android.net.TrafficStats
 import android.os.Process
 import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Where Booper's data goes. Android keeps the total for each app; which part of it hidden pages, the direct connections or
- * the open app used is told apart here by what was running at the time, so with two at once it is an estimate.
+ * Booper's data by network. The direct connections (WhatsApp, Telegram, Instagram, Signal, Discord), mail servers and most
+ * pictures are counted byte by byte. A page does not tell its size: what Android counted beyond those is shared out among
+ * the pages by how much each asked for in that minute, which is an estimate. With no page at work it is "other".
  */
 object DataUse {
-    const val OPEN = "open"
-    const val DIRECT = "direct"
+    const val OTHER = "other"
+    const val MAIL = "mail"
     private val sp get() = Engine.appContext().getSharedPreferences("booper_data", 0)
     private var at = -1L
-    private var who = listOf(DIRECT)
+    private var behind = true
+    private val exact = ConcurrentHashMap<String, AtomicLong>()
+    private val asked = ConcurrentHashMap<String, AtomicLong>()
+    private var core = emptyMap<String, Long>()
+
+    /** [bytes] that surely were for [who]. Any thread. */
+    fun add(who: String, bytes: Long) { if (bytes > 0) exact.getOrPut(who) { AtomicLong() }.addAndGet(bytes) }
+    /** A page of [who] asked for something. Any thread. */
+    fun asks(who: String) { asked.getOrPut(who) { AtomicLong() }.incrementAndGet() }
+    /** Counts what comes in through an OkHttp client. */
+    val listener = object : okhttp3.EventListener() {
+        override fun responseBodyEnd(call: okhttp3.Call, byteCount: Long) = add(owner(call.request().url.host), byteCount)
+    }
+    private fun owner(host: String): String {
+        fun of(vararg d: String) = d.any { host == it || host.endsWith(".$it") }
+        return when {
+            of("claude.ai") -> "claudeweb"
+            of("whatsapp.net") -> "whatsapp"
+            of("cdninstagram.com", "fbcdn.net", "instagram.com") -> "instagram"
+            of("redd.it", "redditmedia.com", "redditstatic.com", "reddit.com") -> "reddit"
+            of("twimg.com", "x.com") -> "twitter"
+            of("licdn.com") -> "linkedin"
+            of("discordapp.com", "discordapp.net", "discord.com") -> "discord"
+            of("slack-edge.com", "slack.com") -> "slack"
+            of("tiktok.com") || "tiktokcdn" in host -> "tiktok"
+            else -> OTHER
+        }
+    }
+
     private fun now() = Process.myUid().let { u -> val a = TrafficStats.getUidRxBytes(u); val b = TrafficStats.getUidTxBytes(u); if (a < 0 || b < 0) -1L else a + b }
     private fun day() = System.currentTimeMillis().let { (it + java.util.TimeZone.getDefault().getOffset(it)) / 86_400_000L }
+    private fun drain(m: ConcurrentHashMap<String, AtomicLong>) = m.keys.toList().associateWith { m[it]?.getAndSet(0) ?: 0L }.filterValues { it > 0 }
 
-    /** From here on it is [next] that uses data; what went since the last time belongs to who was named then. */
-    @Synchronized fun turn(next: List<String> = who) {
-        val n = now(); if (n < 0) return
-        val went = if (at < 0) 0L else n - at
-        at = n; val was = who; who = next.ifEmpty { listOf(DIRECT) }
-        if (went < 10_000) return
+    /** Writes down what went since the last time; [open]: from here on Booper is in sight, or not. */
+    @Synchronized fun turn(open: Boolean? = null) {
+        val was = behind; if (open != null) behind = !open
+        val n = now(); val went = if (at < 0 || n < 0) 0L else n - at; at = n
+        val sum = HashMap<String, Long>(); fun put(k: String, b: Long) { if (b > 0) sum[k] = (sum[k] ?: 0L) + b }
+        drain(exact).forEach { (k, b) -> put(k, b) }
+        val c = runCatching { JSONObject(app.booper.go.mobile.Mobile.dataUsed()).let { o -> o.keys().asSequence().associateWith { o.optLong(it) } } }.getOrDefault(core)
+        c.forEach { (k, b) -> put(k, b - (core[k] ?: 0L)) }; core = c
+        val rest = went - sum.values.sum(); val pages = drain(asked); val all = pages.values.sum()
+        if (rest > 0) { if (all > 0) pages.forEach { (k, a) -> put(k, (rest.toDouble() * a / all).toLong()) } else put(OTHER, rest) }
+        if (sum.isEmpty()) return
         val key = "d" + day(); val o = runCatching { JSONObject(sp.getString(key, "{}").orEmpty()) }.getOrDefault(JSONObject())
-        was.forEach { w -> o.put(w, o.optLong(w) + went / was.size) }
+        sum.forEach { (k, b) -> (if (was) "$k|b" else k).let { o.put(it, o.optLong(it) + b) } }
         val e = sp.edit().putString(key, o.toString())
         // a month is enough
         sp.all.keys.filter { k -> (k.drop(1).toLongOrNull() ?: 0L) < day() - 31 }.forEach { e.remove(it) }
         e.apply()
     }
-    /** Bytes for each user of data over the last [days], most first. */
-    fun shares(days: Int): List<Pair<String, Long>> {
+
+    class Part(val who: String, val open: Long, val behind: Long) { val all get() = open + behind }
+    /** Each network's bytes over the last [days], most first. */
+    fun parts(days: Int): List<Part> {
         turn(); val sum = HashMap<String, Long>()
         for (d in 0 until days) runCatching { JSONObject(sp.getString("d" + (day() - d), "{}").orEmpty()) }.getOrNull()?.let { o -> o.keys().forEach { k -> sum[k] = (sum[k] ?: 0L) + o.optLong(k) } }
-        return sum.toList().sortedByDescending { it.second }
+        return sum.keys.map { it.removeSuffix("|b") }.distinct().map { Part(it, sum[it] ?: 0L, sum["$it|b"] ?: 0L) }.sortedByDescending { it.all }
     }
 
     class Total(val open: Long, val behind: Long)

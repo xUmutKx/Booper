@@ -104,6 +104,7 @@ class GmailPage(private var n: Int, private val user: String = "") : MailBox {
         Engine.useProfile(w, MAIL_PROFILE)
         w.settings.apply { javaScriptEnabled = true; domStorageEnabled = true; userAgentString = Engine.DESKTOP_UA; blockNetworkImage = true; useWideViewPort = true }
         w.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView, request: android.webkit.WebResourceRequest): android.webkit.WebResourceResponse? { DataUse.asks(DataUse.MAIL); return null }
             // the system took the page's memory: the next look opens a new one instead of asking a dead one
             override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean { if (web === view) web = null; view.destroy(); return true }
         }

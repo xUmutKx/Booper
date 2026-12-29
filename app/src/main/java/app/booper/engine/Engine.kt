@@ -209,7 +209,7 @@ object Engine {
         moveMedia()
         main.post { buryProfiles() }
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main).launch {
-            front.collect { n -> Rest.front(n > 0); DataUse.turn(listOf(if (n > 0) DataUse.OPEN else DataUse.DIRECT)); if (n > 0) { hiddenAt = 0L; if (begun) openChats(); wakeWeb() } else { hiddenAt = android.os.SystemClock.uptimeMillis(); main.removeCallbacks(rest); main.postDelayed(rest, 20_000); main.removeCallbacks(empty); main.postDelayed(empty, EMPTY_AFTER + 1_000) }; pace(n > 0) }
+            front.collect { n -> Rest.front(n > 0); DataUse.turn(n > 0); if (n > 0) { hiddenAt = 0L; if (begun) openChats(); wakeWeb() } else { hiddenAt = android.os.SystemClock.uptimeMillis(); main.removeCallbacks(rest); main.postDelayed(rest, 20_000); main.removeCallbacks(empty); main.postDelayed(empty, EMPTY_AFTER + 1_000) }; pace(n > 0) }
         }
     }
 
@@ -277,10 +277,10 @@ object Engine {
         val next = (0 until minOf(if (Native.freeNet()) 2 else 1, l.size)).map { l[(turn + it) % l.size] }; turn += next.size
         sessions.values.filter { (called[it.account.id] ?: 0L) < now && next.none { n -> n.id == it.account.id } && it.account.network !in helpers && inBack(it.account.network) != "keep" && free(it) }.forEach { close(it) }
         next.forEach { turnAt[it.id] = now; ensure(it) }
-        DataUse.turn(sessions.values.map { it.account.network.id }.distinct())
     }
     /** An assistant's page that was not asked anything for a while is closed. */
     private val tidy = object : Runnable { override fun run() {
+        DataUse.turn()
         val now = android.os.SystemClock.uptimeMillis(); val idle = if (front.value > 0) 5 * 60_000L else 2 * 60_000L
         sessions.values.filter { it.account.network in helpers && now - it.used > idle && free(it) }.forEach { close(it) }
         // three minutes for each: long enough to load and to take the new messages in
@@ -306,7 +306,7 @@ object Engine {
         // stops the scripts of every page of the app
         // the pause is for all pages at once: with one that is to run on, there is none
         if (sessions.values.none { inBack(it.account.network) == "keep" }) sessions.values.firstOrNull()?.web?.pauseTimers()
-        DataUse.turn(listOf(DataUse.DIRECT))
+        DataUse.turn()
         if (sessions.isEmpty() && chatPages().isEmpty()) return
         main.postDelayed(round, WEB_EVERY)
     }
@@ -376,7 +376,7 @@ object Engine {
         runCatching { if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) androidx.webkit.WebSettingsCompat.setRequestedWithHeaderOriginAllowList(wv.settings, emptySet()) }
         wv.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): android.webkit.WebResourceResponse? =
-                Clean.answer(request) ?: if (!s.visible && s.activeChat == null) Clean.unseen(request) else null
+                (Clean.answer(request) ?: if (!s.visible && s.activeChat == null) Clean.unseen(request) else null).also { if (it == null) DataUse.asks(a.network.id) }
             override fun onReceivedError(view: WebView, req: WebResourceRequest, err: android.webkit.WebResourceError) {
                 if (!req.isForMainFrame) return
                 unreached.add(a.id)

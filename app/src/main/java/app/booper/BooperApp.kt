@@ -21,7 +21,7 @@ class BooperApp : Application(), coil.ImageLoaderFactory {
         add(coil.decode.SvgDecoder.Factory())
         if (android.os.Build.VERSION.SDK_INT >= 28) add(coil.decode.ImageDecoderDecoder.Factory()) else add(coil.decode.GifDecoder.Factory())
     }
-        .okHttpClient { okhttp3.OkHttpClient.Builder().addInterceptor { c ->
+        .okHttpClient { okhttp3.OkHttpClient.Builder().eventListener(app.booper.engine.DataUse.listener).addInterceptor { c ->
             val r = c.request(); val wiki = r.url.host.endsWith("wikimedia.org") || r.url.host.endsWith("wikipedia.org")
             val q = if (r.url.host.endsWith("pximg.net")) r.newBuilder().header("Referer", "https://www.pixiv.net/").build() else if (wiki) r.newBuilder().header("User-Agent", Engine.OWN_UA).build() else r
             var a = c.proceed(q); var n = 0
