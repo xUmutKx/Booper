@@ -38,6 +38,7 @@ internal class ClaudeLine(private val accId: String) {
         val q = Request.Builder().url(SITE + path).header("User-Agent", Engine.OWN_UA).header("Cookie", jar.joinToString("; "))
             .header("Accept", if (data != null) "text/event-stream" else "application/json")
         heads.keys().forEach { k -> q.header(k, heads.optString(k)) }
+        if (data != null) q.tag(DataUse.Line::class.java, DataUse.Line)
         q.method(method, body?.toRequestBody(JSON) ?: if (method == "GET" || method == "HEAD") null else ByteArray(0).toRequestBody(null))
         var answered = false
         return try {
@@ -57,6 +58,7 @@ internal class ClaudeLine(private val accId: String) {
                     val src = r.body!!.source(); val part = ArrayList<String>()
                     while (true) {
                         val l = src.readUtf8Line() ?: break
+                        DataUse.add("claudeweb", l.length + 1L); DataUse.detail("live", l.length + 1L)
                         if (l.startsWith("data:")) part += l.drop(5).removePrefix(" ") else if (l.isEmpty() && part.isNotEmpty()) { runCatching { data(part.joinToString("\n")) }; part.clear() }
                     }
                     if (part.isNotEmpty()) runCatching { data(part.joinToString("\n")) }

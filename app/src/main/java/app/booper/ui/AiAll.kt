@@ -71,6 +71,7 @@ import app.booper.data.Store
 import app.booper.engine.ClaudeApp
 import app.booper.engine.PageAi
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 
 /** One conversation of any assistant, as a row of the common list. */
 private class AnyChat(val key: String, val acc: Account, val title: String, val sub: String, val at: Long, val open: () -> Unit)
@@ -91,6 +92,7 @@ fun AiAllScreen() {
 
     LaunchedEffect(ai.filter { it.loggedIn }.map { it.id }) {
         while (true) {
+            app.booper.engine.Engine.front.first { it > 0 }
             ai.filter { it.loggedIn }.forEach { a ->
                 if (a.network == Network.CLAUDE_WEB) ClaudeApp.of(a.id).let { c -> c.run { c.loadChats(); c.loadSessions() } }
                 else if (PageAi.has(a.network)) PageAi.of(a.id).let { p -> p.run { p.load() } }

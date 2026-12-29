@@ -241,11 +241,11 @@ fun ClaudeHome(accId: String) {
     var menu by remember { mutableStateOf<ClaudeRow?>(null) }
     var acting by remember { mutableStateOf<Pair<ClaudeRow, String>?>(null) }
     val others = ClaudeJoin.others(accId)
-    fun load() {
-        app.run { when (tab) { "chat" -> app.loadChats(); "code" -> app.loadSessions(); "duet" -> app.loadSpaces(); else -> app.loadProjects() } }
-        others.forEach { a -> val o = ClaudeApp.of(a.id); o.run { when (tab) { "chat" -> o.loadChats(); "code" -> o.loadSessions() } } }
+    fun load(few: Boolean = false) {
+        app.run { when (tab) { "chat" -> app.loadChats(); "code" -> app.loadSessions(few); "duet" -> app.loadSpaces(); else -> app.loadProjects() } }
+        others.forEach { a -> val o = ClaudeApp.of(a.id); o.run { when (tab) { "chat" -> o.loadChats(); "code" -> o.loadSessions(few) } } }
     }
-    LaunchedEffect(tab) { while (true) { Engine.front.first { it > 0 }; load(); delay(if (tab == "code") 8_000 else 25_000) } }
+    LaunchedEffect(tab) { var n = 0; while (true) { Engine.front.first { it > 0 }; load(n++ % 20 != 0); delay(if (tab == "code") 15_000 else 60_000) } }
     BackHandler(find != null) { find = null }
     BackHandler(shelf) { shelf = false }
     LaunchedEffect(app.showProjects) { if (!app.showProjects && tab == "projects") tab = "chat" }
@@ -499,8 +499,8 @@ internal fun readFile(ctx: Context, u: Uri): ClaudeFile? = runCatching {
     val mime = cr.getType(u) ?: android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.').lowercase()) ?: "application/octet-stream"
     val raw = cr.openInputStream(u)!!.use { it.readBytes() }
     if (raw.size > PART) return null
-    if (mime.startsWith("image/") && (raw.size > 3_000_000 || mime !in setOf("image/jpeg", "image/png", "image/webp", "image/gif"))) {
-        ClaudeFile(name.substringBeforeLast('.') + ".jpg", "image/jpeg", app.booper.engine.Upright.jpeg(raw, 2400, 88)!!)
+    if (mime.startsWith("image/") && (raw.size > (if (mime == "image/gif") 3_000_000 else 1_500_000) || mime !in setOf("image/jpeg", "image/png", "image/webp", "image/gif"))) {
+        ClaudeFile(name.substringBeforeLast('.') + ".jpg", "image/jpeg", app.booper.engine.Upright.jpeg(raw, 2400, 85)!!)
     } else ClaudeFile(name, mime, raw)
 }.getOrNull()
 

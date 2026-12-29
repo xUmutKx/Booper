@@ -285,6 +285,8 @@ object Engine {
         DataUse.turn()
         val now = android.os.SystemClock.uptimeMillis(); val idle = if (front.value > 0) 5 * 60_000L else 2 * 60_000L
         sessions.values.filter { it.account.network in helpers && now - it.used > idle && free(it) }.forEach { close(it) }
+        // claude.ai answers without its page: the page, loaded for something else, does not go on asking for itself
+        sessions.values.filter { it.account.network == Network.CLAUDE_WEB && !it.bare && !it.visible && it.web.parent == null && now - it.used > 60_000 && !ClaudeApp.busy() && ClaudeApp.of(it.account.id).direct }.forEach { bare(it) }
         // three minutes for each: long enough to load and to take the new messages in
         if (front.value > 0 && begun && ++minutes % 3 == 0) openChats()
         main.postDelayed(this, 60_000)

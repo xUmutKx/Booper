@@ -77,7 +77,7 @@ private fun LiveBrowser(app: ClaudeApp, org: String, w: ClaudeWindow, close: () 
         while (true) {
             if (Engine.front.value <= 0) { delay(1000); continue }
             try {
-                app.watch(w, org, 1080) { jpeg, url ->
+                app.watch(w, org, if (app.booper.engine.Native.freeNet()) 1080 else 720) { jpeg, url ->
                     val b = withContext(Dispatchers.Default) { BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) }
                     if (b != null) { pic = b; on = true; why = ""; misses = 0 }
                     if (url.isNotBlank()) at = url

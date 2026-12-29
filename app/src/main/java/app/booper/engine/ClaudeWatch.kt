@@ -21,6 +21,8 @@ object ClaudeWatch {
     private val nudge = Channel<Unit>(Channel.CONFLATED)
     /** State and time of the last event of each session at the last look. */
     private val was = HashMap<String, Pair<String, Long>>()
+    /** When all sessions of an account were last asked for, and when a session at work was last read for the inbox. */
+    private val whole = HashMap<String, Long>(); private val worded = HashMap<String, Long>()
     private fun sp() = Engine.appContext().getSharedPreferences("booper_clwatch", 0)
     private fun key(acc: String, id: String) = acc + "|" + id.removePrefix("cse_").removePrefix("session_")
 
@@ -57,12 +59,14 @@ object ClaudeWatch {
     private suspend fun look(acc: String): Long {
         val app = ClaudeApp.of(acc)
         if (Engine.front.value <= 0) Engine.wakeWeb(40_000)
-        app.start(); app.loadSessions()
+        app.start()
+        val few = System.currentTimeMillis() - (whole[acc] ?: 0L) < 30 * 60_000L
+        app.loadSessions(few); if (!few) whole[acc] = System.currentTimeMillis()
         val l = app.sessions; val now = System.currentTimeMillis()
         for (r in l.take(30)) {
             val k = key(acc, r.id); val before = was[k]; was[k] = r.state to r.at
             // what the inbox shows of a conversation that stands there or is merged with one that does
-            if ((before == null || before.second != r.at) && AiInbox.listed(acc, r.id)) runCatching { app.lastWords(r.id) }.getOrNull()?.let { val t = it.second; android.os.Handler(android.os.Looper.getMainLooper()).post { ClaudeLast.put(acc, "code", r.id, r.at, t) } }
+            if ((before == null || before.second != r.at || before.first != r.state) && (r.state != "working" || now - (worded[k] ?: 0L) > 5 * 60_000L) && AiInbox.listed(acc, r.id)) runCatching { worded[k] = now }.mapCatching { app.lastWords(r.id) }.getOrNull()?.let { val t = it.second; android.os.Handler(android.os.Looper.getMainLooper()).post { ClaudeLast.put(acc, "code", r.id, r.at, t) } }
             if (before == null || r.state == "working") continue
             val done = before.first == "working" || r.unread && r.at > before.second
             // one that is open tells of it by itself
@@ -71,6 +75,6 @@ object ClaudeWatch {
             if (tell(acc, r.id, id)) Store.account(acc)?.let { Notifier.answer(it, "/code/session_" + r.id.removePrefix("cse_").removePrefix("session_"), r.title, text) }
         }
         if (l.any { it.state == "working" }) AiLive.poke()
-        return when { l.any { it.state == "working" } -> if (Engine.front.value <= 0 && Bell.vouches(Network.CLAUDE_WEB)) 3 * 60_000L else 25_000L; l.any { now - it.at < 6 * 3600_000L } -> 3 * 60_000L; else -> 15 * 60_000L }
+        return when { l.any { it.state == "working" } -> if (Engine.front.value <= 0 && Bell.vouches(Network.CLAUDE_WEB)) 3 * 60_000L else if (Engine.front.value <= 0) 60_000L else 30_000L; l.any { now - it.at < 6 * 3600_000L } -> 3 * 60_000L; else -> 15 * 60_000L }
     }
 }
