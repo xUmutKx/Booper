@@ -1,5 +1,11 @@
 package app.booper.ui
 
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Checklist
+import androidx.compose.material.icons.Icons
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -67,9 +73,9 @@ fun FolderBar(all: List<Chat>, meta: Map<String, ChatMeta>, labels: List<Label>)
             Box {
                 FolderTab(l.name, Ui.space == "label:${l.id}", waiting(l.id), onLong = { menu = l.id }) { Ui.space = if (Ui.space == "label:${l.id}") "inbox" else "label:${l.id}" }
                 DropdownMenu(menu == l.id, { menu = null }) {
-                    DropdownMenuItem({ Text(L("Choose chats")) }, { menu = null; fill = l })
-                    DropdownMenuItem({ Text(L("Rename")) }, { menu = null; rename = l })
-                    DropdownMenuItem({ Text(L("Delete folder")) }, { menu = null; gone = l })
+                    DropdownMenuItem({ Text(L("Choose chats")) }, { menu = null; fill = l }, leadingIcon = { Icon(Icons.Outlined.Checklist, null, Modifier.size(21.dp)) })
+                    DropdownMenuItem({ Text(L("Rename")) }, { menu = null; rename = l }, leadingIcon = { Icon(Icons.Outlined.Edit, null, Modifier.size(21.dp)) })
+                    DropdownMenuItem({ Text(L("Delete folder")) }, { menu = null; gone = l }, leadingIcon = { Icon(Icons.Outlined.Delete, null, Modifier.size(21.dp)) })
                 }
             }
         }

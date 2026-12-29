@@ -1,5 +1,12 @@
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.outlined.Login
+import androidx.compose.material.icons.outlined.Logout
+import androidx.compose.material.icons.outlined.PersonAdd
+import androidx.compose.material.icons.outlined.Person
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
@@ -150,17 +157,17 @@ internal fun PostsPane(src: String, tapped: Int, modifier: Modifier, gone: () ->
             Box {
                 IconButton({ menu = true }, Modifier.size(42.dp)) { Icon(Icons.Outlined.MoreVert, L("More"), tint = Color.White) }
                 DropdownMenu(menu, { menu = false }, containerColor = Color.Black, border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF333333))) {
-                    @Composable fun entry(t: String, f: () -> Unit) = DropdownMenuItem({ Text(t) }, { menu = false; f() })
+                    @Composable fun entry(icon: androidx.compose.ui.graphics.vector.ImageVector, t: String, f: () -> Unit) = DropdownMenuItem({ Text(t) }, { menu = false; f() }, leadingIcon = { Icon(icon, null, Modifier.size(21.dp)) })
                     if (src == "bs") {
-                        Bsky.accounts.drop(1).forEach { a -> entry(a.name) { scope.launch { Bsky.use(a) } } }
-                        entry(L("Add account")) { signIn = true }
-                        Bsky.me?.let { a -> entry(L("Sign out") + ": " + a.name) { scope.launch { Bsky.remove(a) } } }
+                        Bsky.accounts.drop(1).forEach { a -> entry(Icons.Outlined.Person, a.name) { scope.launch { Bsky.use(a) } } }
+                        entry(Icons.Outlined.PersonAdd, L("Add account")) { signIn = true }
+                        Bsky.me?.let { a -> entry(Icons.Outlined.Logout, L("Sign out") + ": " + a.name) { scope.launch { Bsky.remove(a) } } }
                     }
-                    if (src != "bs" && src != "wk" && !inside) entry(L("Sign in")) { login() }
-                    if (src == "wk") Wiki.languages.forEach { (k, n) -> entry((if (Wiki.lang == k) "✓ " else "") + n) { Wiki.lang = k; word = ""; typed = "" } }
-                    if (src == "px" || src == "tb") siteUsers(src).forEach { (_, out) -> entry(L("Sign out")) { out() } }
-                    mine.forEach { (id, n) -> entry(n) { word = "@$id" } }
-                    entry(L("Hide this page")) { Extra.set("page_$src", false); gone() }
+                    if (src != "bs" && src != "wk" && !inside) entry(Icons.Outlined.Login, L("Sign in")) { login() }
+                    if (src == "wk") Wiki.languages.forEach { (k, n) -> entry(if (Wiki.lang == k) Icons.Outlined.Check else Icons.Outlined.Language, n) { Wiki.lang = k; word = ""; typed = "" } }
+                    if (src == "px" || src == "tb") siteUsers(src).forEach { (_, out) -> entry(Icons.Outlined.Logout, L("Sign out")) { out() } }
+                    mine.forEach { (id, n) -> entry(Icons.Outlined.Person, n) { word = "@$id" } }
+                    entry(Icons.Outlined.VisibilityOff, L("Hide this page")) { Extra.set("page_$src", false); gone() }
                 }
             }
         } }

@@ -1,5 +1,7 @@
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -289,8 +291,8 @@ internal fun ShelfScreen(src: String, saved: Boolean) {
             Column(Modifier.weight(1f)) { Text(L(if (tab) "Bookmarks" else "Downloads"), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold); Text("${here.size} · " + bytes(here.sumOf { it.size }), color = Dim, fontSize = 12.5.sp) }
             Box { IconButton({ menu = true }) { Icon(Icons.Outlined.DeleteSweep, L("Delete"), tint = Color.White) }
                 DropdownMenu(menu, { menu = false }, containerColor = Color.Black, border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF333333))) {
-                    if (!tab) here.filter { it.seen }.let { l -> DropdownMenuItem({ Text(L("Delete the seen ones") + " (${l.size})") }, { menu = false; if (l.isNotEmpty()) ask = L("Delete the seen ones") + " (${l.size})" to l }) }
-                    DropdownMenuItem({ Text(L("Delete all of them") + " (${here.size})", color = Color(0xFFFF453A)) }, { menu = false; if (here.isNotEmpty()) ask = L("Delete all of them") + " (${here.size})" to here })
+                    if (!tab) here.filter { it.seen }.let { l -> DropdownMenuItem({ Text(L("Delete the seen ones") + " (${l.size})") }, { menu = false; if (l.isNotEmpty()) ask = L("Delete the seen ones") + " (${l.size})" to l }, leadingIcon = { Icon(Icons.Outlined.Visibility, null, Modifier.size(21.dp)) }) }
+                    DropdownMenuItem({ Text(L("Delete all of them") + " (${here.size})", color = Color(0xFFFF453A)) }, { menu = false; if (here.isNotEmpty()) ask = L("Delete all of them") + " (${here.size})" to here }, leadingIcon = { Icon(Icons.Outlined.Delete, null, Modifier.size(21.dp), tint = Color(0xFFFF453A)) })
                 } }
         }
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

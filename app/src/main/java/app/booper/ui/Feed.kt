@@ -1,5 +1,9 @@
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.OpenInBrowser
+import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.BookmarkBorder
@@ -1540,14 +1544,14 @@ internal fun PostCard(p: FeedPost, covered: Boolean, reveal: () -> Unit, openSub
                 val ctx = androidx.compose.ui.platform.LocalContext.current
                 IconButton({ menu = true }, Modifier.size(34.dp)) { Icon(Icons.Outlined.MoreVert, L("More"), Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
                 androidx.compose.material3.DropdownMenu(menu, { menu = false }, containerColor = Color.Black, border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF333333))) {
-                    @Composable fun entry(t: String, f: () -> Unit) = androidx.compose.material3.DropdownMenuItem({ Text(t) }, { menu = false; f() })
-                    if (hide != null) entry(L("Hide this post")) { hide() }
-                    if (own != null) entry(L("Delete")) { away = true }
-                    entry((if (isPinnedPerson(p.user)) L("Unpin") else L("Pin")) + " " + Lemmy.shownName(p.user)) { pinPost(p.user) }
+                    @Composable fun entry(icon: androidx.compose.ui.graphics.vector.ImageVector, t: String, f: () -> Unit) = androidx.compose.material3.DropdownMenuItem({ Text(t) }, { menu = false; f() }, leadingIcon = { Icon(icon, null, Modifier.size(21.dp)) })
+                    if (hide != null) entry(Icons.Outlined.VisibilityOff, L("Hide this post")) { hide() }
+                    if (own != null) entry(Icons.Outlined.Delete, L("Delete")) { away = true }
+                    entry(Icons.Outlined.PushPin, (if (isPinnedPerson(p.user)) L("Unpin") else L("Pin")) + " " + Lemmy.shownName(p.user)) { pinPost(p.user) }
                     if (p.net == Network.REDDIT && p.nsfw) RedditBlockEntries(p, { menu = false }) { word = true }
                     if (p.link.isNotBlank()) {
-                        entry(L("Copy link")) { ctx.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("link", app.booper.engine.Clean.url(p.link))) }
-                        entry(L("Open in browser")) { runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(app.booper.engine.Clean.url(p.link))).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } }
+                        entry(Icons.Outlined.Link, L("Copy link")) { ctx.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("link", app.booper.engine.Clean.url(p.link))) }
+                        entry(Icons.Outlined.OpenInBrowser, L("Open in browser")) { runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(app.booper.engine.Clean.url(p.link))).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } }
                     }
                 }
             }

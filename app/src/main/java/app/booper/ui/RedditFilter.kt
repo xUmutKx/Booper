@@ -1,5 +1,7 @@
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.TextFields
+import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -147,10 +149,10 @@ object RedditFilter {
 @Composable
 internal fun RedditBlockEntries(p: FeedPost, close: () -> Unit, askWord: () -> Unit) {
     val user = p.extra.removePrefix("u/")
-    if (user.isNotBlank() && user != "[deleted]") DropdownMenuItem({ Text(L("Block") + " " + Lemmy.shownName("u/" + user)) }, { close(); if (p.lemmy != 0L) RedditFilter.add("user", user) else RedditFilter.blockUser(user) })
-    DropdownMenuItem({ Text(L("Hide") + " " + Lemmy.shownName(p.user)) }, { close(); RedditFilter.add("sub", p.user) })
-    if (p.flair.isNotBlank()) DropdownMenuItem({ Text(L("Hide flair") + ": " + p.flair.take(30)) }, { close(); RedditFilter.add("flair", p.flair) })
-    DropdownMenuItem({ Text(L("Hide a word…")) }, { close(); askWord() })
+    if (user.isNotBlank() && user != "[deleted]") DropdownMenuItem({ Text(L("Block") + " " + Lemmy.shownName("u/" + user)) }, { close(); if (p.lemmy != 0L) RedditFilter.add("user", user) else RedditFilter.blockUser(user) }, leadingIcon = { androidx.compose.material3.Icon(Icons.Outlined.Block, null, Modifier.size(21.dp)) })
+    DropdownMenuItem({ Text(L("Hide") + " " + Lemmy.shownName(p.user)) }, { close(); RedditFilter.add("sub", p.user) }, leadingIcon = { androidx.compose.material3.Icon(Icons.Outlined.VisibilityOff, null, Modifier.size(21.dp)) })
+    if (p.flair.isNotBlank()) DropdownMenuItem({ Text(L("Hide flair") + ": " + p.flair.take(30)) }, { close(); RedditFilter.add("flair", p.flair) }, leadingIcon = { androidx.compose.material3.Icon(Icons.Outlined.FilterList, null, Modifier.size(21.dp)) })
+    DropdownMenuItem({ Text(L("Hide a word…")) }, { close(); askWord() }, leadingIcon = { androidx.compose.material3.Icon(Icons.Outlined.TextFields, null, Modifier.size(21.dp)) })
 }
 
 /** Asks for a word to hide. */

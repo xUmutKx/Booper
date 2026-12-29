@@ -1,5 +1,9 @@
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.Animation
+import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.LinkOff
+import androidx.compose.material.icons.outlined.Info
 import kotlinx.coroutines.flow.first
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.ui.draw.drawWithContent
@@ -700,15 +704,42 @@ private fun SentCard(x: ClaudeItem.Sent, t: ClaudeTalk) {
 private val docsBrought: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
 /**
- * Keeps a list that runs from the bottom at its end while things are added, unless the person has scrolled away from it.
- * [now] changes with everything that is added; the result is called when a message goes out, which always leads to the end.
+ * Where a list that runs from the bottom stands. At its end it goes along with what is added; a little above it,
+ * what is being read stays where it is and the rest is written on below. Called when a message goes out, which always leads to the end.
  */
+internal class EndHold(val list: androidx.compose.foundation.lazy.LazyListState) : () -> Unit {
+    var follow by mutableStateOf(true)
+    private var key: Any? = null; private var size = 0; private var count = 0
+    override fun invoke() { follow = true }
+
+    /** How much the lowest item in view has grown since it was last put right. Such a list lets it push everything up. */
+    private fun grown(): Int {
+        val all = list.layoutInfo
+        val low = all.visibleItemsInfo.firstOrNull { it.index == list.firstVisibleItemIndex } ?: return 0
+        return if (!follow && low.key == key && all.totalItemsCount == count) low.size - size else 0
+    }
+    fun settle() {
+        val d = grown(); val all = list.layoutInfo
+        all.visibleItemsInfo.firstOrNull { it.index == list.firstVisibleItemIndex }?.let { key = it.key; size = it.size; count = all.totalItemsCount }
+        // without a scroll of its own, so that a finger on the list is not thrown off
+        if (d != 0) list.dispatchRawDelta(d.toFloat())
+    }
+    /** Hides the one frame between the growing and the putting right. */
+    val still: Modifier = Modifier.graphicsLayer { translationY = grown().toFloat() }
+}
+
+/** [now] changes with everything that is added to the list. */
 @Composable
-internal fun stickToEnd(list: androidx.compose.foundation.lazy.LazyListState, now: Any?): () -> Unit {
-    var follow by remember(list) { mutableStateOf(true) }
-    LaunchedEffect(list) { androidx.compose.runtime.snapshotFlow { list.isScrollInProgress }.collect { if (!it) follow = list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset < 200 } }
-    LaunchedEffect(now, follow) { if (follow && !list.isScrollInProgress) list.scrollToItem(0) }
-    return { follow = true }
+internal fun stickToEnd(list: androidx.compose.foundation.lazy.LazyListState, now: Any?): EndHold {
+    val hold = remember(list) { EndHold(list) }
+    LaunchedEffect(hold) {
+        var was = false
+        // only a finger, or the way back to the end, changes it; never what is added
+        androidx.compose.runtime.snapshotFlow { list.isScrollInProgress to (list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset < 48) }.collect { (moving, end) -> if (moving || was) hold.follow = end; was = moving }
+    }
+    LaunchedEffect(hold) { androidx.compose.runtime.snapshotFlow { list.layoutInfo }.collect { hold.settle() } }
+    LaunchedEffect(now, hold.follow) { if (hold.follow && !list.isScrollInProgress) list.scrollToItem(0) }
+    return hold
 }
 
 /** All pictures of the conversation, in their order. */
@@ -922,23 +953,24 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                 var menu by remember { mutableStateOf(false) }
                 Round(Icons.Outlined.MoreVert, L("Info")) { if (more != null) more() else if (kind != "duet") menu = true else sheet = "info" }
                 androidx.compose.material3.DropdownMenu(menu, { menu = false }, containerColor = Color.Black) {
-                    if (kind == "code") androidx.compose.material3.DropdownMenuItem({ Text(L("Changes"), color = Color.White) }, { menu = false; sheet = "changes" })
+                    @Composable fun entry(icon: androidx.compose.ui.graphics.vector.ImageVector, t: String, on: Boolean = false, f: () -> Unit) = androidx.compose.material3.DropdownMenuItem({ Text(t, color = Color.White) }, { menu = false; f() },
+                        leadingIcon = { Icon(icon, null, Modifier.size(21.dp), tint = Color.White) }, trailingIcon = if (on) ({ Icon(Icons.Outlined.Check, L("On"), Modifier.size(18.dp), tint = Color.White) }) else null)
+                    if (kind == "code") entry(Icons.Outlined.Difference, L("Changes")) { sheet = "changes" }
                     // what only Claude's own page has stands one tap away
-                    if (t.id.isNotEmpty() && kind != "duet") androidx.compose.material3.DropdownMenuItem({ Text(L("Open on the web"), color = Color.White) }, {
-                        menu = false
+                    if (t.id.isNotEmpty() && kind != "duet") entry(Icons.Outlined.Language, L("Open on the web")) {
                         Nav.push(Screen.Link(if (kind == "code") "https://claude.ai/code/session_" + t.id.removePrefix("cse_").removePrefix("session_") else "https://claude.ai/chat/" + t.id, accId))
-                    })
-                    if (t.id.isNotEmpty()) androidx.compose.material3.DropdownMenuItem({ Text(L(if (AiInbox.inInbox(accId, kind, t.id)) "Remove from inbox" else "Show in inbox"), color = Color.White) }, { menu = false; AiInbox.flip(accId, kind, t.id, t.title.ifBlank { row.title }) })
-                    androidx.compose.material3.DropdownMenuItem({ Text(L("Info"), color = Color.White) }, { menu = false; sheet = "info" })
+                    }
+                    if (t.id.isNotEmpty()) entry(Icons.Outlined.Inbox, L(if (AiInbox.inInbox(accId, kind, t.id)) "Remove from inbox" else "Show in inbox")) { AiInbox.flip(accId, kind, t.id, t.title.ifBlank { row.title }) }
+                    entry(Icons.Outlined.Info, L("Info")) { sheet = "info" }
                     // merging and taking apart stand here, where no finger slips onto them
                     if (!temp && t.id.isNotEmpty() && kind != "duet") {
-                        if (join != null) androidx.compose.material3.DropdownMenuItem({ Text(L("Unmerge"), color = Color.White) }, { menu = false; ClaudeJoin.cut(accId, kind, t.id); join = null; toMate = false })
-                        ClaudeJoin.others(accId).filter { it.id != join?.acc }.forEach { a -> androidx.compose.material3.DropdownMenuItem({ Text(L("Merge with %s").format(ClaudeJoin.name(a.id)), color = Color.White) }, { menu = false; joining = a.id }) }
+                        if (join != null) entry(Icons.Outlined.LinkOff, L("Unmerge")) { ClaudeJoin.cut(accId, kind, t.id); join = null; toMate = false }
+                        ClaudeJoin.others(accId).filter { it.id != join?.acc }.forEach { a -> entry(Icons.Outlined.Link, L("Merge with %s").format(ClaudeJoin.name(a.id))) { joining = a.id } }
                     }
-                    androidx.compose.material3.DropdownMenuItem({ Text(L("Moving background") + if (Extra.flag("ai_bg")) " ✓" else "", color = Color.White) }, { menu = false; Extra.set("ai_bg", !Extra.flag("ai_bg")) })
-                    if (kind == "code" && app.isShelved(t.id)) androidx.compose.material3.DropdownMenuItem({ Text(L("Unarchive"), color = Color.White) }, { menu = false; app.run { runCatching { app.unarchive(row) }.onFailure { e -> withContext(Dispatchers.Main) { Toast.makeText(ctx, e.message ?: L("Did not work"), Toast.LENGTH_LONG).show() } }.getOrThrow() } })
-                    else if (kind == "code") androidx.compose.material3.DropdownMenuItem({ Text(L("Archive"), color = Color.White) }, { menu = false; app.run { app.archive(row); withContext(Dispatchers.Main) { Nav.pop() } } })
-                    androidx.compose.material3.DropdownMenuItem({ Text(L(if (Extra.flag("claude_who")) "Hide who wrote each message" else "Show who wrote each message"), color = Color.White) }, { menu = false; Extra.set("claude_who", !Extra.flag("claude_who")) })
+                    entry(Icons.Outlined.Animation, L("Moving background"), Extra.flag("ai_bg")) { Extra.set("ai_bg", !Extra.flag("ai_bg")) }
+                    if (kind == "code" && app.isShelved(t.id)) entry(Icons.Outlined.Unarchive, L("Unarchive")) { app.run { runCatching { app.unarchive(row) }.onFailure { e -> withContext(Dispatchers.Main) { Toast.makeText(ctx, e.message ?: L("Did not work"), Toast.LENGTH_LONG).show() } }.getOrThrow() } }
+                    else if (kind == "code") entry(Icons.Outlined.Archive, L("Archive")) { app.run { app.archive(row); withContext(Dispatchers.Main) { Nav.pop() } } }
+                    entry(Icons.Outlined.Group, L(if (Extra.flag("claude_who")) "Hide who wrote each message" else "Show who wrote each message")) { Extra.set("claude_who", !Extra.flag("claude_who")) }
                 }
             }
         }
@@ -956,7 +988,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
         else if (t.problem.isNotBlank()) Problem(t.problem, { t.problem = ""; t.close(); t.open() }) { Nav.push(Screen.Login(accId)) }
         else if (fresh && app.problem.isNotBlank()) Problem(app.problem, { app.run { if (kind == "code") app.loadPlaces() } }) { Nav.push(Screen.Login(accId)) }
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            LazyColumn(Modifier.fillMaxSize().aiAnimation(), state = list, reverseLayout = true, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            LazyColumn(Modifier.fillMaxSize().aiAnimation().then(toEnd.still), state = list, reverseLayout = true, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 if (to.working) item(key = "doing") { Doing(to) }
                 // a message taken back returns to the box, with its files
                 if (to.rewinding) item(key = "rewinding") { Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(14.dp), color = Color.White, strokeWidth = 2.dp); Spacer(Modifier.width(10.dp)); Text(L("Rewinding…"), color = Dim, fontSize = 14.sp) } }
@@ -976,8 +1008,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                 if (shown.isEmpty()) item(key = "none") { Box(Modifier.fillMaxWidth().padding(vertical = 60.dp), contentAlignment = Alignment.Center) {
                     if (t.loading && t.problem.isBlank()) CircularProgressIndicator(Modifier.size(26.dp), color = Clay, strokeWidth = 2.dp) else Text(if (kind == "code") L("What should Claude build?") else if (fresh) L("What can I help with?") else L("No messages yet"), color = Dim, fontSize = 20.sp) } }
             }
-            val away by remember { derivedStateOf { list.firstVisibleItemIndex > 2 } }
-            if (away) Box(Modifier.align(Alignment.BottomCenter).padding(8.dp)) { Round(Icons.Outlined.ArrowDownward, L("To the end")) { scope.launch { list.animateScrollToItem(0) } } }
+            if (!toEnd.follow) Box(Modifier.align(Alignment.BottomCenter).padding(8.dp)) { Round(Icons.Outlined.ArrowDownward, L("To the end")) { scope.launch { list.animateScrollToItem(0) } } }
         }
         // a used-up limit: one tap goes on elsewhere, or the next message waits for the reset
         val stuck = (to.items.lastOrNull() as? ClaudeItem.Note)?.let { it.bad && it.text.contains("limit", true) } == true

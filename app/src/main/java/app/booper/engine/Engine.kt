@@ -1,6 +1,7 @@
 package app.booper.engine
 
 import app.booper.BuildConfig
+import app.booper.ui.blackClaude
 import app.booper.ui.webTrouble
 import app.booper.ui.trouble
 import app.booper.data.Extra
@@ -370,6 +371,7 @@ object Engine {
         }
         cookies(s).apply { setAcceptCookie(true); setAcceptThirdPartyCookies(wv, true) }
         wv.addJavascriptInterface(JsBridge(a.id), "BooperNative")
+        if (a.network == Network.CLAUDE_WEB) wv.blackClaude()
         val boot = Clean.NO_BEACON + "window.__BOOPER_NET='${a.network.id}';\n$shim"
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             WebViewCompat.addDocumentStartJavaScript(wv, boot, setOf("*"))

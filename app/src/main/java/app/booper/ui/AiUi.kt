@@ -498,7 +498,7 @@ fun AiTalkScreen(accId: String, id: String, title: String, path: String = "", te
             val shown = t.items
             val toEnd = stickToEnd(list, listOf(shown.size, shown.lastOrNull(), t.working))
             sent = toEnd
-            LazyColumn(Modifier.fillMaxSize().aiAnimation(), state = list, reverseLayout = true, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            LazyColumn(Modifier.fillMaxSize().aiAnimation().then(toEnd.still), state = list, reverseLayout = true, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 if (t.working && !t.drawing && shown.lastOrNull()?.let { it.me || (it.text.isBlank() && it.images.isEmpty() && it.cards.isEmpty()) } != false) item(key = "doing") { Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp); Spacer(Modifier.width(12.dp)); Text(L("Thinking…"), color = Dim, fontSize = 14.5.sp) } }
                 if (t.drawing) item(key = "drawing") { Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp); Spacer(Modifier.width(12.dp)); Text(L("The picture is being made…"), color = Dim, fontSize = 14.5.sp) } }
                 if (t.asks.isNotEmpty() && !t.working) item(key = "asks") { AsksCard(t) }
@@ -509,8 +509,7 @@ fun AiTalkScreen(accId: String, id: String, title: String, path: String = "", te
                     if (t.loading) CircularProgressIndicator(Modifier.size(26.dp), color = Color.White, strokeWidth = 2.dp) else if (t.problem.isBlank()) Text(if (temp) L("This chat stays out of your history") else L("What can I help with?"), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Medium)
                 } }
             }
-            val away by remember { derivedStateOf { list.firstVisibleItemIndex > 1 } }
-            if (away) Box(Modifier.align(Alignment.BottomCenter).padding(8.dp)) { Round(Icons.Outlined.ArrowDownward, L("To the end")) { scope.launch { list.animateScrollToItem(0) } } }
+            if (!toEnd.follow) Box(Modifier.align(Alignment.BottomCenter).padding(8.dp)) { Round(Icons.Outlined.ArrowDownward, L("To the end")) { scope.launch { list.animateScrollToItem(0) } } }
         }
         AiPickBar { l -> text = l.joinToString("") { quoted(it, "") } + text }
         if (heard && ears.step != Step.OFF) Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {

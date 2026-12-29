@@ -1,5 +1,12 @@
 package app.booper.ui
 
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.outlined.Logout
+import androidx.compose.material.icons.outlined.AlternateEmail
+import androidx.compose.material.icons.outlined.PersonAdd
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Mail
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.foundation.background
 import android.annotation.SuppressLint
 import android.app.DownloadManager
@@ -127,16 +134,16 @@ fun WebMailScreen(url: String, open: (String) -> Unit, onLeave: () -> Unit) {
                 IconButton({ menu = true }) { Icon(Icons.Outlined.Settings, null) }
                 DropdownMenu(menu, { menu = false }, containerColor = androidx.compose.ui.graphics.Color.Black) {
                     // the other accounts are one tap away here too
-                    MailStore.accounts().forEach { a -> DropdownMenuItem({ Text(a.user) }, { menu = false; MailStore.all = false; MailStore.select(a.user); onLeave() }) }
-                    MailStore.webs.filter { it != url }.forEach { u -> DropdownMenuItem({ Text(webMails.firstOrNull { it.second == u }?.first ?: u) }, { menu = false; open(u) }) }
-                    DropdownMenuItem({ Text(L("Start page")) }, { menu = false; web?.loadUrl(url) })
-                    if ("google" in url) DropdownMenuItem({ Text(L("Add another account")) }, { menu = false; web?.loadUrl("https://accounts.google.com/AddSession?continue=" + Uri.encode(url)) })
-                    DropdownMenuItem({ Text(L("Another mail service")) }, { menu = false; onLeave() })
+                    MailStore.accounts().forEach { a -> DropdownMenuItem({ Text(a.user) }, { menu = false; MailStore.all = false; MailStore.select(a.user); onLeave() }, leadingIcon = { Icon(Icons.Outlined.Person, null, Modifier.size(21.dp)) }) }
+                    MailStore.webs.filter { it != url }.forEach { u -> DropdownMenuItem({ Text(webMails.firstOrNull { it.second == u }?.first ?: u) }, { menu = false; open(u) }, leadingIcon = { Icon(Icons.Outlined.Mail, null, Modifier.size(21.dp)) }) }
+                    DropdownMenuItem({ Text(L("Start page")) }, { menu = false; web?.loadUrl(url) }, leadingIcon = { Icon(Icons.Outlined.Home, null, Modifier.size(21.dp)) })
+                    if ("google" in url) DropdownMenuItem({ Text(L("Add another account")) }, { menu = false; web?.loadUrl("https://accounts.google.com/AddSession?continue=" + Uri.encode(url)) }, leadingIcon = { Icon(Icons.Outlined.PersonAdd, null, Modifier.size(21.dp)) })
+                    DropdownMenuItem({ Text(L("Another mail service")) }, { menu = false; onLeave() }, leadingIcon = { Icon(Icons.Outlined.AlternateEmail, null, Modifier.size(21.dp)) })
                     DropdownMenuItem({ Text(L("Sign out")) }, { menu = false; 
                         // the other mail accounts live in the same browser and stay signed in
                         MailStore.webs = MailStore.webs - url
                         runCatching { if (MailStore.webs.isEmpty() && MailStore.accounts().none { it.page >= 0 }) Engine.cookies(MAIL_PROFILE).removeAllCookies(null) else if ("google" !in url) (listOf(url) + listOfNotNull(web?.url)).forEach { Engine.forgetCookies(MAIL_PROFILE, it) } }
-                        onLeave() })
+                        onLeave() }, leadingIcon = { Icon(Icons.Outlined.Logout, null, Modifier.size(21.dp)) })
                 }
             }
         }
