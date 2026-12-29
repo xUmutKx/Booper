@@ -186,7 +186,7 @@ internal object Shelf {
         }
         return fine
     }
-    private fun open(url: String) = (URL(url).openConnection() as HttpURLConnection).apply { connectTimeout = 12_000; readTimeout = 25_000; setRequestProperty("User-Agent", Engine.MOBILE_UA); if (URL(url).host.endsWith("pximg.net")) setRequestProperty("Referer", "https://www.pixiv.net/") }
+    private fun open(url: String) = (URL(url).openConnection() as HttpURLConnection).apply { connectTimeout = 12_000; readTimeout = 25_000; setRequestProperty("User-Agent", if (URL(url).host.let { it.endsWith("wikimedia.org") || it.endsWith("wikipedia.org") }) Engine.OWN_UA else Engine.MOBILE_UA); if (URL(url).host.endsWith("pximg.net")) setRequestProperty("Referer", "https://www.pixiv.net/") }
     private fun load(url: String, to: File) { val cn = open(url); val part = File(to.path + ".part")
         try { if (cn.responseCode !in 200..299) throw java.io.IOException("HTTP ${cn.responseCode}"); cn.inputStream.use { i -> part.outputStream().use { i.copyTo(it) } }; part.renameTo(to) } finally { cn.disconnect(); part.delete() } }
 

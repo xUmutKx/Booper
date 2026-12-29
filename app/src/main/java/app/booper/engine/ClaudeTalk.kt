@@ -144,14 +144,15 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
     var effort by mutableStateOf("")
     var permission by mutableStateOf("")
     var used by mutableLongStateOf(0L)
+    /** The commands the session itself knows, without their stroke. */
+    var slashes by mutableStateOf<List<String>>(emptyList())
+        private set
     /** How much fits before the earlier messages are summarized; [whole]: what the model itself could take. */
     var room by mutableLongStateOf(0L)
     var whole by mutableLongStateOf(0L)
     /** A long window is not used up: the session summarizes well before its end. Where, it tells itself, or shows by doing it. */
     private fun fits(max: Long) {
         whole = max
-        val own = Extra.text("ctx_own").toLongOrNull() ?: 0L
-        if (own > 0) { room = own; return }
         // a full number is easier to read than the exact place: 366k is shown as 400k
         val at = Extra.text("ctx_" + model.substringBefore('[')).toLongOrNull()?.let { (it + 99_999) / 100_000 * 100_000 } ?: if (max >= 900_000) 400_000L else full(max)
         // already beyond that: this one is set to go on
@@ -160,8 +161,6 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
     /** The server itself may tell 376.6k: the same full number there. */
     private fun full(n: Long) = if (n in 210_000L..899_999L) (n + 99_999) / 100_000 * 100_000 else n
     private fun summarizedAt(n: Long) { if (n >= 100_000) { Extra.put("ctx_" + model.substringBefore('['), n.toString()); if (whole > 0) fits(whole) } }
-    /** The size of the context the person wants to see counted; 0: as the session tells. */
-    fun count(n: Long) { Extra.put("ctx_own", if (n > 0) n.toString() else ""); fits(whole) }
     private var askedFull = ""; private var sumAt = 0L
     /** Asks a session at work how far it goes; a sleeping one is not woken for that. */
     private fun askFull() {
@@ -459,7 +458,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
                 working = true; since = System.currentTimeMillis(); doing = L("Thinking…"); problem = ""; halted = false; awake()
                 val content = ArrayList<JSONObject>(); val parts = HashMap<Int, StringBuilder>()
                 val before = items.filter { it.id != mine.id } + mine.copy(waiting = false); var drawn = 0L
-                fun draw(force: Boolean) { val now = System.currentTimeMillis(); if (force || now - drawn > 60) { drawn = now; items = before + synchronized(content) { blocks("live", content, now, true) }; begun = true } }
+                fun draw(force: Boolean) { val now = System.currentTimeMillis(); if (force || now - drawn > (if (shown && Engine.front.value > 0) 110 else 3_000)) { drawn = now; items = before + synchronized(content) { blocks("live", content, now, true) }; begun = true } }
                 // turned away by a busy server before anything came: asked again for a while, without a word
                 val asked = System.currentTimeMillis()
                 while (true) try {
@@ -652,10 +651,20 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         when (ev.str("type")) {
             "message_start" -> { live.setLength(0); liveKind = "" }
             "content_block_start" -> { live.setLength(0); liveKind = ev.optJSONObject("content_block").str("type") }
-            "content_block_delta" -> { val d = ev.optJSONObject("delta"); if (d.str("type") == "text_delta" || d.str("text").isNotEmpty()) { liveKind = "text"; live.append(d.str("text")) } else return false }
+            "content_block_delta" -> { val d = ev.optJSONObject("delta"); if (d.str("type") == "text_delta" || d.str("text").isNotEmpty()) { liveKind = "text"; live.append(d.str("text")) } else { mute = true; return false } }
             else -> return false
         }
-        return System.currentTimeMillis() - drawnAt > 70
+        return System.currentTimeMillis() - drawnAt > (if (shown && Engine.front.value > 0) 110 else 5_000)
+    }
+    /** What came changes nothing that is shown. */
+    @Volatile private var mute = false
+    /** Only the words being written have grown: the answer at the end is changed, the rest is not worked out again. False: all has to be drawn. */
+    @Synchronized private fun grow(): Boolean {
+        val l = items; val at = l.indexOfLast { it.id == "live" }
+        if (at < 0 || live.isEmpty() || liveKind != "text") return false
+        drawnAt = System.currentTimeMillis()
+        items = l.toMutableList().also { it[at] = ClaudeItem.Answer("live", live.toString(), drawnAt, true) }
+        return true
     }
 
     /** The session itself told how full it is. */
@@ -710,12 +719,18 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
             var n = 0
             launch { while (isActive) {
                 val near = shown && Engine.front.value > 0; val busy = working || synchronized(waiting) { waiting.isNotEmpty() }
-                delay(if (near) (if (busy) 1_500 else 5_000) else 12_000); if (near || busy) runCatching { if (!near) Engine.wakeWeb(30_000); if (latest()) draw(); problem = ""; fine = true } } }
-            while (isActive) { delay(250); if (late) { late = false; draw() }; if (++n % 60 == 0) { runCatching { about() }; draw() } }
+                delay(if (near) (if (synchronized(waiting) { waiting.isNotEmpty() }) 1_500 else if (working) 4_000 else 5_000) else 15_000); if (near || busy) runCatching { if (!near) Engine.wakeWeb(30_000); if (latest()) draw(); problem = ""; fine = true } } }
+            while (isActive) {
+                // out of sight nobody sees the words come: they are drawn now and then only
+                val seen = shown && Engine.front.value > 0; delay(if (seen) 250 else 5_000); n += if (seen) 1 else 20
+                if (late) { late = false; if (!grow()) draw() }
+                if (n >= 60) { n = 0; runCatching { about() }; draw() }
+            }
         }
         try {
             app.stream("GET", "/v1/code/sessions/${cse()}/events/stream?from_sequence_num=$seq", null, org, caps) { d ->
-                val e = JSONObject(d); if (take(e)) draw() else late = true
+                val e = JSONObject(d); val p = e.optJSONObject("payload") ?: e; mute = false
+                if (take(e)) { if (p.str("type") != "stream_event" || !grow()) draw() } else if (!mute) late = true
             }
             delay(800)
         } finally { watch.cancel() }
@@ -811,7 +826,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
                 "system" -> when (p.str("subtype")) {
                     "compact_boundary" -> { p.optJSONObject("compact_metadata")?.let { if (it.str("trigger") == "auto") it.optLong("pre_tokens").let { n -> if (n != sumAt) { sumAt = n; summarizedAt(n) } } }; flush(); out += ClaudeItem.Note(uuid, L("Earlier messages were summarized")) }
                     "status" -> liveStatus = p.str("status")
-                    "init" -> { if (p.str("model").isNotEmpty() && model.isEmpty()) model = p.str("model") }
+                    "init" -> { if (p.str("model").isNotEmpty() && model.isEmpty()) model = p.str("model"); p.optJSONArray("slash_commands").strings().map { it.trimStart('/') }.let { if (it.isNotEmpty() && it != slashes) slashes = it } }
                 }
                 "control_request" -> {
                     val r = p.optJSONObject("request") ?: return@forEach; val rid = p.str("request_id")

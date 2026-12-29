@@ -34,6 +34,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import app.booper.data.Extra
 import coil.compose.AsyncImage
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -53,7 +54,44 @@ internal object Wiki {
         val p = u.path.orEmpty(); if (!p.startsWith("/wiki/") || p.length < 7) return null
         return l + ":" + p.substring(6).replace('_', ' ')
     }
-    private suspend fun ask(l: String, path: String) = JSONObject(pageText("https://$l.wikipedia.org/$path"))
+    private val line = kotlinx.coroutines.sync.Mutex()
+    @Volatile private var closedUntil = 0L
+    private const val HOUR = 3600_000L
+    /** One question at a time and under Booper's own name, as Wikipedia asks of apps; when it wants a pause, it gets one. */
+    private suspend fun fetch(url: String): String = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { line.withLock {
+        var got: String? = null; var n = 0
+        while (got == null) {
+            (closedUntil - System.currentTimeMillis()).let { if (it > 0) kotlinx.coroutines.delay(it.coerceAtMost(20_000)) }
+            val cn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+            try {
+                cn.connectTimeout = 12_000; cn.readTimeout = 20_000
+                cn.setRequestProperty("User-Agent", app.booper.engine.Engine.OWN_UA); cn.setRequestProperty("Accept", "application/json")
+                val code = cn.responseCode
+                if (code in 200..299) got = cn.inputStream.bufferedReader().use { it.readText() }
+                else if (code == 429 || code == 503) {
+                    val wait = (cn.getHeaderField("Retry-After")?.trim()?.toLongOrNull() ?: 0L).coerceAtLeast(2L shl n)
+                    closedUntil = System.currentTimeMillis() + wait.coerceAtMost(120) * 1000
+                    if (++n > 3 || wait > 20) error(L("Wikipedia asks for a short pause. Try again in a minute."))
+                } else error("HTTP $code")
+            } finally { cn.disconnect() }
+        }
+        got!!
+    } }
+    /** What was asked not longer than [fresh] ago is not asked again; what is older still serves when Wikipedia does not answer. */
+    private suspend fun ask(l: String, path: String, fresh: Long = 0): JSONObject {
+        val url = "https://$l.wikipedia.org/$path"; if (fresh <= 0) return JSONObject(fetch(url))
+        val f = java.io.File(java.io.File(app.booper.engine.Engine.appContext().cacheDir, "wiki").apply { mkdirs() }, app.booper.engine.Engine.hash(url).toString())
+        suspend fun had() = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { JSONObject(f.readText()) }.getOrNull() }
+        if (System.currentTimeMillis() - f.lastModified() < fresh) had()?.let { return it }
+        return try {
+            val t = fetch(url); val o = JSONObject(t)
+            if (!o.has("error")) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching {
+                f.parentFile?.listFiles()?.let { all -> if (all.size > 150) all.sortedBy { it.lastModified() }.take(50).forEach { it.delete() } }
+                f.writeText(t)
+            } }
+            o
+        } catch (e: CancellationException) { throw e } catch (e: Exception) { had() ?: throw e }
+    }
     private fun q(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
 
     /** A picture about as wide as the screen; the small ones the lists name are blurred there. */
@@ -73,14 +111,14 @@ internal object Wiki {
         val l = lang
         if (word.isNotBlank()) {
             val from = after.toIntOrNull() ?: 0
-            val o = ask(l, "w/api.php?action=query&format=json&formatversion=2&generator=search&gsrnamespace=0&gsrlimit=20&gsroffset=$from&gsrsearch=" + q(word) + PROPS)
+            val o = ask(l, "w/api.php?action=query&format=json&formatversion=2&generator=search&gsrnamespace=0&gsrlimit=20&gsroffset=$from&gsrsearch=" + q(word) + PROPS, 6 * HOUR)
             return found(l, o) to (o.optJSONObject("continue")?.optInt("gsroffset")?.takeIf { it > 0 }?.toString().orEmpty())
         }
         if (tab == "random") return found(l, ask(l, "w/api.php?action=query&format=json&formatversion=2&generator=random&grnnamespace=0&grnlimit=20$PROPS")) to "more"
         // the day's page: what it recommends, what is read most, and what happened on this day in other years
         val back = after.toIntOrNull() ?: 0
         val d = java.time.LocalDate.now(java.time.ZoneOffset.UTC).minusDays(back.toLong())
-        val o = ask(l, "api/rest_v1/feed/featured/%d/%02d/%02d".format(java.util.Locale.ROOT, d.year, d.monthValue, d.dayOfMonth))
+        val o = ask(l, "api/rest_v1/feed/featured/%d/%02d/%02d".format(java.util.Locale.ROOT, d.year, d.monthValue, d.dayOfMonth), if (back == 0) 2 * HOUR else 72 * HOUR)
         val out = ArrayList<Post>()
         o.optJSONObject("tfa")?.let { summary(l, it)?.let(out::add) }
         o.optJSONArray("news").all().forEach { n -> n.optJSONArray("links").all().firstOrNull()?.let { summary(l, it) }?.let(out::add) }
@@ -94,7 +132,7 @@ internal object Wiki {
     private val source = Regex("<img[^>]*?\\ssrc=\"([^\"]+)\"")
     /** The body of an article as the site writes it. */
     suspend fun body(id: String): String {
-        val o = ask(id.substringBefore(':'), "w/api.php?action=parse&format=json&formatversion=2&prop=text&redirects=1&disableeditsection=1&disabletoc=1&page=" + q(id.substringAfter(':')))
+        val o = ask(id.substringBefore(':'), "w/api.php?action=parse&format=json&formatversion=2&prop=text&redirects=1&disableeditsection=1&disabletoc=1&page=" + q(id.substringAfter(':')), 24 * HOUR)
         o.optJSONObject("error")?.let { error(it.str("info").ifBlank { "Wikipedia" }) }
         return o.getJSONObject("parse").getString("text").replace(sets, "").replace("src=\"//", "src=\"https://")
     }

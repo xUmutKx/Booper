@@ -22,7 +22,12 @@ class BooperApp : Application(), coil.ImageLoaderFactory {
         if (android.os.Build.VERSION.SDK_INT >= 28) add(coil.decode.ImageDecoderDecoder.Factory()) else add(coil.decode.GifDecoder.Factory())
     }
         .okHttpClient { okhttp3.OkHttpClient.Builder().addInterceptor { c ->
-            val r = c.request(); c.proceed(if (r.url.host.endsWith("pximg.net")) r.newBuilder().header("Referer", "https://www.pixiv.net/").build() else r)
+            val r = c.request(); val wiki = r.url.host.endsWith("wikimedia.org") || r.url.host.endsWith("wikipedia.org")
+            val q = if (r.url.host.endsWith("pximg.net")) r.newBuilder().header("Referer", "https://www.pixiv.net/").build() else if (wiki) r.newBuilder().header("User-Agent", Engine.OWN_UA).build() else r
+            var a = c.proceed(q); var n = 0
+            // Wikipedia hands out only so many pictures at once: the rest come a moment later
+            while (wiki && a.code == 429 && n < 3) { val s = (a.header("Retry-After")?.toLongOrNull() ?: 0L).coerceIn(1L shl n, 8L); a.close(); Thread.sleep(s * 1000); n++; a = c.proceed(q) }
+            a
         }.build() }
         // kept with the app's files: Android empties the cache folder when space runs low, and signed addresses can not be asked twice
         .diskCache { coil.disk.DiskCache.Builder().directory(java.io.File(filesDir, "image_cache")).maxSizeBytes(300L * 1024 * 1024).build() }

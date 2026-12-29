@@ -89,6 +89,8 @@ object Engine {
     private val shim by lazy { app.assets.open("js/shim.js").bufferedReader().readText() }
     private fun adapter(net: String) = runCatching { app.assets.open("js/$net.js").bufferedReader().readText() }.getOrDefault("")
 
+    /** Booper's own name, for the open interfaces that ask an app to say who it is. */
+    val OWN_UA get() = "BooperAndroid/" + app.booper.BuildConfig.VERSION_NAME
     const val MOBILE_UA = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36"
     const val DESKTOP_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"
 
@@ -235,8 +237,9 @@ object Engine {
     /** The chat networks that are pages; an assistant's page is opened when it is asked something. */
     private fun chatPages() = Store.accounts.value.filter { it.enabled && it.network.kind == Kind.WEB && it.network !in helpers }
     private fun openChats() { chatPages().filter { Rest.may(it.network.id) && !sleeps(it.network) }.forEach { ensure(it) }; nap() }
-    /** Chosen by the person: with Booper open its page is not held either, only opened in turns for a look. */
-    fun sleeps(n: Network) = Extra.flag("sleep_" + n.id)
+    /** Chosen by the person, or because the phone is warm: with Booper open its page is not held either, only opened in turns for a look. */
+    fun sleeps(n: Network) = Extra.flag("sleep_" + n.id) || Warm.level(app) > 0
+    private var roundAt = 0L
     private var napAt = 0
     private fun nap() {
         val l = chatPages().filter { sleeps(it.network) && Rest.may(it.network.id) }; if (l.isEmpty()) return
@@ -257,8 +260,9 @@ object Engine {
     private fun free(s: Session) = !s.visible && s.web.parent == null && s.activeChat == null && s.account.loggedIn && s.account.network != Network.CHATGPT_WEB && !(s.account.network == Network.CLAUDE_WEB && ClaudeApp.busy())
     /** Long out of sight: one chat page at a time is opened, looked at and closed again. */
     private fun oneByOne() {
+        roundAt = android.os.SystemClock.uptimeMillis()
         val l = chatPages().filter { inBack(it.network) != "open" }; val next = if (l.isEmpty()) null else l[turn++ % l.size]
-        sessions.values.filter { it.account.id != next?.id && it.account.network !in helpers && free(it) }.forEach { close(it) }
+        sessions.values.filter { it.account.id != next?.id && it.account.network !in helpers && inBack(it.account.network) != "keep" && free(it) }.forEach { close(it) }
         next?.let { ensure(it) }
     }
     /** An assistant's page that was not asked anything for a while is closed. */
@@ -266,7 +270,7 @@ object Engine {
         val now = android.os.SystemClock.uptimeMillis(); val idle = if (front.value > 0) 5 * 60_000L else 2 * 60_000L
         sessions.values.filter { it.account.network in helpers && now - it.used > idle && free(it) }.forEach { close(it) }
         // three minutes for each: long enough to load and to take the new messages in
-        if (front.value > 0 && ++minutes % 3 == 0) nap()
+        if (front.value > 0 && begun && ++minutes % 3 == 0) openChats()
         main.postDelayed(this, 60_000)
     } }
     /** A page of a chat site grows the longer it lives, to hundreds of MB: out of sight, an old one is made anew, one per round. */
@@ -296,7 +300,12 @@ object Engine {
         if (Looper.myLooper() != Looper.getMainLooper()) { main.post { wakeWeb(ms) }; return }
         awakeUntil = maxOf(awakeUntil, android.os.SystemClock.uptimeMillis() + ms)
         sessions.values.firstOrNull()?.web?.resumeTimers()
-        if (front.value <= 0) { main.removeCallbacks(rest); main.removeCallbacks(round); main.postDelayed(rest, ms) }
+        if (front.value <= 0) {
+            main.removeCallbacks(rest); main.removeCallbacks(round); main.postDelayed(rest, ms)
+            // one page that is kept busy (Claude at work for an hour) does not keep all the others running beside it
+            val now = android.os.SystemClock.uptimeMillis()
+            if (Prefs.v.webSaver && hiddenAt > 0 && now - hiddenAt > EMPTY_AFTER && now - roundAt > WEB_EVERY) { roundAt = now; main.post { if (front.value <= 0) oneByOne() } }
+        }
     }
     /** Instagram has to be asked for new messages: less often while nobody is looking. */
     private fun pace(seen: Boolean) {

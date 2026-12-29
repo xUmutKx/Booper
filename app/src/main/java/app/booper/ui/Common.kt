@@ -478,7 +478,7 @@ fun androidx.compose.ui.Modifier.bgAnimation(kind: Int): androidx.compose.ui.Mod
         life.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
             var last = System.nanoTime()
             while (true) {
-                kotlinx.coroutines.delay(if (sparing(ctx)) 66L else 33L)
+                kotlinx.coroutines.delay(if (tooWarm(ctx)) 2000L else if (sparing(ctx)) 100L else 33L)
                 val now = System.nanoTime()
                 if (!tooWarm(ctx)) ph.floatValue = (ph.floatValue + (now - last) / 1_000_000f / dur) % 1f
                 last = now
@@ -543,11 +543,10 @@ fun androidx.compose.ui.Modifier.bgAnimation(kind: Int): androidx.compose.ui.Mod
 }
 
 /** Really hot: then the sky stands still. Warm or saving power only draws it less often. */
-internal fun tooWarm(c: android.content.Context): Boolean =
-    android.os.Build.VERSION.SDK_INT >= 29 && (c.getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager).currentThermalStatus >= android.os.PowerManager.THERMAL_STATUS_SEVERE
+internal fun tooWarm(c: android.content.Context): Boolean = app.booper.engine.Warm.level(c) >= 2
 internal fun sparing(c: android.content.Context): Boolean {
     val p = c.getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager
-    return p.isPowerSaveMode || android.os.Build.VERSION.SDK_INT >= 29 && p.currentThermalStatus >= android.os.PowerManager.THERMAL_STATUS_MODERATE
+    return p.isPowerSaveMode || app.booper.engine.Warm.level(c) >= 1
 }
 
 private val bursting = listOf("❤️‍🔥", "❤️", "❤", "💖", "💗", "💓", "💕", "💞", "💘", "💙", "💚", "💛", "🧡", "💜", "🖤", "🤍", "😍", "🥰", "😘", "🔥", "🎉", "🥳", "😂", "🤣", "👏", "✨", "🎂", "🌹", "🎈", "🎊", "🎁", "💐", "🌸", "⭐", "🌟", "😭", "😱", "👻", "🎆", "🎇")

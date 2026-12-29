@@ -2,6 +2,7 @@
 
 package app.booper.ui
 
+import kotlinx.coroutines.flow.first
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.ui.zIndex
 import androidx.compose.foundation.gestures.scrollBy
@@ -1960,7 +1961,7 @@ fun ChatInfoScreen(key: String, from: Screen.Person? = null) {
     }
     // the page of one person keeps asking whether they are online
     if (c != null && !c.group && acc?.network?.native == true) DisposableEffect(key) {
-        val job = scope.launch { while (true) { kotlinx.coroutines.delay(800); Native.lookOnline(key); kotlinx.coroutines.delay(30_000) } }
+        val job = scope.launch { while (true) { app.booper.engine.Engine.front.first { it > 0 }; kotlinx.coroutines.delay(800); Native.lookOnline(key); kotlinx.coroutines.delay(30_000) } }
         onDispose { job.cancel(); if (Engine.visibleChat != key) Native.close(key) }
     }
     val off = app.booper.data.Prefs.s.collectAsState().value.infoHidden.split(',').toSet()

@@ -177,9 +177,11 @@ internal fun Modifier.blackHole(speed: Float = 1f, light: Float = 1f, tint: Long
         // it goes on from where it was when the speed is changed
         val from = sec.floatValue; val start = withFrameNanos { it }; var last = 0L; var n = 0
         while (true) {
-            // each one is worked out on the processor: twenty a second, ten while the phone is warm or saving
+            // each one is worked out on the processor: twenty a second, eight while the phone is warm or saving
+            // it sleeps in between: asking for every frame of the screen kept the phone awake for nothing
+            if (shown != null && tooWarm(ctx)) { kotlinx.coroutines.delay(2000); continue }
+            kotlinx.coroutines.delay(((if (sparing(ctx)) 125L else 50L) - (System.nanoTime() - last) / 1_000_000).coerceAtLeast(0))
             val now = withFrameNanos { it }
-            if (now - last < (if (sparing(ctx)) 100_000_000 else 50_000_000) || shown != null && tooWarm(ctx)) continue
             last = now; val t = from + (now - start) / 1e9 * (0.625 * 1.3 * speed)
             val b = two[n++ % 2]
             withContext(Dispatchers.Default) { Hole.draw(t, grown, b) }

@@ -1,5 +1,6 @@
 package app.booper.ui
 
+import kotlinx.coroutines.flow.first
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.focusRequester
@@ -240,7 +241,7 @@ fun ClaudeHome(accId: String) {
         app.run { when (tab) { "chat" -> app.loadChats(); "code" -> app.loadSessions(); "duet" -> app.loadSpaces(); else -> app.loadProjects() } }
         others.forEach { a -> val o = ClaudeApp.of(a.id); o.run { when (tab) { "chat" -> o.loadChats(); "code" -> o.loadSessions() } } }
     }
-    LaunchedEffect(tab) { while (true) { load(); delay(if (tab == "code") 5_000 else 20_000) } }
+    LaunchedEffect(tab) { while (true) { app.booper.engine.Engine.front.first { it > 0 }; load(); delay(if (tab == "code") 8_000 else 25_000) } }
     BackHandler(find != null) { find = null }
     BackHandler(shelf) { shelf = false }
     LaunchedEffect(app.showProjects) { if (!app.showProjects && tab == "projects") tab = "chat" }
@@ -382,23 +383,10 @@ private fun RowMenu(app: ClaudeApp, r: ClaudeRow, start: String = "", done: () -
 }
 
 @Composable
-private fun Meter(name: String, percent: Int, sub: String, hot: Boolean, tail: (@Composable () -> Unit)? = null) = Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp).clip(RoundedCornerShape(18.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(18.dp)).padding(16.dp)) {
+private fun Meter(name: String, percent: Int, sub: String, hot: Boolean) = Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp).clip(RoundedCornerShape(18.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(18.dp)).padding(16.dp)) {
     Row { Text(name, Modifier.weight(1f), fontSize = 16.sp); Text("%$percent", color = Dim, fontSize = 15.sp) }
     Box(Modifier.padding(vertical = 10.dp).fillMaxWidth().height(7.dp).clip(CircleShape).background(Color(0xFF1E1E1E))) { Box(Modifier.fillMaxWidth((percent / 100f).coerceIn(0f, 1f)).fillMaxHeight().clip(CircleShape).background(if (percent >= 95) Minus else if (hot || percent >= 75) Warn else Blue)) }
-    if (sub.isNotBlank() || tail != null) Row(verticalAlignment = Alignment.CenterVertically) { Text(sub, Modifier.weight(1f), color = Dim, fontSize = 13.sp); tail?.invoke() }
-}
-
-/** What the context is counted against: one short word that opens the list. */
-@Composable
-private fun RoomPick(talk: ClaudeTalk) {
-    val own = Extra.text("ctx_own").toLongOrNull() ?: 0L; var open by remember { mutableStateOf(false) }
-    fun name(n: Long) = if (n == 0L) L("Automatic") else if (n >= 1_000_000) "1M" else "${n / 1000}k"
-    Box {
-        Row(Modifier.clip(CircleShape).clickable { open = true }.padding(start = 10.dp, end = 4.dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) { Text(name(own), color = Color.White, fontSize = 13.sp); Icon(Icons.Outlined.ExpandMore, null, Modifier.size(17.dp), tint = Dim) }
-        androidx.compose.material3.DropdownMenu(open, { open = false }, containerColor = Color.Black, border = androidx.compose.foundation.BorderStroke(1.dp, Line)) {
-            listOf(0L, 200_000L, 300_000L, 400_000L, 500_000L, 1_000_000L).forEach { n -> androidx.compose.material3.DropdownMenuItem({ Text((if (n == own) "✓ " else "") + name(n), color = Color.White) }, { open = false; talk.count(n) }) }
-        }
-    }
+    if (sub.isNotBlank()) Text(sub, color = Dim, fontSize = 13.sp)
 }
 
 @Composable
@@ -423,7 +411,7 @@ private fun UsageSheet(app: ClaudeApp, talk: ClaudeTalk?, duet: ClaudeRow? = nul
 }
 @Composable
 private fun UsageBody(app: ClaudeApp, talk: ClaudeTalk?, duet: Boolean = false) {
-    if (talk != null && talk.room > 0) { Small("   " + L("Context")); Meter(L("Context window"), (talk.used * 100 / talk.room).toInt(), "${short(talk.used)} / ${short(talk.room)} token" + (if (talk.whole > talk.room) " · " + L("summarized there; the model could take %s").format(short(talk.whole)) else ""), talk.used * 100 / talk.room > 75) { if (talk.kind == "code") RoomPick(talk) } }
+    if (talk != null && talk.room > 0) { Small("   " + L("Context")); Meter(L("Context window"), (talk.used * 100 / talk.room).toInt(), "${short(talk.used)} / ${short(talk.room)} token" + (if (talk.whole > talk.room) " · " + L("summarized there; the model could take %s").format(short(talk.whole)) else ""), talk.used * 100 / talk.room > 75) }
     if (talk != null && talk.kind == "code" && talk.room <= 0) { Small("   " + L("Context")); Row(Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 8.dp)) { Text(L("Context window"), Modifier.weight(1f)); Text(if (talk.used > 0) short(talk.used) + " token" else "—", color = Dim) } }
     Small("   " + L("Plan usage"))
     if (app.limits.isEmpty()) Text(if (app.busy) L("Loading…") else app.problem.ifBlank { L("Nothing here yet") }, Modifier.padding(horizontal = 24.dp, vertical = 10.dp), color = Dim)
@@ -934,7 +922,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
             }
             // the plan's use as a ring: what is used up, or with the switch in the sheet what is left
             run {
-                LaunchedEffect(to.app) { while (true) { runCatching { to.app.loadUsage() }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }; delay(120_000) } }
+                LaunchedEffect(to.app) { while (true) { app.booper.engine.Engine.front.first { it > 0 }; runCatching { to.app.loadUsage() }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }; delay(120_000) } }
                 val used = to.app.limits.firstOrNull()?.percent
                 // how full the conversation itself is, once it is worth knowing, as a thin ring inside
                 UsageRing(used, if (to.room > 0 && to.used * 10 > to.room * 6) (to.used.toFloat() / to.room).coerceAtMost(1f) else 0f) { sheet = "usage" }
@@ -1082,8 +1070,12 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
             if (text.length > 4000 && kind != "duet" && !app.hearing) TextButton({ splitting = true }) { Text(L("Split into several .txt files…"), color = Color.White) }
             if (splitting) SplitDialog(text.trim(), Int.MAX_VALUE, { splitting = false }) { l -> l.forEachIndexed { i, p -> files.add(ClaudeFile("message-${i + 1}of${l.size}.txt", "text/plain", p.toByteArray())) }; text = "" }
             if (text.length > 4000 && kind != "duet" && !app.hearing) TextButton({ files.add(ClaudeFile("message-${files.size + 1}.txt", "text/plain", text.toByteArray())); text = "" }) { Text(L("Send as a .txt file"), color = Color.White) }
+            val slash = if (kind == "duet") null else Slash(to, permissions(), { sheet = it }, { text = it })
+            if (slash != null && !app.hearing) SlashList(text, slash.lines(text))
             PasteTarget({ u, _ -> scope.launch(kotlinx.coroutines.Dispatchers.IO) { val f = readFiles(ctx, u); kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { files.addAll(f) } } }, Modifier.weight(1f, fill = false).fillMaxWidth()) {
                 val box = rememberScrollState()
+                // what is put into the box from outside (a command, a quote) leaves the cursor at its end
+                var typed by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(text, androidx.compose.ui.text.TextRange(text.length))) }
                 // what is being said stands in grey and comes in letter by letter
                 val there by androidx.compose.animation.core.animateIntAsState(text.length, androidx.compose.animation.core.tween(if (app.hearing) 350 else 0), label = "said")
                 val coming = if (!app.hearing) androidx.compose.ui.text.input.VisualTransformation.None else androidx.compose.ui.text.input.VisualTransformation { t0 ->
@@ -1095,7 +1087,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                     var end = 0
                     androidx.compose.runtime.snapshotFlow { box.maxValue }.collect { m -> if (m != Int.MAX_VALUE) { if (app.hearing || box.value >= end - 60) box.scrollTo(m); end = m } }
                 }
-                Box(Modifier.fillMaxWidth().heightIn(max = 190.dp).verticalScroll(box)) { BasicTextField(text, { text = it }, visualTransformation = coming, modifier = Modifier.focusRequester(keys).fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 12.dp, vertical = 8.dp), textStyle = TextStyle(color = Color.White, fontSize = 16.5.sp, lineHeight = 22.sp), cursorBrush = SolidColor(Clay),
+                Box(Modifier.fillMaxWidth().heightIn(max = 190.dp).verticalScroll(box)) { BasicTextField(if (typed.text == text) typed else androidx.compose.ui.text.input.TextFieldValue(text, androidx.compose.ui.text.TextRange(text.length)), { typed = it; if (text != it.text) text = it.text }, visualTransformation = coming, modifier = Modifier.focusRequester(keys).fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 12.dp, vertical = 8.dp), textStyle = TextStyle(color = Color.White, fontSize = 16.5.sp, lineHeight = 22.sp), cursorBrush = SolidColor(Clay),
                     decorationBox = { inner -> Box { if (text.isEmpty()) Text((if (kind == "code") (if (t.working) L("Add something while it works") else L("Tell Claude what to do")) else if (kind == "duet") L("Write to Duet") else L("Ask Claude")) + (if (mate != null) " · " + ClaudeJoin.name(to.app.accId) else ""), color = Dim, fontSize = 16.5.sp); inner() } }) }
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1127,6 +1119,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                 val can = (text.isNotBlank() || files.isNotEmpty()) && !(kind == "chat" && to.working) && !(kind == "code" && fresh && (env.isEmpty() || t.loading))
                 if (can || !to.working) Box(Modifier.size(44.dp).clip(CircleShape).background(if (can) Color.White else Color(0xFF1E1E1E)).combinedClickable(onLongClick = { if (kind != "duet") later = true }) {
                     app.stopHearing(true)
+                    if (can && files.isEmpty() && slash?.done(text) == true) return@combinedClickable
                     if (can && to.send(text.trim(), files.toList(), env, repo, branch.ifBlank { repo?.branch.orEmpty() })) { text = ""; files.clear(); if (plus) { plus = false; aside.back() }; toEnd(); scope.launch { list.scrollToItem(0) } }
                 }, contentAlignment = Alignment.Center) { Icon(Icons.Outlined.ArrowUpward, L("Send"), tint = if (can) Color.Black else Dim) }
             }

@@ -126,6 +126,10 @@ class ClaudeApp private constructor(val accId: String) {
     private suspend fun ready() {
         Rest.until(Rest.CLAUDE)
         val acc = Store.account(accId) ?: throw Failed(0, L("Account not connected"))
+        // nearly always it is there already: the whole of it is not read anew for every question
+        val quick = CompletableDeferred<String?>()
+        Engine.eval(acc, "location.host==='claude.ai'&&document.body&&window.BooperNative&&window.__booperAsk&&__booperAsk.ver===5?'y':''") { quick.complete(it) }
+        if (withTimeoutOrNull(3000) { quick.await() } == "\"y\"") return
         var tries = 0
         val ok = withTimeoutOrNull(40_000) {
             while (true) {
