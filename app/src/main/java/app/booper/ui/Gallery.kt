@@ -94,6 +94,7 @@ import app.booper.engine.Native
 import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -421,8 +422,11 @@ fun GalleryScreen(items: List<GalleryItem>, start: Int) {
     val pager = rememberPagerState(start.coerceIn(0, items.size - 1)) { items.size }
     var controls by remember { mutableStateOf(true) }
     var comments by remember { mutableStateOf(false) }
-    val zs = rememberZoom()
-    val whole by remember { androidx.compose.runtime.derivedStateOf { zs.zoom <= 1.01f } }
+    // every picture has a zoom of its own: with one for all, a pinch right after a swipe went to the picture before
+    val zooms = remember { HashMap<Int, ZoomState>() }
+    fun zoomOf(p: Int) = zooms.getOrPut(p) { ZoomState(scope) }
+    val shown = zoomOf(pager.currentPage)
+    val whole by remember(shown) { androidx.compose.runtime.derivedStateOf { shown.zoom <= 1.01f } }
     var dragY by remember { mutableFloatStateOf(0f) }
     // the page going back to its place
     var back by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
@@ -434,13 +438,16 @@ fun GalleryScreen(items: List<GalleryItem>, start: Int) {
     val mv by Engine.mediaVersion.collectAsState()
     val item = items.getOrNull(pager.currentPage) ?: return
     LaunchedEffect(pager.settledPage) { preload(ctx, items, pager.settledPage) }
-    LaunchedEffect(pager.settledPage) { zs.reset(); paused = false; video.pos = 0; video.dur = 0 }
+    // a pinch while the pages still slide stops them between two pictures: they go on to the nearer one
+    LaunchedEffect(pager) { androidx.compose.runtime.snapshotFlow { !pager.isScrollInProgress && kotlin.math.abs(pager.currentPageOffsetFraction) > 0.001f }.collectLatest { if (it) { delay(150); pager.animateScrollToPage(pager.currentPage) } } }
+    LaunchedEffect(pager.settledPage) { zooms.forEach { (p, z) -> if (p != pager.settledPage) z.reset() }; paused = false; video.pos = 0; video.dur = 0 }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         HorizontalPager(pager, Modifier.fillMaxSize().graphicsLayer { translationY = dragY; alpha = 1f - (dragY / 1200f).coerceIn(0f, 0.6f) },
             userScrollEnabled = whole, beyondViewportPageCount = 1) { page ->
             val it0 = items[page]
             val current = page == pager.settledPage
+            val zs = zoomOf(page)
             Box(Modifier.fillMaxSize()
                 .zoomGestures(zs, page)
                 .pointerInput(page) {
@@ -453,7 +460,7 @@ fun GalleryScreen(items: List<GalleryItem>, start: Int) {
                         onLongPress = { if (it0.video) fast = true },
                         onPress = { tryAwaitRelease(); fast = false })
                 }, contentAlignment = Alignment.Center) {
-                val zm = Modifier.fillMaxSize().then(if (current) Modifier.zoomed(zs) else Modifier)
+                val zm = Modifier.fillMaxSize().zoomed(zs)
                 // older messages may only hold a dead address: the link written in the message still names the video
                 val tt = tiktokId.find(it0.src)?.groupValues?.get(1)
                     ?: it0.msg?.text?.takeIf { _ -> it0.video }?.let { t -> Regex("tiktok\\.com/\\S*?/video/(\\d+)").find(t)?.groupValues?.get(1) }

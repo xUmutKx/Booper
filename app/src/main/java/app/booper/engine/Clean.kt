@@ -63,6 +63,17 @@ object Clean {
         return WebResourceResponse("text/plain", "utf-8", 200, "OK", mapOf("Access-Control-Allow-Origin" to from, "Access-Control-Allow-Credentials" to "true", "Access-Control-Allow-Headers" to "*"), ByteArrayInputStream(ByteArray(0)))
     }
 
+    private val film = Regex("\\.(mp4|m4s|m4v|webm|mov|m3u8|mpd|ts|m4a|mp3|aac)$", RegexOption.IGNORE_CASE)
+    /** A video or its sound, by its address; also the one that only leads on to it, since what follows is not asked about any more. */
+    fun film(u: Uri): Boolean {
+        val h = u.host?.lowercase() ?: return false; val p = u.path.orEmpty()
+        return film.containsMatchIn(p) || h == "video.twimg.com" || h == "v.redd.it" || h.endsWith(".googlevideo.com") || "/video/tos/" in p || "/aweme/v1/play" in p || "/playlist/vid/" in p ||
+            u.query.orEmpty().let { "mime_type=video" in it || "mime_type=audio" in it }
+    }
+    /** For a page that nobody sees: it plays videos to itself, over and over, which was most of the data it used. */
+    fun unseen(r: WebResourceRequest): WebResourceResponse? = if (r.isForMainFrame || !film(r.url)) null
+        else WebResourceResponse("text/plain", "utf-8", 404, "Not Found", mapOf("Access-Control-Allow-Origin" to (r.requestHeaders["Origin"] ?: "*"), "Access-Control-Allow-Credentials" to "true"), ByteArrayInputStream(ByteArray(0)))
+
     /** Beacons leave without passing the above, so the page gets one that goes nowhere. */
     const val NO_BEACON = "try{navigator.sendBeacon=function(){return true}}catch(e){};"
 }

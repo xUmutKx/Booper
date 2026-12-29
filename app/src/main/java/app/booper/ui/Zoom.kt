@@ -51,6 +51,7 @@ internal class ZoomState(private val scope: CoroutineScope) {
     var zoom by mutableFloatStateOf(1f); private set
     var off by mutableStateOf(Offset.Zero); private set
     private var glide: Job? = null
+    private companion object { const val NEAR = 1.08f }
 
     fun reset() { glide?.cancel(); zoom = 1f; off = Offset.Zero }
     fun hold() { glide?.cancel() }
@@ -70,7 +71,8 @@ internal class ZoomState(private val scope: CoroutineScope) {
     fun release(vx: Float, vy: Float, w: Int, h: Int) {
         glide?.cancel()
         if (zoom < 1f || zoom > 8f) { to(if (zoom < 1f) 1f else 8f, if (zoom < 1f) Offset.Zero else within(off * (8f / zoom), 8f, w, h), true); return }
-        if (zoom <= 1.01f) { reset(); return }
+        // so near the whole picture that nobody sees the difference: it is the whole picture, or the next double tap would only shrink it
+        if (zoom < NEAR) { to(1f, Offset.Zero); return }
         if (kotlin.math.hypot(vx, vy) <= 100f) return
         glide = scope.launch {
             val run = exponentialDecay<Float>(frictionMultiplier = 0.7f)
@@ -82,12 +84,12 @@ internal class ZoomState(private val scope: CoroutineScope) {
     private fun to(z1: Float, o1: Offset, bounce: Boolean = false) {
         val z0 = zoom; val o0 = off
         glide?.cancel()
-        glide = scope.launch { animate(0f, 1f, animationSpec = if (bounce) spring(dampingRatio = 0.75f, stiffness = 380f) else tween(240)) { t, _ -> zoom = z0 + (z1 - z0) * t; off = o0 + (o1 - o0) * t } }
+        glide = scope.launch { animate(0f, 1f, animationSpec = if (bounce) spring(dampingRatio = 0.75f, stiffness = 380f) else tween(240)) { t, _ -> zoom = z0 + (z1 - z0) * t; off = o0 + (o1 - o0) * t }; zoom = z1; off = o1 }
     }
 
     /** A double tap: to the spot that was tapped, or back to the whole picture. */
     fun flip(at: Offset, w: Int, h: Int) {
-        if (zoom > 1f) to(1f, Offset.Zero) else { val spot = at - Offset(w / 2f, h / 2f); to(2.5f, within(spot - spot * 2.5f, 2.5f, w, h)) }
+        if (zoom >= NEAR) to(1f, Offset.Zero) else { val spot = at - Offset(w / 2f, h / 2f); to(2.5f, within(spot - spot * 2.5f, 2.5f, w, h)) }
     }
 }
 
@@ -121,7 +123,7 @@ internal fun Modifier.zoomGestures(z: ZoomState, key: Any?): Modifier = pointerI
         } while (ev.changes.any { it.pressed })
         val v = speed.calculateVelocity()
         // a touch that stopped the way back to the whole picture must not leave it smaller than it is
-        if (moved || z.zoom < 1f || z.zoom > 8f) z.release(v.x, v.y, size.width, size.height)
+        if (moved || z.zoom != 1f && z.zoom < 1.08f || z.zoom > 8f) z.release(v.x, v.y, size.width, size.height)
     }
 }
 

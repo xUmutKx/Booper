@@ -101,6 +101,7 @@ sealed class Screen {
     data class CodexUse(val accId: String) : Screen()
     /** What was kept on this phone from Social; [src] "" is all of it. */
     data class Shelf(val src: String, val saved: Boolean) : Screen()
+    data object DataUse : Screen()
     data class Login(val accId: String, val fresh: Boolean = false) : Screen()
     data object Settings : Screen()
     data object Accounts : Screen()
