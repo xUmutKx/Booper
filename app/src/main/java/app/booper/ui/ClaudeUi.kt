@@ -361,8 +361,14 @@ fun ClaudeHome(accId: String) {
 @Composable
 private fun Problem(t: String, retry: () -> Unit, web: () -> Unit) = Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFF1A0D0D)).padding(start = 14.dp, top = 6.dp, bottom = 6.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
     Text(t, Modifier.weight(1f), color = Color(0xFFFFB4B4), fontSize = 13.5.sp, maxLines = 5, overflow = TextOverflow.Ellipsis)
-    TextButton(retry) { Text(L("Try again"), color = Color.White) }; TextButton(web) { Text("Web", color = Color.White) }
+    val human = t == ClaudeApp.HUMAN; val there = Nav.top is Screen.Login
+    // back from the check: asked again without another tap
+    LaunchedEffect(there) { if (!there && checking) { checking = false; if (human) retry() } }
+    if (human) TextButton({ checking = true; web() }) { Text(L("Open the check"), color = Color.White) }
+    else { TextButton(retry) { Text(L("Try again"), color = Color.White) }; TextButton(web) { Text("Web", color = Color.White) } }
 }
+/** The page is open for the person to pass its check. */
+private var checking = false
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

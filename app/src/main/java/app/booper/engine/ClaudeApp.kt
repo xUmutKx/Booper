@@ -71,6 +71,7 @@ class ClaudeApp private constructor(val accId: String) {
             "performance.getEntriesByType('resource').forEach(function(r){var m=/\\/channels\\/(chan_[0-9A-Za-z]+)/.exec(r.name);if(m)add(m[1],'')});" +
             "return JSON.stringify(Object.keys(o).map(function(k){return o[k]}))})()"
         private const val UNSENT = "unsent"
+        val HUMAN get() = L("%s wants to check that you are a person. Open its page, tick the box, then come back.").format("Claude")
         const val ROOT = "00000000-0000-4000-8000-000000000000"
         // The saved limit reset has no address of its own that is known: the usage page's button is looked for and pressed.
         private const val FIND = "var re=/^(reset for free|reset (my |your )?(usage|limits?|usage limits?)( now| for free)?|use (my |your )?(free |one-time )?(limit )?reset( now)?|reset now)$/i;" +
@@ -361,6 +362,8 @@ class ClaudeApp private constructor(val accId: String) {
         val more = if (r.first == 400 || r.first == 422) (e?.optJSONObject("error") ?: e)?.let { x -> listOf("details", "errors").firstNotNullOfOrNull { k -> x.opt(k)?.takeIf { it is JSONArray && it.length() > 0 || it is JSONObject && !it.has("error_visibility") } } }?.toString()?.take(200).orEmpty() else ""
         throw Failed(r.first, when {
             m.isNotBlank() -> if (more.isEmpty()) m else "$m · $more"
+            // a page instead of an answer: the site wants to see a person, which only the person can show it
+            r.first in setOf(403, 503) && r.second.trimStart().startsWith("<") -> HUMAN
             r.first == 401 || r.first == 403 -> L("Claude wants you to sign in again")
             r.first == 0 -> L("No answer")
             else -> "HTTP ${r.first}"
