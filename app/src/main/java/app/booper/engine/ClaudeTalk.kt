@@ -307,7 +307,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
                     app.start(); if (org.isEmpty()) org = app.org
                     when (kind) { "code" -> followCode(); "duet" -> followDuet(); else -> {
                         // the whole conversation comes over each time it is read: only with somebody looking, and only when it changed
-                        if (chatAt > 0) Engine.front.first { it > 0 }
+                        if (!loading) Engine.front.first { it > 0 }
                         if (answer?.isActive != true) freshChat(); problem = ""; loading = false
                         delay(if (working) 5_000 else 12_000L shl minOf(same, 2)) } }
                     wait = 1500L; bad = 0L
@@ -380,22 +380,24 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
     private suspend fun freshChat() {
         val m = if (temp || org.isEmpty() || id.isEmpty()) "" else app.changed(id, org); val now = System.currentTimeMillis()
         if (chatAt > 0 && (if (m.isNotEmpty()) m == chatMark else now - chatAt < 120_000)) { same++; return }
-        loadChat(); chatMark = m; chatAt = now; same = 0
+        loadChat(m = m); chatMark = m; chatAt = now; same = 0
     }
-    private suspend fun loadChat(mine: Boolean = false) {
+    private suspend fun loadChat(mine: Boolean = false, m: String = "") {
         var c: JSONObject? = null; var err: Throwable? = null
         for (o in app.orgsFor(org)) try { c = app.ask("GET", "/api/organizations/$o/chat_conversations/$id?tree=True&rendering_mode=messages&render_all_tools=true", org = o); org = o; break } catch (e: ClaudeApp.Failed) { err = e; if (e.code != 404 && e.code != 403) throw e }
         val o = c ?: throw (err ?: ClaudeApp.Failed(0, L("No answer")))
         val was = leaf
         showChat(o, mine)
-        if (stale || was != leaf) { stale = false; if (!temp) scope.launch { TalkShelf.keep(app.accId, "chat|$id", o.toString()) } }
+        if (stale || was != leaf || m.isNotEmpty() && m != chatMark) { stale = false; o.put("_mark", m); if (!temp) scope.launch { TalkShelf.keep(app.accId, "chat|$id", o.toString()) } }
     }
     /** What stands here is from the last visit; the page has not been asked yet. */
     @Volatile private var stale = false
     private fun restore() {
         if (id.isEmpty() || temp || items.isNotEmpty()) return
         runCatching {
-            if (kind == "chat") { val t = TalkShelf.read(app.accId, "chat|$id"); if (t.isNotEmpty()) { showChat(JSONObject(t), false); stale = true } }
+            if (kind == "chat") { val t = TalkShelf.read(app.accId, "chat|$id"); if (t.isNotEmpty()) { val o = JSONObject(t); showChat(o, false); stale = true
+                // unchanged since then: it is not fetched again
+                if (items.isNotEmpty()) { chatMark = o.str("_mark"); if (chatMark.isNotEmpty()) chatAt = 1 } } }
             else if (kind == "code") {
                 val t = TalkShelf.read(app.accId, "code|" + bare()); if (t.isEmpty()) return
                 val o = JSONObject(t); if (title.isEmpty()) title = o.str("title"); if (model.isEmpty()) model = o.str("model"); if (used == 0L) { used = o.optLong("used"); room = o.optLong("room") }
@@ -419,7 +421,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         if (id.isEmpty() || temp) return
         val l = synchronized(events) { events.entries.map { it.key to it.value } }.sortedByDescending { it.second.optLong("_n") }
         val room0 = this.room
-        var room = 1_500_000; val a = ArrayList<String>()
+        var room = 6_000_000; val a = ArrayList<String>()
         for ((k, p) in l) { val s = JSONObject(p, p.keys().asSequence().toList().toTypedArray()).put("_k", k).toString(); room -= s.length; if (room < 0 || a.size >= 200) break; a += s }
         val head = JSONObject().put("title", title).put("model", model).put("used", used).put("room", room0).toString().dropLast(1)
         TalkShelf.keep(app.accId, "code|" + bare(), head + ",\"events\":[" + a.joinToString(",") + "]}")

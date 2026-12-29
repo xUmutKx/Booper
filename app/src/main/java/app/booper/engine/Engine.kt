@@ -100,6 +100,9 @@ object Engine {
     fun mediaDir() = File(app.filesDir, "media").apply { mkdirs() }
     /** They were in the cache folder before. */
     private fun moveMedia() {
+        // what Claude handed over was swept along at every start, and so fetched again each time: it has a folder of its own now
+        val mine = File(app.cacheDir, "claudefiles")
+        listOf(File(app.cacheDir, "media/claude"), File(app.filesDir, "media/claude")).forEach { d -> if (d.isDirectory) runCatching { if (!mine.exists()) d.renameTo(mine) else { d.listFiles()?.forEach { f -> File(mine, f.name).let { if (!it.exists()) f.renameTo(it) } }; d.deleteRecursively() } } }
         val old = File(app.cacheDir, "media"); val new = File(app.filesDir, "media")
         if (!old.isDirectory) return
         if (!new.exists() && old.renameTo(new)) {
