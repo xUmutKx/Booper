@@ -416,7 +416,7 @@ object Engine {
         runCatching { if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) androidx.webkit.WebSettingsCompat.setRequestedWithHeaderOriginAllowList(wv.settings, emptySet()) }
         wv.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): android.webkit.WebResourceResponse? =
-                (Clean.answer(request) ?: if (!s.visible && s.activeChat == null) Clean.unseen(request) else null).also { if (it == null) DataUse.asks(a.network.id) }
+                (Clean.answer(request) ?: if (!s.visible && (s.activeChat == null || a.network == Network.TIKTOK)) Clean.unseen(request) else null).also { if (it == null) DataUse.asks(a.network.id) }
             override fun onReceivedError(view: WebView, req: WebResourceRequest, err: android.webkit.WebResourceError) {
                 if (!req.isForMainFrame) return
                 unreached.add(a.id)
@@ -527,9 +527,9 @@ object Engine {
         val w = WebView(app)
         try {
             useProfile(w, accId)
-            w.settings.apply { javaScriptEnabled = true; domStorageEnabled = true; userAgentString = Store.account(accId)?.let { agent(it.network, false) } ?: DESKTOP_UA; blockNetworkImage = url.startsWith("https://claude.ai/") }
+            w.settings.apply { javaScriptEnabled = true; domStorageEnabled = true; userAgentString = Store.account(accId)?.let { agent(it.network, false) } ?: DESKTOP_UA; blockNetworkImage = url.startsWith("https://claude.ai/") || url.startsWith("https://www.tiktok.com/") }
             cookies(accId).setAcceptThirdPartyCookies(w, true)
-            w.webViewClient = QuietClient()
+            w.webViewClient = UnseenClient()
             // what has to listen before the page's own scripts start
             if (early.isNotEmpty() && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) WebViewCompat.addDocumentStartJavaScript(w, early, setOf("*"))
             val d = app.resources.displayMetrics.density

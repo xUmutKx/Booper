@@ -286,7 +286,7 @@ private suspend fun preload(ctx: Context, items: List<GalleryItem>, from: Int) {
         val tt = tiktokId.find(item.src)?.groupValues?.get(1)
         if (tt != null) {
             // the very next video is fetched whole, so it starts without a wait
-            if (!ttFile(tt).exists()) tiktokResolve(tt)?.also { if (i == from + 1 && it.url.isNotBlank()) ttLoad(tt, it) }?.images?.forEach { coil.Coil.imageLoader(ctx).enqueue(coil.request.ImageRequest.Builder(ctx).data(it).build()) }
+            if (!ttFile(tt).exists()) tiktokResolve(tt)?.also { if (i == from + 1 && it.url.isNotBlank() && !metered) ttLoad(tt, it) }?.images?.forEach { coil.Coil.imageLoader(ctx).enqueue(coil.request.ImageRequest.Builder(ctx).data(it).build()) }
         } else if (item.video) {
             val url = videoUrl(item.src)
             if (url == null) Native.downloadMedia(Ui.chatKey, item.src)
@@ -335,7 +335,7 @@ private suspend fun tiktokWeb(id: String): TT? = withContext(Dispatchers.Main) {
     val w = android.webkit.WebView(app.booper.engine.Engine.appContext())
     try {
         w.settings.javaScriptEnabled = true; w.settings.domStorageEnabled = true; w.settings.userAgentString = TT_UA
-        w.webViewClient = WebOnlyClient()
+        val client = WebOnlyClient(); w.webViewClient = client
         w.loadUrl("https://www.tiktok.com/@_/video/$id")
         var found: TT? = null
         var tries = 0
@@ -347,8 +347,10 @@ var d=s['webapp.reflow.video.detail']||s['webapp.video-detail'];var it=d.itemInf
 if(it.imagePost)return JSON.stringify({images:it.imagePost.images.map(function(i){return i.imageURL.urlList[0]})});}catch(e){}
 var v=document.querySelector('video');var u=v&&(v.currentSrc||v.src)||'';return /^https:/.test(u)?JSON.stringify({url:u}):''})()""") { raw.complete(it) }
             val text = runCatching { org.json.JSONTokener(kotlinx.coroutines.withTimeout(3000) { raw.await() }).nextValue() as? String }.getOrNull().orEmpty()
-            if (text.isBlank()) continue
-            val o = org.json.JSONObject(text)
+            // the video itself is not loaded here; where the page does not name it, what it asked for does
+            val asked = client.film?.takeIf { tries > 3 && "mime_type=audio" !in it }
+            if (text.isBlank() && asked == null) continue
+            val o = if (text.isBlank()) org.json.JSONObject().put("url", asked) else org.json.JSONObject(text)
             val url = o.optString("url")
             val cookies = android.webkit.CookieManager.getInstance().let { c -> listOfNotNull(c.getCookie("https://www.tiktok.com"), url.takeIf { it.isNotBlank() }?.let { c.getCookie(it) }).distinct().joinToString("; ") }
             val imgs = o.optJSONArray("images")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty()
@@ -575,6 +577,8 @@ private fun LoadFailed(what: String, again: () -> Unit) = Column(horizontalAlign
 private fun TikTokPage(id: String, src: String, current: Boolean, playing: Boolean, speed: Float, video: VideoState, modifier: Modifier) {
     var direct by remember(id) { mutableStateOf<TT?>(null) }
     var failed by remember(id) { mutableStateOf(false) }
+    // the page's own address of the video is tried once, so that it is kept and not streamed anew with every round
+    var byPage by remember(id) { mutableStateOf(false) }
     // pages next to the current one are composed too: only the shown video may open the fallback page
     val local = remember(id, current) { ttFile(id).takeIf { it.exists() } }
     LaunchedEffect(id) { if (local == null) { direct = tiktokResolve(id) ?: run { delay(1500); tiktokResolve(id) }; if (direct == null) failed = true } }
@@ -601,7 +605,16 @@ private fun TikTokPage(id: String, src: String, current: Boolean, playing: Boole
                         w.webViewClient = TtClient()
                         w.webChromeClient = android.webkit.WebChromeClient()
                         w.loadUrl("https://www.tiktok.com/@_/video/$id")
-                        val tick = object : Runnable { override fun run() { val t = w.tag as? String ?: return; w.evaluateJavascript(t) { r -> if (r != null && r.contains("ok")) ready = true }; w.postDelayed(this, 700) } }
+                        val tick = object : Runnable { override fun run() { val t = w.tag as? String ?: return; w.evaluateJavascript(t) { r -> if (r != null && r.contains("ok")) ready = true }
+                            if (!byPage) w.evaluateJavascript("(function(){var v=document.querySelector('video');return v&&(v.currentSrc||v.src)||''})()") { r ->
+                                val u = runCatching { org.json.JSONTokener(r).nextValue() as? String }.getOrNull().orEmpty()
+                                if (u.startsWith("https:") && !byPage) {
+                                    byPage = true
+                                    val c = android.webkit.CookieManager.getInstance()
+                                    direct = TT(u, listOfNotNull(c.getCookie("https://www.tiktok.com"), c.getCookie(u)).distinct().joinToString("; "), emptyList()); failed = false
+                                }
+                            }
+                            w.postDelayed(this, 700) } }
                         w.tag = ttStage(true, 1f); w.postDelayed(tick, 700)
                     }
                 }, update = { it.tag = ttStage(playing, speed) }, onRelease = { it.tag = null; it.destroy() }, modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(top = 60.dp, bottom = 90.dp))
@@ -839,7 +852,7 @@ suspend fun saveMessageMedia(ctx: Context, key: String, msg: Message) {
 }
 
 /** TikTok pages try to hand over to the TikTok app (snssdk…://); keep everything inside the page instead of showing an error. */
-private class WebOnlyClient : android.webkit.WebViewClient() {
+private class WebOnlyClient : app.booper.engine.UnseenClient() {
     override fun shouldOverrideUrlLoading(view: android.webkit.WebView, request: android.webkit.WebResourceRequest): Boolean =
         request.url.scheme?.lowercase() !in listOf("http", "https", "about", "data", "blob")
 }
