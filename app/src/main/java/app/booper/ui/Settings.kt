@@ -708,6 +708,7 @@ fun WebScreen(accId: String, title: String = "") {
     LaunchedEffect(loggedIn) { if (loggedIn && !before && title.isBlank() && acc.network in aiSites) { kotlinx.coroutines.delay(1200); if (Nav.stack.lastOrNull().let { it == Screen.Login(accId, true) || it == Screen.Login(accId) || it == Screen.Web(accId) }) Nav.replace(aiHome(acc.network, accId)) } }
     var refused by remember(accId) { mutableStateOf(false) }
     var box by remember(accId) { mutableStateOf(false) }
+    BackAfterCheck(accId)
     val google = acc.network == Network.GEMINI_WEB
     // a page that did not come is asked for again when the connection becomes another one
     val net by netTurn.collectAsState()

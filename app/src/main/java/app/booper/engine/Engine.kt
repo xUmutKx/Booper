@@ -577,6 +577,8 @@ object Engine {
     }
     /** Another page of the network, in the same sign-in: making an account, or getting one back. */
     fun openSign(accId: String, url: String) { val a = Store.account(accId) ?: return; main.post { runCatching { ensure(a).also { it.bare = false }.web.loadUrl(url) } } }
+    /** Accounts whose site wants to see a person before it goes on. */
+    val asked = kotlinx.coroutines.flow.MutableStateFlow<Set<String>>(emptySet())
     /** Accounts whose page did not come at all the last time. */
     val unreached: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     fun reload(accId: String) = main.post { unreached.remove(accId); wakeWeb(45_000); sessions[accId]?.bare = false; sessions[accId]?.web?.loadUrl(sessions[accId]!!.account.network.url) }
@@ -728,6 +730,11 @@ object Engine {
                 o.optString("self").takeIf { it.any(Char::isLetterOrDigit) && it != acc.name && li && !acc.custom }?.let { Store.updateAccount(Store.account(accId)!!.copy(name = it)) }
             }
             "claude" -> ClaudeApp.hear(json)
+            "human" -> {
+                val on = JSONObject(json).optBoolean("on")
+                synchronized(asked) { asked.value = if (on) asked.value + accId else asked.value - accId }
+                if (on) Store.setStatus(accId, L("Wants to see that you are a person"))
+            }
             "bell" -> JSONObject(json).let { Bell.learn(accId, it.optString("key"), it.optString("me")) }
             "ai" -> PageAi.hear(json)
             "ttSent" -> TikTokSend.hear(json)

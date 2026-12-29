@@ -156,9 +156,24 @@ window.__booper = (function () {
     } catch (e) { console.log('[booper] play ' + e); }
   };
 
+  // A site that wants to see a person: only told to the app, which shows the page. Nothing here answers a check.
+  const inSight = (e) => { const r = e.getBoundingClientRect(), s = getComputedStyle(e); return r.width > 120 && r.height > 60 && r.bottom > 0 && r.right > 0 && s.visibility !== 'hidden' && s.display !== 'none' && s.opacity !== '0'; };
+  const CHECKS = '#challenge-form, .captcha_verify_container, [id^="captcha-verify-container"], .captcha-verify-container, iframe[src*="recaptcha"][src*="bframe"], iframe[src*="hcaptcha.com"][src*="challenge"], iframe[src*="arkoselabs.com"], iframe[src*="funcaptcha.com"], iframe[src*="fbsbx.com/captcha"]';
+  B.asks = () => {
+    if (window._cf_chl_opt && document.querySelector('script[src*="/cdn-cgi/challenge-platform/"]') && !document.querySelector('main, nav')) return true;
+    if (/(^|\.)(linkedin|facebook|messenger|x|twitter)\.com$/.test(location.hostname) && /^\/(checkpoint\/(challenge|\d)|account\/access)/.test(location.pathname)) return true;
+    return B.$$(CHECKS).some(inSight);
+  };
   B.tick = (force) => {
     B.last = Date.now();
     try {
+      // some checks pass by themselves within a moment: only one that stays is told
+      const c = !!(document.body && B.asks());
+      if (!c) B.askedAt = 0; else if (!B.askedAt) { B.askedAt = Date.now(); setTimeout(() => B.tick(false), 5200); }
+      const on = c && Date.now() - B.askedAt > 5000;
+      if (on !== B.human && (on || !c)) { B.human = on; post('human', { on }); }
+      // what stands behind it says nothing about the sign-in
+      if (c) return;
       const st = A.state(); B.in = st.loggedIn;
       const sj = JSON.stringify(st);
       if (sj !== B.lastState || force) { B.lastState = sj; post('state', st); }
@@ -178,7 +193,7 @@ window.__booper = (function () {
     // opening a chat may load a whole new page: remember which chat is being read
     try { if (!B.active) B.active = sessionStorage.getItem('booperActive') || null; } catch (e) {}
     // reading the whole page costs battery: often only while a chat is open or a sign-in is awaited
-    const idle = 15000, busy = () => B.active || !B.in;
+    const idle = 15000, busy = () => B.active || !B.in || B.askedAt;
     B.timer = setInterval(() => { if (busy() || Date.now() - (B.last || 0) >= idle) B.tick(false); }, Math.max(1500, iv || 3000));
     try {
       const mo = new MutationObserver(() => {

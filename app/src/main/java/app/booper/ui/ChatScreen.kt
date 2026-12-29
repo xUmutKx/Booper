@@ -923,6 +923,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                 confirmButton = { androidx.compose.material3.TextButton({ ticked.values.toList().forEach { Native.deleteMsg(sk(it), it.id, false) }; ticked.clear(); sure = false }) { Text(L("Delete")) } },
                 dismissButton = { androidx.compose.material3.TextButton({ sure = false }) { Text(L("Cancel")) } })
         }
+        if (!quick) HumanLines(links.mapTo(HashSet()) { it.substringBefore('|') })
         Box(Modifier.weight(1f).fillMaxWidth()) {
         LazyColumn(Modifier.fillMaxSize().vScrollbar(list).let { if (quick) it else it.bgAnimation(if (m.anim > 0) m.anim - 1 else s.bgAnim) }.shoulderFilter(), state = list, reverseLayout = true, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
             if (Native.typingNow.containsKey(key)) item(key = "typing") {

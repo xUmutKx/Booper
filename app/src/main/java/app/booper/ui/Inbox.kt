@@ -447,6 +447,7 @@ fun InboxScreen() {
         }
         if (s.folderBar && !Ui.searching && accounts.isNotEmpty() && (Ui.space == "inbox" || Ui.space.startsWith("label:")))
             FolderBar(all, meta, folders)
+        HumanLines()
         accounts.filter { it.enabled && !it.loggedIn && it.network.kind != Kind.AI && (it.network.kind != Kind.WEB || app.booper.engine.Engine.gaveUp(it.id)) }.forEach { a ->
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(18.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant).clickable { Nav.push(Screen.Login(a.id)) }.padding(14.dp),
