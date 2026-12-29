@@ -396,6 +396,7 @@ private fun UsageSheet(app: ClaudeApp, talk: ClaudeTalk?, duet: ClaudeRow? = nul
     Sheet(done) {
         if (ClaudeJoin.others(app.accId).isNotEmpty()) Row(Modifier.padding(start = 24.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) { AccountFace(app.accId, 28); Spacer(Modifier.width(10.dp)); Text(ClaudeJoin.name(app.accId), color = Color.White, fontSize = 16.sp) }
         UsageBody(app, talk, duet != null || talk?.kind == "duet")
+        Text(if (app.direct) L("Connected directly, without a page") else L("Connected through a hidden page"), Modifier.padding(horizontal = 24.dp, vertical = 6.dp), color = Dim, fontSize = 13.sp)
         var more by rememberSaveable { mutableStateOf(false) }
         MenuRow(if (more) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, L("Settings")) { more = !more }
         if (more) {

@@ -153,6 +153,9 @@ class ClaudeApp private constructor(val accId: String) {
         return withTimeoutOrNull(8000) { d.await() }?.trim('"').orEmpty()
     }
 
+    private val own = ClaudeLine(accId)
+    /** claude.ai answers Booper itself here: no page is open for it. */
+    val direct get() = own.open
     /** Looks in a row that nothing came of. */
     @Volatile private var silent = 0
     /** The hidden page may be alive and yet not answer any more: it is loaded anew then, unless something else still comes through it. */
@@ -173,13 +176,14 @@ class ClaudeApp private constructor(val accId: String) {
         return if (r.first == 0) 0 to L("No answer") else r
     }
     private suspend fun once(method: String, path: String, body: JSONObject?, org: String, caps: String, file: JSONObject?, data: ((String) -> Unit)?, up: ((Float) -> Unit)? = null): Pair<Int, String> {
-        ready()
-        val acc = Store.account(accId) ?: throw Failed(0, L("Account not connected"))
-        val id = UUID.randomUUID().toString()
         val h = JSONObject()
         if (path.startsWith("/v1/")) { codeHeads(org).let { c -> c.keys().forEach { h.put(it, c.get(it)) } }; if (caps.isNotEmpty()) h.put("anthropic-client-capabilities", caps) }
         // a conversation of Duet is asked as its own page was seen to ask; which organization stays as it is
         if ("/code/channels/" in path) learnt("heads")?.let { l -> l.keys().forEach { k -> if (k != "x-organization-uuid") h.put(k, l.str(k)) } }
+        if (file == null) { Rest.until(Rest.CLAUDE); own.ask(method, path, h, body?.toString(), data)?.let { return it } }
+        ready()
+        val acc = Store.account(accId) ?: throw Failed(0, L("Account not connected"))
+        val id = UUID.randomUUID().toString()
         val w = Wait(CompletableDeferred(), data); w.up = up; waits[id] = w
         fun q(s: String) = JSONObject.quote(s)
         Engine.eval(acc, "window.__booperAsk?(__booperAsk.ask(${q(id)},${q(method)},${q(path)},$h,${if (body == null) "null" else q(body.toString())},${data != null},${file ?: "null"}),'y'):''") { r -> if (r != "\"y\"") { waits.remove(id); w.done.complete(0 to UNSENT) } }
