@@ -1,11 +1,11 @@
 package app.booper.ui
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import app.booper.data.Settings
+import app.booper.engine.Heat
 import kotlin.math.cos
 
 private fun white(a: Float) = Color.White.copy(alpha = a)
@@ -26,12 +27,31 @@ internal fun pinLooks() = listOf("" to L("Normal"), "black" to L("AMOLED black")
 internal fun pinSettings(look: String, s: Settings) = when (look) { "" -> s; "black" -> s.copy(bubbleLook = 0, bubbleMotion = 0, bubbleBorder = true)
     else -> s.copy(bubbleMotion = when (look) { "rainbow" -> 2; "shine" -> 1; else -> 3 }) }
 
+/**
+ * 0 to 1 over and over, in [ms]: fifteen steps a second, and all bubbles take theirs in the same moment. Each with the screen's own
+ * rate had the whole conversation drawn up to 120 times a second for as long as it was open.
+ */
+@Composable
+private fun turning(ms: Int): State<Float> {
+    val at = remember { mutableFloatStateOf(0f) }; val ctx = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(ms) {
+        while (true) {
+            val step = if (tooWarm(ctx) || Heat.idle) 1000L else if (sparing(ctx)) 200L else 66L
+            kotlinx.coroutines.delay(step - android.os.SystemClock.uptimeMillis() % step)
+            // stands still while Booper is out of sight
+            withFrameNanos { }
+            if (step < 1000L) at.floatValue = (android.os.SystemClock.uptimeMillis() % ms) / ms.toFloat()
+        }
+    }
+    return at
+}
+
 /** What a message bubble wears over its colour: [Settings.bubbleLook] stays still, [Settings.bubbleMotion] moves. */
 @Composable
 internal fun Modifier.bubbleFx(s: Settings, shape: Shape): Modifier {
     val look = s.bubbleLook; val motion = s.bubbleMotion
     if (look == 0 && motion == 0) return this
-    val phase = if (motion == 0) null else rememberInfiniteTransition(label = "bubble").animateFloat(0f, 1f, infiniteRepeatable(tween(5200, easing = LinearEasing)), label = "bubblePhase")
+    val phase = if (motion == 0) null else turning(5200)
     return drawWithCache {
         val edge = shape.createOutline(size, layoutDirection, this)
         // half of a line along the edge is cut off with the rest of the bubble

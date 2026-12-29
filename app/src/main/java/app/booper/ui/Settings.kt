@@ -3,6 +3,7 @@ package app.booper.ui
 import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.SpaceBar
+import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Sell
 import androidx.compose.material.icons.outlined.Backup
@@ -253,6 +254,7 @@ fun SettingsScreen() {
         item { MenuRow(Icons.Outlined.Lock, L("Privacy & lock"), sub = L("App lock, chat lock, incognito")) { Nav.push(Screen.Privacy) } }
         item { MenuRow(Icons.Outlined.Storage, L("Storage"), sub = L("Per-network data, cache cleanup")) { Nav.push(Screen.Storage) } }
         item { MenuRow(Icons.Outlined.BarChart, L("Data use"), sub = L("How much internet each network used")) { Nav.push(Screen.DataUse) } }
+        item { MenuRow(Icons.Outlined.Speed, L("Heat and load"), sub = L("What keeps the phone at work while Booper is open")) { Nav.push(Screen.HeatUse) } }
         item { MenuRow(Icons.Outlined.Science, L("Labs")) { Nav.push(Screen.Labs) } }
         // export, backup and restore are needed once in a while: they open out of one row
         item { MenuRow(Icons.Outlined.Backup, L("Backup and restore"), trailing = { Icon(if (backups) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null) }) { backups = !backups } }
@@ -1710,7 +1712,7 @@ private fun settingsIndex(): List<Triple<String, String, Screen>> {
         Triple(L("Noisy mode"), no, Screen.Notifications), Triple(L("Remind me of people"), no, Screen.Notifications), Triple(L("Car mode"), L("Spaces"), Screen.Car), Triple(L("On this day"), L("Spaces"), Screen.Past), Triple(L("Background connection"), no, Screen.Notifications), Triple(L("Sync interval"), no, Screen.Notifications),
         Triple(L("App lock"), pr, Screen.Privacy), Triple(L("Chat lock"), pr, Screen.Privacy), Triple(L("Incognito mode"), pr, Screen.Privacy),
         Triple(L("Hidden vault"), pr, Screen.Privacy), Triple(L("Remove location from photos"), pr, Screen.Privacy), Triple(L("Skip silence"), cu, Screen.Customize), Triple(L("Continue where I left off"), cu, Screen.Customize), Triple(L("Favorite pulled up"), cu, Screen.Customize), Triple(L("Favorite pulled down"), cu, Screen.Customize), Triple(L("Bookmarks"), L("Spaces"), Screen.Starred("")), Triple(L("Encryption"), pr, Screen.Privacy), Triple(L("Blur all messages"), pr, Screen.Privacy), Triple(L("Block screenshots"), pr, Screen.Privacy),
-        Triple(L("Data use"), L("Settings"), Screen.DataUse), Triple(L("Storage"), st, Screen.Storage), Triple(L("Clear media cache"), st, Screen.Storage),
+        Triple(L("Data use"), L("Settings"), Screen.DataUse), Triple(L("Heat and load"), L("Settings"), Screen.HeatUse), Triple(L("Storage"), st, Screen.Storage), Triple(L("Clear media cache"), st, Screen.Storage),
         Triple(L("Advanced haptic feedback"), lb, Screen.Labs), Triple(L("Enter to send"), lb, Screen.Labs), Triple(L("Archive in composer"), lb, Screen.Labs),
         Triple(L("Send Later"), L("Spaces"), Screen.SendLater), Triple(L("About"), L("Settings"), Screen.About)
     )
@@ -1730,7 +1732,7 @@ fun CrashLogScreen() {
                         .setPrimaryClip(android.content.ClipData.newPlainText("booper log", text))
                 }
                 Pill(L("Share"), false) {
-                    val f = java.io.File(ctx.cacheDir, "booper-log.txt").apply { writeText(text) }
+                    val f = java.io.File(ctx.filesDir, "booper-log.txt").apply { writeText(text) }
                     val u = androidx.core.content.FileProvider.getUriForFile(ctx, "app.booper.files", f)
                     ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM, u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
                 }

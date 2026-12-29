@@ -1,6 +1,8 @@
 // Runs at document start in every frame of a hidden network WebView.
 (function () {
   if (window.__booperShim) return; window.__booperShim = 1;
+  // how long this page kept the processor busy since it was last asked, for the report on heat
+  try { let busy = 0; new PerformanceObserver(l => l.getEntries().forEach(e => { busy += e.duration; })).observe({ type: 'longtask' }); window.__booperLoad = () => { const b = busy; busy = 0; return Math.round(b); }; } catch (e) {}
   try {
     // Pretend the tab is always visible & focused so web clients keep their realtime socket alive.
     Object.defineProperty(document, 'hidden', { get: () => false, configurable: true });
