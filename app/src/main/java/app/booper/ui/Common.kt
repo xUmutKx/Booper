@@ -102,6 +102,7 @@ sealed class Screen {
     /** What was kept on this phone from Social; [src] "" is all of it. */
     data class Shelf(val src: String, val saved: Boolean) : Screen()
     data object DataUse : Screen()
+    data object HeatUse : Screen()
     data class Login(val accId: String, val fresh: Boolean = false) : Screen()
     data object Settings : Screen()
     data object Accounts : Screen()
@@ -145,6 +146,8 @@ sealed class Screen {
     /** [get]: opened from a notification, the APK is downloaded without asking. */
     data class GitRun(val repo: String, val id: Long, val get: Boolean = false) : Screen()
     data class GitFile(val repo: String, val path: String, val ref: String, val push: Boolean, val fresh: Boolean = false) : Screen()
+    /** Branch [head] on its way into [base] (empty: the main one), to be approved with one tap. */
+    data class GitJoin(val repo: String, val base: String, val head: String) : Screen()
     data class GitDiff(val repo: String, val what: String, val title: String) : Screen()
     data class IgProfile(val accId: String, val user: String) : Screen()
     data class IgPost(val accId: String, val id: String) : Screen()
@@ -474,7 +477,7 @@ fun androidx.compose.ui.Modifier.bgAnimation(kind: Int): androidx.compose.ui.Mod
     val light = app.booper.data.Prefs.s.collectAsState().value.bgLight.coerceIn(0.2f, 1f)
     val look = app.booper.data.Prefs.s.collectAsState().value
     if (kind == 2 || kind == 7) return blackHole(speed, light, look.holeTint, look.holeSize.coerceIn(0.4f, 1.2f))
-    // thirty pictures a second, half while the phone is warm or saving, none while the app is away: the screen's own rate warmed the phone
+    // fifteen pictures a second, seven while the phone is warm or saving, none while the app is away or nobody touches the screen
     val dur = (if (kind == 12) 72000 else if (kind == 5 || kind >= 9) 18000 else 12000) / (speed * 1.3f)
     val ph = remember { mutableFloatStateOf(0f) }
     val life = androidx.compose.ui.platform.LocalLifecycleOwner.current
@@ -483,9 +486,9 @@ fun androidx.compose.ui.Modifier.bgAnimation(kind: Int): androidx.compose.ui.Mod
         life.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
             var last = System.nanoTime()
             while (true) {
-                kotlinx.coroutines.delay(if (tooWarm(ctx)) 2000L else if (sparing(ctx)) 100L else 33L)
+                kotlinx.coroutines.delay(if (tooWarm(ctx) || app.booper.engine.Heat.idle) 1000L else if (sparing(ctx)) 140L else 66L)
                 val now = System.nanoTime()
-                if (!tooWarm(ctx)) ph.floatValue = (ph.floatValue + (now - last) / 1_000_000f / dur) % 1f
+                if (!tooWarm(ctx) && !app.booper.engine.Heat.idle) ph.floatValue = (ph.floatValue + (now - last) / 1_000_000f / dur) % 1f
                 last = now
             }
         }

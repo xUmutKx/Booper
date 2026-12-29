@@ -196,7 +196,8 @@ fun CodeBlock(text: String, lang: String = "") {
 @Composable
 fun MarkdownText(src: String, size: Float = 16f, color: Color = Color.White) {
     val link = Color(0xFF7FB2FF)
-    val open = LocalLink.current
+    // GitHub's addresses open inside Booper, others in the browser
+    val open = LocalLink.current ?: gitLink
     val parts = remember(src) { markdownParts(src) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(9.dp)) {
         parts.forEach { p ->

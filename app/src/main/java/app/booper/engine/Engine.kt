@@ -240,7 +240,36 @@ object Engine {
     private val helpers = setOf(Network.CLAUDE_WEB, Network.CHATGPT_WEB, Network.GEMINI_WEB)
     /** The chat networks that are pages; an assistant's page is opened when it is asked something. */
     private fun chatPages() = Store.accounts.value.filter { it.enabled && it.network.kind == Kind.WEB && it.network !in helpers }
-    private fun openChats() { if (!Net.on) return; chatPages().filter { Rest.may(it.network.id) && !sleeps(it.network) }.forEach { ensure(it) }; nap() }
+    private fun openChats() {
+        if (!Net.on) return
+        // long out of sight they are looked at one by one, see [oneByOne]
+        if (front.value <= 0 && hiddenAt > 0 && android.os.SystemClock.uptimeMillis() - hiddenAt > EMPTY_AFTER) return
+        takeTurns(); nap()
+    }
+    private var held = 0
+    private var turnedAt = 0L
+    private var theirs = emptyList<String>()
+    /**
+     * Every open page is a browser at work. All of them at once, loaded the moment Booper is opened, made the phone hot: a few are
+     * open at a time, for a minute each, and they load one after the other.
+     */
+    private fun takeTurns() {
+        val l = chatPages().filter { Rest.may(it.network.id) && !sleeps(it.network) }; if (l.isEmpty()) return
+        val many = if (Warm.level(app) > 0) 1 else 2
+        if (l.size <= many) { slowly(l); return }
+        val now = android.os.SystemClock.uptimeMillis()
+        // opened again within the minute: those whose turn it is keep it
+        if (turnedAt > 0 && now - turnedAt < 45_000) { slowly(l.filter { it.id in theirs }.take(many)); return }
+        val next = (0 until many).map { l[(held + it) % l.size] }; held = (held + many) % l.size
+        turnedAt = now; theirs = next.map { it.id }
+        sessions.values.filter { s -> next.none { it.id == s.account.id } && l.any { it.id == s.account.id } && (called[s.account.id] ?: 0L) < now && now - s.used > 50_000 && now - s.born > 50_000 && free(s) }.forEach { close(it) }
+        slowly(next)
+    }
+    private fun slowly(l: List<Account>) = l.filter { sessions[it.id] == null }.forEachIndexed { i, a ->
+        main.postDelayed({ if (Net.on && Store.account(a.id)?.enabled == true) runCatching { ensure(a) } }, 1_500L + i * 6_000L)
+    }
+    /** The open pages with the network each is of; main thread. */
+    fun open(): List<Pair<String, WebView>> = sessions.values.map { it.account.network.id to it.web }
     /** With Booper open its page is not held either, only opened in turns for a look. Warmth alone is a reason only where [Bell] listens: messages must not come late for it. */
     fun sleeps(n: Network) = Extra.flag("sleep_" + n.id) || (Warm.level(app) > 0 && Store.accounts.value.filter { it.enabled && it.network == n }.let { l -> l.isNotEmpty() && l.all { Bell.covers(it) } })
     /** Pages that [Bell] opened stay until then, whoever's turn it is. */
@@ -291,8 +320,8 @@ object Engine {
         sessions.values.filter { it.account.network in helpers && now - it.used > idle && free(it) }.forEach { close(it) }
         // claude.ai answers without its page: the page, loaded for something else, does not go on asking for itself
         sessions.values.filter { it.account.network == Network.CLAUDE_WEB && !it.bare && !it.visible && it.web.parent == null && now - it.used > 60_000 && !ClaudeApp.busy() && ClaudeApp.of(it.account.id).direct }.forEach { bare(it) }
-        // three minutes for each: long enough to load and to take the new messages in
-        if (front.value > 0 && begun && ++minutes % 3 == 0) openChats()
+        // a minute for each: long enough to load and to take the new messages in
+        if (begun) { if (++minutes % 3 == 0 && front.value > 0) nap(); if (front.value > 0 || hiddenAt == 0L) { if (Net.on) takeTurns() } }
         main.postDelayed(this, 60_000)
     } }
     /** A page of a chat site grows the longer it lives, to hundreds of MB: out of sight, an old one is made anew, one per round. */
@@ -342,7 +371,7 @@ object Engine {
     fun startAll() {
         Outbox.start(); MediaOut.start(); ClaudeWatch.start()
         main.post { begun = true; openChats(); Store.accounts.value.filter { it.enabled && it.network in helpers && !it.loggedIn && Rest.may(it.network.id) }.forEach { ensure(it) }; main.removeCallbacks(tidy); main.postDelayed(tidy, 60_000) }
-        Native.connectAll(); Bell.start()
+        Native.connectAll(); Bell.start(); Heat.start()
     }
     /** Web pages that are not on screen are loaded again, e.g. after the connection came back. */
     fun reloadHidden() = main.post { wakeWeb(45_000); sessions.values.filter { it.web.parent == null && it.account.network != Network.CHATGPT_WEB && !(it.account.network == Network.CLAUDE_WEB && ClaudeApp.sendingFiles) }.forEach { runCatching { it.web.reload() } } }

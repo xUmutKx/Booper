@@ -142,7 +142,7 @@ object Nav {
 
 class MainActivity : FragmentActivity() {
     // held sideways, the column that is touched says so itself
-    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean { if (!Nav.wide || !Panes.owns(Nav.host)) Nav.host = Nav.mainStack; return super.dispatchTouchEvent(ev) }
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean { app.booper.engine.Heat.touched = SystemClock.uptimeMillis(); if (!Nav.wide || !Panes.owns(Nav.host)) Nav.host = Nav.mainStack; return super.dispatchTouchEvent(ev) }
 
     override fun onResume() {
         super.onResume()
@@ -208,6 +208,8 @@ class MainActivity : FragmentActivity() {
         requestPermissions((if (Build.VERSION.SDK_INT >= 33) arrayOf(Manifest.permission.POST_NOTIFICATIONS) else emptyArray()) + Manifest.permission.READ_CONTACTS, 1)
         handle(intent)
         SyncService.start(this)
+        // how many pictures are drawn, for the report on heat
+        runCatching { window.addOnFrameMetricsAvailableListener({ _, _, _ -> app.booper.engine.Heat.frames.incrementAndGet() }, frameDesk) }
         askBattery()
         setContent {
             val s by Prefs.s.collectAsState()
@@ -306,6 +308,7 @@ class MainActivity : FragmentActivity() {
     }
     override fun onStart() {
         super.onStart()
+        app.booper.engine.Heat.touched = SystemClock.uptimeMillis()
         app.booper.engine.Engine.front.value++
         val s = Prefs.v
         // away for a minute: the vault is closed again
@@ -369,7 +372,7 @@ class QuickReplyActivity : FragmentActivity() {
     private val stack = mutableStateListOf<Screen>()
     override fun onStart() { super.onStart(); app.booper.engine.Engine.front.value++ }
     override fun onStop() { super.onStop(); app.booper.engine.Engine.front.value--; Store.flush() }
-    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean { Nav.host = stack; return super.dispatchTouchEvent(ev) }
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean { app.booper.engine.Heat.touched = SystemClock.uptimeMillis(); Nav.host = stack; return super.dispatchTouchEvent(ev) }
     override fun onDestroy() { if (Nav.host === stack) Nav.host = Nav.mainStack; super.onDestroy() }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -399,7 +402,7 @@ class QuickReplyActivity : FragmentActivity() {
 class BubbleActivity : FragmentActivity() {
     private val stack = mutableStateListOf<Screen>()
     override fun onStop() { super.onStop(); Store.flush() }
-    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean { Nav.host = stack; return super.dispatchTouchEvent(ev) }
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean { app.booper.engine.Heat.touched = SystemClock.uptimeMillis(); Nav.host = stack; return super.dispatchTouchEvent(ev) }
     // folded away, a bubble is not always stopped: only an unfolded one is in front
     override fun onResume() { super.onResume(); Nav.host = stack; app.booper.engine.Engine.bubbleFront++; app.booper.engine.Engine.front.value++ }
     override fun onPause() { super.onPause(); app.booper.engine.Engine.front.value--; app.booper.engine.Engine.bubbleFront-- }
@@ -541,11 +544,13 @@ internal fun ScreenOf(s: Screen) {
         Screen.Notes -> NotesScreen()
         Screen.Usage -> UsageScreen()
         Screen.DataUse -> DataUseScreen()
+        Screen.HeatUse -> HeatScreen()
         Screen.Feed -> FeedScreen()
         is Screen.GitRepo -> GitRepoScreen(s.repo, s.tab)
         is Screen.GitTalk -> GitTalkScreen(s.repo, s.n)
         is Screen.GitRun -> GitRunScreen(s.repo, s.id, s.get)
         is Screen.GitFile -> GitFileScreen(s.repo, s.path, s.ref, s.push, s.fresh)
+        is Screen.GitJoin -> GitJoinScreen(s.repo, s.base, s.head)
         is Screen.GitDiff -> GitDiffScreen(s.repo, s.what, s.title)
         is Screen.IgProfile -> IgProfileScreen(s.accId, s.user)
         is Screen.IgPost -> IgPostScreen(s.accId, s.id)
@@ -598,3 +603,5 @@ private fun UpdateDialog() {
     }, confirmButton = { androidx.compose.material3.TextButton({ u.install() }, enabled = u.progress < 0) { Text(L("Download and install")) } },
         dismissButton = { androidx.compose.material3.TextButton({ u.ask = false }) { Text(L("Later")) } })
 }
+
+private val frameDesk by lazy { android.os.Handler(android.os.HandlerThread("frames").apply { start() }.looper) }
