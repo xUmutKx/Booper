@@ -201,8 +201,8 @@ private fun Round(icon: ImageVector, name: String, on: Boolean = false, onClick:
 
 @Composable
 private fun Beat(color: Color = Clay) {
-    val a by rememberInfiniteTransition(label = "beat").animateFloat(0.3f, 1f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "beat")
-    Box(Modifier.size(9.dp).graphicsLayer { alpha = a }.background(color, CircleShape))
+    val ms by ticking()
+    Box(Modifier.size(9.dp).graphicsLayer { alpha = 0.65f - 0.35f * kotlin.math.cos(ms / 700f * Math.PI.toFloat()) }.background(color, CircleShape))
 }
 
 @Composable
@@ -1422,10 +1422,9 @@ private fun TalkInfo(app: ClaudeApp, t: ClaudeTalk, row: ClaudeRow, chatKey: Str
 /** Claude at work: eight rays that breathe one after the other while the whole star turns. */
 @Composable
 private fun BusyMark(color: Color) {
-    val move = rememberInfiniteTransition(label = "busy")
-    val turn by move.animateFloat(0f, 360f, infiniteRepeatable(tween(5200, easing = LinearEasing)), label = "turn")
-    val wave by move.animateFloat(0f, 1f, infiniteRepeatable(tween(1300, easing = LinearEasing)), label = "wave")
+    val ms by ticking()
     androidx.compose.foundation.Canvas(Modifier.size(20.dp)) {
+        val turn = ms % 5200f / 5200f * 360f; val wave = ms % 1300f / 1300f
         val r = size.minDimension / 2
         for (i in 0 until 8) {
             val beat = (kotlin.math.sin(2 * Math.PI * (wave + i / 8f * 2)).toFloat() + 1f) / 2f

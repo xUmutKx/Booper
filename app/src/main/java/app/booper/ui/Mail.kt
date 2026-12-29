@@ -238,8 +238,8 @@ object MailStore {
             } finally { slot.used = System.currentTimeMillis() }
         }
         try { if (a.page >= 0) gmailRoom.withPermit { go() } else go() }
-        // nobody used it for a while: closed
-        finally { MailBoxes.scope.launch { kotlinx.coroutines.delay(20 * 60_000L); if (System.currentTimeMillis() - slot.used >= 20 * 60_000L - 500) shut(slot) } }
+        // nobody used it for a while: closed. Gmail's page goes much sooner: it works on by itself as long as it is there
+        finally { val rest = if (a.page >= 0) 4 * 60_000L else 20 * 60_000L; MailBoxes.scope.launch { kotlinx.coroutines.delay(rest); if (System.currentTimeMillis() - slot.used >= rest - 500) shut(slot) } }
     }
     /** The app is away: no page and no connection stays open behind it. */
     fun rest() = slots.values.forEach { shut(it) }

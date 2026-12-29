@@ -471,7 +471,7 @@ object Engine {
         val w = WebView(app)
         try {
             useProfile(w, accId)
-            w.settings.apply { javaScriptEnabled = true; domStorageEnabled = true; userAgentString = Store.account(accId)?.let { agent(it.network, false) } ?: DESKTOP_UA }
+            w.settings.apply { javaScriptEnabled = true; domStorageEnabled = true; userAgentString = Store.account(accId)?.let { agent(it.network, false) } ?: DESKTOP_UA; blockNetworkImage = url.startsWith("https://claude.ai/") }
             cookies(accId).setAcceptThirdPartyCookies(w, true)
             w.webViewClient = QuietClient()
             // what has to listen before the page's own scripts start

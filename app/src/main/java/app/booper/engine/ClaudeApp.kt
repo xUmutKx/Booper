@@ -578,6 +578,8 @@ class ClaudeApp private constructor(val accId: String) {
         return null
     }
 
+    @Volatile private var duetLooked = 0L
+    @Volatile private var duetRooms: List<ClaudeRow> = emptyList()
     suspend fun loadSpaces() {
         val found = LinkedHashMap<String, ClaudeRow>(); var err: Throwable? = null
         // the rooms may belong to another of the account's organizations, and Duet's own conversation is not always among the joined ones
@@ -587,7 +589,11 @@ class ClaudeApp private constructor(val accId: String) {
                 found.getOrPut(c.str("id")) { ClaudeRow(c.str("id"), "duet", c.str("name").ifBlank { "Claude Duet" }, c.str("topic"), isoTime(c.str("last_message_at").ifBlank { c.str("updated_at") }), if (c.optBoolean("has_working_session")) "working" else "", c.optBoolean("has_unread"), org = o) }
             }
         } catch (e: Failed) { err = e }
-        if (found.isEmpty()) duetPage().forEach { found[it.id] = it }
+        // a whole page has to be opened for that: what it said is kept, and it is not opened again and again for nothing
+        if (found.isEmpty()) {
+            if (System.currentTimeMillis() - duetLooked > 5 * 60_000L) { duetLooked = System.currentTimeMillis(); duetPage().let { if (it.isNotEmpty()) duetRooms = it } }
+            duetRooms.forEach { found[it.id] = it }
+        }
         // Duet also works in sessions of its own, such as its inbox: they open here like any session
         runCatching { loadSessions() }
         sessions.filter { it.title.contains("duet", true) }.forEach { found[it.id] = it }

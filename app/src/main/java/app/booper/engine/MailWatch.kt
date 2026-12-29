@@ -18,7 +18,8 @@ import kotlinx.coroutines.launch
 object MailWatch {
     /** Minutes between two looks; 0: every one while the chats are connected. */
     var minutes: Int get() = sp().getInt("mailEvery", 0); set(v) { sp().edit().putInt("mailEvery", v).apply() }
-    private val every get() = if (minutes > 0) minutes * 60_000L else 60_000L
+    private val warm get() = Warm.level(Engine.appContext()) > 0
+    private val every get() = if (minutes > 0) minutes * 60_000L else if (warm) 5 * 60_000L else 60_000L
     private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var loop: Job? = null
     @Volatile private var last = 0L
@@ -31,7 +32,7 @@ object MailWatch {
             while (isActive) {
                 Rest.until(Rest.MAIL)
                 look()
-                if (Engine.front.value > 0) delay(10_000) else withTimeoutOrNull(every) { Engine.front.first { it > 0 } }
+                if (Engine.front.value > 0) delay(if (warm) 60_000 else 20_000) else withTimeoutOrNull(every) { Engine.front.first { it > 0 } }
             }
         }
         else io.launch { look() }
@@ -41,7 +42,7 @@ object MailWatch {
     suspend fun look(woken: Boolean = false) {
         val now = System.currentTimeMillis()
         synchronized(this) {
-            val pause = if (Engine.front.value > 0) 8_000L else every - 15_000
+            val pause = if (Engine.front.value > 0) 15_000L else every - 15_000
             if (!enabled || !Rest.may(Rest.MAIL) || (!woken && !Prefs.v.backgroundSync) || now - last in 0 until (if (woken) every / 2 else pause)) return
             last = now
         }

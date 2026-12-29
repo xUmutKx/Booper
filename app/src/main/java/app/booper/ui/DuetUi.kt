@@ -78,13 +78,13 @@ private val STATES = listOf("needs_input", "failed", "working", "idle", "", "res
 private fun stateName(s: String) = when (s) { "needs_input" -> L("Waits for you"); "failed" -> L("Failed"); "working" -> L("Working"); "idle" -> L("Paused"); "resolved" -> L("Done"); "archived" -> L("Archived"); else -> L("Other") }
 private fun stateColor(s: String) = when (s) { "needs_input" -> tone(0xFFFFB31A); "failed" -> tone(0xFFFF5C6E); "working" -> tone(0xFFD97757); "resolved" -> tone(0xFF3FCB6B); else -> Dim }
 
-/** Duet's sign: a white line that runs in loops around a point. It breathes slowly, and hurries while there is work. */
+/** Duet's sign: a white line that runs in loops around a point. It runs while there is work; otherwise it goes round once and rests. */
 @Composable
 internal fun DuetMark(busy: Boolean, size: Int) {
-    val turn by rememberInfiniteTransition(label = "duet").animateFloat(0f, 1f, infiniteRepeatable(tween(if (busy) 1500 else 6500, easing = LinearEasing)), label = "duet")
+    val ms by ticking(if (busy) Long.MAX_VALUE else 6500L); val round = if (busy) 1500f else 6500f
     val high by animateFloatAsState(if (busy) 1f else 0.62f, tween(500), label = "high")
     Canvas(Modifier.size(size.dp)) {
-        val w = this.size.width; val h = this.size.height; val p = Path(); val full = 2 * Math.PI
+        val turn = ms % round / round; val w = this.size.width; val h = this.size.height; val p = Path(); val full = 2 * Math.PI
         for (i in 0..72) {
             val u = i / 72f; val edge = kotlin.math.sin(Math.PI * u).toFloat()
             val a = full * (u * 3 - turn)
@@ -178,7 +178,7 @@ fun DuetScreen(accId: String) {
     val scope = rememberCoroutineScope()
     suspend fun load() { val d = duet ?: return
         try { app.start(); when (tab) { "web" -> Unit; "made" -> d.loadThings(); "files" -> d.loadFiles(); else -> d.loadTasks() }; error = "" } catch (e: CancellationException) { throw e } catch (e: Throwable) { if (tab != "chat") error = e.message ?: L("Did not work") } }
-    LaunchedEffect(duet, tab) { while (true) { Engine.front.let { f -> if (f.value > 0) load() }; delay(if (tab == "tasks") 8_000 else 30_000) } }
+    LaunchedEffect(duet, tab) { while (true) { Engine.front.let { f -> if (f.value > 0) load() }; delay(if (tab == "tasks") 15_000 else 45_000) } }
     val bar: @Composable () -> Unit = { DuetBar(tab, duet?.tasks.orEmpty().count { it.status == "needs_input" || it.status == "failed" }) { go(it) } }
     val r = room
     if (tab == "chat" && r != null) key(r.id) {

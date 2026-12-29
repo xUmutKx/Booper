@@ -121,21 +121,26 @@ class Duet private constructor(val app: ClaudeApp, val id: String, private val o
     /** The task an address inside of Duet means (aibo://task/…); it may name it by another number than its message's. */
     fun named(at: String): String? { val n = at.substringAfter("://task/", "").substringBefore('?').trim('/'); if (n.isEmpty()) return null
         return n.takeIf { roots.containsKey(it) } ?: roots.entries.firstOrNull { (_, m) -> (m.keys().asSequence().any { k -> k != "body" && m.opt(k) == n }) }?.key ?: roots.entries.firstOrNull { (_, m) -> n in m.str("body") && isDuetTask(m) }?.key }
+    private var dryUntil = 0L; private var dryWhy: ClaudeApp.Failed? = null
     private var paged = 0L; private var fromPage: List<DuetTask> = emptyList()
     /** All tasks; where the server refuses the question as such, state by state, and at last out of the conversation itself. */
     private suspend fun list(): Pair<List<DuetTask>, Map<String, String>> {
         // an answer without a single task is not believed at once either
-        var why: ClaudeApp.Failed? = null; var empty = false
+        var why: ClaudeApp.Failed? = null; var empty = false; var some = false
+        // all these ways gave nothing a moment ago: they are not gone through again each time
+        if (System.currentTimeMillis() < dryUntil) why = dryWhy else {
         try { read(app.room("GET", "$base/threads", org = org)).let { if (it.first.isNotEmpty()) return it }; empty = true } catch (e: ClaudeApp.Failed) { if (e.code != 400 && e.code != 404 && e.code != 422) throw e; why = e }
         try { read(app.ask("GET", "$base/threads", null, org)).let { if (it.first.isNotEmpty()) return it }; empty = true } catch (e: ClaudeApp.Failed) { if (e.code == 0 || e.code >= 500) throw e }
-        val out = ArrayList<DuetTask>(); val on = HashMap<String, String>(); var some = false
+        val out = ArrayList<DuetTask>(); val on = HashMap<String, String>()
         for (s in listOf("needs_input", "failed", "working", "idle", "resolved")) try {
             val (l, m) = read(app.room("GET", "$base/threads?status=$s", org = org)); some = true
             out += l.map { if (it.status.isEmpty()) it.copy(status = s) else it }; (m[s] ?: m[""])?.let { on[s] = it }
         } catch (e: ClaudeApp.Failed) { if (e.code == 0 || e.code >= 500) throw e; if (!some) break }
         if (out.isNotEmpty()) return out to on
+        dryUntil = System.currentTimeMillis() + 3 * 60_000L; dryWhy = if (empty || some) null else why
+        }
         // what Duet's own page is told, looked at out of sight
-        if (System.currentTimeMillis() - paged > 120_000) { paged = System.currentTimeMillis(); app.duetTasks(id).map { read(it) }.filter { it.first.isNotEmpty() }.let { l -> if (l.isNotEmpty()) { fromPage = l.flatMap { it.first }.distinctBy { it.id }; return fromPage to l.last().second } } }
+        if (System.currentTimeMillis() - paged > (if (fromPage.isEmpty()) 30 else 5) * 60_000L) { paged = System.currentTimeMillis(); app.duetTasks(id).map { read(it) }.filter { it.first.isNotEmpty() }.let { l -> if (l.isNotEmpty()) { fromPage = l.flatMap { it.first }.distinctBy { it.id }; return fromPage to l.last().second } } }
         else if (fromPage.isNotEmpty()) return fromPage to more
         val l = try { app.room("GET", "$base/timeline?thread_roots_only=true", org = org).optJSONArray("data").objects() } catch (e: ClaudeApp.Failed) { emptyList() }
         // tasks the conversation showed count as well

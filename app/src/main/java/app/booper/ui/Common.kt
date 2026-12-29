@@ -593,6 +593,29 @@ fun EmojiBurst(emoji: String, onDone: () -> Unit) {
     }
 }
 
+/**
+ * The milliseconds a small sign has been moving, for its drawing only: twelve steps a second, four while the phone is warm.
+ * The screen's own rate, up to 120 a second, kept the whole phone at work for a sign of twenty points. After [until] it rests.
+ */
+@androidx.compose.runtime.Composable
+internal fun ticking(until: Long = Long.MAX_VALUE): androidx.compose.runtime.State<Float> {
+    val ms = remember { mutableFloatStateOf(0f) }; val ctx = androidx.compose.ui.platform.LocalContext.current
+    androidx.compose.runtime.LaunchedEffect(until) {
+        val from = System.nanoTime(); var step = 83L; var n = 0
+        while (true) {
+            if (n++ % 40 == 0) step = if (sparing(ctx)) 250L else 83L
+            kotlinx.coroutines.delay(step)
+            // stands still while Booper is out of sight
+            androidx.compose.runtime.withFrameNanos { }
+            val now = (System.nanoTime() - from) / 1_000_000
+            if (now >= until) { ms.floatValue = 0f; break }
+            // starts over now and then: a large number would lose the small steps
+            ms.floatValue = (now % 5_460_000L).toFloat()
+        }
+    }
+    return ms
+}
+
 /** Three bouncing dots, like the official apps' typing bubble. */
 @androidx.compose.runtime.Composable
 fun TypingDots(color: Color = Color.White, dot: Dp = 7.dp) {

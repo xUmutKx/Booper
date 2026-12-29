@@ -1088,10 +1088,11 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
     }
     private suspend fun followDuet() {
         timeline(); loading = false; problem = ""; fine = true
-        var due: Job? = null
-        try { app.stream("GET", "/v1/code/channels/$roomId/messages/stream", null, org, "channel_rows_v1") { d -> if (!heardDuet(d)) { due?.cancel(); due = scope.launch { delay(300); writes.clear(); runCatching { timeline() } } } } }
+        var due: Job? = null; val began = System.currentTimeMillis(); var read = began
+        try { app.stream("GET", "/v1/code/channels/$roomId/messages/stream", null, org, "channel_rows_v1") { d -> if (!heardDuet(d)) { due?.cancel(); due = scope.launch { delay((read + 3_000 - System.currentTimeMillis()).coerceAtLeast(300)); read = System.currentTimeMillis(); writes.clear(); runCatching { timeline() } } } } }
         catch (e: CancellationException) { throw e } catch (e: Throwable) { delay(5000) }
-        writes.clear(); delay(1500)
+        // a line that ends at once is not opened again every second
+        writes.clear(); delay(if (System.currentTimeMillis() - began < 15_000) 8_000 else 1_500)
     }
     private fun sendDuet(text: String, files: List<ClaudeFile>) {
         val u = UUID.randomUUID().toString()

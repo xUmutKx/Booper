@@ -77,7 +77,9 @@ internal object MailBoxes {
     /** The newest page; unless [force] is set only when the last look is a while ago. */
     suspend fun refresh(l: MailList, force: Boolean = false) {
         restore(l)
-        if (!force && System.currentTimeMillis() - l.at < 2 * 60_000L) return
+        // Gmail's new mails come in through its small list of unread ones; its whole page is asked seldom
+        val pause = if ((MailStore.account(l.acc)?.page ?: -1) >= 0) 10 * 60_000L else 2 * 60_000L
+        if (!force && System.currentTimeMillis() - l.at < pause) return
         if (load(l, true) && l.folder == "INBOX") ahead(l)
     }
     suspend fun next(l: MailList) { if (l.more.value) load(l, false) }
