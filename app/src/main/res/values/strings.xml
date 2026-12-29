@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">Booper</string>
+    <string name="bell_name">Booper: woken by official apps</string>
 </resources>

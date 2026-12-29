@@ -35,12 +35,16 @@ object ClaudeWatch {
     /** Something was sent just now: looked at more often from here on. */
     fun poke() { start(); nudge.trySend(Unit) }
 
+    /** Claude's own app has just told of something. */
+    fun soon() { hurry = true; start(); nudge.trySend(Unit) }
+    @Volatile private var hurry = false
+
     @Synchronized fun start() {
         if (job?.isActive == true) return
         job = scope.launch {
             var wait = 20_000L
             while (isActive) {
-                if (withTimeoutOrNull(wait) { nudge.receive() } != null) { wait = 25_000L; continue }
+                if (withTimeoutOrNull(wait) { nudge.receive() } != null) { wait = if (hurry) 1_000L else 25_000L; hurry = false; continue }
                 wait = 15 * 60_000L
                 Rest.until(Rest.CLAUDE)
                 for (a in Store.accounts.value.filter { it.network == Network.CLAUDE_WEB && it.enabled && it.loggedIn }) try { wait = minOf(wait, look(a.id)) }
@@ -67,6 +71,6 @@ object ClaudeWatch {
             if (tell(acc, r.id, id)) Store.account(acc)?.let { Notifier.answer(it, "/code/session_" + r.id.removePrefix("cse_").removePrefix("session_"), r.title, text) }
         }
         if (l.any { it.state == "working" }) AiLive.poke()
-        return when { l.any { it.state == "working" } -> 25_000L; l.any { now - it.at < 6 * 3600_000L } -> 3 * 60_000L; else -> 15 * 60_000L }
+        return when { l.any { it.state == "working" } -> if (Engine.front.value <= 0 && Bell.vouches(Network.CLAUDE_WEB)) 3 * 60_000L else 25_000L; l.any { now - it.at < 6 * 3600_000L } -> 3 * 60_000L; else -> 15 * 60_000L }
     }
 }

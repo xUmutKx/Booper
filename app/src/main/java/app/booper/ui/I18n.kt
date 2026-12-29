@@ -969,6 +969,8 @@ private val TR: Map<String, String> = hashMapOf(
     "Speaking instead of typing" to "Yazmak yerine konuşma",
     "Connects GitHub for the cloud" to "Bulut için GitHub'ı bağlar",
     "only in a terminal" to "yalnızca terminalde",
+    "Official apps wake Booper" to "Resmî uygulamalar Booper'ı uyandırsın",
+    "Where Claude, TikTok, Messenger, X or Gmail is installed too, its notification tells Booper to look at once, and hidden pages run less. Booper sees which app it came from, and does not read title or text. Android asks for the permission." to "Claude, TikTok, Messenger, X ya da Gmail de kuruluysa onun bildirimi gelince Booper hemen bakar, gizli sayfalar daha az çalışır. Booper yalnızca bildirimin hangi uygulamadan geldiğini görür, başlığını ve metnini okumaz. İzni Android sorar.",
     "Votes" to "Oylar",
     "Votes are anonymous" to "Oylar gizli",
     "Color by sender" to "Gönderene göre renk",

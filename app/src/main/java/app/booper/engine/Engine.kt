@@ -247,6 +247,8 @@ object Engine {
         runCatching { ensure(a) }; wakeWeb(45_000)
     } }
     private var roundAt = 0L
+    private const val SELDOM = 15 * 60_000L
+    private val turnAt = HashMap<String, Long>()
     private var napAt = 0
     private fun nap() {
         val l = chatPages().filter { sleeps(it.network) && Rest.may(it.network.id) }; if (l.isEmpty()) return
@@ -270,10 +272,10 @@ object Engine {
         roundAt = android.os.SystemClock.uptimeMillis()
         val now = roundAt
         // two at a time, and none that is listened to anyway: so nobody waits long for a turn
-        val l = chatPages().filter { inBack(it.network) != "open" && !Bell.covers(it) }
+        val l = chatPages().filter { inBack(it.network) != "open" && !Bell.covers(it) && !(Bell.vouches(it.network) && now - (turnAt[it.id] ?: -SELDOM) < SELDOM) }
         val next = (0 until minOf(2, l.size)).map { l[(turn + it) % l.size] }; turn += 2
         sessions.values.filter { (called[it.account.id] ?: 0L) < now && next.none { n -> n.id == it.account.id } && it.account.network !in helpers && inBack(it.account.network) != "keep" && free(it) }.forEach { close(it) }
-        next.forEach { ensure(it) }
+        next.forEach { turnAt[it.id] = now; ensure(it) }
     }
     /** An assistant's page that was not asked anything for a while is closed. */
     private val tidy = object : Runnable { override fun run() {

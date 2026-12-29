@@ -45,6 +45,25 @@ object Bell {
     }
     fun start() { Store.accounts.value.filter { it.enabled && (it.network == Network.REDDIT || it.network == Network.TWITTER) }.forEach { if (jobs[it.id]?.isActive != true) begin(it.id) } }
 
+    // ---------- the official apps, see AppBell
+    private val told = ConcurrentHashMap<Network, Long>()
+    private val rung = ConcurrentHashMap<Network, Long>()
+    private val later = ConcurrentHashMap<Network, Job>()
+    /** An official app of this network has shown that it tells of news: its pages need a look of their own only seldom. */
+    fun vouches(n: Network) = app.booper.service.AppBell.connected && told[n]?.let { now() - it < 24 * 3600_000L } == true
+    /** The official app of [n] showed something; [message]: it says itself that it is one. */
+    fun outside(n: Network, message: Boolean) {
+        if (Engine.front.value > 0 || !Prefs.v.backgroundSync || Engine.inBack(n) == "open" || !Rest.may(n.id)) return
+        val l = Store.accounts.value.filter { it.enabled && it.loggedIn && it.network == n }; if (l.isEmpty()) return
+        if (message || n == Network.CLAUDE_WEB) told[n] = now()
+        // a like or a tip is no message: such ones open a page every few minutes at most
+        val gap = if (message || n == Network.CLAUDE_WEB) 20_000L else 3 * 60_000L
+        fun go() { rung[n] = now(); if (n == Network.CLAUDE_WEB) ClaudeWatch.soon() else l.forEach { ring(it.id) } }
+        val wait = (rung[n] ?: -gap) + gap - now()
+        if (wait <= 0) go() else if (later[n]?.isActive != true) later[n] = io.launch { delay(wait); go() }
+    }
+    fun mail() { io.launch { runCatching { MailWatch.look(true) } } }
+
     @Synchronized private fun begin(accId: String) {
         val key = Safe.unlock(sp().getString("key_$accId", "").orEmpty()); if (key.isEmpty()) return
         jobs.remove(accId)?.cancel()

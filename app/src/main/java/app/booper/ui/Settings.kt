@@ -1175,6 +1175,14 @@ fun NotificationsScreen() {
                 else runCatching { ctx.startActivity(Intent(SysSettings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
             }
         }
+        if (android.os.Build.VERSION.SDK_INT >= 27) item {
+            val front by app.booper.engine.Engine.front.collectAsState()
+            val on = remember(front) { app.booper.service.AppBell.allowed(ctx) }
+            SwitchRow(Icons.Outlined.NotificationsActive, L("Official apps wake Booper"), L("Where Claude, TikTok, Messenger, X or Gmail is installed too, its notification tells Booper to look at once, and hidden pages run less. Booper sees which app it came from, and does not read title or text. Android asks for the permission."), on) {
+                if (!on) app.booper.service.AppBell.offer(ctx, true)
+                runCatching { ctx.startActivity(Intent(SysSettings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+            }
+        }
         item { MenuRow(Icons.Outlined.NotificationsOff, L("Hide connection notification"), L("Android keeps Booper connected; turn the \"Background connection\" channel off to hide its notification")) {
             ctx.startActivity(Intent(SysSettings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(SysSettings.EXTRA_APP_PACKAGE, ctx.packageName).putExtra(SysSettings.EXTRA_CHANNEL_ID, Notifier.CH_SYNC)) } }
         item { MenuRow(Icons.Outlined.MusicNote, L("Notification sound"), sub = Notifier.soundLabel(sound)) { soundDlg = true } }

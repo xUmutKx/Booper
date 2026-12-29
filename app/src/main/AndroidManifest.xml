@@ -152,6 +152,11 @@
             <intent-filter><action android:name="android.service.notification.NotificationListenerService"/></intent-filter>
             <meta-data android:name="android.service.notification.disabled_filter_types" android:value="conversations|alerting|ongoing|silent"/>
         </service>
+        <service android:name=".service.AppBell" android:exported="true" android:enabled="false" android:label="@string/bell_name"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter><action android:name="android.service.notification.NotificationListenerService"/></intent-filter>
+            <meta-data android:name="android.service.notification.disabled_filter_types" android:value="ongoing"/>
+        </service>
         <receiver android:name=".service.ActionReceiver" android:exported="false"/>
         <receiver android:name=".service.ChatWidget" android:exported="false">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
