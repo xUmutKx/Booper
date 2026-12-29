@@ -172,7 +172,7 @@ fun PhotoStackScreen(items: List<GalleryItem>) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             IconButton({ sharing = chosen() }) { Icon(Icons.Outlined.Share, L("Share"), tint = Color.White) }
             IconButton({
-                if (!saving) scope.launch {
+                if (!saving) feedScope.launch {
                     saving = true
                     var ok = 0; val l = chosen()
                     l.forEach { if (saveItem(ctx, it)) ok++ }

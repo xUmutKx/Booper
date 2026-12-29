@@ -130,7 +130,23 @@ class PageAi private constructor(val accId: String) {
         e == "not sent" -> L("Not sent")
         e == "no menu" || e == "not in the list" -> L("Not possible on this page right now")
         e == "HTTP 429" -> L("Too many requests, try again later")
+        e.startsWith("HTTP 5") -> L("%s has a problem of its own right now, try again later").format(name)
+        e == "gone" -> L("%s no longer has this file").format(name)
+        "Failed to fetch" in e || "NetworkError" in e -> L("No connection to the site")
+        // the page's own programming errors help nobody
+        Regex("undefined|null|not a function|Unexpected token|JSON|TypeError|SyntaxError").containsMatchIn(e) -> L("Did not work")
         else -> e
+    }
+    /** A file ChatGPT made, by the address the page's bridge gave it in the answer. */
+    internal suspend fun made(address: String): ByteArray {
+        val u = android.net.Uri.parse(address)
+        val o = call("made", JSONObject().put("conv", u.getQueryParameter("c")).put("msg", u.getQueryParameter("m")).put("path", u.getQueryParameter("p")), 180_000) as? JSONObject ?: throw IOException(L("Did not work"))
+        o.optString("data").substringAfter(',', "").takeIf { it.isNotEmpty() }?.let { return android.util.Base64.decode(it, android.util.Base64.DEFAULT) }
+        // too large to hand over in one piece
+        return kotlinx.coroutines.withContext(Dispatchers.IO) {
+            val f = java.io.File(Engine.appContext().cacheDir, "made" + System.nanoTime())
+            try { Signed.get(accId, o.optString("url"), f, "https://chatgpt.com/")?.takeIf { it.mime != "text/html" || u.getQueryParameter("p").orEmpty().endsWith("html") }?.file?.readBytes() ?: throw IOException(L("Download failed")) } finally { f.delete() }
+        }
     }
     internal fun fail(e: Throwable) = e.message?.ifBlank { null } ?: L("Did not work")
     fun run(f: suspend () -> Unit): Job = scope.launch {

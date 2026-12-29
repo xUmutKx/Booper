@@ -752,13 +752,13 @@ fun MailViewScreen(acc: String, folder: String, uid: Long, from: String, subject
                 if (b != null && b.attachments.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     b.attachments.forEach { name ->
                         Row(Modifier.clip(RoundedCornerShape(14.dp)).border(edge, RoundedCornerShape(14.dp)).clickable(enabled = getting.isBlank()) {
-                            getting = name
-                            scope.launch {
+                            getting = name; val from = Nav.stack.lastOrNull()
+                            feedScope.launch {
                                 runCatching {
                                     val files = (b.files.ifEmpty { MailBoxes.body(acc, folder, uid).files })
                                     val f = files.firstOrNull { it.name == name } ?: error(L("The file could not be fetched"))
                                     withContext(Dispatchers.IO) { MailBoxes.attachment(name).apply { writeBytes(f.bytes) } }
-                                }.onSuccess { openFile(ctx, it, name) }.onFailure { Toast.makeText(ctx, it.message, Toast.LENGTH_LONG).show() }
+                                }.onSuccess { if (Nav.stack.lastOrNull() == from) openFile(ctx, it, name) }.onFailure { Toast.makeText(ctx, it.message, Toast.LENGTH_LONG).show() }
                                 getting = ""
                             }
                         }.padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {

@@ -318,12 +318,13 @@ private fun Tasks(accId: String, d: Duet, room: ClaudeRow) {
 /** Brings a file over once and opens it. */
 @Composable
 private fun rememberOpener(d: Duet): Pair<String, (String, String, suspend () -> ByteArray) -> Unit> {
-    val ctx = LocalContext.current; val scope = rememberCoroutineScope(); var busy by remember { mutableStateOf("") }
+    val ctx = LocalContext.current; var busy by remember { mutableStateOf("") }
     return busy to { id, name, get -> if (busy.isEmpty()) { busy = id
-        scope.launch { try {
+        val from = Nav.stack.lastOrNull()
+        feedScope.launch { try {
             val f = java.io.File(java.io.File(ctx.cacheDir, "media/claude/" + Engine.hash(d.id + "|" + id)), name.substringAfterLast('/').trimStart('.').takeLast(80).ifBlank { "file" })
-            if (f.length() == 0L) { val b = get(); withContext(Dispatchers.IO) { f.parentFile?.mkdirs(); f.writeBytes(b) } }
-            openFile(ctx, f, name)
+            Brings.once(f, get)
+            if (Nav.stack.lastOrNull() == from) openFile(ctx, f, name)
         } catch (e: CancellationException) { throw e } catch (e: Throwable) { Toast.makeText(ctx, e.message ?: L("Did not work"), Toast.LENGTH_LONG).show() } finally { busy = "" } } } }
 }
 

@@ -35,6 +35,7 @@ window.__bai = (function () {
     if (t === 'em' || t === 'i') return w('*');
     if (t === 'del' || t === 's') return w('~~');
     if (t === 'code') return s ? '`' + n.textContent + '`' : '';
+    if (t === 'a' && /^sandbox:/.test(n.getAttribute('href') || '') && s.trim()) return boxed('[' + s.trim().replace(/[\[\]]/g, '') + '](' + decodeURI(n.getAttribute('href')) + ')', convId(), ((n.closest('[data-message-id]') || {}).dataset || {}).messageId || '');
     if (t === 'a' && /^https?:/.test(n.href) && s.trim()) return '[' + s.trim().replace(/[\[\]]/g, '') + '](' + n.href + ')';
     return s;
   }
@@ -139,7 +140,7 @@ window.__bai = (function () {
   /** The state of the page with its last [n] messages. */
   // what came over the line is ahead of what the page has drawn
   const ahead = l => { const w = window.__booperWords; if (X.gem || !w || !w.text || Date.now() - w.at > 20000) return l;
-    const s = w.text.replace(/\uE200[\s\S]*?(\uE201|$)/g, '').trim(), e = l[l.length - 1]; if (!s || !e) return l;
+    const s = boxed(w.text.replace(/\uE200[\s\S]*?(\uE201|$)/g, '').trim(), convId(), w.id || ''), e = l[l.length - 1]; if (!s || !e) return l;
     if (e.me) { if (w.on) l.push({ id: w.id || 'live', me: false, text: s, images: [], files: [], cards: [] }); }
     else if ((w.on || e.id === w.id) && s.length > e.text.length) e.text = s;
     return l; };
@@ -318,6 +319,18 @@ window.__bai = (function () {
     .flatMap(r => r.data.questions).filter(q => q && q.question).map(q => ({ q: q.question, multi: q.type === 'multi_select', upload: !!q.image_upload,
       options: (q.visual_options ? q.visual_options.map(o => ({ t: o.label || '', pic: o.asset_id || '', url: o.image_url || '' })) : (q.options || []).map(o => ({ t: typeof o === 'string' ? o : (o || {}).label || (o || {}).title || '' }))).filter(o => o.t),
       own: q.allow_custom_text !== false, hint: q.free_text_placeholder || '' }));
+  // files ChatGPT made are named by a place in its own machine: here they get an address the app knows how to fetch
+  const boxed = (s, conv, msg) => String(s || '').replace(/\]\(sandbox:([^)\n]+)\)/g, (_, p) => '](https://made.booper.invalid/?c=' + encodeURIComponent(conv) + '&m=' + encodeURIComponent(msg) + '&p=' + encodeURIComponent(p.trim().replace(/^\/\/(?=\/)/, '')) + ')');
+  F.made = async a => {
+    let r; try { r = await api('/conversation/' + a.conv + '/interpreter/download?message_id=' + encodeURIComponent(a.msg) + '&sandbox_path=' + encodeURIComponent(a.path)); } catch (e) { throw /HTTP 404|HTTP 410/.test(e.message) ? new Error('gone') : e; }
+    if (!r.download_url) throw new Error('gone');
+    const url = new URL(r.download_url, location.href).href;
+    try {
+      const f = await fetch(url, { credentials: new URL(url).origin === location.origin ? 'include' : 'omit' }); if (!f.ok) return { url };
+      const b = await f.blob(); if (b.size > 20e6) return { url };
+      return { url, data: await new Promise((ok, no) => { const d = new FileReader(); d.onload = () => ok(d.result); d.onerror = no; d.readAsDataURL(b); }) };
+    } catch (e) { return { url }; }
+  };
   const clean = s => String(s || '').replace(/\uE200[\s\S]*?\uE201/g, '').replace(/【[^】]*】/g, '').trim();
   F.read = async a => {
     if (X.gem) return null;
@@ -327,7 +340,7 @@ window.__bai = (function () {
     const drawn = m => !!(m.image_gen_async || m.image_gen_multi_stream || m.image_gen_task_id || m.ui_card_shimmer);
     for (const m of l) {
       const who = (m.author || {}).role, meta = m.metadata || {}, c = m.content || {}; if (meta.is_visually_hidden_from_conversation && !drawn(meta)) continue;
-      const parts = c.parts || []; const text = clean(parts.filter(p => typeof p === 'string').join('\n')); const pics = parts.filter(p => p && p.content_type === 'image_asset_pointer').map(p => String(p.asset_pointer || '').replace(/^.*:\/\//, '').replace(/#/g, '*')).filter(Boolean);
+      const parts = c.parts || []; const text = boxed(clean(parts.filter(p => typeof p === 'string').join('\n')), a.id, m.id); const pics = parts.filter(p => p && p.content_type === 'image_asset_pointer').map(p => String(p.asset_pointer || '').replace(/^.*:\/\//, '').replace(/#/g, '*')).filter(Boolean);
       // a picture being made shows as a tool that has none yet
       if (who === 'user') { asks = []; making = false; } else if (pics.length) making = false; else if (who === 'tool' && drawn(meta)) making = !/fail|cancel|error/i.test(m.status || '');
       if (who === 'assistant') { const a = asksOf(meta); if (a.length) asks = a; }

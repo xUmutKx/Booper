@@ -628,18 +628,9 @@ private fun docOf(f: ClaudeFile): androidx.compose.ui.graphics.ImageBitmap? {
 }
 
 private fun sentAt(ctx: android.content.Context, x: ClaudeItem.Sent, t: ClaudeTalk) = java.io.File(java.io.File(ctx.cacheDir, "media/claude/" + app.booper.engine.Engine.hash(t.id + "|" + x.id)), x.name.substringAfterLast('/').trimStart('.').takeLast(80).ifBlank { "file" })
-private val bringing = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.sync.Mutex>()
 /** Brings a file over once, however many places ask for it. */
-private suspend fun bringSent(ctx: android.content.Context, x: ClaudeItem.Sent, t: ClaudeTalk): java.io.File {
-    val at = sentAt(ctx, x, t); val one = bringing.getOrPut(at.path) { kotlinx.coroutines.sync.Mutex() }
-    one.lock()
-    try {
-        if (at.length() > 0) return at
-        val bytes = if (x.file.startsWith("/")) t.app.file(x.file, t.id, t.org) else t.app.file(x.file)
-        withContext(Dispatchers.IO) { at.parentFile?.mkdirs(); val part = java.io.File(at.path + ".part"); part.writeBytes(bytes); part.renameTo(at) }
-        return at
-    } finally { one.unlock() }
-}
+private suspend fun bringSent(ctx: android.content.Context, x: ClaudeItem.Sent, t: ClaudeTalk): java.io.File =
+    Brings.once(sentAt(ctx, x, t)) { if (x.file.startsWith("/")) t.app.file(x.file, t.id, t.org) else t.app.file(x.file) }
 
 /** A picture Claude handed over: it stands in the conversation, and a tap opens it large, with the others a swipe away. */
 @Composable
@@ -664,7 +655,7 @@ private fun SentPicture(x: ClaudeItem.Sent, t: ClaudeTalk) {
         WholeScreen()
         val pics = remember { t.items.filterIsInstance<ClaudeItem.Sent>().filter { isPicture(it.name) }.let { l -> if (l.any { it.id == x.id }) l else listOf(x) } }
         val pager = androidx.compose.foundation.pager.rememberPagerState(pics.indexOfFirst { it.id == x.id }.coerceAtLeast(0)) { pics.size }
-        val z = rememberZoom(); val scope = rememberCoroutineScope()
+        val z = rememberZoom()
         LaunchedEffect(pager.settledPage) { z.reset() }
         Box(Modifier.fillMaxSize().background(Color.Black).padding(bars)) {
             androidx.compose.foundation.pager.HorizontalPager(pager, Modifier.fillMaxSize(), userScrollEnabled = z.zoom <= 1.01f) { p ->
@@ -676,7 +667,7 @@ private fun SentPicture(x: ClaudeItem.Sent, t: ClaudeTalk) {
             if (pics.size > 1) Text("${pager.currentPage + 1} / ${pics.size}", Modifier.align(Alignment.BottomCenter).padding(16.dp), color = Color.White, fontSize = 14.sp)
             Box(Modifier.align(Alignment.TopStart).padding(12.dp).size(46.dp).clip(CircleShape).background(Color(0xCC1E1E1E)).clickable { big = false }, contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Close, L("Close"), tint = Color.White) }
             Box(Modifier.align(Alignment.TopEnd).padding(12.dp).size(46.dp).clip(CircleShape).background(Color(0xCC1E1E1E)).clickable {
-                val y = pics[pager.currentPage]; scope.launch { val ok = runCatching { val f = bringSent(ctx, y, t); withContext(Dispatchers.IO) { saveToDownloads(ctx, f, y.name) } }.getOrDefault(false); Toast.makeText(ctx, L(if (ok) "Saved to Download" else "Did not work"), Toast.LENGTH_SHORT).show() }
+                val y = pics[pager.currentPage]; feedScope.launch { val ok = runCatching { val f = bringSent(ctx, y, t); withContext(Dispatchers.IO) { saveToDownloads(ctx, f, y.name) } }.getOrDefault(false); Toast.makeText(ctx, L(if (ok) "Saved to Download" else "Did not work"), Toast.LENGTH_SHORT).show() }
             }, contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Download, L("Save"), tint = Color.White) }
         }
     }
@@ -685,27 +676,15 @@ private fun SentPicture(x: ClaudeItem.Sent, t: ClaudeTalk) {
 /** A file Claude handed over: a tap keeps it in Download and opens it. A document shows its first page, on Wi-Fi by itself. */
 @Composable
 private fun SentCard(x: ClaudeItem.Sent, t: ClaudeTalk) {
-    val ctx = LocalContext.current; val scope = rememberCoroutineScope()
-    var busy by remember { mutableStateOf(false) }
+    val ctx = LocalContext.current; val key = "sent|" + t.id + "|" + x.id
+    val busy = Brings.busy.containsKey(key)
     val ext = x.name.substringAfterLast('.', "").lowercase()
-    val at = remember(x.id) { java.io.File(java.io.File(ctx.cacheDir, "media/claude/" + app.booper.engine.Engine.hash(t.id + "|" + x.id)), x.name.substringAfterLast('/').trimStart('.').takeLast(80).ifBlank { "file" }) }
-    var here by remember(x.id) { mutableStateOf(at.takeIf { it.length() > 0 }) }
-    suspend fun bring(): java.io.File {
-        here?.takeIf { it.length() > 0 }?.let { return it }
-        val bytes = if (x.file.startsWith("/")) t.app.file(x.file, t.id, t.org) else t.app.file(x.file)
-        withContext(Dispatchers.IO) { at.parentFile?.mkdirs(); at.writeBytes(bytes) }
-        here = at; return at
-    }
-    LaunchedEffect(x.id) { if (here == null && DocPreview.can(ext) && app.booper.engine.Native.freeNet() && docsBrought.add(x.id)) runCatching { bring() }.onFailure { if (it is kotlinx.coroutines.CancellationException) { docsBrought.remove(x.id); throw it } } }
+    var here by remember(x.id) { mutableStateOf(sentAt(ctx, x, t).takeIf { it.length() > 0 }) }
+    LaunchedEffect(x.id, busy) { if (here == null) here = sentAt(ctx, x, t).takeIf { it.length() > 0 }
+        if (here == null && !busy && DocPreview.can(ext) && app.booper.engine.Native.freeNet() && docsBrought.add(x.id)) here = try { bringSent(ctx, x, t) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { null } }
     val page = docPage(here, ext)
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(16.dp)).clickable(enabled = !busy) {
-        busy = true
-        scope.launch {
-            val got = runCatching { val f = bring(); f to withContext(Dispatchers.IO) { saveToDownloads(ctx, f, x.name) } }
-            busy = false
-            got.onSuccess { (f, kept) -> if (kept) Toast.makeText(ctx, L("Saved to Download"), Toast.LENGTH_SHORT).show(); runCatching { openFile(ctx, f, x.name) } }
-                .onFailure { Toast.makeText(ctx, it.message ?: L("Did not work"), Toast.LENGTH_LONG).show() }
-        }
+        Brings.keep(ctx, key, x.name.substringAfterLast('/')) { bringSent(ctx, x, t) }
     }) {
         if (page != null) androidx.compose.foundation.Image(page, x.name, Modifier.fillMaxWidth().aspectRatio((page.width.toFloat() / page.height).coerceIn(1.2f, 2.4f)).background(Color.White), contentScale = androidx.compose.ui.layout.ContentScale.Crop, alignment = Alignment.TopCenter)
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {

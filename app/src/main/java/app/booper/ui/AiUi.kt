@@ -194,6 +194,9 @@ internal fun aiLook(me: Boolean): AiLook {
 /** The words around the bubbles are white: a light background would swallow them. */
 @Composable
 internal fun aiBack(): Color { val s by Prefs.s.collectAsState(); return if (!s.aiBubbles) Color.Black else (if (s.chatWallpaper != 0L) s.chatWallpaper.color() else MaterialTheme.colorScheme.background).let { if (it.luminance() < 0.3f) it else Color.Black } }
+/** How the bridge writes the address of a file ChatGPT made. */
+private const val MADE = "https://made.booper.invalid/"
+
 @Composable
 internal fun AiAnswer(text: String) {
     val look = aiLook(false)
@@ -470,6 +473,13 @@ fun AiTalkScreen(accId: String, id: String, title: String, path: String = "", te
             Text((if (spoken().startsWith(code)) "✓ " else "") + name, Modifier.fillMaxWidth().clickable { Extra.put("claude_voice", code); tongue = false }.padding(vertical = 12.dp), color = Color.White, fontSize = 16.sp) } }
     })
     val list = rememberLazyListState()
+    val outside = LocalLink.current
+    val follow: (String) -> Unit = { u ->
+        if (u.startsWith(MADE)) { val name = android.net.Uri.parse(u).getQueryParameter("p").orEmpty().substringAfterLast('/').ifBlank { "file" }
+            Toast.makeText(ctx, L("Downloading…") + " " + name, Toast.LENGTH_SHORT).show()
+            Brings.keep(ctx, u, name) { Brings.once(java.io.File(ctx.cacheDir, "media/ai/" + Engine.hash(accId + u) + "/" + name.takeLast(80))) { app.made(u) } } }
+        else if (outside != null) outside(u) else runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(u))) } }
+    androidx.compose.runtime.CompositionLocalProvider(LocalLink provides follow) {
     Column(Modifier.fillMaxSize().background(aiBack()).statusBarsPadding().navigationBarsPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Round(Icons.AutoMirrored.Outlined.ArrowBack, L("Back")) { Nav.pop() }
@@ -514,7 +524,8 @@ fun AiTalkScreen(accId: String, id: String, title: String, path: String = "", te
                 files.toList().forEach { f -> FileThumb(f, 72, remove = { files.remove(f) }, all = files.toList()) }
             }
             PasteTarget({ u, _ -> attach(listOf(u)) }, Modifier.fillMaxWidth()) {
-                BasicTextField(text, { text = it }, Modifier.focusRequester(keys).fillMaxWidth().heightIn(min = 26.dp, max = 190.dp).padding(horizontal = 12.dp, vertical = 8.dp), textStyle = TextStyle(color = Color.White, fontSize = 16.5.sp, lineHeight = 22.sp), cursorBrush = SolidColor(Color.White),
+                // typing by hand ends the listening, which would write over it
+                BasicTextField(text, { if (ears.place == place && ears.step == Step.WRITE) ears.stop(); text = it }, Modifier.focusRequester(keys).fillMaxWidth().heightIn(min = 26.dp, max = 190.dp).padding(horizontal = 12.dp, vertical = 8.dp), textStyle = TextStyle(color = Color.White, fontSize = 16.5.sp, lineHeight = 22.sp), cursorBrush = SolidColor(Color.White),
                     decorationBox = { inner -> Box { if (text.isEmpty()) Text(L("Ask %s").format(app.name), color = Dim, fontSize = 16.5.sp); inner() } })
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -540,6 +551,7 @@ fun AiTalkScreen(accId: String, id: String, title: String, path: String = "", te
             }
         }
         if (plus) AttachPanel(files, taken, aside, scope, { u -> listOfNotNull(readFile(ctx, u)) }, { pick.launch("*/*") }, { plus = false; aside.back() }) { sheet = "plus" }
+    }
     }
     if (later) AiScheduleSheet(AiTarget(accId, false, "", t.id, "", t.title), text, files.toList(), { text = ""; files.clear() }) { later = false }
     when (sheet) {

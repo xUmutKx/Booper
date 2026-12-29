@@ -33,7 +33,8 @@ object Toast {
 
     private fun put(ctx: Context, text: String, length: Int) {
         main.removeCallbacks(gone); take()
-        if (text.isBlank()) return
+        // work that ended with its screen is no failure, and its English words tell nobody anything
+        if (text.isBlank() || "left the composition" in text || "was cancelled" in text) return
         val a = Nav.activity?.takeIf { it.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) }
         val on = a != null && runCatching {
             fun dp(v: Int) = (v * a.resources.displayMetrics.density).toInt()

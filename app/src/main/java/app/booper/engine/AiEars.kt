@@ -49,7 +49,8 @@ object AiEars {
         fun with(x: String) = if (x.isBlank()) all else if (all.isEmpty()) x else "$all $x"
         while (still < 3) {
             step = Step.WRITE
-            val x = hear(lang) { keep(with(it)) }
+            // what was written so far stays; a recognizer that goes silent after that only ends the listening
+            val x = try { hear(lang) { keep(with(it)) } } catch (e: Deaf) { if (all != before.trimEnd()) return@run; throw e }
             if (x.isBlank()) still++ else { still = 0; all = with(x); keep(all) }
         }
     }
@@ -108,7 +109,8 @@ object AiEars {
                 override fun onError(e: Int) {
                     // what was understood before the error is not thrown away
                     if (last.isNotBlank() || e == SpeechRecognizer.ERROR_NO_MATCH || e == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) got.complete(last)
-                    else got.completeExceptionally(Deaf(if (e == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) L("Booper may not use the microphone") else if (e == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || e == SpeechRecognizer.ERROR_CLIENT) "" else L("Could not listen") + " ($e)"))
+                    else got.completeExceptionally(Deaf(if (e == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) L("Booper may not use the microphone") else if (e == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || e == SpeechRecognizer.ERROR_CLIENT || e == 10 || e == 11) "" // 10: asked too often, 11: the service was restarted
+                        else if (e == SpeechRecognizer.ERROR_NETWORK || e == SpeechRecognizer.ERROR_NETWORK_TIMEOUT) L("Could not listen: no connection") else L("Could not listen")))
                 }
                 override fun onReadyForSpeech(b: Bundle?) {}
                 override fun onBeginningOfSpeech() {}

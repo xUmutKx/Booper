@@ -117,7 +117,7 @@ fun FileViewScreen(path: String, name: String) {
             IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, L("Back")) }
             Text(name, Modifier.weight(1f), fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             IconButton({ openOutside(ctx, f, name) }) { Icon(Icons.Outlined.OpenInNew, L("Open in another app")) }
-            IconButton({ scope.launch { val ok = withContext(Dispatchers.IO) { saveToDownloads(ctx, f, name) }; Toast.makeText(ctx, if (ok) L("Saved to Download") else L("Couldn't save"), Toast.LENGTH_SHORT).show() } }) { Icon(Icons.Outlined.Download, L("Download")) }
+            IconButton({ feedScope.launch { val ok = withContext(Dispatchers.IO) { saveToDownloads(ctx, f, name) }; Toast.makeText(ctx, if (ok) L("Saved to Download") else L("Couldn't save"), Toast.LENGTH_SHORT).show() } }) { Icon(Icons.Outlined.Download, L("Download")) }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (ext(name)) { "pdf" -> PdfPages(f); "zip" -> ZipList(f); in pictureExts -> Picture(f); else -> SavedPage(f, name) }

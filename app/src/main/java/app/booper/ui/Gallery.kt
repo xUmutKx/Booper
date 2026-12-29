@@ -514,7 +514,7 @@ fun GalleryScreen(items: List<GalleryItem>, start: Int) {
                 if (item.video) { VolumeButton(round); Spacer(Modifier.size(8.dp)) }
                 IconButton({ sharing = true }, round) { Icon(Icons.Outlined.Share, L("Share"), tint = Color.White) }
                 Spacer(Modifier.size(8.dp))
-                IconButton({ scope.launch { downloadMedia(ctx, item) } }, round) { Icon(Icons.Outlined.Download, L("Download"), tint = Color.White) }
+                IconButton({ feedScope.launch { downloadMedia(ctx, item) } }, round) { Icon(Icons.Outlined.Download, L("Download"), tint = Color.White) }
             }
             if (item.video && video.dur > 0) {
                 IconButton({ paused = !paused }, Modifier.align(Alignment.Center).size(68.dp).then(round)) {

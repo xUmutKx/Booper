@@ -232,12 +232,12 @@ fun ChatMediaScreen(key: String) {
                             3 -> scope.launch { voiceFile(source(m), m.media.first { it.type == "audio" }.src)?.let { Voice.toggle(m.id, it) } ?: Toast.makeText(ctx, L("Download failed"), Toast.LENGTH_SHORT).show() }
                             else -> {}
                         }
-                    }, onLongClick = { if (m.media.isNotEmpty()) scope.launch { saveMessageMedia(ctx, source(m), m) } }).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    }, onLongClick = { if (m.media.isNotEmpty()) feedScope.launch { saveMessageMedia(ctx, source(m), m) } }).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(label, fontSize = 15.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
                             Text(listOf(if (m.out) L("You") else m.sender, if (m.ts > 0) stamp(m.ts) else m.date.ifBlank { m.time }).filter { it.isNotBlank() }.joinToString(" · "), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        if (m.media.isNotEmpty()) IconButton({ scope.launch { saveMessageMedia(ctx, source(m), m) } }) { Icon(Icons.Outlined.Download, L("Download")) }
+                        if (m.media.isNotEmpty()) IconButton({ feedScope.launch { saveMessageMedia(ctx, source(m), m) } }) { Icon(Icons.Outlined.Download, L("Download")) }
                     }
                 }
             }

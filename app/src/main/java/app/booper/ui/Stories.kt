@@ -330,7 +330,7 @@ fun StoryViewer(all: List<StoryGroup>, start: Int, onClose: () -> Unit) {
                         }
                         if (vsrc != null) VolumeButton()
                         if (md != null) IconButton({
-                            scope.launch { Toast.makeText(ctx, if (saveItem(ctx, GalleryItem(md.src, isVideo))) L("Saved to gallery") else L("Could not save"), Toast.LENGTH_SHORT).show() }
+                            feedScope.launch { Toast.makeText(ctx, if (saveItem(ctx, GalleryItem(md.src, isVideo))) L("Saved to gallery") else L("Could not save"), Toast.LENGTH_SHORT).show() }
                         }) { Icon(Icons.Outlined.Download, L("Save"), tint = Color.White) }
                         if (own) IconButton({ away = true }) { Icon(Icons.Outlined.Delete, L("Delete"), tint = Color.White) }
                         if (md != null) IconButton({ sharing = true }) { Icon(Icons.Outlined.Share, L("Share"), tint = Color.White) }

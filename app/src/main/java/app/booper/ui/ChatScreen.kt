@@ -1154,7 +1154,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
             }
         }
         if (attach && !readOnly) LazyRow(Modifier.navigationBarsPadding().padding(bottom = 14.dp), contentPadding = PaddingValues(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            item { AttachBtn(Icons.Outlined.MotionPhotosOn, L("Phone's camera")) { phone.open(ctx) } }
+            item { AttachBtn(Icons.Outlined.MotionPhotosOn, L("Camera")) { phone.open(ctx) } }
             item { AttachBtn(Icons.Outlined.PhotoLibrary, L("Gallery")) { bigGrid = !bigGrid } }
             item { AttachBtn(Icons.Outlined.LocationOn, L("Location")) { attach = false; locSheet = true } }
             if (acc?.network == Network.WHATSAPP || acc?.network == Network.TELEGRAM) item { AttachBtn(Icons.Outlined.Poll, L("Poll")) { attach = false; newPoll = true } }
@@ -1260,7 +1260,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                             // replying is a swipe; the row is only there for those who turned the swipe off
                             if (!s.swipeReply) PopRow(Icons.AutoMirrored.Outlined.Reply, L("Reply")) { reply = msg; close() }
                             if (msg.out && native && acc?.network != Network.INSTAGRAM && msg.text.isNotBlank() && pollOf(msg.text) == null && placeOf(msg.text) == null) row("edit", Icons.Outlined.Edit, L("Edit")) { editing = msg; text = msg.text; close() }
-                            if (msg.media.isNotEmpty()) row("download", Icons.Outlined.Download, L("Download")) { val k = sk(msg); close(); scope.launch { saveMessageMedia(ctx, k, whole) } }
+                            if (msg.media.isNotEmpty()) row("download", Icons.Outlined.Download, L("Download")) { val k = sk(msg); close(); feedScope.launch { saveMessageMedia(ctx, k, whole) } }
                             if (msg.text.isNotBlank()) row("copy", Icons.Outlined.ContentCopy, L("Copy")) {
                                 val plain = app.booper.engine.Clean.text(msg.text)
                                 val by = if (msg.out) L("You") else msg.sender.ifBlank { Store.chat(key)?.name().orEmpty() }
@@ -1366,7 +1366,7 @@ private fun SendButton(style: Int, onLong: () -> Unit = {}, onClick: () -> Unit)
 @Composable
 internal fun AttachBtn(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
     Column(Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Icon(icon, null, Modifier.size(22.dp)); Spacer(Modifier.height(4.dp)); Text(label, fontSize = 11.sp)
+        Icon(icon, null, Modifier.size(22.dp)); Spacer(Modifier.height(4.dp)); Text(label, fontSize = 11.sp, maxLines = 1)
     }
 }
 

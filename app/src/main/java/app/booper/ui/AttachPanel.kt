@@ -103,7 +103,7 @@ internal fun AttachPanel(files: MutableList<ClaudeFile>, taken: Taken, aside: Ke
     CompositionLocalProvider(LocalContentColor provides Color.White) {
         Column(Modifier.fillMaxWidth()) {
             LazyRow(contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                item { AttachBtn(Icons.Outlined.MotionPhotosOn, L("Phone's camera")) { phone.open(ctx) } }
+                item { AttachBtn(Icons.Outlined.MotionPhotosOn, L("Camera")) { phone.open(ctx) } }
                 item { AttachBtn(Icons.Outlined.PhotoLibrary, L("Gallery")) { big = !big } }
                 item { AttachBtn(Icons.Outlined.Folder, L("Files")) { documents() } }
                 item { AttachBtn(Icons.Outlined.ContentPaste, L("Paste")) { clipFiles(ctx).let { if (it.isEmpty()) Toast.makeText(ctx, L("No photo or file is copied"), Toast.LENGTH_SHORT).show() else add(it) } } }
