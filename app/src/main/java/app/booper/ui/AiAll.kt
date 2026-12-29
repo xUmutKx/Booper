@@ -148,7 +148,7 @@ fun AiAllScreen() {
                 val why = if (!a.loggedIn) L("Login required") else if (a.network == Network.CLAUDE_WEB) ClaudeApp.of(a.id).problem else PageAi.of(a.id).problem
                 why.takeIf { it.isNotBlank() }?.let { a to it }
             }, key = { "why" + it.first.id }) { (a, why) ->
-                Text(a.name + ": " + why, Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { Nav.push(Screen.Login(a.id)) }.padding(14.dp), color = Color(0xFFFFB4B4), fontSize = 13.sp)
+                Text(a.name + ": " + why, Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { Nav.push(Screen.Login(a.id)) }.padding(14.dp), color = Color.White, fontSize = 13.sp)
             }
             // one part for each assistant, closed until it is tapped; a search or a chosen assistant shows everything at once
             val rows = ArrayList<Any>()

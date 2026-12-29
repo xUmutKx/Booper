@@ -359,8 +359,8 @@ fun ClaudeHome(accId: String) {
 @Composable private fun Small(t: String) = Text(t, Modifier.padding(start = 12.dp, top = 14.dp, bottom = 4.dp), color = Dim, fontSize = 13.5.sp)
 
 @Composable
-private fun Problem(t: String, retry: () -> Unit, web: () -> Unit) = Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFF1A0D0D)).padding(start = 14.dp, top = 6.dp, bottom = 6.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-    Text(t, Modifier.weight(1f), color = Color(0xFFFFB4B4), fontSize = 13.5.sp, maxLines = 5, overflow = TextOverflow.Ellipsis)
+private fun Problem(t: String, retry: () -> Unit, web: () -> Unit) = Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp).clip(RoundedCornerShape(16.dp)).background(Color.Black).padding(start = 14.dp, top = 6.dp, bottom = 6.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Text(t, Modifier.weight(1f), color = Color.White, fontSize = 13.5.sp, maxLines = 5, overflow = TextOverflow.Ellipsis)
     val human = t == ClaudeApp.HUMAN; val there = Nav.top is Screen.Login
     // back from the check: asked again without another tap
     LaunchedEffect(there) { if (!there && checking) { checking = false; if (human) retry() } }
@@ -960,8 +960,8 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                 }
             }
         }
-        if (t.moved && kind == "chat") Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFF1A0D0D)).padding(14.dp)) {
-            Text(L("Claude moved this chat to its new form and does not take messages for it here. You can go on in a new chat that gets this one as a file."), color = Color(0xFFFFB4B4), fontSize = 13.5.sp)
+        if (t.moved && kind == "chat") Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp).clip(RoundedCornerShape(16.dp)).background(Color.Black).padding(14.dp)) {
+            Text(L("Claude moved this chat to its new form and does not take messages for it here. You can go on in a new chat that gets this one as a file."), color = Color.White, fontSize = 13.5.sp)
             TextButton({
                 val last = t.items.lastOrNull { it is ClaudeItem.Said && it.failed } as? ClaudeItem.Said
                 val past = t.items.filter { it !== last }.mapNotNull { x -> when (x) { is ClaudeItem.Said -> "Me: " + x.text; is ClaudeItem.Answer -> "Claude: " + x.text; else -> null } }.joinToString("\n\n")

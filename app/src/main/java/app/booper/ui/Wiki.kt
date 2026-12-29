@@ -204,7 +204,7 @@ internal fun WikiScreen(id: String) {
         } }, Modifier.weight(1f).fillMaxWidth(), onRelease = { it.destroy() })
         else Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             if (err.isBlank()) CircularProgressIndicator(Modifier.size(26.dp), color = Color.White, strokeWidth = 2.dp)
-            else Column(horizontalAlignment = Alignment.CenterHorizontally) { Text(err, color = Color(0xFFFFB4B4)); TextButton({ tick++ }) { Text(L("Try again"), color = Color.White) } }
+            else Column(horizontalAlignment = Alignment.CenterHorizontally) { Text(err, color = Color.White); TextButton({ tick++ }) { Text(L("Try again"), color = Color.White) } }
         }
     } }
 }

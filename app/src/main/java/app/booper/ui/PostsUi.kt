@@ -204,7 +204,7 @@ internal fun PostsPane(src: String, tapped: Int, modifier: Modifier, gone: () ->
                 item(key = "end") {
                     Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         if (list.busy && !pulled) CircularProgressIndicator(Modifier.size(26.dp), color = Color.White, strokeWidth = 2.dp)
-                        else if (list.err.isNotBlank()) { Text(list.err, color = Color(0xFFFFB4B4), fontSize = 14.sp); TextButton({ scope.launch { list.load(src, tab, word, list.posts.isEmpty(), reader) } }) { Text(L("Try again"), color = Color.White) }; if (!inside && src != "bs" && src != "wk") TextButton({ login() }) { Text(L("Sign in"), color = Color.White) } }
+                        else if (list.err.isNotBlank()) { Text(list.err, color = Color.White, fontSize = 14.sp); TextButton({ scope.launch { list.load(src, tab, word, list.posts.isEmpty(), reader) } }) { Text(L("Try again"), color = Color.White) }; if (!inside && src != "bs" && src != "wk") TextButton({ login() }) { Text(L("Sign in"), color = Color.White) } }
                         else if (list.posts.isEmpty()) Text(L("Nothing here"), color = Dim, fontSize = 14.sp)
                     }
                 }
@@ -280,7 +280,7 @@ internal fun PostScreen(src: String, id: String) {
         Covered(reader, Modifier.weight(1f).fillMaxWidth()) { LazyColumn(Modifier.fillMaxSize()) {
             item { post?.let { PostView(it, true) } ?: Box(Modifier.fillMaxWidth().padding(30.dp), contentAlignment = Alignment.Center) {
                 if (err.isBlank()) CircularProgressIndicator(Modifier.size(26.dp), color = Color.White, strokeWidth = 2.dp)
-                else Column(horizontalAlignment = Alignment.CenterHorizontally) { Text(err, color = Color(0xFFFFB4B4)); TextButton({ tick++ }) { Text(L("Try again"), color = Color.White) } } } }
+                else Column(horizontalAlignment = Alignment.CenterHorizontally) { Text(err, color = Color.White); TextButton({ tick++ }) { Text(L("Try again"), color = Color.White) } } } }
             items(said.size) { i -> val s = said[i]
                 Row(Modifier.fillMaxWidth().padding(start = (14 + minOf(s.deep, 5) * 14).dp, end = 14.dp, top = 8.dp, bottom = 4.dp)) {
                     AsyncImage(s.pic.ifBlank { null }, null, Modifier.size(26.dp).clip(CircleShape).background(Color(0xFF1A1A1A)), contentScale = ContentScale.Crop)
@@ -301,7 +301,7 @@ internal fun BskyLogin(done: () -> Unit) {
         OutlinedTextField(name, { name = it.trim() }, Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true, label = { Text(L("Name or e-mail")) })
         OutlinedTextField(pw, { pw = it }, Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true, label = { Text(L("App password")) }, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
         if (ask) OutlinedTextField(code, { code = it.trim() }, Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true, label = { Text(L("Code from the e-mail")) })
-        if (err.isNotBlank()) Text(err, Modifier.padding(top = 8.dp), color = Color(0xFFFFB4B4), fontSize = 13.sp)
+        if (err.isNotBlank()) Text(err, Modifier.padding(top = 8.dp), color = Color.White, fontSize = 13.sp)
     } }, confirmButton = { TextButton({ busy = true; err = ""; scope.launch { try { Bsky.login(name, pw, code); done() } catch (e: Exception) { err = e.message ?: "Error"; if ("code" in err || "token" in err.lowercase()) ask = true } finally { busy = false } } }, enabled = !busy && name.isNotBlank() && pw.isNotBlank()) { Text(L("Sign in"), color = Color.White) } },
         dismissButton = { TextButton(done) { Text(L("Cancel"), color = Color.White) } })
 }

@@ -43,7 +43,7 @@ import org.json.JSONObject
 
 private val Line = Color(0xFF232323)
 private val Dim = Color(0xFF9A9A9E)
-private val Bad = Color(0xFFFFB4B4)
+private val Bad = Color.White
 
 private data class CxRow(val id: String, val title: String, val at: Long, val state: String, val where: String, val plus: Int, val minus: Int, val fresh: Boolean)
 private data class CxPlace(val id: String, val name: String, val branch: String, val pin: Boolean)
@@ -75,7 +75,7 @@ private fun Frame(accId: String, title: String, path: String, wrong: String, aga
         Knob(Icons.Outlined.Refresh, L("Refresh"), again)
         Knob(Icons.Outlined.Language, L("Open page")) { site() }
     }
-    if (wrong.isNotBlank()) Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFF1A0D0D)).padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    if (wrong.isNotBlank()) Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp).clip(RoundedCornerShape(16.dp)).background(Color.Black).padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(wrong, Modifier.weight(1f), color = Bad, fontSize = 13.5.sp, maxLines = 5, overflow = TextOverflow.Ellipsis)
         if (wrong == app.human) TextButton({ site() }) { Text(L("Open the check"), color = Color.White) } else TextButton(again) { Text(L("Try again"), color = Color.White) }
     }

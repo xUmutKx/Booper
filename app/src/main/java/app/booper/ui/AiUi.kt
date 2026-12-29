@@ -142,7 +142,7 @@ import kotlinx.coroutines.withContext
 private val Card = Color.Black
 private val Line = Color(0xFF232323)
 private val Dim = Color(0xFF9A9A9E)
-private val Bad = Color(0xFFFFB4B4)
+private val Bad = Color.White
 
 /** The three assistants that have a screen of their own with an account. */
 val aiSites = listOf(Network.CLAUDE_WEB, Network.CHATGPT_WEB, Network.GEMINI_WEB)
@@ -228,7 +228,7 @@ private fun Round(icon: ImageVector, name: String, on: Boolean = false, onClick:
 @Composable private fun Head(t: String) = Text(t, Modifier.padding(start = 14.dp, top = 16.dp, bottom = 4.dp), color = Dim, fontSize = 13.5.sp)
 
 @Composable
-private fun Trouble(t: String, retry: () -> Unit, human: Boolean = false, web: () -> Unit) = Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFF1A0D0D)).padding(start = 14.dp, top = 6.dp, bottom = 6.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun Trouble(t: String, retry: () -> Unit, human: Boolean = false, web: () -> Unit) = Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp).clip(RoundedCornerShape(16.dp)).background(Color.Black).padding(start = 14.dp, top = 6.dp, bottom = 6.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
     Text(t, Modifier.weight(1f), color = Bad, fontSize = 13.5.sp, maxLines = 5, overflow = TextOverflow.Ellipsis)
     if (human) Text(L("Open the check"), Modifier.padding(6.dp).clip(CircleShape).background(Color.White).clickable(onClick = web).padding(horizontal = 14.dp, vertical = 9.dp), color = Color.Black, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
     else { TextButton(retry) { Text(L("Try again"), color = Color.White) }; TextButton(web) { Text("Web", color = Color.White) } }
