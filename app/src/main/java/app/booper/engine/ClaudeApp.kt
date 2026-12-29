@@ -448,24 +448,27 @@ class ClaudeApp private constructor(val accId: String) {
     }
 
     /**
-     * Gives a file to a coding session and says how its message names it: straight into the session's own storage, as Claude's
-     * app does it, or, where that is not offered to this account, as an ordinary attachment.
+     * Gives a file to a coding session and says how its message names it: as an ordinary attachment, which lands on the machine
+     * the session runs on. The session's own storage only comes after that: many machines do not have it at hand, and then
+     * Claude is left with nothing but the file's name.
      */
     suspend fun sessionFile(session: String, org: String, f: ClaudeFile): Pair<String, JSONObject> {
         val name = f.name.replace(Regex("[^\\p{L}\\p{N}._ ()-]"), "_").takeLast(120).ifBlank { "file" }
+        val mime = f.mime.substringBefore(';').ifBlank { "application/octet-stream" }
         var why: Throwable? = null
+        // a kind of file that is turned away goes once more as plain bytes
+        for (kind in listOf(mime, "application/octet-stream").distinct()) try {
+            val id = send("/api/$org/upload", name, kind, f.bytes, org).let { it.str("file_uuid").ifBlank { it.str("uuid") } }
+            if (id.isNotEmpty()) return "file_attachments" to JSONObject().put("file_uuid", id).put("file_name", name)
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { why = e; if ((e as? Failed)?.code !in 400..499) break }
         try {
             val g = ask("POST", "/v1/code/sessions/$session/files/uploads", JSONObject(), org)
             val fs = g.str("filesystem_id"); val jwt = g.str("filestore_jwt"); val dir = g.str("upload_dir").trimEnd('/'); val mount = g.str("mount_dir").trimEnd('/')
             if (fs.isNotEmpty() && jwt.isNotEmpty() && dir.startsWith("/") && (mount == "/uploads" || mount.startsWith("/uploads/"))) {
-                val mime = f.mime.substringBefore(';').ifBlank { "application/octet-stream" }
                 send("/v1/filestore/fs/createFile", name, mime, f.bytes, org, JSONObject().put("filesystem_id", fs).put("path", "$dir/$name").put("media_type", mime).toString(), jwt)
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { app.booper.ui.Toast.makeText(Engine.appContext(), L("%s went into the session's storage; Claude may only see its name").format(name), app.booper.ui.Toast.LENGTH_LONG).show() }
                 return "staged_files" to JSONObject().put("file_name", name).put("mount_path", "$mount/$name").put("size_bytes", f.bytes.size)
             }
-        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { why = e }
-        try {
-            val id = send("/api/$org/upload", name, f.mime, f.bytes, org).let { it.str("file_uuid").ifBlank { it.str("uuid") } }
-            if (id.isNotEmpty()) return "file_attachments" to JSONObject().put("file_uuid", id).put("file_name", name)
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) {
             throw Failed((e as? Failed)?.code ?: 0, listOfNotNull(why?.message, e.message).distinct().joinToString(" · "))
         }

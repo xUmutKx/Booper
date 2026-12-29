@@ -999,6 +999,7 @@ private val TR: Map<String, String> = hashMapOf(
     "Putting the parts together…" to "Parçalar birleştiriliyor…",
     "Part %d" to "%d. parça",
     "Tap to join" to "Birleştirmek için dokun",
+    "%s went into the session's storage; Claude may only see its name" to "%s oturumun deposuna gitti; Claude yalnızca adını görebilir",
     "Votes" to "Oylar",
     "Votes are anonymous" to "Oylar gizli",
     "Color by sender" to "Gönderene göre renk",
