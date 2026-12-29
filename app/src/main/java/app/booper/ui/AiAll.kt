@@ -92,7 +92,7 @@ fun AiAllScreen() {
 
     LaunchedEffect(ai.filter { it.loggedIn }.map { it.id }) {
         while (true) {
-            app.booper.engine.Engine.front.first { it > 0 }
+            app.booper.engine.Engine.front.first { it > 0 }; app.booper.engine.Net.until()
             ai.filter { it.loggedIn }.forEach { a ->
                 if (a.network == Network.CLAUDE_WEB) ClaudeApp.of(a.id).let { c -> c.run { c.loadChats(); c.loadSessions() } }
                 else if (PageAi.has(a.network)) PageAi.of(a.id).let { p -> p.run { p.load() } }

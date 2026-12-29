@@ -42,7 +42,7 @@ object MailWatch {
         val now = System.currentTimeMillis()
         synchronized(this) {
             val pause = if (Engine.front.value > 0) 15_000L else every - 15_000
-            if (!enabled || !Rest.may(Rest.MAIL) || (!woken && !Prefs.v.backgroundSync) || now - last in 0 until (if (woken) every / 2 else pause)) return
+            if (!enabled || !Net.on || !Rest.may(Rest.MAIL) || (!woken && !Prefs.v.backgroundSync) || now - last in 0 until (if (woken) every / 2 else pause)) return
             last = now
         }
         val accounts = MailStore.accounts()

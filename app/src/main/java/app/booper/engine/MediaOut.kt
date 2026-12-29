@@ -58,6 +58,8 @@ object MediaOut {
 
     private fun pump() {
         main.removeCallbacks(round)
+        // the connection calls start() when it is back
+        if (!Net.on) return
         val now = System.currentTimeMillis()
         items.filter { !it.busy && it.next <= now }.forEach { i ->
             i.busy = true

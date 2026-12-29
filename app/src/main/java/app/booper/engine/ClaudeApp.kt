@@ -165,6 +165,8 @@ class ClaudeApp private constructor(val accId: String) {
         // a file on its way would be lost with the page
         if (sendingFiles || waits.isNotEmpty() && ++silent < 3) return
         silent = 0
+        // no connection is no fault of the page
+        if (!Net.on) { Net.until(); return }
         val now = android.os.SystemClock.elapsedRealtime()
         // loading it is several MB
         if (renewed > 0 && now - renewed < 60_000) return
@@ -253,7 +255,12 @@ class ClaudeApp private constructor(val accId: String) {
             val w = Wait(CompletableDeferred()) { d ->
                 val e = runCatching { JSONObject(d) }.getOrNull() ?: return@Wait
                 when (e.optString("type")) {
-                    "TranscriptText", "transcript_text" -> { part = e.optString("data").ifEmpty { e.optString("text") }; spoke = true }
+                    "TranscriptText", "transcript_text" -> {
+                        val x = e.optString("data").ifEmpty { e.optString("text") }
+                        // a new sentence begun without the old one being ended: the old one is kept, not written over
+                        if (part.isNotBlank() && x.isNotBlank() && x.length < part.length && firstWord(x) != firstWord(part)) done = (done + " " + part).trim()
+                        part = x; spoke = true
+                    }
                     // words that may still change: the whole sentence so far, or only what came after the settled part
                     "TranscriptInterim", "transcript_interim" -> { val x = e.optString("data").ifEmpty { e.optString("text") }; loose = if (x.startsWith(part)) x.drop(part.length) else x; spoke = true }
                     "TranscriptEndpoint", "transcript_endpoint" -> { done = (done + " " + part.ifEmpty { loose }).trim(); part = "" }
@@ -279,19 +286,13 @@ class ClaudeApp private constructor(val accId: String) {
                 val until = System.currentTimeMillis() + 1_200_000
                 mouth = launch(kotlinx.coroutines.Dispatchers.IO) {
                     val buf = ByteArray(piece); var silent = 0
-                    // two seconds of quiet go along, which end a sentence; longer quiet stays here, and half a second before the next word is sent with it
-                    var quiet = 0; val before = ArrayDeque<String>()
                     while (isActive && !enough && me == round && !w.done.isCompleted && System.currentTimeMillis() < until) {
                         val n = r.read(buf, 0, buf.size)
                         if (n <= 0) break
                         // a real microphone always has some noise; three seconds of nothing at all means that it is blocked
                         if (silent >= 0) { if ((0 until n).any { buf[it].toInt() != 0 }) silent = -1 else if (++silent >= 30) { deaf = true; w.done.complete(0 to ""); break } }
-                        var loud = 0; for (k in 0 until n - 1 step 2) { val v = kotlin.math.abs((buf[k + 1].toInt() shl 8) or (buf[k].toInt() and 255)); if (v > loud) loud = v }
-                        quiet = if (loud > 350) 0 else quiet + 1
-                        val part64 = Base64.encodeToString(buf, 0, n, Base64.NO_WRAP)
-                        if (quiet > 20) { before.addLast(part64); if (before.size > 5) before.removeFirst(); continue }
-                        while (before.isNotEmpty()) { heardNow.send(before.removeFirst()); DataUse.detail("voice", n.toLong()) }
-                        heardNow.send(part64); DataUse.detail("voice", n.toLong())
+                        // all of it goes, quiet too: leaving that out cut low voices and the ends of words
+                        heardNow.send(Base64.encodeToString(buf, 0, n, Base64.NO_WRAP)); DataUse.detail("voice", n.toLong())
                     }
                     heardNow.close()
                 }
@@ -325,6 +326,7 @@ class ClaudeApp private constructor(val accId: String) {
         }
     }
 
+    private fun firstWord(s: String) = s.trim().substringBefore(' ').lowercase().filter { it.isLetterOrDigit() }
     private fun codeHeads(org: String) = JSONObject().put("anthropic-version", "2023-06-01").put("anthropic-beta", "ccr-byoc-2025-07-29").put("anthropic-client-feature", "ccr").put("x-organization-uuid", org)
     /** The bytes of a file Claude handed over. */
     suspend fun file(uuid: String, chat: String = "", of: String = "", body: JSONObject? = null): ByteArray {
@@ -540,6 +542,7 @@ class ClaudeApp private constructor(val accId: String) {
     /** Runs [f] and keeps what went wrong for the screen. */
     fun run(f: suspend () -> Unit): Job = scope.launch {
         busy = true
+        if (!Net.on) problem = L("You're offline")
         try { start(); f(); problem = "" } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { problem = e.message ?: L("Did not work") } finally { busy = false }
     }
 

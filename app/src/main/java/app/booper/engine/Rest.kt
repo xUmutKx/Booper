@@ -36,8 +36,8 @@ object Rest {
     fun off(id: String) = all || Extra.text("bg_$id") == "open"
     fun may(id: String) = !off(id) || awake()
     private fun awake() = Engine.front.value > 0 || SystemClock.uptimeMillis() < awakeUntil || AiQueue.busy || ClaudeApp.sendingFiles
-    /** Returns once [id] may run. */
-    suspend fun until(id: String) { if (!may(id)) Engine.front.first { it > 0 } }
+    /** Returns once [id] may run and there is a connection. */
+    suspend fun until(id: String) { if (!may(id)) Engine.front.first { it > 0 }; Net.until() }
     /** The service is of no use now. */
     fun noService() = all && !awake() && Native.sharing.isEmpty()
 

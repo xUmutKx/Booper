@@ -31,6 +31,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import app.booper.engine.AiDrafts
 import app.booper.engine.Duet
+import app.booper.engine.Net
 import app.booper.engine.isPicture
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -245,7 +246,7 @@ fun ClaudeHome(accId: String) {
         app.run { when (tab) { "chat" -> app.loadChats(); "code" -> app.loadSessions(few); "duet" -> app.loadSpaces(); else -> app.loadProjects() } }
         others.forEach { a -> val o = ClaudeApp.of(a.id); o.run { when (tab) { "chat" -> o.loadChats(); "code" -> o.loadSessions(few) } } }
     }
-    LaunchedEffect(tab) { var n = 0; while (true) { Engine.front.first { it > 0 }; load(n++ % 20 != 0); delay(if (tab == "code") 15_000 else 60_000) } }
+    LaunchedEffect(tab) { var n = 0; while (true) { Engine.front.first { it > 0 }; Net.until(); load(n++ % 20 != 0); delay(if (tab == "code") 15_000 else 60_000) } }
     BackHandler(find != null) { find = null }
     BackHandler(shelf) { shelf = false }
     LaunchedEffect(app.showProjects) { if (!app.showProjects && tab == "projects") tab = "chat" }

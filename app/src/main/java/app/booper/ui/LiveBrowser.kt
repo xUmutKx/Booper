@@ -31,6 +31,8 @@ import androidx.compose.ui.unit.sp
 import app.booper.engine.ClaudeApp
 import app.booper.engine.ClaudeWindow
 import app.booper.engine.Engine
+import app.booper.engine.Native
+import app.booper.engine.Net
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -46,7 +48,7 @@ internal fun LiveBrowsers(app: ClaudeApp, org: String, sessions: List<String>, b
         // a session that has none, or an account that may not look, is not asked again
         val none = HashSet<String>()
         while (key.isNotEmpty()) {
-            if (Engine.front.value > 0) {
+            if (Engine.front.value > 0 && Net.on) {
                 val l = ArrayList<ClaudeWindow>()
                 for (s in key) if (s !in none) try { l += app.windows(s, org) } catch (e: CancellationException) { throw e } catch (e: ClaudeApp.Failed) { if (e.code in 400..499) none += s } catch (e: Throwable) {}
                 found = l
@@ -76,8 +78,9 @@ private fun LiveBrowser(app: ClaudeApp, org: String, w: ClaudeWindow, close: () 
         var misses = 0
         while (true) {
             if (Engine.front.value <= 0) { delay(1000); continue }
+            Net.until()
             try {
-                app.watch(w, org, if (app.booper.engine.Native.freeNet()) 1080 else 720) { jpeg, url ->
+                app.watch(w, org, if (Native.freeNet()) 1080 else 720) { jpeg, url ->
                     val b = withContext(Dispatchers.Default) { BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) }
                     if (b != null) { pic = b; on = true; why = ""; misses = 0 }
                     if (url.isNotBlank()) at = url

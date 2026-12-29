@@ -301,6 +301,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         if (id.isEmpty()) { loading = false; app.run { }; return }
         follow = scope.launch {
             restore()
+            if (!Net.on && items.isEmpty()) problem = L("You're offline")
             var wait = 1500L; var bad = 0L
             while (isActive) {
                 try {
@@ -761,6 +762,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
             } catch (e: CancellationException) { throw e } catch (e: Throwable) { if (app.lasting(e)) throw e }
             // a line that ends at once is not opened again every second; meanwhile the watch above goes on
             brief = if (System.currentTimeMillis() - began < 20_000) minOf(brief + 1, 6) else 0
+            if (!Net.on) { Net.until(); brief = 0 }
             delay(if (brief == 0) 800L else minOf(1_000L shl brief, 60_000L))
         } finally { watch.cancel() }
     }
