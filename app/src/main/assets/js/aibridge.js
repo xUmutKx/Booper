@@ -260,6 +260,37 @@ window.__bai = (function () {
       const kind = /^\/(u\/\d+\/)?gem\//.test(p) ? 'gem' : /notebook/.test(p) ? 'notebook' : 'page'; return { kind, title: t.slice(0, 80), path: p, id: '' };
     }).filter(Boolean);
   };
+  // Codex: its cloud tasks, their answers and changes, and what is left of the limits
+  F.codex = async a => {
+    const j = await api('/wham/tasks/list?limit=30&task_filter=' + (a.old ? 'archived' : 'current') + (a.cursor ? '&cursor=' + encodeURIComponent(a.cursor) : ''));
+    return { cursor: j.cursor || '', rows: (j.items || []).map(t => {
+      const s = t.task_status_display || {}, l = s.latest_turn_status_display || {}, d = l.diff_stats || {};
+      return { id: t.id, title: t.title || '', at: when(t.updated_at || t.created_at), state: String(l.turn_status || s.state || ''), where: String(s.environment_label || ''), plus: d.lines_added || 0, minus: d.lines_removed || 0, fresh: !!t.has_unread_turn };
+    }) };
+  };
+  const said = l => (l || []).filter(i => i && i.type === 'message').map(i => (i.content || []).map(c => typeof c === 'string' ? c : (c && c.text) || '').join('\n')).filter(Boolean).join('\n\n');
+  F.codexTask = async a => {
+    const j = await api('/wham/tasks/' + encodeURIComponent(a.id)); const me = j.current_user_turn || {}, it = j.current_assistant_turn || {}, df = j.current_diff_task_turn || {};
+    const out = [].concat(it.output_items || [], df.output_items || []); let diff = '';
+    for (const o of out) { const d = o && (o.type === 'output_diff' ? o.diff : o.type === 'pr' ? (o.output_diff || {}).diff : ''); if (d) diff = d; }
+    const e = it.error || df.error; const t = j.task || {};
+    return { title: t.title || '', asked: said(me.input_items), answer: said(it.output_items) || said(df.output_items), diff: String(diff).slice(0, 400000), state: String(it.turn_status || df.turn_status || ''), err: e ? String(e.message || e.code || '') : '',
+      pulls: (t.pull_requests || t.external_pull_requests || []).map(p => (p.pull_request || p).url).filter(u => /^https:\/\/github\.com\//.test(u || '')) };
+  };
+  F.codexPlaces = async () => {
+    const j = await api('/wham/environments'); const l = Array.isArray(j) ? j : j.items || j.environments || [];
+    return { rows: l.filter(e => e && e.id).map(e => ({ id: e.id, name: e.label || e.id, pin: !!e.is_pinned, branch: (Object.values(e.repo_map || {})[0] || {}).default_branch || '' })) };
+  };
+  F.codexNew = async a => {
+    const j = await api('/wham/tasks', 'POST', { new_task: { environment_id: a.place, branch: a.branch, run_environment_in_qa_mode: false }, input_items: [{ type: 'message', role: 'user', content: [{ content_type: 'text', text: a.text }] }] });
+    return { id: (j.task || {}).id || j.id || '' };
+  };
+  F.codexUse = async () => {
+    const j = await api('/wham/usage'); const rows = [];
+    const add = (name, r) => ['primary_window', 'secondary_window'].forEach(k => { const w = r && r[k]; if (w) rows.push({ name, percent: Math.round(w.used_percent || 0), secs: w.limit_window_seconds || 0, at: w.reset_at ? w.reset_at * 1000 : w.reset_after_seconds ? Date.now() + w.reset_after_seconds * 1000 : 0 }); });
+    add('', j.rate_limit); (j.additional_rate_limits || []).forEach(x => add(x.limit_name || x.metered_feature || '', x.rate_limit));
+    const c = j.credits || {}; return { plan: j.plan_type || '', rows, credits: c.unlimited ? 'unlimited' : c.has_credits || Number(c.balance) > 0 ? String(c.balance || '') : '' };
+  };
   F.inside = async a => { const j = await api('/gizmos/' + a.id + '/conversations?cursor=0'); return { rows: (j.items || []).map(row) }; };
 
   // a whole conversation

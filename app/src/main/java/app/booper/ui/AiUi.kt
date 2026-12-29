@@ -284,10 +284,9 @@ fun AiHome(accId: String) {
             Spacer(Modifier.weight(1f))
             Round(Icons.Outlined.Search, L("Search"), find != null) { find = if (find == null) "" else null }
             if (acc.network == Network.CHATGPT_WEB) {
-                // Codex and the usage page (with the saved limit resets) are the site's own
-                Round(Icons.Outlined.Code, "Codex") { Engine.openPage(accId, "/codex"); Nav.push(Screen.Web(accId, "Codex")) }
+                Round(Icons.Outlined.Code, "Codex") { Nav.push(Screen.Codex(accId)) }
                 Round(Icons.Outlined.SmartToy, "Dot") { Nav.push(Screen.Dot(accId)) }
-                Round(Icons.Outlined.DataUsage, L("Usage")) { Engine.openPage(accId, "/codex/settings/usage"); Nav.push(Screen.Web(accId, L("Usage"))) }
+                Round(Icons.Outlined.DataUsage, L("Usage")) { Nav.push(Screen.CodexUse(accId)) }
             }
             Round(Icons.Outlined.Forum, L("All AI chats")) { Nav.push(Screen.AiAll) }
         }

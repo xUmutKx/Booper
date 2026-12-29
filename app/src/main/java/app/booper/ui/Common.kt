@@ -95,6 +95,10 @@ sealed class Screen {
     data class PostPage(val src: String, val id: String) : Screen()
     /** ChatGPT's dot, the agent that works on its own, on its page for computers. */
     data class Dot(val accId: String) : Screen()
+    /** Codex' tasks in the cloud, one of them, and what is left of the account's limits. */
+    data class Codex(val accId: String) : Screen()
+    data class CodexTask(val accId: String, val id: String, val title: String) : Screen()
+    data class CodexUse(val accId: String) : Screen()
     /** What was kept on this phone from Social; [src] "" is all of it. */
     data class Shelf(val src: String, val saved: Boolean) : Screen()
     data class Login(val accId: String, val fresh: Boolean = false) : Screen()

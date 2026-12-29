@@ -214,7 +214,7 @@ private fun StateDot(state: String, unread: Boolean) = when {
     else -> Unit
 }
 
-private fun whenResets(t: Long) = if (t <= 0) "" else L("Resets") + " " + java.text.SimpleDateFormat(if (t - System.currentTimeMillis() < 20 * 3600_000L) "HH:mm" else "EEE HH:mm", java.util.Locale.getDefault()).format(java.util.Date(t))
+internal fun whenResets(t: Long) = if (t <= 0) "" else L("Resets") + " " + java.text.SimpleDateFormat(if (t - System.currentTimeMillis() < 20 * 3600_000L) "HH:mm" else "EEE HH:mm", java.util.Locale.getDefault()).format(java.util.Date(t))
 private fun short(n: Long) = if (n >= 1_000_000) "%.1fM".format(n / 1e6) else if (n >= 1000) "%.1fk".format(n / 1e3) else "$n"
 
 private var tabAfterSwitch = ""
@@ -383,7 +383,7 @@ private fun RowMenu(app: ClaudeApp, r: ClaudeRow, start: String = "", done: () -
 }
 
 @Composable
-private fun Meter(name: String, percent: Int, sub: String, hot: Boolean) = Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp).clip(RoundedCornerShape(18.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(18.dp)).padding(16.dp)) {
+internal fun Meter(name: String, percent: Int, sub: String, hot: Boolean) = Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp).clip(RoundedCornerShape(18.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(18.dp)).padding(16.dp)) {
     Row { Text(name, Modifier.weight(1f), fontSize = 16.sp); Text("%$percent", color = Dim, fontSize = 15.sp) }
     Box(Modifier.padding(vertical = 10.dp).fillMaxWidth().height(7.dp).clip(CircleShape).background(Color(0xFF1E1E1E))) { Box(Modifier.fillMaxWidth((percent / 100f).coerceIn(0f, 1f)).fillMaxHeight().clip(CircleShape).background(if (percent >= 95) Minus else if (hot || percent >= 75) Warn else Blue)) }
     if (sub.isNotBlank()) Text(sub, color = Dim, fontSize = 13.sp)
