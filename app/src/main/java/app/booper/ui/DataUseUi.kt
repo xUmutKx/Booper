@@ -37,14 +37,14 @@ import app.booper.engine.DataUse
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-private fun bytes(b: Long) = when { b >= 1_000_000_000L -> "%.1f GB".format(b / 1e9); b >= 10_000_000L -> "%d MB".format(b / 1_000_000L); b >= 100_000L -> "%.1f MB".format(b / 1e6); else -> "%d KB".format(b / 1000) }
+private fun howMuch(b: Long) = when { b >= 1_000_000_000L -> "%.1f GB".format(b / 1e9); b >= 10_000_000L -> "%d MB".format(b / 1_000_000L); b >= 100_000L -> "%.1f MB".format(b / 1e6); else -> "%d KB".format(b / 1000) }
 
 @Composable
 private fun Used(name: String, all: Long, behind: Long, most: Long, mark: @Composable () -> Unit) = Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
     mark(); Spacer(Modifier.width(14.dp))
     Column(Modifier.weight(1f)) {
-        Row { Text(name, Modifier.weight(1f), fontSize = 16.sp); Text(bytes(all), fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
-        Text(L("In the background") + ": " + bytes(behind), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row { Text(name, Modifier.weight(1f), fontSize = 16.sp); Text(howMuch(all), fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
+        Text(L("In the background") + ": " + howMuch(behind), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Box(Modifier.padding(top = 5.dp).fillMaxWidth().height(4.dp).clip(CircleShape).background(Color(0xFF26272B))) {
             Box(Modifier.fillMaxWidth(if (most > 0) (all.toFloat() / most).coerceIn(0f, 1f) else 0f).height(4.dp).background(MaterialTheme.colorScheme.primary))
         }

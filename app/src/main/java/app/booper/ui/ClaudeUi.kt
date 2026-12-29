@@ -241,7 +241,7 @@ fun ClaudeHome(accId: String) {
         app.run { when (tab) { "chat" -> app.loadChats(); "code" -> app.loadSessions(); "duet" -> app.loadSpaces(); else -> app.loadProjects() } }
         others.forEach { a -> val o = ClaudeApp.of(a.id); o.run { when (tab) { "chat" -> o.loadChats(); "code" -> o.loadSessions() } } }
     }
-    LaunchedEffect(tab) { while (true) { app.booper.engine.Engine.front.first { it > 0 }; load(); delay(if (tab == "code") 8_000 else 25_000) } }
+    LaunchedEffect(tab) { while (true) { Engine.front.first { it > 0 }; load(); delay(if (tab == "code") 8_000 else 25_000) } }
     BackHandler(find != null) { find = null }
     BackHandler(shelf) { shelf = false }
     LaunchedEffect(app.showProjects) { if (!app.showProjects && tab == "projects") tab = "chat" }
@@ -929,7 +929,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
             }
             // the plan's use as a ring: what is used up, or with the switch in the sheet what is left
             run {
-                LaunchedEffect(to.app) { while (true) { app.booper.engine.Engine.front.first { it > 0 }; runCatching { to.app.loadUsage() }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }; delay(120_000) } }
+                LaunchedEffect(to.app) { while (true) { Engine.front.first { it > 0 }; runCatching { to.app.loadUsage() }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }; delay(120_000) } }
                 val used = to.app.limits.firstOrNull()?.percent
                 // how full the conversation itself is, once it is worth knowing, as a thin ring inside
                 UsageRing(used, if (to.room > 0 && to.used * 10 > to.room * 6) (to.used.toFloat() / to.room).coerceAtMost(1f) else 0f) { sheet = "usage" }
