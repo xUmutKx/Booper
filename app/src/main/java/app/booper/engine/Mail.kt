@@ -76,6 +76,20 @@ class ImapSession(private val host: String, private val user: String, private va
         }
     }
 
+    /** Waits on the open inbox until the server itself tells of a mail: true then, false after [ms] without one, null when it cannot do that. */
+    @Synchronized fun idle(ms: Int): Boolean? {
+        select("INBOX")
+        val t = "A${++tag}"; var news = false; val told = Regex("""^\* \d+ EXISTS""", RegexOption.IGNORE_CASE)
+        fun say(s: String) { out!!.write("$s\r\n".toByteArray()); out!!.flush() }
+        say("$t IDLE")
+        while (true) { val l = readLine(); if (l.startsWith("+")) break; if (l.startsWith("$t ")) return null; if (told.containsMatchIn(l)) news = true }
+        if (!news) { sock!!.soTimeout = ms; try { while (!news) { val l = readLine(); if (told.containsMatchIn(l)) news = true; if (l.startsWith("* BYE", true)) throw java.io.IOException("connection closed") } } catch (e: java.net.SocketTimeoutException) { } }
+        sock!!.soTimeout = 30_000
+        say("DONE")
+        while (true) { val l = readLine(); if (l.startsWith("$t ")) break; if (told.containsMatchIn(l)) news = true }
+        return news
+    }
+
     @Synchronized override fun folders(): List<MailFolder> {
         val (ok, res) = cmd("LIST \"\" \"*\""); if (!ok) return emptyList()
         return res.mapNotNull { u ->

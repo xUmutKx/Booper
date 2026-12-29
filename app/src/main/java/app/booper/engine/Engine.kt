@@ -198,7 +198,6 @@ object Engine {
         var bare = false
         var activeChat: String? = null
         var visible = false
-        var lastChats: Map<String, Chat> = emptyMap()
         var mobile = false
         val born = android.os.SystemClock.uptimeMillis()
         /** When something was last asked of it. */
@@ -237,8 +236,16 @@ object Engine {
     /** The chat networks that are pages; an assistant's page is opened when it is asked something. */
     private fun chatPages() = Store.accounts.value.filter { it.enabled && it.network.kind == Kind.WEB && it.network !in helpers }
     private fun openChats() { chatPages().filter { Rest.may(it.network.id) && !sleeps(it.network) }.forEach { ensure(it) }; nap() }
-    /** Chosen by the person, or because the phone is warm: with Booper open its page is not held either, only opened in turns for a look. */
-    fun sleeps(n: Network) = Extra.flag("sleep_" + n.id) || Warm.level(app) > 0
+    /** With Booper open its page is not held either, only opened in turns for a look. Warmth alone is a reason only where [Bell] listens: messages must not come late for it. */
+    fun sleeps(n: Network) = Extra.flag("sleep_" + n.id) || (Warm.level(app) > 0 && Store.accounts.value.filter { it.enabled && it.network == n }.let { l -> l.isNotEmpty() && l.all { Bell.covers(it) } })
+    /** Pages that [Bell] opened stay until then, whoever's turn it is. */
+    private val called = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    /** Something new is there: the page is opened, or let run, to take it in. Any thread. */
+    fun look(accId: String) { main.post {
+        val a = Store.account(accId)?.takeIf { it.enabled && !it.network.native } ?: return@post
+        called[accId] = android.os.SystemClock.uptimeMillis() + 45_000
+        runCatching { ensure(a) }; wakeWeb(45_000)
+    } }
     private var roundAt = 0L
     private var napAt = 0
     private fun nap() {
@@ -258,12 +265,15 @@ object Engine {
     private fun close(s: Session) { sessions.remove(s.account.id); runCatching { cookies(s).flush() }; runCatching { s.web.destroy() } }
     /** May go: nobody looks at it and nothing is under way in it. ChatGPT's would ask again whether a person is there. */
     private fun free(s: Session) = !s.visible && s.web.parent == null && s.activeChat == null && s.account.loggedIn && s.account.network != Network.CHATGPT_WEB && !(s.account.network == Network.CLAUDE_WEB && ClaudeApp.busy())
-    /** Long out of sight: one chat page at a time is opened, looked at and closed again. */
+    /** Long out of sight: two chat pages at a time are opened, looked at and closed again. */
     private fun oneByOne() {
         roundAt = android.os.SystemClock.uptimeMillis()
-        val l = chatPages().filter { inBack(it.network) != "open" }; val next = if (l.isEmpty()) null else l[turn++ % l.size]
-        sessions.values.filter { it.account.id != next?.id && it.account.network !in helpers && inBack(it.account.network) != "keep" && free(it) }.forEach { close(it) }
-        next?.let { ensure(it) }
+        val now = roundAt
+        // two at a time, and none that is listened to anyway: so nobody waits long for a turn
+        val l = chatPages().filter { inBack(it.network) != "open" && !Bell.covers(it) }
+        val next = (0 until minOf(2, l.size)).map { l[(turn + it) % l.size] }; turn += 2
+        sessions.values.filter { (called[it.account.id] ?: 0L) < now && next.none { n -> n.id == it.account.id } && it.account.network !in helpers && inBack(it.account.network) != "keep" && free(it) }.forEach { close(it) }
+        next.forEach { ensure(it) }
     }
     /** An assistant's page that was not asked anything for a while is closed. */
     private val tidy = object : Runnable { override fun run() {
@@ -317,7 +327,7 @@ object Engine {
     fun startAll() {
         Outbox.start(); MediaOut.start(); ClaudeWatch.start()
         main.post { begun = true; openChats(); Store.accounts.value.filter { it.enabled && it.network in helpers && !it.loggedIn && Rest.may(it.network.id) }.forEach { ensure(it) }; main.removeCallbacks(tidy); main.postDelayed(tidy, 60_000) }
-        Native.connectAll()
+        Native.connectAll(); Bell.start()
     }
     /** Web pages that are not on screen are loaded again, e.g. after the connection came back. */
     fun reloadHidden() = main.post { wakeWeb(45_000); sessions.values.filter { it.web.parent == null && it.account.network != Network.CHATGPT_WEB && !(it.account.network == Network.CLAUDE_WEB && ClaudeApp.sendingFiles) }.forEach { runCatching { it.web.reload() } } }
@@ -698,6 +708,8 @@ object Engine {
 
     private val offCount = HashMap<String, Int>()
     fun gaveUp(id: String) = (offCount[id] ?: 0) >= 8
+    /** The chats as the pages last showed them, by account; outlives the page. */
+    private val known = java.util.concurrent.ConcurrentHashMap<String, Map<String, Chat>>()
     private fun handle(accId: String, type: String, json: String) {
         val acc = Store.account(accId)?.takeIf { !it.network.native } ?: return
         when (type) {
@@ -714,6 +726,7 @@ object Engine {
                 o.optString("self").takeIf { it.any(Char::isLetterOrDigit) && it != acc.name && li && !acc.custom }?.let { Store.updateAccount(Store.account(accId)!!.copy(name = it)) }
             }
             "claude" -> ClaudeApp.hear(json)
+            "bell" -> JSONObject(json).let { Bell.learn(accId, it.optString("key"), it.optString("me")) }
             "ai" -> PageAi.hear(json)
             "ttSent" -> TikTokSend.hear(json)
             "diag" -> android.util.Log.d("Booper", "adapter diag $accId: ${json.take(400)}")
@@ -734,9 +747,11 @@ object Engine {
                     Chat(accId, o.getString("id"), o.optString("title"), o.optString("preview"), o.optString("time"), o.optInt("unread"),
                         o.optString("avatar").ifBlank { null }, o.optBoolean("muted"), o.optBoolean("group"), o.optLong("ts").takeIf { it > 0 } ?: (now - i))
                 }.distinctBy { it.id }
-                val s = sessions[accId]
-                val prev = s?.lastChats ?: emptyMap()
-                s?.lastChats = list.associateBy { it.id }
+                // also what the page before this one said: what came while none was open would never be told of otherwise.
+                // Nothing is dropped from it, a list that is still filling up must not ring for what was there all along
+                // after a fresh start the kept list stands in for it, if something is known to have come
+                val prev = known[accId] ?: if ((called[accId] ?: 0L) > android.os.SystemClock.uptimeMillis()) Store.chats.value[accId].orEmpty().associateBy { it.id } else emptyMap()
+                known[accId] = prev + list.associateBy { it.id }
                 if (prev.isNotEmpty()) Notifier.diff(acc, prev, list)
                 // web lists are virtualised: keep chats that scrolled out of the DOM
                 val ids = list.map { it.id }.toHashSet()

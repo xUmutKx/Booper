@@ -77,7 +77,7 @@
       if (tried.has(t) || t === mx.bad) continue; tried.add(t);
       let use = t;
       for (let step = 0; step < 2; step++) {
-        try { const w = await call('account/whoami', { token: use }); mx.token = use; mx.me = w.user_id; return; } catch (e) {}
+        try { const w = await call('account/whoami', { token: use }); mx.token = use; mx.me = w.user_id; B.post('bell', { key: use, me: mx.me }); return; } catch (e) {}
         if (step) break;
         try {
           const r = await fetch(HOST + '/_matrix/client/v3/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type: 'com.reddit.token', token: t, initial_device_display_name: 'Reddit Web Client' }) });

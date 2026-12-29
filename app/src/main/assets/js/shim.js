@@ -69,6 +69,15 @@
   // What the page's own client receives is a better source than its markup: the adapters of these networks
   // read the answers and live messages as they come in, and learn the sign-in the page uses for its chat server.
   const net = window.__BOOPER_NET;
+  if (net === 'twitter') try {
+    // the key the page asks its own server with, so that Booper can ask for the unread number without the page
+    let told = '';
+    const key = (u, v) => { const k = /^Bearer (.+)/i.exec(v || ''); if (k && k[1] !== told && /\/i\/api\/|api\.x\.com/.test(u) && /(?:^|; )ct0=/.test(document.cookie)) { told = k[1]; BooperNative.post('bell', JSON.stringify({ key: told, me: '' })); } };
+    const f = window.fetch, X = XMLHttpRequest.prototype, o = X.open, h = X.setRequestHeader;
+    window.fetch = function (a, b) { try { key(String((a && a.url) || a), new Headers((b && b.headers) || (a && a.headers) || {}).get('authorization')); } catch (e) {} return f.apply(this, arguments); };
+    X.open = function (m, u) { this.__bu = String(u); return o.apply(this, arguments); };
+    X.setRequestHeader = function (k, v) { try { if (/^authorization$/i.test(k)) key(this.__bu || '', v); } catch (e) {} return h.apply(this, arguments); };
+  } catch (e) {}
   if (net !== 'tiktok' && net !== 'reddit' && net !== 'claudeweb') return;
   const tap = window.__booperTap = { q: [], on: null, token: '' };
   const give = (url, data) => { try { if (tap.on) tap.on(url, data); else { tap.q.push([url, data]); if (tap.q.length > 60) tap.q.shift(); } } catch (e) {} };

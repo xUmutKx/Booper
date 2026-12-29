@@ -18,8 +18,7 @@ import kotlinx.coroutines.launch
 object MailWatch {
     /** Minutes between two looks; 0: every one while the chats are connected. */
     var minutes: Int get() = sp().getInt("mailEvery", 0); set(v) { sp().edit().putInt("mailEvery", v).apply() }
-    private val warm get() = Warm.level(Engine.appContext()) > 0
-    private val every get() = if (minutes > 0) minutes * 60_000L else if (warm) 5 * 60_000L else 60_000L
+    private val every get() = if (minutes > 0) minutes * 60_000L else 60_000L
     private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var loop: Job? = null
     @Volatile private var last = 0L
@@ -32,7 +31,7 @@ object MailWatch {
             while (isActive) {
                 Rest.until(Rest.MAIL)
                 look()
-                if (Engine.front.value > 0) delay(if (warm) 60_000 else 20_000) else withTimeoutOrNull(every) { Engine.front.first { it > 0 } }
+                if (Engine.front.value > 0) delay(20_000) else withTimeoutOrNull(every) { Engine.front.first { it > 0 } }
             }
         }
         else io.launch { look() }
@@ -47,6 +46,7 @@ object MailWatch {
             last = now
         }
         val accounts = MailStore.accounts()
+        listen(accounts)
         // side by side, each for a while at most: one server that does not answer holds up nobody else's mail
         kotlinx.coroutines.coroutineScope { accounts.forEach { a -> launch(Dispatchers.IO) { runCatching { withTimeoutOrNull(45_000) { if (a.page >= 0) gmail(a.page, a.user) else imap(a) } } } } }
         if (accounts.isEmpty()) runCatching { gmail(0, "") }
@@ -58,10 +58,39 @@ object MailWatch {
     private fun mark(who: String, v: Long) = sp().edit().putString("mailMark_$who", "$v").apply()
 
     private val imapAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
-    private fun imap(a: MailStore.Account) {
+    /** Mail servers that say by themselves when a mail comes: one quiet line each instead of a sign-in every few minutes. */
+    private val lines = java.util.concurrent.ConcurrentHashMap<String, Job>()
+    private val open = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+    /** Servers that cannot do it: asked now and then as before. */
+    private val mute: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    /** Not where a pause of the person's own choice is set: that one is kept to. */
+    private fun listening() = enabled && minutes == 0 && (Prefs.v.backgroundSync || Engine.front.value > 0) && Rest.may(Rest.MAIL)
+    @Synchronized private fun listen(accounts: List<MailStore.Account>) {
+        if (!listening()) return
+        accounts.filter { it.page < 0 && it.pass.isNotBlank() && it.imap !in mute }.forEach { a -> val k = a.user + a.imap + a.pass.hashCode(); if (lines[k]?.isActive != true) lines[k] = io.launch { wait(a) } }
+    }
+    private suspend fun wait(a: MailStore.Account) {
+        var pause = 30_000L
+        while (listening() && MailStore.account(a.user) == a) {
+            val s = ImapSession(a.imap, a.user, a.pass)
+            try {
+                s.connect(); runCatching { imap(a, true) }
+                while (listening() && MailStore.account(a.user) == a) {
+                    open[a.user] = true
+                    // short enough that the network on the way does not forget the line
+                    val news = s.idle(9 * 60_000) ?: return mute.add(a.imap).let { }
+                    pause = 30_000L
+                    if (news) imap(a, true)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { if (e.message.orEmpty().startsWith("Login failed")) pause = 30 * 60_000L }
+            finally { open.remove(a.user); s.close() }
+            delay(pause); pause = (pause * 2).coerceAtMost(30 * 60_000L)
+        }
+    }
+    private fun imap(a: MailStore.Account, told: Boolean = false) {
         // a sign-in each time: mail servers do not like that every few seconds
         val now = System.currentTimeMillis()
-        if (now - (imapAt[a.user] ?: 0L) < if (Engine.front.value > 0) 25_000 else 150_000) return
+        if (!told && now - (imapAt[a.user] ?: 0L) < if (open[a.user] == true) 10 * 60_000 else if (Engine.front.value > 0) 25_000 else 150_000) return
         imapAt[a.user] = now
         // its own connection: the open mail screen keeps using the shared one
         val s = ImapSession(a.imap, a.user, a.pass)
