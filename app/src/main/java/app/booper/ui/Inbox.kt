@@ -832,12 +832,13 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
                 Row(verticalAlignment = Alignment.Top) {
                     val hidden = m.obscure || s.obscureAll
                     // merged chats: the row shows the newest message of all of them, the same one the chat ends with
-                    val allMsgs by Store.messages.collectAsState()
+                    val said = messagesOf(remember(c, m.link) { (listOf(c.key) + Store.linked(c.key)).distinct() })
+                    val newest = remember(said) { said.asSequence().flatten().maxByOrNull { it.ts } }
                     // a reaction newer than the last message is what the row tells about
                     val note = (listOf(c.key) + Store.linked(c.key)).distinct().mapNotNull { Store.reactions[it] }.maxByOrNull { it.ts }
                     val ai = if (c.id.startsWith("/c")) ClaudeLast.of(c.accountId, c.id) else null
-                    val pv = ai ?: remember(allMsgs, c.key, c.preview, note) {
-                        val last = (listOf(c.key) + Store.linked(c.key)).distinct().flatMap { allMsgs[it].orEmpty() }.maxByOrNull { it.ts }
+                    val pv = ai ?: remember(newest, c.key, c.preview, note) {
+                        val last = newest
                         if (note != null && note.ts > (last?.ts ?: 0L)) note.text else if (last == null || last.ts <= 0) c.preview else {
                             val body = if (last.viewOnce) L("View-once message") else last.text.ifBlank { last.media.firstOrNull()?.let { md -> when (md.type) { "video" -> L("Video"); "audio" -> L("Voice message"); "sticker" -> L("Sticker"); "file" -> md.dur.substringBefore('|'); else -> L("Photo") } }.orEmpty() }
                             if (body.isBlank()) c.preview else if (last.out) L("You") + ": " + body else if (c.group && last.sender.isNotBlank()) last.sender + ": " + body else body
@@ -847,7 +848,7 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
                     val mm = if (s.senderDots && !m.locked && !reacted) senderRe.find(app.booper.engine.Contacts.preview(pv))?.takeUnless { app.booper.engine.Contacts.isLid(it.groupValues[1]) } else null
                     val shownPreview = app.booper.engine.Contacts.preview(pv).let { p -> senderRe.find(p)?.takeIf { app.booper.engine.Contacts.isLid(it.groupValues[1]) }?.groupValues?.get(2) ?: p }
                     // my own last message tells how far it came without opening the chat
-                    val mine = remember(allMsgs, c.key) { (listOf(c.key) + Store.linked(c.key)).distinct().flatMap { allMsgs[it].orEmpty() }.maxByOrNull { it.ts } }
+                    val mine = newest
                     if (ai == null && draft == null && !reacted && !m.locked && mine != null && mine.out && !mine.deleted && mine.ts > 0 && !mine.text.startsWith("\u26A0") && !c.id.endsWith("@newsletter")
                         && acc?.network?.kind == app.booper.data.Kind.NATIVE && !app.booper.engine.Native.typingNow.containsKey(c.key))
                         Box(Modifier.padding(top = 4.dp, end = 6.dp)) { Ticks(mine.seen || mine.delivered, if (mine.seen) MaterialTheme.colorScheme.onSurface else Color(0xFF6B6B70)) }
@@ -856,8 +857,7 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
                         val typing = app.booper.engine.Native.typingNow.containsKey(c.key)
                         // the same newest message the row's text comes from (merged chats included); a caption does not hide the picture
                         // a reaction shows the picture or video it is about
-                        val about = if (typing || hidden || m.locked) null else (listOf(c.key) + Store.linked(c.key)).distinct().flatMap { allMsgs[it].orEmpty() }
-                            .let { l -> if (reacted) l.firstOrNull { it.id == note?.msgId } else l.maxByOrNull { it.ts } }?.takeIf { !it.viewOnce && !it.deleted }
+                        val about = if (typing || hidden || m.locked) null else (if (reacted) said.firstNotNullOfOrNull { l -> l.firstOrNull { it.id == note?.msgId } } else newest)?.takeIf { !it.viewOnce && !it.deleted }
                         val md = about?.media?.firstOrNull { it.type == "image" || it.type == "sticker" || it.type == "video" }
                         val pic = md?.src?.substringBefore("#v=")
                         val thumb = if (pic != null && mv >= 0) Engine.mediaFile(pic) ?: pic.takeIf { it.startsWith("http") } else null
@@ -869,7 +869,7 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
                             m.locked, if (s.compact) 1 else 2, MaterialTheme.colorScheme.onSurface.copy(alpha = if (unread) 1f else 0.82f), thumb = thumb, video = md?.type == "video", after = reacted)
                     }
                     // someone called me by name in a group, and it is not read yet
-                    if (c.group && c.unread > 0 && !m.locked && remember(allMsgs[c.key], c.unread) { waitingMentions(allMsgs[c.key].orEmpty(), c.unread).isNotEmpty() })
+                    if (c.group && c.unread > 0 && !m.locked && remember(said, c.unread) { waitingMentions(said[0], c.unread).isNotEmpty() })
                         Box(Modifier.padding(start = 8.dp, top = 2.dp).size(20.dp).clip(CircleShape).border(1.dp, MaterialTheme.colorScheme.onSurface, CircleShape), contentAlignment = Alignment.Center) {
                             Icon(Icons.Outlined.AlternateEmail, L("You were mentioned"), Modifier.size(13.dp), tint = MaterialTheme.colorScheme.onSurface)
                         }

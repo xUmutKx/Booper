@@ -138,12 +138,23 @@ object Engine {
     fun stickerDir() = File(app.filesDir, "stickers").apply { mkdirs() }
     /** Local avatar override chosen by the user (chat info › camera badge). */
     fun avatarOverride(key: String): String? {
-        val k = photoKey(key); val h = hash(k)
-        return if (File(avatarDir(), h).exists()) "av:$h" else null
+        val there = faces(); if (there.isEmpty()) return null
+        val h = named(photoKey(key)); return if (h in there) "av:$h" else null
     }
+    @Volatile private var faceSet: Set<String> = emptySet()
+    @Volatile private var faceTurn = -1
+    @Volatile private var faceAt = 0L
+    /** The names of the kept photos, read once until a picture changes: every row of a list asks for its own. */
+    private fun faces(): Set<String> {
+        val v = mediaVersion.value; val now = android.os.SystemClock.uptimeMillis()
+        if (v != faceTurn || now - faceAt > 60_000) { faceSet = avatarDir().list().orEmpty().toHashSet(); faceTurn = v; faceAt = now }
+        return faceSet
+    }
+    private val names = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private fun named(key: String): String { if (names.size > 5000) names.clear(); return names.getOrPut(key) { hash(key) } }
     /** A merged person keeps the photos under one of the ids, whichever chat is on top. */
     private fun photoKey(key: String): String =
-        if (key.startsWith("acc|") || File(avatarDir(), hash(key)).exists()) key else Store.linked(key).firstOrNull { File(avatarDir(), hash(it)).exists() } ?: key
+        faces().let { there -> if (key.startsWith("acc|") || named(key) in there) key else Store.linked(key).firstOrNull { named(it) in there } ?: key }
     fun setAvatarOverride(key: String, bytes: ByteArray?) {
         val f = File(avatarDir(), hash(photoKey(key))); if (bytes == null) f.delete() else f.writeBytes(bytes); mediaVersion.value++; Notifier.publishShare()
     }
@@ -814,7 +825,12 @@ object Engine {
                 val old = Store.chats.value[accId].orEmpty().filter { it.id !in ids && it.title !in names }
                 // the page sometimes has no picture for a moment, or the same one behind a new signed address
                 val had = Store.chats.value[accId].orEmpty().associateBy({ it.id }, { it.avatar })
-                Store.setChats(accId, (list.map { c -> val o = had[c.id]; if (o != null && (c.avatar == null || (c.avatar != o && sameFile(c.avatar, o)))) c.copy(avatar = o) else c } + old).take(400))
+                val fresh = (list.map { c -> val o = had[c.id]; if (o != null && (c.avatar == null || (c.avatar != o && sameFile(c.avatar, o)))) c.copy(avatar = o) else c } + old).take(400)
+                // where the page tells no time the order is counted from now on: that alone is no change
+                val timed = (0 until a.length()).map { a.getJSONObject(it) }.filter { it.optLong("ts") > 0 }.map { it.getString("id") }.toHashSet()
+                val before = Store.chats.value[accId].orEmpty()
+                val still = fresh.size == before.size && fresh.indices.all { fresh[it].id == before[it].id }
+                Store.setChats(accId, if (still) fresh.mapIndexed { i, c -> if (c.id in timed) c else c.copy(order = before[i].order) } else fresh)
             }
             "messages" -> {
                 val o = JSONObject(json)

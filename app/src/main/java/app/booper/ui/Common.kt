@@ -1,5 +1,7 @@
 package app.booper.ui
 
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.input.pointer.pointerInput
@@ -167,6 +169,13 @@ sealed class Screen {
 }
 
 fun Long.color() = Color(this.toInt())
+
+/** The messages of these chats, one list for each key. What comes in elsewhere does not make the caller work again. */
+@Composable
+internal fun messagesOf(keys: List<String>): List<List<app.booper.data.Message>> = androidx.compose.runtime.key(keys) {
+    remember { Store.messages.map { all -> keys.map { all[it].orEmpty() } }.distinctUntilChanged() }
+        .collectAsState(remember { Store.messages.value.let { all -> keys.map { all[it].orEmpty() } } }).value
+}
 
 /** Display name: local nickname wins over the network title. */
 fun Chat.name(): String = Store.meta(key).nick.ifBlank { app.booper.engine.Contacts.clean(title) }

@@ -145,7 +145,8 @@ fun GroupDefault(size: Dp) {
 /** A group without a photo, the same in the list, on top of the chat and on its info page: its members' letters. */
 @Composable
 fun GroupHead(key: String, size: Dp) {
-    val senders = app.booper.data.Store.messages.value[key].orEmpty().asReversed().map { it.sender }.filter { it.isNotBlank() && !app.booper.engine.Contacts.isLid(it) }
+    val said = app.booper.data.Store.messages.value[key].orEmpty()
+    val senders = androidx.compose.runtime.remember(said) { said.asReversed().map { it.sender }.filter { it.isNotBlank() && !app.booper.engine.Contacts.isLid(it) } }
     if (senders.distinct().size > 1) GroupCollage(senders, size) else GroupDefault(size)
 }
 
