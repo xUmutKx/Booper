@@ -567,7 +567,7 @@ class ClaudeApp private constructor(val accId: String) {
             }
         } catch (e: Failed) { err = e }
         if (out.isEmpty()) err?.let { throw it }
-        chats = out.distinctBy { it.id }.sortedByDescending { it.at }
+        chats = out.distinctBy { it.id }.sortedByDescending { it.at }; shelve("chat", chats)
     }
 
     private fun row(s: JSONObject): ClaudeRow {
@@ -592,7 +592,7 @@ class ClaudeApp private constructor(val accId: String) {
             .partition { s -> s.str("id") in gone || s.str("archived_at").isNotEmpty() || listOf("status", "session_status", "status_bucket").any { s.str(it).equals("archived", true) } }
         val told = all.mapTo(HashSet()) { bare(it.str("id")) }
         fun rest(l: List<ClaudeRow>) = if (part) l.filter { bare(it.id) !in told } else emptyList()
-        sessions = (open.map(::row) + rest(sessions)).sortedByDescending { it.at }
+        sessions = (open.map(::row) + rest(sessions)).sortedByDescending { it.at }; shelve("code", sessions)
         shelved = (put.map(::row) + rest(shelved)).sortedByDescending { it.at }
     }
     private val putAt = ConcurrentHashMap<String, Long>()
@@ -864,7 +864,7 @@ class ClaudeApp private constructor(val accId: String) {
     }
     suspend fun delete(r: ClaudeRow) {
         if (r.kind == "code") ask("DELETE", "/v1/code/sessions/${r.id}") else ask("DELETE", "/api/organizations/${r.org}/chat_conversations/${r.id}", null, r.org)
-        chats = chats.filter { it.id != r.id }; sessions = sessions.filter { it.id != r.id }
+        chats = chats.filter { it.id != r.id }; sessions = sessions.filter { it.id != r.id }; shelve("chat", chats); shelve("code", sessions)
     }
     suspend fun archive(r: ClaudeRow) {
         // the list names a session "cse_…", a screen opened from elsewhere may name it "session_…"
@@ -892,6 +892,22 @@ class ClaudeApp private constructor(val accId: String) {
     /** What is written into an archived session brings it back first. */
     suspend fun wakeSession(r: ClaudeRow): Boolean = runCatching { unarchive(r) }.isSuccess
     private val talks = ConcurrentHashMap<String, ClaudeTalk>()
+
+    // ---------- the lists as they were the last time: shown at once, and asked for anew behind them
+    private val written = ConcurrentHashMap<String, Int>()
+    private fun shelve(what: String, l: List<ClaudeRow>) {
+        val few = l.take(120); if (written.put(what, few.hashCode()) == few.hashCode()) return
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { TalkShelf.keep(accId, "list|$what", JSONArray(few.map { r -> JSONObject().put("id", r.id).put("kind", r.kind).put("title", r.title).put("sub", r.sub).put("at", r.at)
+            .put("unread", r.unread).put("model", r.model).put("org", r.org).put("star", r.star).put("repo", r.repo) }).toString()) } }
+    }
+    private fun shelfOf(what: String): List<ClaudeRow> = runCatching { JSONArray(TalkShelf.read(accId, "list|$what").ifEmpty { "[]" }).objects().map { o ->
+        // whether one is at work now is not known yet
+        ClaudeRow(o.str("id"), o.str("kind"), o.str("title"), o.str("sub"), o.optLong("at"), "", o.optBoolean("unread"), o.str("model"), o.str("org"), o.optBoolean("star"), o.str("repo")) } }.getOrDefault(emptyList())
+    init { scope.launch {
+        val (c, s) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { shelfOf("chat") to shelfOf("code") }
+        if (chats.isEmpty()) chats = c
+        if (sessions.isEmpty()) sessions = s
+    } }
     /** New ones by their screen: looking at a picture in between must not lose them. */
     private val begun = LinkedHashMap<Long, ClaudeTalk>()
     /** The same conversation again while its answer is still being written. */

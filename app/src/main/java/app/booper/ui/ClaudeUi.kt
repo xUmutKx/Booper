@@ -295,7 +295,7 @@ fun ClaudeHome(accId: String) {
                 items(app.projects, key = { it.id }) { p -> ProjectLine(p) { app.opened = p } }
                 return@LazyColumn
             }
-            if (rows.isEmpty()) item { Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) { if (app.busy) WaitRing(Modifier.size(26.dp), color = Clay, strokeWidth = 2.dp) else if (app.problem.isBlank()) Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            if (rows.isEmpty()) item { Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) { if (app.busy) BusyMark(Clay, Modifier.size(26.dp)) else if (app.problem.isBlank()) Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(if (tab == "duet") L("Claude did not list a Duet conversation") else L("Nothing here yet"), color = Dim)
                 if (tab == "duet") TextButton({ load() }) { Text(L("Try again"), color = Color.White) }
             } } }
@@ -447,7 +447,7 @@ private fun ResetRow(app: ClaudeApp) {
         "yes" -> MenuRow(Icons.Outlined.Refresh, L("Reset the limit"), L("A saved reset is waiting; it can be used once")) { sure = true }
         // the search for one says nothing: only what it finds counts
         "using" -> Row(Modifier.padding(horizontal = 24.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            WaitRing(Modifier.size(16.dp), color = Clay, strokeWidth = 2.dp); Spacer(Modifier.width(12.dp))
+            BusyMark(Clay, Modifier.size(16.dp)); Spacer(Modifier.width(12.dp))
             Text(L("Resetting…"), color = Dim, fontSize = 13.sp)
         }
     }
@@ -573,7 +573,7 @@ internal fun FileThumb(f: ClaudeFile, size: Int, remove: (() -> Unit)? = null, a
         if (progress != null) {
             Box(Modifier.size(size.dp).clip(RoundedCornerShape(14.dp)).background(Color.Black.copy(alpha = 0.35f * (1f - progress.coerceIn(0f, 1f)))))
             if (progress > 0f) WaitRing({ progress }, Modifier.align(Alignment.TopEnd).size(28.dp), color = Color.White, strokeWidth = 2.5.dp, trackColor = Color(0xFF3A3A3C))
-            else WaitRing(Modifier.align(Alignment.TopEnd).size(28.dp), color = Color.White, strokeWidth = 2.5.dp, trackColor = Color(0xFF3A3A3C))
+            else BusyMark(Color.White, Modifier.align(Alignment.TopEnd).size(28.dp))
         }
         if (remove != null) Box(Modifier.align(Alignment.TopEnd).padding(3.dp).size(22.dp).clip(CircleShape).background(Color(0xCC000000)).clickable(onClick = remove), contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Close, L("Remove"), Modifier.size(14.dp), tint = Color.White) }
     }
@@ -655,7 +655,7 @@ private fun SentPicture(x: ClaudeItem.Sent, t: ClaudeTalk) {
         Box(Modifier.fillMaxWidth(if (shape < 0.8f) 0.62f else 1f).aspectRatio(shape.coerceIn(0.45f, 3f)).clip(RoundedCornerShape(16.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(16.dp)).clickable { if (here != null) big = true else if (why.isNotBlank()) again++ }, contentAlignment = Alignment.Center) {
             val f = here
             if (f != null) coil.compose.AsyncImage(f, x.name, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-            else if (why.isBlank()) WaitRing(Modifier.size(26.dp), color = Clay, strokeWidth = 2.dp)
+            else if (why.isBlank()) BusyMark(Clay, Modifier.size(26.dp))
             else Text(why + "\n" + L("Try again"), Modifier.padding(16.dp), color = Dim, fontSize = 13.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         }
         Text(x.name, Modifier.padding(start = 6.dp, top = 3.dp), color = Dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -672,7 +672,7 @@ private fun SentPicture(x: ClaudeItem.Sent, t: ClaudeTalk) {
                 val mine = rememberZoom()
                 var f by remember { mutableStateOf(sentAt(ctx, pics[p], t).takeIf { it.length() > 0 }) }
                 LaunchedEffect(Unit) { if (f == null) f = try { bringSent(ctx, pics[p], t) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { null } }
-                f?.let { ZoomPicture(it, if (p == pager.settledPage) z else mine, pics[p].name) } ?: Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { WaitRing(color = Color.White) }
+                f?.let { ZoomPicture(it, if (p == pager.settledPage) z else mine, pics[p].name) } ?: Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { BusyMark(Color.White, Modifier.size(34.dp)) }
             }
             if (pics.size > 1) Text("${pager.currentPage + 1} / ${pics.size}", Modifier.align(Alignment.BottomCenter).padding(16.dp), color = Color.White, fontSize = 14.sp)
             Box(Modifier.align(Alignment.TopStart).padding(12.dp).size(46.dp).clip(CircleShape).background(Color(0xCC1E1E1E)).clickable { big = false }, contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Close, L("Close"), tint = Color.White) }
@@ -698,7 +698,7 @@ private fun SentCard(x: ClaudeItem.Sent, t: ClaudeTalk) {
     }) {
         if (page != null) androidx.compose.foundation.Image(page, x.name, Modifier.fillMaxWidth().aspectRatio((page.width.toFloat() / page.height).coerceIn(1.2f, 2.4f)).background(Color.White), contentScale = androidx.compose.ui.layout.ContentScale.Crop, alignment = Alignment.TopCenter)
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (busy) WaitRing(Modifier.size(22.dp), color = Clay, strokeWidth = 2.dp) else Icon(Icons.Outlined.Download, null, tint = Color.White)
+            if (busy) BusyMark(Clay, Modifier.size(22.dp)) else Icon(Icons.Outlined.Download, null, tint = Color.White)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) { Text(x.name, color = Color.White, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis); Text(if (busy) L("Downloading…") else L("Tap to download"), color = Dim, fontSize = 12.5.sp) }
         }
@@ -994,7 +994,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
             LazyColumn(Modifier.fillMaxSize().aiAnimation().then(toEnd.still), state = list, reverseLayout = true, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 if (to.working) item(key = "doing") { Doing(to) }
                 // a message taken back returns to the box, with its files
-                if (to.rewinding) item(key = "rewinding") { Row(verticalAlignment = Alignment.CenterVertically) { WaitRing(Modifier.size(14.dp), color = Color.White, strokeWidth = 2.dp); Spacer(Modifier.width(10.dp)); Text(L("Rewinding…"), color = Dim, fontSize = 14.sp) } }
+                if (to.rewinding) item(key = "rewinding") { Row(verticalAlignment = Alignment.CenterVertically) { BusyMark(Color.White, Modifier.size(14.dp)); Spacer(Modifier.width(10.dp)); Text(L("Rewinding…"), color = Dim, fontSize = 14.sp) } }
                 if (to.rewound != null && !to.silent && !to.working) item(key = "rewound") { Row(verticalAlignment = Alignment.CenterVertically) { Text(L("Rewound. The next message replaces what came after."), Modifier.weight(1f), color = Dim, fontSize = 13.sp); TextButton({ to.unwind() }) { Text(L("Undo"), color = Color.White) } } }
                 val taken = { m: ClaudeItem.Said -> text = if (text.isBlank()) m.text else m.text + "\n" + text; files.addAll(m.data); Unit }
                 items(shown.asReversed().filter { (by, x) -> when (x) { is ClaudeItem.Said -> x.waiting || !AiGone.has(by.app.accId + by.id, x.id, x.text); is ClaudeItem.Answer -> !AiGone.has(by.app.accId + by.id, x.id, x.text); else -> true } }, key = { it.first.app.accId + "|" + it.second.id }) { (by, x) ->
@@ -1009,7 +1009,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                 }
                 if (t.older) item(key = "older") { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { TextButton({ t.more() }, enabled = !t.loading) { Text(L("Earlier messages"), color = Dim) } } }
                 if (shown.isEmpty()) item(key = "none") { Box(Modifier.fillMaxWidth().padding(vertical = 60.dp), contentAlignment = Alignment.Center) {
-                    if (t.loading && t.problem.isBlank()) WaitRing(Modifier.size(26.dp), color = Clay, strokeWidth = 2.dp) else Text(if (kind == "code") L("What should Claude build?") else if (fresh) L("What can I help with?") else L("No messages yet"), color = Dim, fontSize = 20.sp) } }
+                    if (t.loading && t.problem.isBlank()) BusyMark(Clay, Modifier.size(26.dp)) else Text(if (kind == "code") L("What should Claude build?") else if (fresh) L("What can I help with?") else L("No messages yet"), color = Dim, fontSize = 20.sp) } }
             }
             if (!toEnd.follow) Box(Modifier.align(Alignment.BottomCenter).padding(8.dp)) { Round(Icons.Outlined.ArrowDownward, L("To the end")) { scope.launch { list.animateScrollToItem(0) } } }
         }
@@ -1037,7 +1037,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                 Icon(icon, null, Modifier.size(22.dp), tint = Color.White); Spacer(Modifier.width(12.dp)); Text(name, Modifier.weight(1f), color = Color.White, fontSize = 14.5.sp); end?.invoke() }
             ClaudeJoin.others(to.app.accId).forEach { a -> Row(Modifier.fillMaxWidth().clickable { goOn(a.id) }.padding(vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
                 AccountFace(a.id, 26); Spacer(Modifier.width(10.dp)); Text(L("Go on with this account"), Modifier.weight(1f), color = Color.White, fontSize = 14.5.sp)
-                if (ClaudeApp.of(a.id).limits.isNotEmpty()) Text(ClaudeJoin.use(a.id), color = Dim, fontSize = 13.sp) } }
+                if (ClaudeApp.of(a.id).limits.isNotEmpty()) Text("${ClaudeJoin.spent(a.id)}%", color = Dim, fontSize = 13.sp) } }
             if (kind != "duet") {
                 val waits = AiQueue.items.firstOrNull { it.acc == to.app.accId && it.talk == to.id && it.reset }
                 // what is in the box, else the message that was turned away, else a word to go on
@@ -1280,7 +1280,7 @@ private fun StepView(s: ClaudeStep, live: Boolean) {
     val more = s.diff.isNotEmpty() || s.input.isNotBlank() || s.output.isNotBlank()
     Column(Modifier.fillMaxWidth().animateContentSize()) {
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).combinedClickable(onLongClick = { all = true; open = true }) { if (more || open) { open = !open; if (!open) all = false } }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.width(26.dp)) { if (!s.done && live) WaitRing(Modifier.size(15.dp), color = Clay, strokeWidth = 1.7.dp) else Icon(if (s.failed) Icons.Outlined.ErrorOutline else stepIcon(s.tool), null, Modifier.size(17.dp), tint = if (s.failed) Minus else Dim) }
+            Box(Modifier.width(26.dp)) { if (!s.done && live) BusyMark(Clay, Modifier.size(15.dp)) else Icon(if (s.failed) Icons.Outlined.ErrorOutline else stepIcon(s.tool), null, Modifier.size(17.dp), tint = if (s.failed) Minus else Dim) }
             Text(s.title.ifBlank { s.tool }, Modifier.weight(1f), color = Color(0xFFD5D5D8), fontSize = 14.sp, maxLines = if (all) Int.MAX_VALUE else if (open) 6 else 1, overflow = TextOverflow.Ellipsis); Spacer(Modifier.width(8.dp)); Counts(s.plus, s.minus)
         }
         if (open) Column(Modifier.padding(start = 26.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1302,7 +1302,7 @@ private fun RunningCard(l: List<app.booper.engine.ClaudeRunning>) {
     val head = listOfNotNull(agents.takeIf { it > 0 }?.let { L("%d agents").format(it) }, (l.size - agents).takeIf { it > 0 }?.let { L("%d tasks").format(it) }).joinToString(" · ")
     Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp).clip(RoundedCornerShape(18.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(18.dp)).clickable { all = !all }.animateContentSize().padding(horizontal = 14.dp, vertical = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            WaitRing(Modifier.size(15.dp), color = Clay, strokeWidth = 2.dp); Spacer(Modifier.width(10.dp))
+            BusyMark(Clay, Modifier.size(15.dp)); Spacer(Modifier.width(10.dp))
             Text(L("Running") + ": " + head, color = Color.White, fontSize = 14.sp)
         }
         if (all) Column(Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState())) {
@@ -1360,7 +1360,7 @@ private fun ItemView(t: ClaudeTalk, x: ClaudeItem, app: ClaudeApp, back: (Claude
                 if (!all && cut) Text(L("Show more"), Modifier.clickable { all = true }.padding(top = 6.dp), color = Dim, fontSize = 14.sp)
             }
             if (x.waiting && !x.failed) Row(verticalAlignment = Alignment.CenterVertically) {
-                WaitRing(Modifier.padding(end = 6.dp).size(11.dp), color = Dim, strokeWidth = 1.5.dp)
+                BusyMark(Dim, Modifier.padding(end = 6.dp).size(11.dp))
                 Text(if (t.uploading == x.id) (L("Uploading files…") + " " + t.uploaded).trim() else if (x.sent) L("Sent, waiting for Claude…") else L("Sending…"), Modifier.padding(top = 3.dp, end = 6.dp), color = Dim, fontSize = 12.sp)
                 if (t.canTakeBack(x)) TextButton({ if (t.takeBack(x)) back(x) }) { Text(L("Cancel"), color = Color.White) }
             }
@@ -1462,9 +1462,9 @@ private fun TalkInfo(app: ClaudeApp, t: ClaudeTalk, row: ClaudeRow, chatKey: Str
 
 /** Claude at work: eight rays that breathe one after the other while the whole star turns. */
 @Composable
-private fun BusyMark(color: Color) {
+internal fun BusyMark(color: Color, modifier: Modifier = Modifier) {
     val ms by ticking()
-    androidx.compose.foundation.Canvas(Modifier.size(20.dp)) {
+    androidx.compose.foundation.Canvas(modifier.size(20.dp)) {
         val turn = ms % 5200f / 5200f * 360f; val wave = ms % 1300f / 1300f
         val r = size.minDimension / 2
         for (i in 0 until 8) {

@@ -36,7 +36,9 @@ internal fun WaitRing(modifier: Modifier = Modifier, color: Color = MaterialThem
         var from = 0L; var past = 0L
         while (true) {
             withFrameNanos { t -> if (from == 0L) from = t; past = (t - from) / 1_000_000; at.floatValue = past % 1400L / 1400f }
-            delay(if (sparing(ctx)) 250L else if (past < 3000) 33L else if (Heat.idle) 250L else 83L)
+            val step = if (sparing(ctx)) 250L else if (past < 3000) 33L else if (Heat.idle) 166L else 83L
+            // in the same moment as every other moving mark
+            delay(step - android.os.SystemClock.uptimeMillis() % step)
         }
     }
     Canvas(modifier.size(40.dp)) {

@@ -622,8 +622,9 @@ internal fun ticking(until: Long = Long.MAX_VALUE): androidx.compose.runtime.Sta
     androidx.compose.runtime.LaunchedEffect(until) {
         val from = System.nanoTime(); var step = 83L; var n = 0
         while (true) {
-            if (n++ % 40 == 0) step = if (sparing(ctx)) 250L else 83L
-            kotlinx.coroutines.delay(step)
+            if (n++ % 10 == 0) step = if (sparing(ctx)) 250L else if (app.booper.engine.Heat.idle) 166L else 83L
+            // all of them in the same moment: three marks on a screen are one drawing then, not three
+            kotlinx.coroutines.delay(step - android.os.SystemClock.uptimeMillis() % step)
             // stands still while Booper is out of sight
             androidx.compose.runtime.withFrameNanos { }
             val now = (System.nanoTime() - from) / 1_000_000
