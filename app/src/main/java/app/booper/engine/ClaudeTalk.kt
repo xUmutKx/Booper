@@ -930,6 +930,8 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
     private fun atWork(list: List<JSONObject>, results: Map<String, JSONObject>, working: Boolean): List<ClaudeRunning> {
         val at = LinkedHashMap<String, ClaudeRunning>()
         val byTask = HashMap<String, String>()
+        // when each was last heard of
+        val heard = HashMap<String, Long>()
         // what a call was said to be for: better to read than the command itself
         val named = HashMap<String, Pair<String, String>>()
         fun step(of: String, doing: String) { if (doing.isNotBlank()) at[of]?.let { at[of] = it.copy(doing = doing, steps = if (it.steps.lastOrNull() == doing) it.steps else (it.steps + doing).takeLast(30)) } }
@@ -939,6 +941,8 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
                 "assistant" -> (p.optJSONObject("message")?.opt("content") as? JSONArray).objects().filter { it.str("type") == "tool_use" }.forEach { x ->
                     val i = x.optJSONObject("input") ?: JSONObject(); val name = x.str("name"); val id = x.str("id")
                     named[id] = i.str("description").ifBlank { plainCommand(i.str("command")) } to i.str("subagent_type")
+                    if (parent.isNotEmpty()) heard[parent] = p.optLong("_at")
+                    if (name in setOf("TaskStop", "KillShell", "KillBash")) i.str("task_id").ifBlank { i.str("shell_id") }.let { t -> at.remove(byTask[t] ?: t) }
                     if (parent.isNotEmpty()) step(parent, claudeStep(id, name.substringAfterLast("__"), i).let { it.tool + "  " + it.title })
                     // one that is waited for runs exactly as long as its answer is missing
                     else if ((name == "Task" || name == "Agent") && working && results[id] == null)
@@ -946,7 +950,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
                 }
                 "system" -> {
                     val task = p.str("task_id"); if (task.isEmpty()) return@forEach
-                    val of = p.str("tool_use_id").ifBlank { byTask[task] ?: task }
+                    val of = p.str("tool_use_id").ifBlank { byTask[task] ?: task }; heard[of] = p.optLong("_at")
                     when (p.str("subtype")) {
                         "task_started" -> { byTask[task] = of; val had = at[of]; val call = named[of]
                             at[of] = ClaudeRunning(of, p.str("task_type").contains("agent") || had?.agent == true, call?.first.orEmpty().ifBlank { plainCommand(p.str("description")) }, had?.doing.orEmpty(), had?.since?.takeIf { it > 0 } ?: p.optLong("_at"), call?.second.orEmpty(), had?.steps.orEmpty()) }
@@ -957,7 +961,9 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
                 }
             }
         }
-        return at.values.toList()
+        // the end of one is not always told, for example when the session's machine was put away: without a sign for long it is taken as over
+        val now = System.currentTimeMillis(); val long = if (working) 2 * 3600_000L else 30 * 60_000L
+        return at.values.filter { r -> maxOf(r.since, heard[r.id] ?: 0L).let { it <= 0 || now - it < long } }
     }
     /** A call never changes: what it is about is worked out once, not with every word that comes. */
     private val made = HashMap<String, ClaudeStep>()

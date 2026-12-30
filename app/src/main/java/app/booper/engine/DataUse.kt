@@ -1,9 +1,5 @@
 package app.booper.engine
 
-import android.app.usage.NetworkStats
-import android.app.usage.NetworkStatsManager
-import android.content.Context
-import android.net.ConnectivityManager
 import android.net.TrafficStats
 import android.os.Process
 import org.json.JSONObject
@@ -96,15 +92,4 @@ object DataUse {
         for (d in 0 until days) runCatching { JSONObject(sp.getString(of + (day() - d), "{}").orEmpty()) }.getOrNull()?.let { o -> o.keys().forEach { k -> sum[k] = (sum[k] ?: 0L) + o.optLong(k) } }
         return sum.keys.map { it.removeSuffix("|b") }.distinct().map { Part(it, sum[it] ?: 0L, sum["$it|b"] ?: 0L) }.sortedByDescending { it.all }
     }
-
-    class Total(val open: Long, val behind: Long)
-    /** Android's own count for Booper since [from]; not on the main thread. Null where the phone does not give it. */
-    @Suppress("DEPRECATION")
-    fun total(c: Context, mobile: Boolean, from: Long): Total? = runCatching {
-        val m = c.getSystemService(NetworkStatsManager::class.java)
-        val s = m.queryDetailsForUid(if (mobile) ConnectivityManager.TYPE_MOBILE else ConnectivityManager.TYPE_WIFI, null, from, System.currentTimeMillis(), Process.myUid())
-        var a = 0L; var b = 0L; val k = NetworkStats.Bucket()
-        try { while (s.hasNextBucket()) { s.getNextBucket(k); val n = k.rxBytes + k.txBytes; if (k.state == NetworkStats.Bucket.STATE_FOREGROUND) a += n else b += n } } finally { s.close() }
-        Total(a, b)
-    }.getOrNull()
 }
