@@ -1,6 +1,7 @@
 package app.booper.ui
 
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.clipToBounds
@@ -209,7 +210,7 @@ class MainActivity : FragmentActivity() {
         handle(intent)
         SyncService.start(this)
         // how many pictures are drawn, for the report on heat
-        runCatching { window.addOnFrameMetricsAvailableListener({ _, _, _ -> app.booper.engine.Heat.frames.incrementAndGet() }, frameDesk) }
+        runCatching { window.addOnFrameMetricsAvailableListener({ _, m, _ -> app.booper.engine.Heat.frame(m) }, frameDesk) }
         askBattery()
         setContent {
             val s by Prefs.s.collectAsState()
@@ -217,6 +218,16 @@ class MainActivity : FragmentActivity() {
             val vault by remember { androidx.compose.runtime.derivedStateOf { HiddenVault.isOpen() } }
             LaunchedEffect(s.secureScreen, vault) {
                 if (s.secureScreen || vault) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE) else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+            // sixty pictures a second instead of 120 while power is saved or the phone is warm
+            val saver = app.booper.data.Extra.flag("saver")
+            LaunchedEffect(saver) {
+                while (true) {
+                    app.booper.engine.Engine.front.first { it > 0 }
+                    val want = if (sparing(this@MainActivity)) 60f else 0f
+                    runCatching { val a = window.attributes; if (a.preferredRefreshRate != want) { a.preferredRefreshRate = want; window.attributes = a } }
+                    kotlinx.coroutines.delay(10_000)
+                }
             }
             BooperTheme(s) {
                 val d = LocalDensity.current

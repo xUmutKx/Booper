@@ -29,7 +29,13 @@ object Heat {
     /** When the screen was last touched. */
     @Volatile var touched = SystemClock.uptimeMillis()
     /** Nobody has touched the screen for a while: what only moves for show stands still. */
-    val idle get() = SystemClock.uptimeMillis() - touched > 60_000
+    val idle get() = SystemClock.uptimeMillis() - touched > 20_000
+    private val shown = AtomicLong()
+    /** One picture was drawn: how long the main thread worked on it. */
+    fun frame(m: android.view.FrameMetrics) {
+        frames.incrementAndGet()
+        shown.addAndGet(intArrayOf(android.view.FrameMetrics.INPUT_HANDLING_DURATION, android.view.FrameMetrics.ANIMATION_DURATION, android.view.FrameMetrics.LAYOUT_MEASURE_DURATION, android.view.FrameMetrics.DRAW_DURATION).sumOf { m.getMetric(it).coerceAtLeast(0) })
+    }
     /** Pictures drawn on the screen since the last look. */
     val frames = AtomicInteger()
     private val hole = AtomicLong()
@@ -48,7 +54,7 @@ object Heat {
                 Engine.front.first { it > 0 }
                 // the first moments are the busiest
                 val spans = ArrayDeque(listOf(10, 20, 30))
-                mark(); frames.set(0); hole.set(0); pages()
+                mark(); frames.set(0); hole.set(0); shown.set(0); pages()
                 while (Engine.front.value > 0) {
                     val s = spans.removeFirstOrNull() ?: 60
                     val gone = withTimeoutOrNull(s * 1000L) { Engine.front.first { it <= 0 } } != null
@@ -102,6 +108,9 @@ object Heat {
         threads.forEach { (id, x) -> val b = old[id]?.takeIf { it.first == x.first }?.second ?: 0L; if (x.second > b) part(id, x.first).let { sum[it] = (sum[it] ?: 0L) + x.second - b } }
         val h = hole.getAndSet(0)
         if (h > 0) { sum["work"] = ((sum["work"] ?: 0L) - h).coerceAtLeast(0); sum["hole"] = h }
+        // what the main thread did for the pictures, apart from everything else it is asked to do
+        val main = sum["screen"] ?: 0L; val drawn = minOf(shown.getAndSet(0) / 1_000_000, main)
+        if (drawn > 0) { sum["screen"] = drawn; if (main > drawn) sum["main"] = main - drawn } else if (main > 0) { sum.remove("screen"); sum["main"] = main }
         val battery = c.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         val now = runCatching { c.getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW) }.getOrDefault(0)
         // some phones say it in thousandths, some with a sign and some without; while it charges it says nothing about Booper

@@ -1654,12 +1654,11 @@ private fun SparkleLogo() {
     val off = remember { androidx.compose.animation.core.Animatable(androidx.compose.ui.geometry.Offset.Zero, androidx.compose.ui.geometry.Offset.VectorConverter) }
     var held by remember { mutableStateOf(false) }
     val scale by androidx.compose.animation.core.animateFloatAsState(if (held) 1.15f else 1f, androidx.compose.animation.core.spring(dampingRatio = 0.45f), label = "logo")
-    val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "sparkle")
-    val phase by t.animateFloat(0f, 1f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(4200, easing = androidx.compose.animation.core.LinearEasing)), label = "p")
-    val spin by t.animateFloat(0f, 360f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(24000, easing = androidx.compose.animation.core.LinearEasing)), label = "s")
+    val turn = turning(4200); val round = turning(24000)
     val stars = remember { val r = java.util.Random(7); List(34) { floatArrayOf(r.nextFloat(), r.nextFloat(), r.nextFloat(), 0.5f + r.nextFloat()) } }
     Box(Modifier.fillMaxWidth().height(250.dp), contentAlignment = Alignment.Center) {
         androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+            val phase = turn.value; val spin = round.value * 360f
             val c = center + off.value * 0.35f
             // soft glow
             drawCircle(androidx.compose.ui.graphics.Brush.radialGradient(listOf(Color.White.copy(alpha = 0.16f), Color.Transparent), c, size.minDimension * 0.42f), size.minDimension * 0.42f, c)

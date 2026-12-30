@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import app.booper.data.Settings
@@ -29,10 +30,11 @@ internal fun pinSettings(look: String, s: Settings) = when (look) { "" -> s; "bl
 
 /**
  * 0 to 1 over and over, in [ms]: fifteen steps a second, and all bubbles take theirs in the same moment. Each with the screen's own
- * rate had the whole conversation drawn up to 120 times a second for as long as it was open.
+ * rate had the whole conversation drawn up to 120 times a second for as long as it was open. From [rest] on it stands still until
+ * the next round, and what does not change is not drawn.
  */
 @Composable
-private fun turning(ms: Int): State<Float> {
+internal fun turning(ms: Int, rest: Float = 1f): State<Float> {
     val at = remember { mutableFloatStateOf(0f) }; val ctx = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(ms) {
         while (true) {
@@ -40,7 +42,7 @@ private fun turning(ms: Int): State<Float> {
             kotlinx.coroutines.delay(step - android.os.SystemClock.uptimeMillis() % step)
             // stands still while Booper is out of sight
             withFrameNanos { }
-            if (step < 1000L) at.floatValue = (android.os.SystemClock.uptimeMillis() % ms) / ms.toFloat()
+            if (step < 1000L) at.floatValue = minOf((android.os.SystemClock.uptimeMillis() % ms) / ms.toFloat(), rest)
         }
     }
     return at
@@ -51,21 +53,26 @@ private fun turning(ms: Int): State<Float> {
 internal fun Modifier.bubbleFx(s: Settings, shape: Shape): Modifier {
     val look = s.bubbleLook; val motion = s.bubbleMotion
     if (look == 0 && motion == 0) return this
-    val phase = if (motion == 0) null else turning(5200)
+    val phase = if (motion == 0) null else turning(5200, if (motion == 1) 0.42f else 1f)
     return drawWithCache {
         val edge = shape.createOutline(size, layoutDirection, this)
         // half of a line along the edge is cut off with the rest of the bubble
         val line = Stroke(2.6.dp.toPx())
         val corner = Offset(size.width, size.height)
+        // worked out once for this size, not with every step
+        val fill = when (look) {
+            1 -> Brush.linearGradient(listOf(white(0.24f), Color.Transparent, Color.Black.copy(alpha = 0.3f)), Offset.Zero, corner)
+            2 -> Brush.verticalGradient(listOf(white(0.16f), Color.Transparent), endY = size.height * 0.55f)
+            else -> null
+        }
+        val rim = when (look) {
+            2 -> Brush.linearGradient(listOf(white(0.65f), white(0.08f), white(0.35f)), Offset.Zero, corner)
+            3 -> Brush.linearGradient(listOf(Color(0xFF7DF9FF), Color(0xFFB388FF), Color(0xFFFF80AB)), Offset.Zero, corner)
+            else -> null
+        }
         onDrawWithContent {
-            when (look) {
-                1 -> drawRect(Brush.linearGradient(listOf(white(0.24f), Color.Transparent, Color.Black.copy(alpha = 0.3f)), Offset.Zero, corner))
-                2 -> {
-                    drawRect(Brush.verticalGradient(listOf(white(0.16f), Color.Transparent), endY = size.height * 0.55f))
-                    drawOutline(edge, Brush.linearGradient(listOf(white(0.65f), white(0.08f), white(0.35f)), Offset.Zero, corner), style = line)
-                }
-                3 -> drawOutline(edge, Brush.linearGradient(listOf(Color(0xFF7DF9FF), Color(0xFFB388FF), Color(0xFFFF80AB)), Offset.Zero, corner), style = line)
-            }
+            fill?.let { drawRect(it) }
+            rim?.let { drawOutline(edge, it, style = line) }
             drawContent()
             val p = phase?.value ?: return@onDrawWithContent
             when (motion) {
@@ -82,5 +89,8 @@ internal fun Modifier.bubbleFx(s: Settings, shape: Shape): Modifier {
                 3 -> drawOutline(edge, white(0.06f + 0.6f * (0.5f - 0.5f * cos(p * 6.2832f))), style = line)
             }
         }
+    }.let {
+        // the words and pictures stay as they were drawn while the light over them moves
+        if (motion == 0) it else it.graphicsLayer { }
     }
 }

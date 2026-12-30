@@ -551,10 +551,12 @@ fun androidx.compose.ui.Modifier.bgAnimation(kind: Int): androidx.compose.ui.Mod
 }
 
 /** Really hot: then the sky stands still. Warm or saving power only draws it less often. */
-internal fun tooWarm(c: android.content.Context): Boolean = app.booper.engine.Warm.level(c) >= 2
+internal fun tooWarm(c: android.content.Context): Boolean = saver() || app.booper.engine.Warm.level(c) >= 2
+/** Chosen in the settings: nothing moves for show, and the screen is drawn less often. */
+internal fun saver() = app.booper.data.Extra.flag("saver")
 internal fun sparing(c: android.content.Context): Boolean {
     val p = c.getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager
-    return p.isPowerSaveMode || app.booper.engine.Warm.level(c) >= 1
+    return saver() || p.isPowerSaveMode || app.booper.engine.Warm.level(c) >= 1
 }
 
 private val bursting = listOf("❤️‍🔥", "❤️", "❤", "💖", "💗", "💓", "💕", "💞", "💘", "💙", "💚", "💛", "🧡", "💜", "🖤", "🤍", "😍", "🥰", "😘", "🔥", "🎉", "🥳", "😂", "🤣", "👏", "✨", "🎂", "🌹", "🎈", "🎊", "🎁", "💐", "🌸", "⭐", "🌟", "😭", "😱", "👻", "🎆", "🎇")
