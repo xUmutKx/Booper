@@ -1050,6 +1050,8 @@ private val TR: Map<String, String> = hashMapOf(
     "Go on by itself when the limit resets" to "Limit sıfırlanınca kendiliğinden devam et",
     "The limit is there again, go on" to "Limit sıfırlandı, devam et",
     "Pick another time" to "Başka bir zaman seç",
+    "On the charger" to "Şarjdayken",
+    "charging warms the phone too" to "şarj da telefonu ısıtır",
     "Votes" to "Oylar",
     "Votes are anonymous" to "Oylar gizli",
     "Color by sender" to "Gönderene göre renk",

@@ -92,6 +92,8 @@ fun HeatScreen() {
             Text(L("Battery") + ": %.1f °C → %.1f °C".format(l.first().heat, l.last().heat) + " · " + L("highest") + " %.1f °C".format(l.maxOf { it.heat }), fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(L("Drawn per second") + ": %.0f".format(Heat.mean(l) { it.frames.toFloat() }) + " · " + L("Open pages") + ": %.0f".format(Heat.mean(l) { it.open.toFloat() }), fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (mA.isNotEmpty()) Text(L("The whole phone draws") + ": %.0f mA".format(Heat.mean(mA) { it.mA.toFloat() }), fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val on = l.filter { it.plugged }.sumOf { it.span } / 60
+            if (on > 0) Text(L("On the charger") + ": " + L("%s min").format("$on") + " · " + L("charging warms the phone too"), fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         } }
         item { Header(L("What works in Booper")) }
         val top = parts.maxOfOrNull { it.second } ?: 0f
