@@ -18,7 +18,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -144,7 +143,7 @@ fun SocialNewsScreen() {
         Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, L("Back")) }
             Text(L("Notifications"), Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-            if (SocialNews.busy) CircularProgressIndicator(Modifier.padding(end = 16.dp).size(20.dp), strokeWidth = 2.dp)
+            if (SocialNews.busy) WaitRing(Modifier.padding(end = 16.dp).size(20.dp), strokeWidth = 2.dp)
         }
         val asks = SocialNews.asks; val items = SocialNews.items
         LazyColumn(Modifier.fillMaxSize().navigationBarsPadding()) {

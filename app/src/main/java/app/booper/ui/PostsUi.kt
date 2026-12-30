@@ -29,7 +29,6 @@ import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -210,7 +209,7 @@ internal fun PostsPane(src: String, tapped: Int, modifier: Modifier, gone: () ->
                 items(list.posts.filter { adult || !it.adult }, key = { it.id }) { p -> if (src == "wk") WikiCard(p) else PostView(p) { w -> word = w; typed = "" } }
                 item(key = "end") {
                     Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        if (list.busy && !pulled) CircularProgressIndicator(Modifier.size(26.dp), color = Color.White, strokeWidth = 2.dp)
+                        if (list.busy && !pulled) WaitRing(Modifier.size(26.dp), color = Color.White, strokeWidth = 2.dp)
                         else if (list.err.isNotBlank()) { Text(list.err, color = Color.White, fontSize = 14.sp); TextButton({ scope.launch { list.load(src, tab, word, list.posts.isEmpty(), reader) } }) { Text(L("Try again"), color = Color.White) }; if (!inside && src != "bs" && src != "wk") TextButton({ login() }) { Text(L("Sign in"), color = Color.White) } }
                         else if (list.posts.isEmpty()) Text(L("Nothing here"), color = Dim, fontSize = 14.sp)
                     }
@@ -286,7 +285,7 @@ internal fun PostScreen(src: String, id: String) {
         Row(verticalAlignment = Alignment.CenterVertically) { IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, L("Back"), tint = Color.White) }; Text(postNets.firstOrNull { it.first == src }?.second.orEmpty(), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold) }
         Covered(reader, Modifier.weight(1f).fillMaxWidth()) { LazyColumn(Modifier.fillMaxSize()) {
             item { post?.let { PostView(it, true) } ?: Box(Modifier.fillMaxWidth().padding(30.dp), contentAlignment = Alignment.Center) {
-                if (err.isBlank()) CircularProgressIndicator(Modifier.size(26.dp), color = Color.White, strokeWidth = 2.dp)
+                if (err.isBlank()) WaitRing(Modifier.size(26.dp), color = Color.White, strokeWidth = 2.dp)
                 else Column(horizontalAlignment = Alignment.CenterHorizontally) { Text(err, color = Color.White); TextButton({ tick++ }) { Text(L("Try again"), color = Color.White) } } } }
             items(said.size) { i -> val s = said[i]
                 Row(Modifier.fillMaxWidth().padding(start = (14 + minOf(s.deep, 5) * 14).dp, end = 14.dp, top = 8.dp, bottom = 4.dp)) {

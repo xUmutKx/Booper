@@ -16,7 +16,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -151,7 +150,7 @@ private fun People(msg: Message, chatKey: String) {
         Native.readers(chatKey, msg.id)?.let { got = it }
         asked = true
     }
-    if (!asked && got == null) { Box(Modifier.width(280.dp).padding(20.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp) }; return }
+    if (!asked && got == null) { Box(Modifier.width(280.dp).padding(20.dp), contentAlignment = Alignment.Center) { WaitRing(Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp) }; return }
     val (all, readOnly) = got?.takeIf { it.first.isNotEmpty() } ?: run { Whole(msg); return }
     val acc = chatKey.substringBefore('|')
     val p = all.firstOrNull { it.id == one }

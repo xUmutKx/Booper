@@ -43,7 +43,7 @@ object Heat {
     fun drew(ms: Long) { hole.addAndGet(ms) }
 
     /** [load]: the processor, 100 is one whole core; [parts] is made of it. [pages]: how long each hidden page kept its scripts busy, in the same measure. */
-    class Look(val at: Long, val span: Int, val screen: String, val heat: Float, val mA: Int, val load: Float, val frames: Int, val parts: Map<String, Float>, val pages: Map<String, Float>, val open: Int)
+    class Look(val at: Long, val span: Int, val screen: String, val heat: Float, val mA: Int, val load: Float, val frames: Int, val parts: Map<String, Float>, val pages: Map<String, Float>, val open: Int, /** It hung on the charger. */ val plugged: Boolean = false, /** How bright the screen was set, 0 to 100; -1 when that is not told. */ val bright: Int = -1, /** Which of the other screens. */ val name: String = "")
 
     private fun file() = File(Engine.appContext().filesDir, "heat.log")
     private var begun = false
@@ -115,9 +115,11 @@ object Heat {
         val now = runCatching { c.getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW) }.getOrDefault(0)
         // some phones say it in thousandths, some with a sign and some without; while it charges it says nothing about Booper
         val mA = if (battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0 || now == Int.MIN_VALUE) 0 else kotlin.math.abs(now).let { if (it > 20_000) it / 1000 else it }
-        val busy = pages(); val screen = withContext(Dispatchers.Main) { where() }
+        val busy = pages(); val (screen, name) = withContext(Dispatchers.Main) { where().let { it to if (it == "more") Nav.stack.lastOrNull()?.toString().orEmpty().substringBefore('(').substringBefore('@').substringAfterLast('.').take(24) else "" } }
+        val bright = runCatching { android.provider.Settings.System.getInt(c.contentResolver, android.provider.Settings.System.SCREEN_BRIGHTNESS) * 100 / 255 }.getOrDefault(-1)
         val o = JSONObject().put("t", System.currentTimeMillis()).put("s", s).put("w", screen).put("c", (battery?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) / 10.0).put("m", mA)
             .put("l", share(cpu - was).toDouble()).put("f", (frames.getAndSet(0) * 1000L / span).toInt()).put("o", withContext(Dispatchers.Main) { Engine.open().size })
+            .put("x", (battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0).put("b", bright).put("n", name)
             .put("p", JSONObject().also { p -> sum.forEach { (k, v) -> p.put(k, share(v).toDouble()) } })
             .put("g", JSONObject().also { g -> busy.forEach { (k, v) -> g.put(k, share(v).toDouble()) } })
         synchronized(this) {
@@ -142,7 +144,7 @@ object Heat {
         val l = synchronized(this) { runCatching { file().readLines() }.getOrDefault(emptyList()) }
         fun JSONObject.nums(k: String) = optJSONObject(k)?.let { o -> o.keys().asSequence().associateWith { o.optDouble(it, 0.0).toFloat() } }.orEmpty()
         return l.mapNotNull { x -> runCatching { JSONObject(x) }.getOrNull()?.takeIf { it.optLong("t") > from }?.let { o ->
-            Look(o.optLong("t"), o.optInt("s", 60), o.optString("w"), o.optDouble("c", 0.0).toFloat(), o.optInt("m"), o.optDouble("l", 0.0).toFloat(), o.optInt("f"), o.nums("p"), o.nums("g"), o.optInt("o")) } }
+            Look(o.optLong("t"), o.optInt("s", 60), o.optString("w"), o.optDouble("c", 0.0).toFloat(), o.optInt("m"), o.optDouble("l", 0.0).toFloat(), o.optInt("f"), o.nums("p"), o.nums("g"), o.optInt("o"), o.optBoolean("x"), o.optInt("b", -1), o.optString("n")) } }
     }
     fun clear() = synchronized(this) { file().delete() }
 
@@ -156,12 +158,13 @@ object Heat {
         val l = all(hours)
         appendLine("Booper ${app.booper.BuildConfig.VERSION_NAME} · Android ${Build.VERSION.RELEASE} · ${Build.MODEL} · $hours h")
         appendLine("looks ${l.size}, load ${mean(l) { it.load }.toInt()}%, frames ${mean(l) { it.frames.toFloat() }.toInt()}/s, warm level ${Warm.level(c)}")
+        l.filter { it.plugged }.sumOf { it.span }.let { if (it > 0) appendLine("on the charger: ${it / 60} min of ${l.sumOf { x -> x.span } / 60}") }
         fun list(t: String, x: List<Pair<String, Float>>) { if (x.isNotEmpty()) appendLine("$t: " + x.joinToString { "${it.first} ${"%.1f".format(java.util.Locale.US, it.second)}%" }) }
         list("parts", shares(l) { it.parts }); list("pages", shares(l) { it.pages })
         l.groupBy { it.screen }.forEach { (s, x) -> appendLine("screen $s: ${x.sumOf { it.span } / 60} min, load ${mean(x) { it.load }.toInt()}%, frames ${mean(x) { it.frames.toFloat() }.toInt()}/s") }
-        appendLine("\ntime  span screen  °C  mA  load  frames  open | parts | pages")
+        appendLine("\ntime  span screen  °C  mA  load  frames  open  brightness | parts | pages")
         val day = java.text.SimpleDateFormat("dd.MM HH:mm:ss", java.util.Locale.US)
         fun few(m: Map<String, Float>) = m.entries.sortedByDescending { it.value }.joinToString(" ") { "${it.key}=${it.value.toInt()}" }
-        l.takeLast(600).forEach { appendLine("${day.format(java.util.Date(it.at))} ${it.span}s ${it.screen} ${it.heat} ${it.mA} ${it.load.toInt()} ${it.frames} ${it.open} | ${few(it.parts)} | ${few(it.pages)}") }
+        l.takeLast(600).forEach { appendLine("${day.format(java.util.Date(it.at))} ${it.span}s ${it.screen}${if (it.name.isEmpty()) "" else ":" + it.name} ${it.heat} ${if (it.plugged) "charging" else it.mA.toString()} ${it.load.toInt()} ${it.frames} ${it.open} ${if (it.bright < 0) "?" else "${it.bright}%"} | ${few(it.parts)} | ${few(it.pages)}") }
     }
 }

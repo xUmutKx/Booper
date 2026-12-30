@@ -96,7 +96,7 @@ private fun gitData(path: String, tick: Int = 0, every: (GitData) -> Int = { 0 }
     return d
 }
 
-@Composable private fun Wheel() = Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(26.dp), color = Color.White, strokeWidth = 2.dp) }
+@Composable private fun Wheel() = Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { WaitRing(Modifier.size(26.dp), color = Color.White, strokeWidth = 2.dp) }
 @Composable private fun Note(t: String, red: Boolean = false) = Text(t, Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp), color = if (red) Red else Dim, fontSize = 14.sp)
 private fun LazyListScope.status(d: GitData, empty: Boolean) = item { if (d.err.isNotBlank()) Note(d.err, true) else if (d.text == null) Wheel() else if (empty) Note(L("Nothing here")) }
 
@@ -967,7 +967,7 @@ private fun runMark(o: JSONObject): Pair<ImageVector, Color> = when {
     o.str("conclusion") in setOf("skipped", "cancelled", "neutral") -> Icons.Outlined.RemoveCircleOutline to Dim
     else -> Icons.Outlined.Cancel to Red
 }
-@Composable private fun RunIcon(o: JSONObject) { val (i, c) = runMark(o); if (o.str("status") == "in_progress") CircularProgressIndicator(Modifier.size(20.dp), color = c, strokeWidth = 2.dp) else Mark(i, c) }
+@Composable private fun RunIcon(o: JSONObject) { val (i, c) = runMark(o); if (o.str("status") == "in_progress") WaitRing(Modifier.size(20.dp), color = c, strokeWidth = 2.dp) else Mark(i, c) }
 
 @Composable
 private fun Builds(repo: String, main: String, push: Boolean, tick0: Int) {
@@ -1123,7 +1123,7 @@ private suspend fun stepLog(all: java.io.File, from: String, to: String, name: S
     }
     out
 }
-@Composable private fun Down(p: Int?) { if (p == null) Mark(Icons.Outlined.Download, Color.White) else if (p in 1..99) CircularProgressIndicator({ p / 100f }, Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp) else CircularProgressIndicator(Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp) }
+@Composable private fun Down(p: Int?) { if (p == null) Mark(Icons.Outlined.Download, Color.White) else if (p in 1..99) WaitRing({ p / 100f }, Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp) else WaitRing(Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp) }
 
 @Composable
 private fun Releases(repo: String, tick: Int) {

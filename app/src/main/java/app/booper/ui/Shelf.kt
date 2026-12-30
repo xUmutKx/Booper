@@ -219,7 +219,7 @@ internal fun ShelfButton(src: String, name: String, take: suspend (Int) -> List<
     var open by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { Shelf.ready() }
     IconButton({ open = true }, Modifier.size(42.dp)) {
-        if (Shelf.busy) CircularProgressIndicator({ if (Shelf.count == 0) 0f else Shelf.done / Shelf.count.toFloat() }, Modifier.size(22.dp), color = Color.White, trackColor = Color(0xFF333333), strokeWidth = 2.dp)
+        if (Shelf.busy) WaitRing({ if (Shelf.count == 0) 0f else Shelf.done / Shelf.count.toFloat() }, Modifier.size(22.dp), color = Color.White, trackColor = Color(0xFF333333), strokeWidth = 2.dp)
         else Icon(Icons.Outlined.DownloadForOffline, L("Saved and downloaded"), tint = Color.White)
     }
     if (open) ShelfSheet(src, name, take) { open = false }

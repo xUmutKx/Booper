@@ -148,7 +148,7 @@ fun UsageScreen() {
         @Composable fun chat(k: String, v: String) = line(Store.chat(k)?.name() ?: "", v) { Nav.openChat(k) }
         card(L("Time in chats") + " · " + duration(spent.sumOf { it.second })) { Bars(spent, grow.value) { "${it / 60}" } }
         val f = facts
-        if (f == null) Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp) }
+        if (f == null) Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { WaitRing(Modifier.size(24.dp), strokeWidth = 2.dp) }
         else {
             val all = f.came + f.sent
             val change = if (f.before >= 20) ((all - f.before) * 100f / f.before).toInt().let { (if (it > 0) "+$it%" else "$it%") + " " + L("against the week before") } else ""

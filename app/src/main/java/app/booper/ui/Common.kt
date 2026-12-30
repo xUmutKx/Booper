@@ -622,8 +622,9 @@ internal fun ticking(until: Long = Long.MAX_VALUE): androidx.compose.runtime.Sta
     androidx.compose.runtime.LaunchedEffect(until) {
         val from = System.nanoTime(); var step = 83L; var n = 0
         while (true) {
-            if (n++ % 40 == 0) step = if (sparing(ctx)) 250L else 83L
-            kotlinx.coroutines.delay(step)
+            if (n++ % 10 == 0) step = if (sparing(ctx)) 250L else if (app.booper.engine.Heat.idle) 166L else 83L
+            // all of them in the same moment: three marks on a screen are one drawing then, not three
+            kotlinx.coroutines.delay(step - android.os.SystemClock.uptimeMillis() % step)
             // stands still while Booper is out of sight
             androidx.compose.runtime.withFrameNanos { }
             val now = (System.nanoTime() - from) / 1_000_000
@@ -638,12 +639,10 @@ internal fun ticking(until: Long = Long.MAX_VALUE): androidx.compose.runtime.Sta
 /** Three bouncing dots, like the official apps' typing bubble. */
 @androidx.compose.runtime.Composable
 fun TypingDots(color: Color = Color.White, dot: Dp = 7.dp) {
-    val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "typing")
+    val ms = ticking()
     androidx.compose.foundation.layout.Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(dot * 0.6f), verticalAlignment = Alignment.CenterVertically) {
         repeat(3) { i ->
-            val y by t.animateFloat(0f, 1f, androidx.compose.animation.core.infiniteRepeatable(
-                androidx.compose.animation.core.keyframes { durationMillis = 1100; 0f at (i * 150); 1f at (i * 150 + 220); 0f at (i * 150 + 440) }), label = "d$i")
-            Box(Modifier.graphicsLayer { translationY = -y * dot.toPx() * 0.8f; alpha = 0.45f + 0.55f * y }.size(dot).clip(CircleShape).background(color))
+            Box(Modifier.graphicsLayer { val y = (1f - kotlin.math.abs(ms.value % 1100f - i * 150 - 220) / 220f).coerceAtLeast(0f); translationY = -y * dot.toPx() * 0.8f; alpha = 0.45f + 0.55f * y }.size(dot).clip(CircleShape).background(color))
         }
     }
 }

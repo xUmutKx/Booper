@@ -24,7 +24,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
@@ -144,7 +143,7 @@ internal fun WebPhotoPicker(name: String, onDismiss: () -> Unit, onPick: (File) 
                             }, contentScale = ContentScale.Crop)
                         }
                     }
-                    if (busy) CircularProgressIndicator(Modifier.align(Alignment.Center).size(40.dp), color = Color.White)
+                    if (busy) WaitRing(Modifier.align(Alignment.Center).size(40.dp), color = Color.White)
                 }
             }
         }

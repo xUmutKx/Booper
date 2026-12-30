@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -155,7 +154,7 @@ fun HidePartsDialog(uri: Uri, onDismiss: () -> Unit, onDone: (Uri) -> Unit) {
             }
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 val b = shown
-                if (b == null) CircularProgressIndicator(color = Color.White)
+                if (b == null) WaitRing(color = Color.White)
                 else {
                     Image(b.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
                     androidx.compose.foundation.Canvas(Modifier.fillMaxSize().pointerInput(b.width, b.height) {

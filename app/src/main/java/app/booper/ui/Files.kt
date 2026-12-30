@@ -30,7 +30,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.*
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -128,7 +127,7 @@ fun FileViewScreen(path: String, name: String) {
 @Composable
 private fun Sorry(t: String) = Box(Modifier.fillMaxSize().padding(40.dp), contentAlignment = Alignment.Center) { Text(t, color = Color(0xFF9A9A9E), fontSize = 15.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center) }
 @Composable
-private fun Turning() = Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(28.dp), color = Color.White, strokeWidth = 2.dp) }
+private fun Turning() = Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { WaitRing(Modifier.size(28.dp), color = Color.White, strokeWidth = 2.dp) }
 
 /** A saved page as it was saved: nothing in it runs and nothing is fetched from the internet. */
 @Composable
@@ -274,7 +273,7 @@ private fun Narrow(q: String, onQ: (String) -> Unit, kind: Int, onKind: (Int) ->
 @Composable
 private fun FileRow(name: String, about: String, busy: Boolean, long: (() -> Unit)? = null, click: () -> Unit) =
     Row(Modifier.fillMaxWidth().combinedClickable(onLongClick = long, onClick = click).padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (busy) CircularProgressIndicator(Modifier.size(24.dp), color = Color.White, strokeWidth = 2.dp) else Icon(iconOf(name), null, Modifier.size(24.dp))
+        if (busy) WaitRing(Modifier.size(24.dp), color = Color.White, strokeWidth = 2.dp) else Icon(iconOf(name), null, Modifier.size(24.dp))
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {
             Text(name, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)

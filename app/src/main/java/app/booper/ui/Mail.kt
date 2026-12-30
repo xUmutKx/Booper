@@ -290,7 +290,7 @@ fun MailScreen() {
         if (looking || (!googleLooked && MailStore.accounts().any { it.page >= 0 })) { runCatching { MailStore.adopt(false) }; googleLooked = true; if (looking) { looking = false; refresh() } }
     }
     Amoled {
-        if (looking) Tabbed("mail") { Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp) } }
+        if (looking) Tabbed("mail") { Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) { WaitRing(color = Color.White, strokeWidth = 2.dp) } }
         else if (user.isBlank() || adding) {
             androidx.activity.compose.BackHandler(adding) { adding = false }
             Tabbed("mail") { MailSetup({ adding = false }, ::openWeb) { refresh() } }
@@ -512,7 +512,7 @@ private fun MailInbox(user: String, add: () -> Unit, openWeb: (String) -> Unit, 
                             }
                         }
                         // a wheel only while there is nothing to look at, or at the very end
-                        if (busy && !pulling) item { Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.dp, color = Color.White) } }
+                        if (busy && !pulling) item { Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) { WaitRing(Modifier.size(26.dp), strokeWidth = 2.dp, color = Color.White) } }
                         if (!busy && rows.isEmpty() && boxes.all { it.err.value.isBlank() }) item { Text(L("Nothing here"), Modifier.fillMaxWidth().padding(40.dp), color = grey) }
                     }
                 }
@@ -616,7 +616,7 @@ private fun GmailConnect(close: () -> Unit, /** The address that has to sign in 
                     web = w
                 }
             }, onRelease = { it.destroy() }, modifier = Modifier.fillMaxSize())
-            if (landed) Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp) }
+            if (landed) Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) { WaitRing(color = Color.White, strokeWidth = 2.dp) }
         }
     }
 }
@@ -770,7 +770,7 @@ fun MailViewScreen(acc: String, folder: String, uid: Long, from: String, subject
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (err.isNotBlank()) Text(err, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
-            else if (b == null) androidx.compose.material3.CircularProgressIndicator(Modifier.align(Alignment.Center).size(28.dp), strokeWidth = 2.dp, color = Color.White)
+            else if (b == null) WaitRing(Modifier.align(Alignment.Center).size(28.dp), strokeWidth = 2.dp, color = Color.White)
             else {
                 val page = remember(b) { mailPage(b) }
                 // the page scrolls by itself, however long it is; wide ones are fitted and can be zoomed

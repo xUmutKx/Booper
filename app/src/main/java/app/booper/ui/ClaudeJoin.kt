@@ -16,7 +16,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -86,7 +85,9 @@ internal object ClaudeJoin {
     fun name(accId: String) = Store.account(accId)?.name?.substringAfter("· ")?.ifBlank { null } ?: "Claude"
 
     /** How much of an account's fullest limit is used, in percent. */
-    fun spent(accId: String) = ClaudeApp.of(accId).limits.maxOfOrNull { it.percent } ?: 0
+    fun spent(accId: String) = System.currentTimeMillis().let { now -> ClaudeApp.of(accId).limits.filter { it.resets <= 0 || it.resets > now }.maxOfOrNull { it.percent } ?: 0 }
+    /** A time to come: the hour while it is less than a day away, else the day. */
+    fun soon(t: Long): String = if (t - System.currentTimeMillis() < 20 * 3_600_000L) java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(t)) else stamp(t)
 
     /** Both conversations in the order things were said; what carries no time stays behind what it followed. */
     fun merged(a: ClaudeTalk, b: ClaudeTalk?): List<Pair<ClaudeTalk, ClaudeItem>> {
@@ -187,7 +188,7 @@ internal fun JoinPicker(other: String, kind: String, title: String, repo: String
                     }
                 }
                 if (rows.isEmpty()) item(key = "none") { Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                    if (app.busy) CircularProgressIndicator(Modifier.size(24.dp), color = clay, strokeWidth = 2.dp) else Text(app.problem.ifBlank { if (none) L("%s has nothing to merge with yet. Start a new one there above.").format(ClaudeJoin.name(other)) else L("Nothing here yet") }, color = dim, fontSize = 14.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center) } }
+                    if (app.busy) BusyMark(clay, Modifier.size(24.dp)) else Text(app.problem.ifBlank { if (none) L("%s has nothing to merge with yet. Start a new one there above.").format(ClaudeJoin.name(other)) else L("Nothing here yet") }, color = dim, fontSize = 14.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center) } }
                 items(rows.take(80), key = { it.id }) { r ->
                     val best = like(r) > 0
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(card).border(1.dp, if (best) clay else line, RoundedCornerShape(18.dp)).clickable { pick(r) }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -224,6 +225,11 @@ internal fun AccountEditor(naming: String?, close: () -> Unit) {
                         Box(Modifier.clip(CircleShape).clickable { photos = id; close() }) { AccountFace(id, 76) }
                         TextButton({ photos = id; close() }) { Text(L("Profile picture")) }
                         androidx.compose.material3.OutlinedTextField(typed, { typed = it }, singleLine = true, label = { Text(L("Name")) })
+                        // what this account has used, and when each limit is there again
+                        ClaudeApp.of(id).limits.forEach { l -> Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) { Text(l.name, fontSize = 14.sp); if (l.resets > 0) Text(whenResets(l.resets), color = Color(0xFF8E8E93), fontSize = 12.5.sp) }
+                            Text("${l.percent}%", color = if (l.percent >= 80) tone(0xFFFFB057) else Color.White, fontSize = 14.sp)
+                        } }
                         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(L("Show names next to the pictures"), Modifier.weight(1f), fontSize = 14.sp)
                             androidx.compose.material3.Switch(!Extra.flag("claude_faces"), { Extra.set("claude_faces", !it) })

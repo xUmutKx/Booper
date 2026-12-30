@@ -12,7 +12,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Language
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -104,7 +103,7 @@ private fun LiveBrowser(app: ClaudeApp, org: String, w: ClaudeWindow, close: () 
             }
             Box(Modifier.weight(1f).fillMaxWidth().zoomGestures(z, w).pointerInput(w) { detectTapGestures(onDoubleTap = { z.flip(it, size.width, size.height) }) }, contentAlignment = Alignment.Center) {
                 pic?.let { androidx.compose.foundation.Image(it.asImageBitmap(), L("Claude's browser"), Modifier.fillMaxSize().zoomed(z), contentScale = ContentScale.Fit) }
-                    ?: if (why.isBlank()) CircularProgressIndicator(color = Color.White) else Text(why, Modifier.padding(32.dp), color = Color(0xFF9A9A9E), fontSize = 14.sp)
+                    ?: if (why.isBlank()) BusyMark(Color.White, Modifier.size(34.dp)) else Text(why, Modifier.padding(32.dp), color = Color(0xFF9A9A9E), fontSize = 14.sp)
             }
             // taking over is sealed between Claude's own page and its browser: the session's page is where it can be done
             TextButton({ close(); Nav.push(Screen.Link("https://claude.ai/code/session_" + w.session.removePrefix("cse_").removePrefix("session_"), app.accId)) }, Modifier.fillMaxWidth().padding(14.dp).clip(CircleShape).background(Color.White)) { Text(L("Take control on Claude's page"), color = Color.Black, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }

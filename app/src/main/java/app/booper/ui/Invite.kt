@@ -78,7 +78,7 @@ fun InviteSheet(link: String, onDismiss: () -> Unit) {
             Spacer(Modifier.height(14.dp))
             when {
                 err != null -> Text("⚠️ " + err, color = Color(0xFFFF8A8A), textAlign = TextAlign.Center)
-                p == null -> CircularProgressIndicator(Modifier.size(28.dp), color = Color.White, strokeWidth = 2.dp)
+                p == null -> WaitRing(Modifier.size(28.dp), color = Color.White, strokeWidth = 2.dp)
                 else -> {
                     Text(p.name.ifBlank { link }, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
                     if (p.members > 0) Text("${p.members} " + if (p.channel) L("subscribers") else L("members"), fontSize = 14.sp, color = Color.Gray, modifier = Modifier.padding(top = 4.dp))

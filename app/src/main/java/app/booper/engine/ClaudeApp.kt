@@ -107,6 +107,8 @@ class ClaudeApp private constructor(val accId: String) {
         private set
     fun putAway(id: String, gone: Boolean) { away = if (gone) away + id else away - id; sp.edit().putStringSet("away", away).apply() }
     var limits by mutableStateOf<List<ClaudeLimit>>(emptyList())
+    /** When a used-up limit is there again; 0 when none is used up. */
+    val fullUntil get() = limits.filter { it.percent >= 100 && it.resets > System.currentTimeMillis() }.maxOfOrNull { it.resets } ?: 0L
     var credits by mutableStateOf("")
     /** Credits that were given as a present, the soonest to end first; [duetSpent]: what a Duet conversation has used so far. */
     var gifts by mutableStateOf<List<ClaudeGift>>(emptyList())
@@ -376,6 +378,8 @@ class ClaudeApp private constructor(val accId: String) {
         // which field was refused, where the server says so
         val more = if (r.first == 400 || r.first == 422) (e?.optJSONObject("error") ?: e)?.let { x -> listOf("details", "errors").firstNotNullOfOrNull { k -> x.opt(k)?.takeIf { it is JSONArray && it.length() > 0 || it is JSONObject && !it.has("error_visibility") } } }?.toString()?.take(200).orEmpty() else ""
         throw Failed(r.first, when {
+            // a used-up limit comes as a piece of data, not as words
+            r.first == 429 && "exceeded_limit" in r.second -> L("The usage limit is used up")
             m.isNotBlank() -> if (more.isEmpty()) m else "$m · $more"
             // a page instead of an answer: the site wants to see a person, which only the person can show it
             r.first in setOf(403, 503) && r.second.trimStart().startsWith("<") -> HUMAN
@@ -550,9 +554,10 @@ class ClaudeApp private constructor(val accId: String) {
      * When a chat was last changed. One that is not among the newest was not touched since the oldest of them: then [known], the time
      * it was last read for, still holds. Empty when it can not be told.
      */
-    internal suspend fun changed(id: String, org: String, known: String): String = try {
+    internal suspend fun changed(id: String, org: String, known: String, project: String = ""): String = try {
+        if (project.isNotEmpty()) ask("GET", "/api/organizations/$org/projects/$project/conversations", org = org).optJSONArray("data").objects().firstOrNull { it.str("uuid") == id }.str("updated_at") else {
         val l = ask("GET", "/api/organizations/$org/chat_conversations?limit=15", org = org).optJSONArray("data").objects()
-        l.firstOrNull { it.str("uuid") == id }.str("updated_at").ifEmpty { if (known.isNotEmpty() && l.size >= 15 && l.all { isoTime(it.str("updated_at")) > isoTime(known) }) known else "" }
+        l.firstOrNull { it.str("uuid") == id }.str("updated_at").ifEmpty { if (known.isNotEmpty() && l.size >= 15 && l.all { isoTime(it.str("updated_at")) > isoTime(known) }) known else "" } }
     } catch (e: Failed) { if (e.code in 400..499) "" else throw e }
     suspend fun loadChats() {
         val out = ArrayList<ClaudeRow>(); var err: Throwable? = null
@@ -562,7 +567,7 @@ class ClaudeApp private constructor(val accId: String) {
             }
         } catch (e: Failed) { err = e }
         if (out.isEmpty()) err?.let { throw it }
-        chats = out.distinctBy { it.id }.sortedByDescending { it.at }
+        chats = out.distinctBy { it.id }.sortedByDescending { it.at }; shelve("chat", chats)
     }
 
     private fun row(s: JSONObject): ClaudeRow {
@@ -587,7 +592,7 @@ class ClaudeApp private constructor(val accId: String) {
             .partition { s -> s.str("id") in gone || s.str("archived_at").isNotEmpty() || listOf("status", "session_status", "status_bucket").any { s.str(it).equals("archived", true) } }
         val told = all.mapTo(HashSet()) { bare(it.str("id")) }
         fun rest(l: List<ClaudeRow>) = if (part) l.filter { bare(it.id) !in told } else emptyList()
-        sessions = (open.map(::row) + rest(sessions)).sortedByDescending { it.at }
+        sessions = (open.map(::row) + rest(sessions)).sortedByDescending { it.at }; shelve("code", sessions)
         shelved = (put.map(::row) + rest(shelved)).sortedByDescending { it.at }
     }
     private val putAt = ConcurrentHashMap<String, Long>()
@@ -859,7 +864,7 @@ class ClaudeApp private constructor(val accId: String) {
     }
     suspend fun delete(r: ClaudeRow) {
         if (r.kind == "code") ask("DELETE", "/v1/code/sessions/${r.id}") else ask("DELETE", "/api/organizations/${r.org}/chat_conversations/${r.id}", null, r.org)
-        chats = chats.filter { it.id != r.id }; sessions = sessions.filter { it.id != r.id }
+        chats = chats.filter { it.id != r.id }; sessions = sessions.filter { it.id != r.id }; shelve("chat", chats); shelve("code", sessions)
     }
     suspend fun archive(r: ClaudeRow) {
         // the list names a session "cse_…", a screen opened from elsewhere may name it "session_…"
@@ -887,6 +892,22 @@ class ClaudeApp private constructor(val accId: String) {
     /** What is written into an archived session brings it back first. */
     suspend fun wakeSession(r: ClaudeRow): Boolean = runCatching { unarchive(r) }.isSuccess
     private val talks = ConcurrentHashMap<String, ClaudeTalk>()
+
+    // ---------- the lists as they were the last time: shown at once, and asked for anew behind them
+    private val written = ConcurrentHashMap<String, Int>()
+    private fun shelve(what: String, l: List<ClaudeRow>) {
+        val few = l.take(120); if (written.put(what, few.hashCode()) == few.hashCode()) return
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { TalkShelf.keep(accId, "list|$what", JSONArray(few.map { r -> JSONObject().put("id", r.id).put("kind", r.kind).put("title", r.title).put("sub", r.sub).put("at", r.at)
+            .put("unread", r.unread).put("model", r.model).put("org", r.org).put("star", r.star).put("repo", r.repo) }).toString()) } }
+    }
+    private fun shelfOf(what: String): List<ClaudeRow> = runCatching { JSONArray(TalkShelf.read(accId, "list|$what").ifEmpty { "[]" }).objects().map { o ->
+        // whether one is at work now is not known yet
+        ClaudeRow(o.str("id"), o.str("kind"), o.str("title"), o.str("sub"), o.optLong("at"), "", o.optBoolean("unread"), o.str("model"), o.str("org"), o.optBoolean("star"), o.str("repo")) } }.getOrDefault(emptyList())
+    init { scope.launch {
+        val (c, s) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { shelfOf("chat") to shelfOf("code") }
+        if (chats.isEmpty()) chats = c
+        if (sessions.isEmpty()) sessions = s
+    } }
     /** New ones by their screen: looking at a picture in between must not lose them. */
     private val begun = LinkedHashMap<Long, ClaudeTalk>()
     /** The same conversation again while its answer is still being written. */

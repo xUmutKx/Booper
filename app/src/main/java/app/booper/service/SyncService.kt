@@ -64,15 +64,15 @@ class SyncService : Service() {
         // internet back (or Wi-Fi <-> mobile): connect now instead of waiting for the next retry
         netCallback = object : ConnectivityManager.NetworkCallback() {
             private var current: android.net.Network? = null
-            private var lost = false
+            private var lost = false; private var lostAt = 0L
             override fun onAvailable(network: android.net.Network) {
                 val changed = current != null && current != network
-                val back = lost
+                val back = lost; val long = back && android.os.SystemClock.elapsedRealtime() - lostAt > 3 * 60_000L
                 current = network; lost = false
                 // a moment later: Net has to know of it first
-                h.postDelayed({ stayAwake(); Engine.startAll(); if (back || changed) Engine.reloadHidden() }, 500)
+                h.postDelayed({ stayAwake(); Engine.startAll(); if (back || changed) Engine.reloadHidden(long) }, 500)
             }
-            override fun onLost(network: android.net.Network) { lost = true }
+            override fun onLost(network: android.net.Network) { lost = true; lostAt = android.os.SystemClock.elapsedRealtime() }
         }
         runCatching { getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(netCallback!!) }
     }

@@ -341,7 +341,7 @@ fun PersonScreen(p: Screen.Person) {
                 p.name.takeIf { n -> n.any { it.isLetter() } }?.let { i.putExtra(android.provider.ContactsContract.Intents.Insert.NAME, it) }
                 runCatching { ctx.startActivity(i) }
             }
-        } else if (looking) androidx.compose.material3.CircularProgressIndicator(Modifier.padding(top = 8.dp).size(22.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onSurface)
+        } else if (looking) WaitRing(Modifier.padding(top = 8.dp).size(22.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onSurface)
         else if (acc?.network == Network.WHATSAPP) Text(L("Number not available"), Modifier.padding(top = 4.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (p.iAmAdmin && p.id.isNotBlank()) {
             MenuRow(Icons.Outlined.Shield, if (p.admin) L("Dismiss as admin") else L("Make group admin")) { admin(if (p.admin) "demote" else "promote") }

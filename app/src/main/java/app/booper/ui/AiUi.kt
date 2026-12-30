@@ -85,7 +85,6 @@ import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
@@ -346,7 +345,7 @@ fun AiHome(accId: String) {
                 } }
             }
             if (rows.isEmpty() || app.busy) item { Box(Modifier.fillMaxWidth().padding(if (rows.isEmpty()) 48.dp else 14.dp), contentAlignment = Alignment.Center) {
-                if (app.busy || (q.length >= 2 && hits == null && acc.loggedIn)) CircularProgressIndicator(Modifier.size(24.dp), color = Color.White, strokeWidth = 2.dp) else if (app.problem.isBlank()) Text(L("Nothing here yet"), color = Dim)
+                if (app.busy || (q.length >= 2 && hits == null && acc.loggedIn)) WaitRing(Modifier.size(24.dp), color = Color.White, strokeWidth = 2.dp) else if (app.problem.isBlank()) Text(L("Nothing here yet"), color = Dim)
             } }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp).clip(RoundedCornerShape(30.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(30.dp)).clickable { Nav.push(Screen.AiTalk(accId, "", "")) }.padding(horizontal = 18.dp, vertical = 15.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -361,7 +360,7 @@ fun AiHome(accId: String) {
         Below({ project = null }) {
             Text(p.title, Modifier.padding(horizontal = 24.dp, vertical = 6.dp), fontSize = 20.sp, fontWeight = FontWeight.Bold)
             MenuRow(Icons.Outlined.Edit, L("New chat")) { project = null; Nav.push(Screen.AiTalk(accId, "", p.title, p.path)) }
-            if (l == null) Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp) }
+            if (l == null) Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { WaitRing(Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp) }
             l?.forEach { r -> MenuRow(Icons.Outlined.Description, r.title.ifBlank { L("New chat") }) { project = null; open(r) } }
         }
     }
@@ -499,14 +498,14 @@ fun AiTalkScreen(accId: String, id: String, title: String, path: String = "", te
             val toEnd = stickToEnd(list, listOf(shown.size, shown.lastOrNull(), t.working))
             sent = toEnd
             LazyColumn(Modifier.fillMaxSize().aiAnimation().then(toEnd.still), state = list, reverseLayout = true, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                if (t.working && !t.drawing && shown.lastOrNull()?.let { it.me || (it.text.isBlank() && it.images.isEmpty() && it.cards.isEmpty()) } != false) item(key = "doing") { Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp); Spacer(Modifier.width(12.dp)); Text(L("Thinking…"), color = Dim, fontSize = 14.5.sp) } }
-                if (t.drawing) item(key = "drawing") { Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp); Spacer(Modifier.width(12.dp)); Text(L("The picture is being made…"), color = Dim, fontSize = 14.5.sp) } }
+                if (t.working && !t.drawing && shown.lastOrNull()?.let { it.me || (it.text.isBlank() && it.images.isEmpty() && it.cards.isEmpty()) } != false) item(key = "doing") { Row(verticalAlignment = Alignment.CenterVertically) { WaitRing(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp); Spacer(Modifier.width(12.dp)); Text(L("Thinking…"), color = Dim, fontSize = 14.5.sp) } }
+                if (t.drawing) item(key = "drawing") { Row(verticalAlignment = Alignment.CenterVertically) { WaitRing(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp); Spacer(Modifier.width(12.dp)); Text(L("The picture is being made…"), color = Dim, fontSize = 14.5.sp) } }
                 if (t.asks.isNotEmpty() && !t.working) item(key = "asks") { AsksCard(t) }
                 if (t.quiz != null) item(key = "quiz") { QuizCard(t) }
                 items(shown.indices.reversed().filter { i -> shown[i].let { it.waiting || !AiGone.has(accId + t.id, it.id, it.text) } }, key = { it }) { i -> shown.getOrNull(i)?.let { TurnView(t, it, { l -> text = if (text.isBlank()) it.text else it.text + "\n" + text; files.addAll(l) }) { q -> text = quoted(q, text) } } }
                 if (app.gem && t.id.isNotEmpty() && shown.size >= 8) item(key = "older") { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { TextButton({ t.older() }, enabled = !t.loading && !t.working) { Text(L("Earlier messages"), color = Dim) } } }
                 if (shown.isEmpty()) item(key = "none") { Box(Modifier.fillMaxWidth().padding(vertical = 70.dp), contentAlignment = Alignment.Center) {
-                    if (t.loading) CircularProgressIndicator(Modifier.size(26.dp), color = Color.White, strokeWidth = 2.dp) else if (t.problem.isBlank()) Text(if (temp) L("This chat stays out of your history") else L("What can I help with?"), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Medium)
+                    if (t.loading) WaitRing(Modifier.size(26.dp), color = Color.White, strokeWidth = 2.dp) else if (t.problem.isBlank()) Text(if (temp) L("This chat stays out of your history") else L("What can I help with?"), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Medium)
                 } }
             }
             if (!toEnd.follow) Box(Modifier.align(Alignment.BottomCenter).padding(8.dp)) { Round(Icons.Outlined.ArrowDownward, L("To the end")) { scope.launch { list.animateScrollToItem(0) } } }
@@ -596,7 +595,7 @@ private fun TurnView(t: AiTalk, x: AiTurn, back: (List<ClaudeFile>) -> Unit, quo
             var slow by remember(s) { mutableStateOf(false) }
             LaunchedEffect(s) { kotlinx.coroutines.delay(45_000); slow = true }
             Box(Modifier.padding(vertical = 4.dp).size(minOf(most, 260.dp)).clip(RoundedCornerShape(16.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(16.dp)).clickable(enabled = slow) { slow = false; t.retryOpen() }, contentAlignment = Alignment.Center) {
-                if (slow) Text(L("Try again"), color = Dim, fontSize = 14.sp) else CircularProgressIndicator(Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp)
+                if (slow) Text(L("Try again"), color = Dim, fontSize = 14.sp) else WaitRing(Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp)
             }
         }
     }
@@ -614,7 +613,7 @@ private fun TurnView(t: AiTalk, x: AiTurn, back: (List<ClaudeFile>) -> Unit, quo
             if (!all && cut) Text(L("Show more"), Modifier.clickable { all = true }.padding(top = 6.dp), color = Dim, fontSize = 14.sp)
         }
         if (t.onWay == x.id) Row(verticalAlignment = Alignment.CenterVertically) {
-            if (t.upload in 0f..0.999f) CircularProgressIndicator({ t.upload }, Modifier.size(13.dp), color = Color.White, strokeWidth = 2.dp, trackColor = Line) else CircularProgressIndicator(Modifier.size(13.dp), color = Dim, strokeWidth = 1.5.dp)
+            if (t.upload in 0f..0.999f) WaitRing({ t.upload }, Modifier.size(13.dp), color = Color.White, strokeWidth = 2.dp, trackColor = Line) else WaitRing(Modifier.size(13.dp), color = Dim, strokeWidth = 1.5.dp)
             Text(if (t.upload < 0) L("Sending…") else L("Uploading files…") + (if (t.upload in 0.01f..0.999f) " ${(t.upload * 100).toInt()}%" else ""), Modifier.padding(start = 7.dp, end = 4.dp), color = Dim, fontSize = 12.sp)
             TextButton({ t.takeBack(x)?.let(back) }) { Text(L("Cancel"), color = Color.White) }
         }
@@ -631,7 +630,7 @@ private fun TurnView(t: AiTalk, x: AiTurn, back: (List<ClaudeFile>) -> Unit, quo
                     Text(name.ifBlank { L("Interactive answer") }, color = Color.White, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(L("Opens on %s's own page").format(t.app.name), color = Dim, fontSize = 12.5.sp)
                 }
-                if (t.loading) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                if (t.loading) WaitRing(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
             }
         }
     }

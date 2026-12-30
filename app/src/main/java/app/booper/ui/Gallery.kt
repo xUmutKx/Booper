@@ -53,7 +53,6 @@ import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -401,7 +400,7 @@ fun VideoPlayer(url: String, headers: Map<String, String>, playing: Boolean, spe
                 }
             }, modifier = Modifier.aspectRatio(ratio))
         }
-        if (!ready) CircularProgressIndicator(color = Color.White)
+        if (!ready) WaitRing(color = Color.White)
     }
     val loud = Volume.now
     LaunchedEffect(ready, loud) { if (ready) runCatching { state.player?.setVolume(loud, loud) } }
@@ -475,9 +474,9 @@ fun GalleryScreen(items: List<GalleryItem>, start: Int) {
                         if (low && current) LaunchedEffect(it0.src) { Native.downloadMedia(Ui.chatKey, it0.src) }
                         if (model != null && mv >= 0) {
                             androidx.compose.runtime.key(low) { RetryImage(model, zm) }
-                            if (low) CircularProgressIndicator(color = Color.White)
+                            if (low) WaitRing(color = Color.White)
                         }
-                        else { LaunchedEffect(it0.src) { Native.downloadMedia(Ui.chatKey, it0.src) }; CircularProgressIndicator(color = Color.White) }
+                        else { LaunchedEffect(it0.src) { Native.downloadMedia(Ui.chatKey, it0.src) }; WaitRing(color = Color.White) }
                     }
                     else -> {
                         val url = if (mv >= 0) videoUrl(it0.src)?.let { u -> remember(u, current) { fetchedVideo(u)?.absolutePath ?: u } } else null
@@ -492,7 +491,7 @@ fun GalleryScreen(items: List<GalleryItem>, start: Int) {
                         else if (current && dead) LoadFailed(L("Could not play video")) { tries = 0; dead = false }
                         else {
                             imageModel(it0.src)?.let { m -> RetryImage(m, zm) }
-                            if (current) { LaunchedEffect(it0.src) { Native.downloadMedia(Ui.chatKey, it0.src) }; CircularProgressIndicator(color = Color.White) }
+                            if (current) { LaunchedEffect(it0.src) { Native.downloadMedia(Ui.chatKey, it0.src) }; WaitRing(color = Color.White) }
                         }
                     }
                 }
@@ -562,7 +561,7 @@ private fun RetryImage(model: Any, modifier: Modifier) {
             AsyncImage(request, null, modifier, contentScale = ContentScale.Fit, onSuccess = { shown = true }, onError = { failed = true })
         }
         if (failed && tries >= 3) LoadFailed(L("Could not load")) { tries = 0; failed = false }
-        else if (!shown) CircularProgressIndicator(color = Color.White)
+        else if (!shown) WaitRing(color = Color.White)
     }
 }
 
@@ -620,7 +619,7 @@ private fun TikTokPage(id: String, src: String, current: Boolean, playing: Boole
                 }, update = { it.tag = ttStage(playing, speed) }, onRelease = { it.tag = null; it.destroy() }, modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(top = 60.dp, bottom = 90.dp))
                 if (!ready) Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        if (!late) { CircularProgressIndicator(color = Color.White); Text(L("Loading video…"), color = Color.White, modifier = Modifier.padding(top = 14.dp)) }
+                        if (!late) { WaitRing(color = Color.White); Text(L("Loading video…"), color = Color.White, modifier = Modifier.padding(top = 14.dp)) }
                         else {
                             Text(L("Could not play video"), color = Color.White, fontSize = 16.sp)
                             androidx.compose.material3.TextButton({ runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://www.tiktok.com/@_/video/$id"))) } }) {
@@ -631,7 +630,7 @@ private fun TikTokPage(id: String, src: String, current: Boolean, playing: Boole
                 }
             }
         }
-        d == null -> CircularProgressIndicator(color = Color.White)
+        d == null -> WaitRing(color = Color.White)
         d.images.isNotEmpty() -> {
             val pg = rememberPagerState { d.images.size }
             HorizontalPager(pg, modifier) { i -> AsyncImage(d.images[i], null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
@@ -654,7 +653,7 @@ internal fun TtStory(id: String, playing: Boolean, video: VideoState, modifier: 
     val d = direct
     if (local != null) VideoPlayer(local.path, emptyMap(), playing, 1f, video, modifier, onEnd = onEnd)
     else if (failed) Text(L("Could not play video"), color = Color.White)
-    else if (d == null) CircularProgressIndicator(color = Color.White)
+    else if (d == null) WaitRing(color = Color.White)
     else VideoPlayer("tt:$id", emptyMap(), playing, 1f, video, modifier, source = { TtSource(ttLoad(id, d)) }, onError = { ttReady.remove(id); failed = true }, onEnd = onEnd)
 }
 
@@ -775,7 +774,7 @@ fun ShareMediaDialog(items: List<GalleryItem>, onDismiss: () -> Unit) {
         }
     }
     AlertDialog(onDismissRequest = onDismiss, title = { Text(L("Share")) },
-        text = { if (busy) CircularProgressIndicator() },
+        text = { if (busy) WaitRing() },
         confirmButton = { if (!Nav.inBubble) TextButton({ go(true) }) { Text(L("Send in Booper")) } },
         dismissButton = { TextButton({ go(false) }) { Text(L("Other apps")) } })
 }

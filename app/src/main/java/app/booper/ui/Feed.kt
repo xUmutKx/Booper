@@ -1368,7 +1368,7 @@ fun FeedScreen() {
                     androidx.compose.material3.TextButton({ Nav.push(Screen.Look(query.trim().removePrefix("/").takeIf { it.startsWith("r/", true) }.orEmpty())) }) { Text(L("Show Reddit's own page")) }
                 }
             }
-            if (loading && (!cache.quiet.value || shown.isEmpty())) item { Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.dp) } }
+            if (loading && (!cache.quiet.value || shown.isEmpty())) item { Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) { WaitRing(Modifier.size(26.dp), strokeWidth = 2.dp) } }
             else if (cache.caught.value) item {
                 Column(Modifier.fillMaxWidth().padding(vertical = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(L("There are no new posts at the moment"), color = MaterialTheme.colorScheme.onSurfaceVariant)

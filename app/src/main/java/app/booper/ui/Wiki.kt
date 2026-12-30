@@ -14,7 +14,6 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -203,7 +202,7 @@ internal fun WikiScreen(id: String) {
             else { settings.userAgentString = app.booper.engine.Engine.OWN_UA; loadUrl(Wiki.pageOf(id)) }
         } }, Modifier.weight(1f).fillMaxWidth(), onRelease = { it.destroy() })
         else Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            if (err.isBlank()) CircularProgressIndicator(Modifier.size(26.dp), color = Color.White, strokeWidth = 2.dp)
+            if (err.isBlank()) WaitRing(Modifier.size(26.dp), color = Color.White, strokeWidth = 2.dp)
             else Column(horizontalAlignment = Alignment.CenterHorizontally) { Text(err, color = Color.White); TextButton({ tick++ }) { Text(L("Try again"), color = Color.White) } }
         }
     } }

@@ -34,7 +34,6 @@ import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Verified
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -222,7 +221,7 @@ fun IgProfileScreen(accId: String, user: String) {
                         } }
                         if (!mine && known) FollowButton(accId, p) { reload++ }
                         if (mine) androidx.compose.material3.OutlinedButton({ editing = true }, Modifier.fillMaxWidth().padding(top = 8.dp)) { Text(L("Edit profile")) }
-                    } else if (page.err.isBlank()) Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                    } else if (page.err.isBlank()) Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { WaitRing() }
                     if (page.kept.isNotEmpty() || (mine && p != null)) androidx.compose.foundation.lazy.LazyRow(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         if (mine) item {
                             Column(Modifier.width(64.dp).clickable { making = Triple("", "", "") }, horizontalAlignment = Alignment.CenterHorizontally) {
@@ -325,7 +324,7 @@ internal fun FollowSheet(accId: String, userId: String, kind: String, close: () 
                         if (me != null && p.user != me) FollowButton(accId, p, small = true) {}
                     }
                 }
-                if (busy) item { Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.dp) } }
+                if (busy) item { Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) { WaitRing(Modifier.size(26.dp), strokeWidth = 2.dp) } }
             }
         }
     }
@@ -362,7 +361,7 @@ fun IgPostScreen(accId: String, id: String) {
             val p = post
             if (p != null) PostCard(p, false, {}, {}, whole = true) { url -> open(p, url) }
             else if (err.isNotBlank()) Text(err, Modifier.padding(20.dp), color = MaterialTheme.colorScheme.error)
-            else Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            else Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { WaitRing() }
         }
     }
 }
@@ -416,7 +415,7 @@ internal fun SearchResults(q: String, ig: String?, reddit: Boolean, lemmy: Boole
         items(subs.size) { i -> val h = subs[i]; Row(verticalAlignment = Alignment.CenterVertically) { Box(Modifier.weight(1f)) { HitRow(h.icon, Lemmy.shownName(h.name), listOfNotNull(h.about, h.name.substringAfter('@', "").takeIf { it.isNotEmpty() && !Lemmy.servers }, if (h.nsfw) "NSFW" else null).joinToString(" \u00b7 "), null) { open(h.name) } }; JoinButton(h.name, h.joined) } }
         if (users.isNotEmpty()) item { Header(if (lemmy) L("People") else L("People on Reddit")) }
         items(users.size) { i -> val h = users[i]; HitRow(h.icon, Lemmy.shownName(h.name), if (h.nsfw) "NSFW" else "", null) { open(h.name) } }
-        if (busy) item { Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.dp) } }
+        if (busy) item { Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { WaitRing(Modifier.size(26.dp), strokeWidth = 2.dp) } }
         else if (err.isBlank() && people.isEmpty() && subs.isEmpty() && users.isEmpty()) item { Text(L("No results"), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
 }
