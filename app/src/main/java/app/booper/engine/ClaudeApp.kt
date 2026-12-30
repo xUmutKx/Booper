@@ -546,9 +546,13 @@ class ClaudeApp private constructor(val accId: String) {
         try { start(); f(); problem = "" } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { problem = e.message ?: L("Did not work") } finally { busy = false }
     }
 
-    /** When a chat was last changed; empty when it is not among the newest. */
-    internal suspend fun changed(id: String, org: String): String = try {
-        ask("GET", "/api/organizations/$org/chat_conversations?limit=15", org = org).optJSONArray("data").objects().firstOrNull { it.str("uuid") == id }.str("updated_at")
+    /**
+     * When a chat was last changed. One that is not among the newest was not touched since the oldest of them: then [known], the time
+     * it was last read for, still holds. Empty when it can not be told.
+     */
+    internal suspend fun changed(id: String, org: String, known: String): String = try {
+        val l = ask("GET", "/api/organizations/$org/chat_conversations?limit=15", org = org).optJSONArray("data").objects()
+        l.firstOrNull { it.str("uuid") == id }.str("updated_at").ifEmpty { if (known.isNotEmpty() && l.size >= 15 && l.all { isoTime(it.str("updated_at")) > isoTime(known) }) known else "" }
     } catch (e: Failed) { if (e.code in 400..499) "" else throw e }
     suspend fun loadChats() {
         val out = ArrayList<ClaudeRow>(); var err: Throwable? = null

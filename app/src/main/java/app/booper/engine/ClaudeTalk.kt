@@ -378,10 +378,12 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
 
     /** When the chat was last changed, as the account said, when it was read for that, and how often nothing was new since. */
     private var chatMark = ""; private var chatAt = 0L; private var same = 0
+    /** Those of a project may be missing from the list of chats, whatever happened in them. */
+    private var inProject = false
     private suspend fun freshChat() {
-        val m = if (temp || org.isEmpty() || id.isEmpty()) "" else app.changed(id, org); val now = System.currentTimeMillis()
-        if (chatAt > 0 && (if (m.isNotEmpty()) m == chatMark else now - chatAt < 120_000)) { same++; return }
-        loadChat(m = m); chatMark = m; chatAt = now; same = 0
+        val m = if (temp || org.isEmpty() || id.isEmpty()) "" else app.changed(id, org, if (inProject) "" else chatMark); val now = System.currentTimeMillis()
+        if (chatAt > 0 && (if (m.isNotEmpty()) isoTime(m) == isoTime(chatMark) else now - chatAt < 120_000)) { same++; return }
+        loadChat(m = m); same = 0
     }
     private suspend fun loadChat(mine: Boolean = false, m: String = "") {
         var c: JSONObject? = null; var err: Throwable? = null
@@ -390,7 +392,10 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         val was = leaf
         TalkShelf.pack(app.accId, o)
         showChat(o, mine)
-        if (stale || was != leaf || m.isNotEmpty() && m != chatMark) { stale = false; o.put("_mark", m); if (!temp) scope.launch { TalkShelf.keep(app.accId, "chat|$id", o.toString()) } }
+        // the chat says itself when it was changed: what was just read, after a message of one's own too, is not fetched a second time
+        val mark = m.ifEmpty { o.str("updated_at") }; val news = mark != chatMark
+        chatMark = mark; chatAt = System.currentTimeMillis(); inProject = o.str("project_uuid").isNotEmpty()
+        if (stale || was != leaf || news) { stale = false; o.put("_mark", mark); if (!temp) scope.launch { TalkShelf.keep(app.accId, "chat|$id", o.toString()) } }
     }
     /** What stands here is from the last visit; the page has not been asked yet. */
     @Volatile private var stale = false
@@ -399,7 +404,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         runCatching {
             if (kind == "chat") { val t = TalkShelf.read(app.accId, "chat|$id"); if (t.isNotEmpty()) { val o = JSONObject(t); if (!TalkShelf.complete(app.accId, o)) return; showChat(o, false); stale = true
                 // unchanged since then: it is not fetched again
-                if (items.isNotEmpty()) { chatMark = o.str("_mark"); if (chatMark.isNotEmpty()) chatAt = 1 } } }
+                if (items.isNotEmpty()) { chatMark = o.str("_mark"); inProject = o.str("project_uuid").isNotEmpty(); if (chatMark.isNotEmpty()) chatAt = 1 } } }
             else if (kind == "code") {
                 val t = TalkShelf.read(app.accId, "code|" + bare()); if (t.isEmpty()) return
                 val o = JSONObject(t); TalkShelf.pack(app.accId, o); if (!TalkShelf.complete(app.accId, o)) return
