@@ -390,13 +390,12 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
     val chat = Store.chat(home) ?: Store.chat(key)
     val readOnly = chatsAll[key.substringBefore('|')]?.firstOrNull { it.key == key }?.readOnly == true
     val acc = Store.account(key.substringBefore('|'))
-    val msgsAll by Store.messages.collectAsState()
     val metaAll by Store.meta.collectAsState()
     val s by Prefs.s.collectAsState()
     val mv by Engine.mediaVersion.collectAsState()
     val m = metaAll[key] ?: ChatMeta()
     val links = remember(metaAll, home) { Store.linked(home) }
-    val lists = links.map { it to msgsAll[it].orEmpty() }
+    val lists = messagesOf(links).mapIndexed { i, l -> links[i] to l }
     val timeline = remember(links, lists.map { it.second }) { app.booper.data.Timeline.merge(lists) }
     val msgs = timeline.first
     fun sk(x: Message) = timeline.second[x.id] ?: key

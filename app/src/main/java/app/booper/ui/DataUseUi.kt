@@ -34,7 +34,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -70,18 +69,14 @@ private fun forWhat(k: String) = when (k) {
 /** How much data each network used. */
 @Composable
 fun DataUseScreen() {
-    val ctx = LocalContext.current
     var days by remember { mutableStateOf(1) }
-    var sums by remember { mutableStateOf<List<Triple<String, Long, Long>>>(emptyList()) }
     var parts by remember { mutableStateOf<List<DataUse.Part>>(emptyList()) }
     var kinds by remember { mutableStateOf<List<DataUse.Part>>(emptyList()) }
     LaunchedEffect(days) {
         while (true) {
             withContext(Dispatchers.IO) {
-                val from = java.util.Calendar.getInstance().apply { listOf(java.util.Calendar.HOUR_OF_DAY, java.util.Calendar.MINUTE, java.util.Calendar.SECOND, java.util.Calendar.MILLISECOND).forEach { set(it, 0) }; add(java.util.Calendar.DAY_OF_YEAR, 1 - days) }.timeInMillis
-                val l = listOf("Wi-Fi" to false, L("Mobile data") to true).mapNotNull { (n, mobile) -> DataUse.total(ctx, mobile, from)?.let { Triple(n, it.open + it.behind, it.behind) } }
                 val p = DataUse.parts(days); val k = DataUse.kinds(days)
-                withContext(Dispatchers.Main) { sums = l; parts = p; kinds = k }
+                withContext(Dispatchers.Main) { parts = p; kinds = k }
             }
             kotlinx.coroutines.delay(5000)
         }
@@ -102,12 +97,6 @@ fun DataUseScreen() {
             item { Header(L("What Claude used it for")) }
             val high = kinds.maxOf { it.all }
             kinds.forEach { k -> item(key = "k" + k.who) { val (n, i) = forWhat(k.who); Used(L(n), k.all, k.behind, high) { Icon(i, null, Modifier.size(24.dp)) } } }
-            item { Hint(L("Counted from this version on. Where Claude's own page does the asking it is an estimate.")) }
         }
-        item { Header(L("Counted by Android")) }
-        val most = sums.maxOfOrNull { it.second } ?: 0L
-        sums.forEach { (n, all, behind) -> item { Used(n, all, behind, most) {} } }
-        if (sums.isEmpty()) item { Hint(L("This phone does not tell")) }
-        item { Hint(L("WhatsApp, Telegram, Instagram, Signal and Discord are counted exactly. For networks that are web pages it is an estimate. The list by network begins with this version; Android's own count goes further back.")) }
     }
 }

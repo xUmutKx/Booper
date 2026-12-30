@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.BatterySaver
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -38,6 +40,7 @@ import kotlinx.coroutines.withContext
 
 private fun partName(k: String) = when (k) {
     "screen" -> "Lists, chats and buttons"
+    "main" -> "Tasks on the screen's own thread"
     "draw" -> "Drawing and animations"
     "web" -> "Web pages, the part inside Booper"
     "hole" -> "Black hole background"
@@ -81,6 +84,7 @@ fun HeatScreen() {
             Pill(L("Copy"), false) { give { t -> (ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("booper heat", t.take(200_000))) } }
             Pill(L("Clear"), false) { Heat.clear(); l = emptyList() }
         } }
+        item { SwitchRow(Icons.Outlined.BatterySaver, L("Save power"), L("Moving backgrounds and bubbles stand still, 60 pictures a second instead of 120. When the phone is warm part of it happens by itself."), app.booper.data.Extra.flag("saver")) { v -> app.booper.data.Extra.set("saver", v) } }
         if (l.isEmpty()) { item { Hint(L("Nothing measured yet. Use Booper for a minute and come back.")) }; return@SubPage }
         item { Column(Modifier.padding(horizontal = 24.dp, vertical = 8.dp)) {
             val mA = l.filter { it.mA > 0 }

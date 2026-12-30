@@ -118,9 +118,11 @@ object Store {
 
     // ---------- chats/messages (from engine)
     /** A chat list as a web page shows it: its unread numbers are the page's own. */
-    fun setChats(accountId: String, list: List<Chat>) { val l = list.map { it.copy(unread = unreadOf(it.key, it.unread, 0L)) }; chats.update { it + (accountId to l) }; save() }
+    fun setChats(accountId: String, list: List<Chat>) { val l = list.map { it.copy(unread = unreadOf(it.key, it.unread, 0L)) }; change { it + (accountId to l) } }
     /** Changes the list in place; the unread numbers in it are ours already. */
-    fun editChats(accountId: String, f: (List<Chat>) -> List<Chat>) { chats.update { it + (accountId to f(it[accountId].orEmpty())) }; save() }
+    fun editChats(accountId: String, f: (List<Chat>) -> List<Chat>) { change { it + (accountId to f(it[accountId].orEmpty())) } }
+    /** Nothing is written, and nobody is told, where all is as it was. */
+    private fun change(f: (Map<String, List<Chat>>) -> Map<String, List<Chat>>) { val was = chats.value; chats.update(f); if (chats.value !== was) save() }
 
     // ---------- what was read here
     // Networks keep counting messages that were read only here (archived, incognito) and send old numbers again after a
@@ -306,14 +308,17 @@ object Store {
     }
     fun setChatField(key: String, f: (Chat) -> Chat) {
         val acc = key.substringBefore('|')
-        chats.update { all -> all[acc]?.let { l -> all + (acc to l.map { if (it.key == key) f(it) else it }) } ?: all }
-        save()
+        change { all -> all[acc]?.let { l -> all + (acc to l.map { if (it.key == key) f(it) else it }) } ?: all }
     }
 
     fun chat(key: String): Chat? {
         val acc = key.substringBefore('|')
-        return chats.value[acc]?.firstOrNull { it.key == key }
+        val l = chats.value[acc] ?: return null
+        val known = found[acc]?.takeIf { it.first === l } ?: (l to HashMap<String, Chat>(l.size * 2).also { m -> l.forEach { c -> if (c.key !in m) m[c.key] = c } }).also { found[acc] = it }
+        return known.second[key]
     }
+    /** The chats of an account by key, for as long as its list is the same one: rows ask for them all the time. */
+    private val found = java.util.concurrent.ConcurrentHashMap<String, Pair<List<Chat>, Map<String, Chat>>>()
 
     // ---------- meta
     fun meta(key: String) = meta.value[key] ?: ChatMeta()
@@ -365,10 +370,13 @@ object Store {
     }
 
     // ---------- merged chats (same person across networks)
+    @Volatile private var groups: Pair<Map<String, ChatMeta>, Map<String, List<String>>> = emptyMap<String, ChatMeta>() to emptyMap()
     /** All chat keys merged with [key], [key] first; just [key] when not merged. */
     fun linked(key: String): List<String> {
         val l = meta(key).link; if (l.isBlank()) return listOf(key)
-        return listOf(key) + meta.value.filter { (k, v) -> v.link == l && k != key }.keys.filter { chat(it) != null }
+        val now = meta.value
+        val g = groups.takeIf { it.first === now } ?: (now to now.entries.filter { it.value.link.isNotBlank() }.groupBy({ it.value.link }, { it.key })).also { groups = it }
+        return listOf(key) + g.second[l].orEmpty().filter { it != key && chat(it) != null }
     }
     /** Primary chat of a merge group: the most recently active one. */
     fun primary(key: String): String = linked(key).maxByOrNull { chat(it)?.order ?: 0 } ?: key
