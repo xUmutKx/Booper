@@ -32,7 +32,6 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -137,8 +136,8 @@ internal fun DuetTaskCard(t: DuetTask, m: Modifier = Modifier, hold: (() -> Unit
     val w = t.workers.firstOrNull { it.working && it.of > 0 }
     Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
         when {
-            t.status == "working" && w != null -> CircularProgressIndicator({ w.done.toFloat() / w.of }, Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp, trackColor = Color(0xFF2A2A2A))
-            t.status == "working" -> CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+            t.status == "working" && w != null -> WaitRing({ w.done.toFloat() / w.of }, Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp, trackColor = Color(0xFF2A2A2A))
+            t.status == "working" -> WaitRing(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
             else -> Icon(when (t.status) { "needs_input" -> Icons.Outlined.QuestionAnswer; "failed" -> Icons.Outlined.ErrorOutline; "resolved" -> Icons.Outlined.CheckCircle; "archived" -> Icons.Outlined.Archive; else -> Icons.Outlined.RadioButtonUnchecked }, null, Modifier.size(20.dp), tint = stateColor(t.status))
         }
     }
@@ -330,7 +329,7 @@ private fun rememberOpener(d: Duet): Pair<String, (String, String, suspend () ->
 
 @Composable
 private fun FileLine(icon: ImageVector, name: String, sub: String, busy: Boolean, open: () -> Unit) = Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable(onClick = open).padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-    Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) { if (busy) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp) else Icon(icon, null, Modifier.size(20.dp), tint = Color.White) }
+    Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) { if (busy) WaitRing(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp) else Icon(icon, null, Modifier.size(20.dp), tint = Color.White) }
     Spacer(Modifier.width(14.dp))
     Column(Modifier.weight(1f)) { Text(name, color = Color.White, fontSize = 15.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis); if (sub.isNotBlank()) Text(sub, color = Dim, fontSize = 13.sp, maxLines = 1) }
 }

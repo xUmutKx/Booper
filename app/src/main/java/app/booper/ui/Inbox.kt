@@ -1591,7 +1591,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.fileHits(msgs: Map<St
         val ctx = androidx.compose.ui.platform.LocalContext.current; val scope = androidx.compose.runtime.rememberCoroutineScope()
         var busy by remember { mutableStateOf(false) }
         Row(Modifier.fillMaxWidth().combinedClickable(onLongClick = { open(k) }) { if (!busy) { busy = true; scope.launch { try { openChatFile(ctx, k, md) } finally { busy = false } } } }.padding(horizontal = 24.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (busy) androidx.compose.material3.CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp) else Icon(Icons.Outlined.Description, null)
+            if (busy) WaitRing(Modifier.size(24.dp), strokeWidth = 2.dp) else Icon(Icons.Outlined.Description, null)
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
                 Text(md.dur.substringBefore('|'), fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)

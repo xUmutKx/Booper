@@ -39,7 +39,6 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -125,7 +124,7 @@ fun AiAllScreen() {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, L("Back"), tint = Color.White) }
             Text(L("All AI chats"), Modifier.weight(1f).padding(start = 6.dp), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-            if (busy) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+            if (busy) WaitRing(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
             IconButton({ find = if (find == null) "" else null }) { Icon(Icons.Outlined.Search, L("Search"), tint = Color.White) }
             IconButton({ choose = true }) { Icon(Icons.Outlined.Edit, L("New chat"), tint = Color.White) }
             IconButton({ settings = true }) { Icon(Icons.Outlined.Settings, L("Settings"), tint = Color.White) }

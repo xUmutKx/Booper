@@ -16,7 +16,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -86,7 +85,11 @@ internal object ClaudeJoin {
     fun name(accId: String) = Store.account(accId)?.name?.substringAfter("· ")?.ifBlank { null } ?: "Claude"
 
     /** How much of an account's fullest limit is used, in percent. */
-    fun spent(accId: String) = ClaudeApp.of(accId).limits.maxOfOrNull { it.percent } ?: 0
+    fun spent(accId: String) = System.currentTimeMillis().let { now -> ClaudeApp.of(accId).limits.filter { it.resets <= 0 || it.resets > now }.maxOfOrNull { it.percent } ?: 0 }
+    /** The same in words: once it is used up, when it is there again. */
+    fun use(accId: String): String { val until = ClaudeApp.of(accId).fullUntil; return "${spent(accId)}%" + if (until > 0) " \u00b7 " + soon(until) else "" }
+    /** A time to come: the hour while it is less than a day away, else the day. */
+    fun soon(t: Long): String = if (t - System.currentTimeMillis() < 20 * 3_600_000L) java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(t)) else stamp(t)
 
     /** Both conversations in the order things were said; what carries no time stays behind what it followed. */
     fun merged(a: ClaudeTalk, b: ClaudeTalk?): List<Pair<ClaudeTalk, ClaudeItem>> {
@@ -131,13 +134,13 @@ internal fun AccountPills(accId: String, mate: String?, toMate: Boolean, onSelf:
         @Composable fun One(t: String, on: Boolean, id: String?, click: () -> Unit) = if (id != null && !named) {
             Row(Modifier.clip(CircleShape).border(2.dp, if (on) Color.White else Color.Transparent, CircleShape).combinedClickable(onLongClick = { naming = id }, onClick = click).padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
                 AccountFace(id, 30)
-                if (ClaudeApp.of(id).limits.isNotEmpty()) { val p = ClaudeJoin.spent(id); Text("$p%", Modifier.padding(start = 6.dp, end = 6.dp), color = if (p >= 80) tone(0xFFFFB057) else Color.White, fontSize = 12.5.sp) }
+                if (ClaudeApp.of(id).limits.isNotEmpty()) { val p = ClaudeJoin.spent(id); Text(ClaudeJoin.use(id), Modifier.padding(start = 6.dp, end = 6.dp), color = if (p >= 80) tone(0xFFFFB057) else Color.White, fontSize = 12.5.sp) }
             }
         } else Row(Modifier.clip(CircleShape).background(if (on) Color.White else Color(0xFF161616)).combinedClickable(onLongClick = { naming = id }, onClick = click)
             .padding(start = if (id != null) 4.dp else 12.dp, end = 12.dp, top = 4.dp, bottom = 4.dp).heightIn(min = 26.dp), verticalAlignment = Alignment.CenterVertically) {
             if (id != null) { AccountFace(id, 26); Text(" ") }
             Text(t, color = if (on) Color.Black else Color.White, fontSize = 13.sp, maxLines = 1, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal)
-            if (id != null && ClaudeApp.of(id).limits.isNotEmpty()) { val p = ClaudeJoin.spent(id); Text("$p%", Modifier.padding(start = 6.dp), color = if (p >= 80) Color(0xFFE07A1F) else if (on) Color(0xFF6E6E72) else Color(0xFF9A9AA0), fontSize = 12.sp) }
+            if (id != null && ClaudeApp.of(id).limits.isNotEmpty()) { val p = ClaudeJoin.spent(id); Text(ClaudeJoin.use(id), Modifier.padding(start = 6.dp), color = if (p >= 80) Color(0xFFE07A1F) else if (on) Color(0xFF6E6E72) else Color(0xFF9A9AA0), fontSize = 12.sp) }
         }
         One(ClaudeJoin.name(accId), !toMate, accId, onSelf)
         others.forEach { a -> One(ClaudeJoin.name(a.id), toMate && a.id == mate, a.id) { onOther(a.id) } }
@@ -187,7 +190,7 @@ internal fun JoinPicker(other: String, kind: String, title: String, repo: String
                     }
                 }
                 if (rows.isEmpty()) item(key = "none") { Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                    if (app.busy) CircularProgressIndicator(Modifier.size(24.dp), color = clay, strokeWidth = 2.dp) else Text(app.problem.ifBlank { if (none) L("%s has nothing to merge with yet. Start a new one there above.").format(ClaudeJoin.name(other)) else L("Nothing here yet") }, color = dim, fontSize = 14.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center) } }
+                    if (app.busy) WaitRing(Modifier.size(24.dp), color = clay, strokeWidth = 2.dp) else Text(app.problem.ifBlank { if (none) L("%s has nothing to merge with yet. Start a new one there above.").format(ClaudeJoin.name(other)) else L("Nothing here yet") }, color = dim, fontSize = 14.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center) } }
                 items(rows.take(80), key = { it.id }) { r ->
                     val best = like(r) > 0
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(card).border(1.dp, if (best) clay else line, RoundedCornerShape(18.dp)).clickable { pick(r) }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {

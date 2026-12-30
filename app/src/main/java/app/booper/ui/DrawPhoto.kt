@@ -26,7 +26,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
@@ -153,7 +152,7 @@ fun DrawPhotoDialog(uri: Uri, onDismiss: () -> Unit, onDone: (Uri) -> Unit) {
             }
             Box(Modifier.weight(1f).fillMaxWidth().clipToBounds(), contentAlignment = Alignment.Center) {
                 val b = src
-                if (b == null) CircularProgressIndicator(color = Color.White)
+                if (b == null) WaitRing(color = Color.White)
                 else {
                     Image(b.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
                     Canvas(Modifier.fillMaxSize().pointerInput(b) {

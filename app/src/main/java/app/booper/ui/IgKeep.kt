@@ -26,7 +26,6 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
@@ -158,7 +157,7 @@ internal fun HighlightSheet(accId: String, me: String, id: String, title: String
             }
             if (err.isNotBlank()) Text(err, Modifier.padding(horizontal = 16.dp, vertical = 6.dp), color = Color(0xFFFF6B6B))
             if (all.isEmpty()) Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) {
-                if (busy) CircularProgressIndicator() else if (err.isBlank()) Text(L("Your story archive is empty. Instagram keeps old stories only while the archive is turned on there."), color = Color(0xFF8E8E93))
+                if (busy) WaitRing() else if (err.isBlank()) Text(L("Your story archive is empty. Instagram keeps old stories only while the archive is turned on there."), color = Color(0xFF8E8E93))
             }
             LazyVerticalGrid(GridCells.Fixed(3), Modifier.fillMaxSize(), state = grid, horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 items(all.size, key = { all[it].media }) { i ->

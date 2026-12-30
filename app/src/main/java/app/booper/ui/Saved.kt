@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -60,7 +59,7 @@ internal fun SavedPane(src: String, openSub: (String) -> Unit, modifier: Modifie
         item {
             Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
                 when {
-                    busy -> CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.dp)
+                    busy -> WaitRing(Modifier.size(26.dp), strokeWidth = 2.dp)
                     err.isNotEmpty() -> TextButton({ wanted++ }) { Text(err + " · " + L("Try again")) }
                     !ended -> TextButton({ wanted++ }) { Text(L("Next page")) }
                     posts.isEmpty() -> Text(L("Nothing here"), color = MaterialTheme.colorScheme.onSurfaceVariant)

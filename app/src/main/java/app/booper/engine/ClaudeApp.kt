@@ -107,6 +107,8 @@ class ClaudeApp private constructor(val accId: String) {
         private set
     fun putAway(id: String, gone: Boolean) { away = if (gone) away + id else away - id; sp.edit().putStringSet("away", away).apply() }
     var limits by mutableStateOf<List<ClaudeLimit>>(emptyList())
+    /** When a used-up limit is there again; 0 when none is used up. */
+    val fullUntil get() = limits.filter { it.percent >= 100 && it.resets > System.currentTimeMillis() }.maxOfOrNull { it.resets } ?: 0L
     var credits by mutableStateOf("")
     /** Credits that were given as a present, the soonest to end first; [duetSpent]: what a Duet conversation has used so far. */
     var gifts by mutableStateOf<List<ClaudeGift>>(emptyList())
@@ -376,6 +378,8 @@ class ClaudeApp private constructor(val accId: String) {
         // which field was refused, where the server says so
         val more = if (r.first == 400 || r.first == 422) (e?.optJSONObject("error") ?: e)?.let { x -> listOf("details", "errors").firstNotNullOfOrNull { k -> x.opt(k)?.takeIf { it is JSONArray && it.length() > 0 || it is JSONObject && !it.has("error_visibility") } } }?.toString()?.take(200).orEmpty() else ""
         throw Failed(r.first, when {
+            // a used-up limit comes as a piece of data, not as words
+            r.first == 429 && "exceeded_limit" in r.second -> L("The usage limit is used up")
             m.isNotBlank() -> if (more.isEmpty()) m else "$m · $more"
             // a page instead of an answer: the site wants to see a person, which only the person can show it
             r.first in setOf(403, 503) && r.second.trimStart().startsWith("<") -> HUMAN

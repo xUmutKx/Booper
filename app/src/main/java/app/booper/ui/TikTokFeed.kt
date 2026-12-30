@@ -15,7 +15,6 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -158,7 +157,7 @@ internal fun TikTokPane(acc: String, modifier: Modifier) {
             Pill(L("For you"), page == "foryou") { page = "foryou" }
             Pill(L("Following"), page == "following") { page = "following" }
             Box(Modifier.weight(1f))
-            if (busy) CircularProgressIndicator(Modifier.padding(end = 8.dp).size(22.dp), color = Color.White, strokeWidth = 2.dp)
+            if (busy) WaitRing(Modifier.padding(end = 8.dp).size(22.dp), color = Color.White, strokeWidth = 2.dp)
             else TextButton({ scope.launch { load() } }) { Text(L("Refresh"), color = Color.White) }
         }
         if (failed && list.isEmpty()) Text(L("TikTok did not give a list. Sign in to TikTok again or try later."), Modifier.padding(24.dp), color = Color(0xFF9A9A9A))

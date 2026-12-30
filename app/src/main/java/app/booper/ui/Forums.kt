@@ -57,7 +57,6 @@ import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -448,7 +447,7 @@ private fun ForumBody(modifier: Modifier) {
             }
         }
         val p = page
-        if (busy && !pulled) Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp) }
+        if (busy && !pulled) Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) { WaitRing(color = Color.White, strokeWidth = 2.dp) }
         if (!busy && (p == null || p.empty)) Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(if (p?.check == true) L("The site wants to check the browser first") else L("Nothing could be read from this page"), color = grey)
             TextButton({ show = true }) { Text(L("Open page")) }
@@ -828,7 +827,7 @@ private fun ForumSignIn(title: String, close: () -> Unit, page: () -> Unit, ente
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password, imeAction = androidx.compose.ui.text.input.ImeAction.Go),
                 keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = { go() }))
             TextButton(page, enabled = !busy) { Text(L("Open the sign-in page instead")) }
-            if (busy) Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp) }
+            if (busy) Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) { WaitRing(color = Color.White, strokeWidth = 2.dp) }
         }
     }, confirmButton = { TextButton({ go() }, enabled = !busy && user.isNotBlank() && password.isNotEmpty()) { Text(L("Sign in")) } },
         dismissButton = { TextButton(close, enabled = !busy) { Text(L("Cancel")) } })

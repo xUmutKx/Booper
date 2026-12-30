@@ -103,7 +103,7 @@ fun NotebooksScreen(accId: String) {
         Top("Gemini Notebook") { Nav.pop() }
         LazyColumn(Modifier.fillMaxSize()) {
             if (n.signedOut) item { SignIn(n) }
-            else if (!n.loaded) item { Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(26.dp), color = Color.White, strokeWidth = 2.dp) } }
+            else if (!n.loaded) item { Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) { WaitRing(Modifier.size(26.dp), color = Color.White, strokeWidth = 2.dp) } }
             else {
                 item { Line(Icons.Outlined.Add, L("New notebook")) { scope.launch { if (n.create()) making = true } } }
                 itemsIndexed(n.books) { _, b -> Line(Icons.Outlined.AutoStories, b.title) { Nav.push(Screen.Notebook(accId, b.id, b.title)) } }
@@ -146,10 +146,10 @@ fun NotebookScreen(accId: String, id: String, name: String) {
         }
         when {
             n.signedOut -> SignIn(n)
-            !n.loaded -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(26.dp), color = Color.White, strokeWidth = 2.dp) }
+            !n.loaded -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { WaitRing(Modifier.size(26.dp), color = Color.White, strokeWidth = 2.dp) }
             tab == 0 -> LazyColumn(Modifier.fillMaxSize()) {
                 item { Line(Icons.Outlined.Add, L("Add source")) { scope.launch { n.addSource(); page = true } } }
-                itemsIndexed(n.sources) { i, s -> Line(Icons.Outlined.Description, s.title, if (s.busy) L("Being read…") else "", end = { if (s.busy) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp) else Checkbox(s.on, { scope.launch { n.toggle(i) } }) }) { scope.launch { n.toggle(i) } } }
+                itemsIndexed(n.sources) { i, s -> Line(Icons.Outlined.Description, s.title, if (s.busy) L("Being read…") else "", end = { if (s.busy) WaitRing(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp) else Checkbox(s.on, { scope.launch { n.toggle(i) } }) }) { scope.launch { n.toggle(i) } } }
             }
             tab == 2 -> LazyColumn(Modifier.fillMaxSize()) {
                 itemsIndexed(n.makes.chunked(2)) { _, pair ->

@@ -33,7 +33,6 @@ import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.PhotoCamera
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -159,7 +158,7 @@ internal fun IgShareDialog(accId: String, kind: String, close: () -> Unit) {
             Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton({ if (!busy) close() }) { Icon(Icons.Outlined.Close, L("Close"), tint = Color.White) }
                 Text(when (kind) { "post" -> L("New post"); "story" -> L("New story"); else -> L("New Instant") }, Modifier.weight(1f), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-                if (busy) CircularProgressIndicator(Modifier.padding(end = 16.dp).size(24.dp), strokeWidth = 2.dp, color = Color.White)
+                if (busy) WaitRing(Modifier.padding(end = 16.dp).size(24.dp), strokeWidth = 2.dp, color = Color.White)
                 else OutlinedButton({
                     val u = picked ?: return@OutlinedButton
                     busy = true
@@ -222,7 +221,7 @@ internal fun IgEditDialog(accId: String, done: (Boolean, String) -> Unit) {
             Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton({ if (!busy) done(changed, had) }) { Icon(Icons.Outlined.Close, L("Close")) }
                 Text(L("Edit profile"), Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-                if (busy) CircularProgressIndicator(Modifier.padding(end = 16.dp).size(24.dp), strokeWidth = 2.dp)
+                if (busy) WaitRing(Modifier.padding(end = 16.dp).size(24.dp), strokeWidth = 2.dp)
                 else OutlinedButton({
                     busy = true
                     scope.launch {
@@ -233,7 +232,7 @@ internal fun IgEditDialog(accId: String, done: (Boolean, String) -> Unit) {
                     }
                 }, Modifier.padding(end = 12.dp), enabled = ready && user.isNotBlank()) { Text(L("Save")) }
             }
-            if (!ready) Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            if (!ready) Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { WaitRing() }
             else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Column(Modifier.align(Alignment.CenterHorizontally).clip(RoundedCornerShape(16.dp)).clickable(enabled = !busy) { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     AsyncImage(pic, null, Modifier.size(104.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Color(0xFF1C1C1C)), contentScale = ContentScale.Crop)
@@ -303,7 +302,7 @@ private fun CropPicture(uri: Uri, close: () -> Unit, done: (ByteArray) -> Unit) 
             }
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 val b = full
-                if (b == null) CircularProgressIndicator(color = Color.White)
+                if (b == null) WaitRing(color = Color.White)
                 else androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().aspectRatio(1f).clipToBounds().onSizeChanged { side = it.width.toFloat().coerceAtLeast(1f) }.pointerInput(b) {
                     detectTransformGestures { at, pan, by, _ ->
                         val z = (zoom * by).coerceIn(1f, 6f)

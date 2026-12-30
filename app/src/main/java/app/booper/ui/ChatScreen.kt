@@ -965,7 +965,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
             }
             if (msgs.isNotEmpty() && olderNow.any { it == 1 || it == 3 }) item(key = "older") {
                 Box(Modifier.fillMaxWidth().padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
-                    if (olderNow.any { it == 1 }) androidx.compose.material3.CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                    if (olderNow.any { it == 1 }) WaitRing(Modifier.size(22.dp), strokeWidth = 2.dp)
                     else TextButton({ Engine.loadMoreAll(home, true) }) { Text(if (links.any { Native.older[it] == 3 && Store.account(it.substringBefore('|'))?.network == Network.WHATSAPP }) L("Your phone did not send older messages. Open WhatsApp there and tap here") else L("Older messages did not load. Tap to try again"), textAlign = androidx.compose.ui.text.style.TextAlign.Center) }
                 }
             }
@@ -1576,12 +1576,12 @@ private fun Bubble(msg: Message, m: ChatMeta, s0: Settings, grouped: Boolean, la
                         LaunchedEffect(md.src, mv) { if (!tried && md.type != "video" && s.autoPhotos && (md.type == "sticker" || !Engine.tapToLoad(chatKey)) && !md.src.startsWith("bm:pending_")) { tried = true; asked = true; Native.downloadMedia(chatKey, md.src) } }
                         // nothing came: stop spinning, a tap tries again
                         LaunchedEffect(asked) { if (asked) { kotlinx.coroutines.delay(20_000); asked = false } }
-                        if (asked) androidx.compose.material3.CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp) else Icon(Icons.Outlined.Download, null, Modifier.size(24.dp))
+                        if (asked) WaitRing(Modifier.size(22.dp), strokeWidth = 2.dp) else Icon(Icons.Outlined.Download, null, Modifier.size(24.dp))
                         Text(when (md.type) { "video" -> L("Video"); "sticker" -> L("Sticker"); else -> L("Photo") }, Modifier.padding(start = 10.dp), fontSize = 15.sp)
                     } }
                     if (md.live()) LiveMark(Modifier.align(Alignment.TopEnd))
                     if (low) Box(Modifier.align(Alignment.Center).size(48.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.6f)), contentAlignment = Alignment.Center) {
-                        if (loading) androidx.compose.material3.CircularProgressIndicator(Modifier.size(26.dp), color = Color.White, strokeWidth = 2.dp)
+                        if (loading) WaitRing(Modifier.size(26.dp), color = Color.White, strokeWidth = 2.dp)
                         else Icon(Icons.Outlined.Download, L("Download"), tint = Color.White, modifier = Modifier.size(26.dp))
                     }
                     if (md.type == "video") Box(Modifier.align(Alignment.Center).size(56.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
@@ -1593,7 +1593,7 @@ private fun Bubble(msg: Message, m: ChatMeta, s0: Settings, grouped: Boolean, la
         if (msg.id.startsWith("pending_w")) Text(L("Sending… tap to cancel") + app.booper.engine.Outbox.why[msg.id]?.let { "\n$it" }.orEmpty(), Modifier.clickable { Native.cancelUpload(chatKey, msg.id) }.padding(horizontal = 14.dp, vertical = 2.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
         }
         if (upl) Box(Modifier.size(56.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.7f)).clickable { Native.cancelUpload(chatKey, msg.id) }, contentAlignment = Alignment.Center) {
-            androidx.compose.material3.CircularProgressIndicator(Modifier.size(48.dp), color = Color.White, strokeWidth = 3.dp)
+            WaitRing(Modifier.size(48.dp), color = Color.White, strokeWidth = 3.dp)
             Icon(Icons.Outlined.Close, null, tint = Color.White, modifier = Modifier.size(22.dp))
         }
         }
@@ -1707,7 +1707,7 @@ private fun VoiceBubble(id: String, key: String, src: String, dur: String, bg: C
     }
     Row(Modifier.padding(vertical = 2.dp).fillMaxWidth(0.86f).widthIn(max = 340.dp).clip(shape).background(bg).bubbleFx(app.booper.data.Prefs.s.collectAsState().value, shape).glassEdge(shape)
         .combinedClickable(onClick = { play() }, onLongClick = { if (f != null) full = true else onLong() }).padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (fetching) androidx.compose.material3.CircularProgressIndicator(Modifier.padding(4.dp).size(24.dp), color = fg, strokeWidth = 2.dp)
+        if (fetching) WaitRing(Modifier.padding(4.dp).size(24.dp), color = fg, strokeWidth = 2.dp)
         else Icon(if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, null, tint = fg, modifier = Modifier.size(32.dp))
         Spacer(Modifier.width(8.dp))
         // waveform: tap or drag to jump
@@ -2333,7 +2333,7 @@ private fun FileCard(md: app.booper.data.Media, bg: Color, fg: Color, shape: Sha
         if (thumb != null) androidx.compose.foundation.Image(thumb, null, Modifier.fillMaxWidth().aspectRatio((thumb.width.toFloat() / thumb.height).coerceIn(1.2f, 2.4f)).background(Color.White), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
         Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
-                if (waiting || joining) androidx.compose.material3.CircularProgressIndicator(Modifier.size(24.dp), color = fg, strokeWidth = 2.5.dp)
+                if (waiting || joining) WaitRing(Modifier.size(24.dp), color = fg, strokeWidth = 2.5.dp)
                 else Icon(Icons.Outlined.Description, null, tint = fg, modifier = Modifier.size(24.dp))
             }
             Spacer(Modifier.width(12.dp))
@@ -2459,7 +2459,7 @@ private fun ViewOnceCard(chatKey: String, msg: Message, bg: Color, fg: Color, sh
         // what I sent myself is no secret to me
         if (msg.out && ready && !sound && md != null) { AsyncImage(remember(md.src, mv) { Engine.fullFile(md.src) }, null, Modifier.size(46.dp).clip(RoundedCornerShape(10.dp)), contentScale = ContentScale.Crop); Spacer(Modifier.width(10.dp)) }
         Box(Modifier.size(30.dp).clip(CircleShape).border(1.6.dp, fg.copy(alpha = if (opened) 0.4f else 1f), CircleShape), contentAlignment = Alignment.Center) {
-            if (md != null && !msg.out && !ready && !opened) androidx.compose.material3.CircularProgressIndicator(Modifier.size(18.dp), color = fg, strokeWidth = 2.dp)
+            if (md != null && !msg.out && !ready && !opened) WaitRing(Modifier.size(18.dp), color = fg, strokeWidth = 2.dp)
             else Text("1", color = fg.copy(alpha = if (opened) 0.4f else 1f), fontSize = 13.sp, fontWeight = FontWeight.Bold)
         }
         Spacer(Modifier.width(10.dp))

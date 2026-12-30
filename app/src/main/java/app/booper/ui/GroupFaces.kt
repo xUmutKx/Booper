@@ -118,7 +118,7 @@ internal fun FaceScreen(p: Screen.Face) {
     val now = pic
     if (now != null) androidx.compose.runtime.key(now) { GalleryScreen(listOf(GalleryItem(now, false)), 0) }
     else Box(Modifier.fillMaxSize().background(Color.Black).clickable { Nav.pop() }, contentAlignment = Alignment.Center) {
-        if (looking) androidx.compose.material3.CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp)
+        if (looking) WaitRing(color = Color.White, strokeWidth = 2.dp)
         else Text(L("No profile photo, or it is hidden from you"), Modifier.padding(32.dp), color = Color.White)
     }
 }

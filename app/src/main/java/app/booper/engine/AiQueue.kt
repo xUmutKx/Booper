@@ -91,9 +91,12 @@ object AiQueue {
         val seen = t.visible
         t.open()
         withTimeoutOrNull(60_000) { while (t.loading) delay(500); true } ?: return L("The conversation did not open")
+        // the same words may stand there turned away already: that is not this message
+        fun turned() = t.items.filter { it is ClaudeItem.Said && it.failed && it.text == i.text }.map { it.id }.toSet()
+        val before = turned()
         if (!t.send(i.text, files)) return L("Claude is still answering")
         delay(8_000)
-        val failed = t.items.any { it is ClaudeItem.Said && it.failed && it.text == i.text }
+        val failed = (turned() - before).isNotEmpty()
         if (!seen) t.close()
         return if (failed) t.problem.ifBlank { L("Not sent") } else null
     }
