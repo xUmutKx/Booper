@@ -257,6 +257,10 @@ object Engine {
         if (front.value <= 0 && hiddenAt > 0 && android.os.SystemClock.uptimeMillis() - hiddenAt > EMPTY_AFTER) return
         takeTurns(); nap()
     }
+    /** When an account's page was last there, by account. */
+    private val lastOpen = HashMap<String, Long>()
+    /** [Bell] tells of each new message, and the page was there a short while ago: it has nothing to say that is not known. */
+    private fun upToDate(a: Account) = Bell.covers(a) && sessions[a.id] == null && lastOpen[a.id]?.let { android.os.SystemClock.uptimeMillis() - it < SELDOM } == true
     private var held = 0
     private var turnedAt = 0L
     private var theirs = emptyList<String>()
@@ -265,12 +269,13 @@ object Engine {
      * open at a time, for a minute each, and they load one after the other.
      */
     private fun takeTurns() {
-        val l = chatPages().filter { Rest.may(it.network.id) && !sleeps(it.network) }; if (l.isEmpty()) return
+        val l = chatPages().filter { Rest.may(it.network.id) && !sleeps(it.network) && !upToDate(it) }; if (l.isEmpty()) return
         val many = if (Warm.level(app) > 0) 1 else 2
         if (l.size <= many) { slowly(l); return }
         val now = android.os.SystemClock.uptimeMillis()
-        // opened again within the minute: those whose turn it is keep it
-        if (turnedAt > 0 && now - turnedAt < 45_000) { slowly(l.filter { it.id in theirs }.take(many)); return }
+        // a page that comes back is loaded whole again: a turn of one minute meant loading without end, on a warm phone most of all.
+        // Those whose turn it is keep it, also when Booper is left and opened again in between
+        if (turnedAt > 0 && now - turnedAt < (if (many == 1) 6 else 4) * 60_000L) { slowly(l.filter { it.id in theirs }.take(many)); return }
         val next = (0 until many).map { l[(held + it) % l.size] }; held = (held + many) % l.size
         turnedAt = now; theirs = next.map { it.id }
         sessions.values.filter { s -> next.none { it.id == s.account.id } && l.any { it.id == s.account.id } && (called[s.account.id] ?: 0L) < now && now - s.used > 50_000 && now - s.born > 50_000 && free(s) }.forEach { close(it) }
@@ -298,9 +303,9 @@ object Engine {
     private var napAt = 0
     private fun nap() {
         val l = chatPages().filter { sleeps(it.network) && Rest.may(it.network.id) }; if (l.isEmpty()) return
-        val next = l[napAt++ % l.size]; val now = android.os.SystemClock.uptimeMillis()
-        sessions.values.filter { s -> s.account.id != next.id && sleeps(s.account.network) && now - s.used > 60_000 && now - s.born > 60_000 && free(s) }.forEach { close(it) }
-        ensure(next)
+        val due = l.filter { !upToDate(it) }; val next = if (due.isEmpty()) null else due[napAt++ % due.size]; val now = android.os.SystemClock.uptimeMillis()
+        sessions.values.filter { s -> s.account.id != next?.id && sleeps(s.account.network) && now - s.used > 60_000 && now - s.born > 60_000 && free(s) }.forEach { close(it) }
+        if (next != null) ensure(next)
     }
     private var minutes = 0
     /** Closes the pages that are to run only while Booper is open, see [Rest]; main thread. */
@@ -310,7 +315,7 @@ object Engine {
         if (sessions.values.none { it.account.network == Network.CLAUDE_WEB }) ClaudeApp.dropped()
         if (Rest.all) { main.removeCallbacks(tidy); main.removeCallbacks(rest); main.removeCallbacks(round); main.removeCallbacks(empty) }
     }
-    private fun close(s: Session) { sessions.remove(s.account.id); runCatching { cookies(s).flush() }; runCatching { s.web.destroy() } }
+    private fun close(s: Session) { sessions.remove(s.account.id); lastOpen[s.account.id] = android.os.SystemClock.uptimeMillis(); runCatching { cookies(s).flush() }; runCatching { s.web.destroy() } }
     /** May go: nobody looks at it and nothing is under way in it. ChatGPT's would ask again whether a person is there. */
     private fun free(s: Session) = !s.visible && s.web.parent == null && s.activeChat == null && s.account.loggedIn && !Checks.fresh(s.account.id) && s.account.network != Network.CHATGPT_WEB && !(s.account.network == Network.CLAUDE_WEB && ClaudeApp.busy())
     /** Long out of sight: two chat pages at a time are opened, looked at and closed again. */
@@ -384,8 +389,11 @@ object Engine {
         main.post { begun = true; openChats(); Store.accounts.value.filter { it.enabled && it.network in helpers && !it.loggedIn && Rest.may(it.network.id) }.forEach { ensure(it) }; main.removeCallbacks(tidy); main.postDelayed(tidy, 60_000) }
         Native.connectAll(); Bell.start(); Heat.start()
     }
-    /** Web pages that are not on screen are loaded again, e.g. after the connection came back. */
-    fun reloadHidden() = main.post { wakeWeb(45_000); sessions.values.filter { it.web.parent == null && it.account.network != Network.CHATGPT_WEB && !(it.account.network == Network.CLAUDE_WEB && ClaudeApp.sendingFiles) }.forEach { runCatching { it.web.reload() } } }
+    /**
+     * The connection came back or went over to another network. The sites' pages find their way back by themselves: only one that
+     * could not be loaded is loaded again, and after [long] without a connection all that are not on screen.
+     */
+    fun reloadHidden(long: Boolean) = main.post { wakeWeb(45_000); sessions.values.filter { (long || it.account.id in unreached) && it.web.parent == null && it.account.network != Network.CHATGPT_WEB && !(it.account.network == Network.CLAUDE_WEB && ClaudeApp.sendingFiles) }.forEach { unreached.remove(it.account.id); runCatching { it.web.reload() } } }
     private fun kind(key: String) = Store.account(key.substringBefore('|'))?.network?.kind ?: Kind.WEB
 
     fun session(accId: String): Session? = sessions[accId]

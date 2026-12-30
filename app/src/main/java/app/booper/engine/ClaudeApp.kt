@@ -554,9 +554,10 @@ class ClaudeApp private constructor(val accId: String) {
      * When a chat was last changed. One that is not among the newest was not touched since the oldest of them: then [known], the time
      * it was last read for, still holds. Empty when it can not be told.
      */
-    internal suspend fun changed(id: String, org: String, known: String): String = try {
+    internal suspend fun changed(id: String, org: String, known: String, project: String = ""): String = try {
+        if (project.isNotEmpty()) ask("GET", "/api/organizations/$org/projects/$project/conversations", org = org).optJSONArray("data").objects().firstOrNull { it.str("uuid") == id }.str("updated_at") else {
         val l = ask("GET", "/api/organizations/$org/chat_conversations?limit=15", org = org).optJSONArray("data").objects()
-        l.firstOrNull { it.str("uuid") == id }.str("updated_at").ifEmpty { if (known.isNotEmpty() && l.size >= 15 && l.all { isoTime(it.str("updated_at")) > isoTime(known) }) known else "" }
+        l.firstOrNull { it.str("uuid") == id }.str("updated_at").ifEmpty { if (known.isNotEmpty() && l.size >= 15 && l.all { isoTime(it.str("updated_at")) > isoTime(known) }) known else "" } }
     } catch (e: Failed) { if (e.code in 400..499) "" else throw e }
     suspend fun loadChats() {
         val out = ArrayList<ClaudeRow>(); var err: Throwable? = null
