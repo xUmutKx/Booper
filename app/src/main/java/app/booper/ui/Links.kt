@@ -123,7 +123,13 @@ internal fun rememberLinkWeb(url: String, accId: String, wide: androidx.compose.
 
 /** Shows the page; it may have stood elsewhere before. */
 @Composable
-internal fun WebPane(web: WebView, m: Modifier) = AndroidView({ (web.parent as? android.view.ViewGroup)?.removeView(web); web }, m)
+internal fun WebPane(web: WebView, m: Modifier) { CalmWhenStill(web); AndroidView({ (web.parent as? android.view.ViewGroup)?.removeView(web); web }, m) }
+
+/** While nobody touches the screen the page's animations wait: a spinner on a page in sight had the whole window drawn 60 times a second. */
+@Composable
+internal fun CalmWhenStill(web: WebView?) {
+    if (web != null) androidx.compose.runtime.LaunchedEffect(web) { try { app.booper.engine.Heat.still.collect { Engine.calm(web, it) } } finally { Engine.calm(web, false) } }
+}
 
 /** Back, forward, anew, and the page as on a computer. */
 @Composable

@@ -911,8 +911,20 @@ class ClaudeApp private constructor(val accId: String) {
     /** New ones by their screen: looking at a picture in between must not lose them. */
     private val begun = LinkedHashMap<Long, ClaudeTalk>()
     /** The same conversation again while its answer is still being written. */
-    fun talk(id: String, kind: String, org: String, temp: Boolean = false, no: Long = 0): ClaudeTalk = if (id.isEmpty()) begun.getOrPut(no) { ClaudeTalk(this, "", kind, org, temp) }.also { while (begun.size > 8) begun.remove(begun.keys.first()) } else talks.getOrPut("$kind|$id") { ClaudeTalk(this, id, kind, org) }
-    fun keep(t: ClaudeTalk) { if (t.id.isNotEmpty() && !t.temp) talks["${t.kind}|${t.id}"] = t }
+    fun talk(id: String, kind: String, org: String, temp: Boolean = false, no: Long = 0): ClaudeTalk = if (id.isEmpty()) begun.getOrPut(no) { ClaudeTalk(this, "", kind, org, temp) }.also { while (begun.size > 8) begun.remove(begun.keys.first()) }
+        else "$kind|$id".let { k -> usedAt[k] = android.os.SystemClock.uptimeMillis(); talks[k] ?: ClaudeTalk(this, id, kind, org).let { talks.putIfAbsent(k, it) ?: it }.also { trim() } }
+    fun keep(t: ClaudeTalk) { if (t.id.isNotEmpty() && !t.temp) { val k = "${t.kind}|${t.id}"; usedAt[k] = android.os.SystemClock.uptimeMillis(); talks[k] = t; trim() } }
+    private val usedAt = ConcurrentHashMap<String, Long>()
+    /**
+     * Every conversation that was ever opened stayed in memory with all its pictures, files and the events of its sessions: swiping through
+     * a few dozen filled the whole 512 MB. Only the last few are held; one that comes back is read again from what was kept on the phone.
+     */
+    private fun trim() {
+        if (talks.size <= KEEP) return
+        talks.entries.filter { (_, t) -> !t.visible && !t.working && !t.listening }.sortedBy { usedAt[it.key] ?: 0L }.take(talks.size - KEEP)
+            .forEach { (k, t) -> if (talks.remove(k, t)) usedAt.remove(k) }
+    }
+    private val KEEP = 8
     /** Conversations being worked on that are not in front of somebody's eyes. */
     internal fun atWork(): List<AiLive.Now> {
         val t = (talks.values + synchronized(begun) { begun.values.toList() }).distinct().filter { it.working && !it.temp && it.id.isNotEmpty() && (it.kind == "chat" || it.listening) }

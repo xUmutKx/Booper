@@ -414,11 +414,13 @@ object Engine {
         val own = useProfile(wv, a.id)
         val s = Session(a, wv, ctx)
         sessions[a.id] = s
+        if (a.network == Network.TIKTOK) swGuard(a.id)
         wv.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
             databaseEnabled = true
-            mediaPlaybackRequiresUserGesture = false
+            // TikTok's page is there for its messages: nothing plays by itself in it
+            mediaPlaybackRequiresUserGesture = a.network == Network.TIKTOK
             loadWithOverviewMode = true
             useWideViewPort = true
             builtInZoomControls = true
@@ -442,7 +444,7 @@ object Engine {
         runCatching { if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) androidx.webkit.WebSettingsCompat.setRequestedWithHeaderOriginAllowList(wv.settings, emptySet()) }
         wv.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): android.webkit.WebResourceResponse? =
-                (Clean.answer(request) ?: if (!s.visible && (s.activeChat == null || a.network == Network.TIKTOK)) Clean.unseen(request) else null).also { if (it == null) DataUse.asks(a.network.id) }
+                (Clean.answer(request) ?: if (a.network == Network.TIKTOK && Clean.tiktokFilm(request)) Clean.refuse(request) else if (!s.visible && (s.activeChat == null || a.network == Network.TIKTOK)) Clean.unseen(request) else null).also { if (it == null) DataUse.asks(a.network.id) }
             override fun onReceivedError(view: WebView, req: WebResourceRequest, err: android.webkit.WebResourceError) {
                 if (!req.isForMainFrame) return
                 unreached.add(a.id)
@@ -489,6 +491,15 @@ object Engine {
             }
         }, 15_000)
         return s
+    }
+
+    /** What TikTok's page asks for through its own background worker passes by [WebViewClient]: its videos are turned away there too. */
+    private fun swGuard(accId: String) = runCatching {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.SERVICE_WORKER_BASIC_USAGE) || !WebViewFeature.isFeatureSupported(WebViewFeature.SERVICE_WORKER_SHOULD_INTERCEPT_REQUEST)) return@runCatching
+        val c = if (multiProfile) ProfileStore.getInstance().getOrCreateProfile("acc_$accId").serviceWorkerController else androidx.webkit.ServiceWorkerControllerCompat.getInstance()
+        c.setServiceWorkerClient(object : androidx.webkit.ServiceWorkerClientCompat() {
+            override fun shouldInterceptRequest(r: WebResourceRequest): android.webkit.WebResourceResponse? = if (Clean.tiktokFilm(r)) Clean.refuse(r) else null
+        })
     }
 
     /** Hidden WebViews still need real dimensions so virtualised chat lists render. */
@@ -631,6 +642,9 @@ object Engine {
     @Volatile private var wholeUntil = 0L
     /** The site did not answer the empty page: its real one is opened, and used for a while. */
     fun wholePage(accId: String) = main.post { sessions[accId]?.takeIf { it.bare }?.let { wholeUntil = android.os.SystemClock.uptimeMillis() + 30 * 60_000L; it.bare = false; it.web.loadUrl(it.account.network.url) } }
+
+    /** A page in sight while nobody touches the screen: what only moves for show waits, and goes on with the next touch. Main thread. */
+    fun calm(w: WebView, on: Boolean) = runCatching { w.evaluateJavascript(if (on) "(function(){if(document.getElementById('__calm'))return;var e=document.createElement('style');e.id='__calm';e.textContent='*,*::before,*::after{animation-play-state:paused!important}';(document.head||document.documentElement).appendChild(e)})()" else "(function(){var e=document.getElementById('__calm');if(e)e.remove()})()", null) }
 
     /** Nobody sees a hidden page: its animations only warm the phone. */
     private fun still(s: Session, on: Boolean) = s.web.evaluateJavascript(if (on) "(function(){if(document.getElementById('__still'))return;var e=document.createElement('style');e.id='__still';e.textContent='*,*::before,*::after{animation-duration:.01s!important;animation-iteration-count:1!important;transition-duration:.01s!important;scroll-behavior:auto!important}video{display:none!important}';document.documentElement.appendChild(e);document.querySelectorAll('video').forEach(function(v){v.pause()})})()" else "(function(){var e=document.getElementById('__still');if(e)e.remove()})()", null)

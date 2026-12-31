@@ -28,8 +28,15 @@ object Heat {
     private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     /** When the screen was last touched. */
     @Volatile var touched = SystemClock.uptimeMillis()
+        set(v) { field = v; if (still.value) still.value = false; if (!watching) watchStill() }
     /** Nobody has touched the screen for a while: what only moves for show stands still. */
     val idle get() = SystemClock.uptimeMillis() - touched > 20_000
+    /** [idle] as something to wait on: true once nobody has touched the screen for a while, false with the next touch. */
+    val still = kotlinx.coroutines.flow.MutableStateFlow(false)
+    @Volatile private var watching = false
+    private fun watchStill() { watching = true; io.launch { try { while (!idle) delay(maxOf(500L, 20_500 - (SystemClock.uptimeMillis() - touched))); still.value = true } finally { watching = false } } }
+    /** While nobody touches the screen: waits for the next touch. Returns at once otherwise. */
+    suspend fun rest() { if (!idle) return; if (!watching) watchStill(); still.first { it }; still.first { !it } }
     private val shown = AtomicLong()
     /** One picture was drawn: how long the main thread worked on it. */
     fun frame(m: android.view.FrameMetrics) {

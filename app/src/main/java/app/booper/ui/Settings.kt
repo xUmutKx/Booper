@@ -776,6 +776,7 @@ fun WebScreen(accId: String, title: String = "") {
             if (refused) Hint(L("Google refused this sign-in. If the account is signed in under Mail in Booper, use that one."))
             OutlinedButton({ if (Engine.borrowGoogle(accId)) Engine.openPage(accId, "/app?hl=en") else Toast.makeText(ctx, L("No Google account is signed in under Mail on Gmail's own page"), Toast.LENGTH_LONG).show() }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) { Text(L("Use the Google account from Mail")) }
         }
+        CalmWhenStill(Engine.session(accId)?.web)
         AndroidView({ c -> FrameLayout(c).also { it.setBackgroundColor(android.graphics.Color.BLACK); Engine.attach(accId, it, ctx) } }, Modifier.weight(1f).fillMaxWidth().background(Color.Black))
         if (box) LoginMail(accId, true) else if (!loggedIn && title.isBlank()) LoginMail(accId)
     }

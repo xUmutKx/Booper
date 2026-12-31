@@ -71,8 +71,25 @@ object Clean {
             u.query.orEmpty().let { "mime_type=video" in it || "mime_type=audio" in it }
     }
     /** For a page that nobody sees: it plays videos to itself, over and over, which was most of the data it used. */
-    fun unseen(r: WebResourceRequest): WebResourceResponse? = if (r.isForMainFrame || !film(r.url)) null
-        else WebResourceResponse("text/plain", "utf-8", 404, "Not Found", mapOf("Access-Control-Allow-Origin" to (r.requestHeaders["Origin"] ?: "*"), "Access-Control-Allow-Credentials" to "true"), ByteArrayInputStream(ByteArray(0)))
+    fun unseen(r: WebResourceRequest): WebResourceResponse? = if (r.isForMainFrame || !film(r.url) && !tiktokFilm(r)) null else refuse(r)
+    /** Nothing comes back, and nothing went out for it. */
+    fun refuse(r: WebResourceRequest) = WebResourceResponse("text/plain", "utf-8", 404, "Not Found", mapOf("Access-Control-Allow-Origin" to (r.requestHeaders["Origin"] ?: "*"), "Access-Control-Allow-Credentials" to "true"), ByteArrayInputStream(ByteArray(0)))
+
+    private val tiktokCdn = listOf("tiktokcdn.com", "tiktokcdn-us.com", "tiktokcdn-eu.com", "byteoversea.com", "ibytedtos.com", "ibyteimg.com", "muscdn.com", "tiktokv.com", "tiktokv.us", "tiktokw.us")
+    private val tiktokVideoHost = Regex("^v\\d+[a-z0-9-]*\\.")
+    /**
+     * TikTok's videos and their sound, under any of its names: its page in Booper is there for the messages only, and loaded half a gigabyte
+     * of videos that nobody watched. Pieces asked for with a Range are videos too. Booper's own player fetches what is tapped by itself.
+     */
+    fun tiktokFilm(r: WebResourceRequest): Boolean {
+        val u = r.url; val h = u.host?.lowercase() ?: return false
+        val tt = of(h, "tiktok.com") || tiktokCdn.any { of(h, it) }
+        if (!tt) return false
+        if (film(u)) return true
+        val p = u.path.orEmpty()
+        if (tiktokVideoHost.containsMatchIn(h) || "/video/" in p || "-ve-" in p || "/aweme/v1/play" in p || "/aweme/v2/play" in p) return true
+        return r.requestHeaders.keys.any { it.equals("Range", true) }
+    }
 
     /** Beacons leave without passing the above, so the page gets one that goes nowhere. */
     const val NO_BEACON = "try{navigator.sendBeacon=function(){return true}}catch(e){};"

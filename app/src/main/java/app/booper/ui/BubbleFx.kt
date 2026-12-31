@@ -38,7 +38,8 @@ internal fun turning(ms: Int, rest: Float = 1f): State<Float> {
     val at = remember { mutableFloatStateOf(0f) }; val ctx = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(ms) {
         while (true) {
-            val step = if (tooWarm(ctx) || Heat.idle) 1000L else if (sparing(ctx)) 200L else 66L
+            if (Heat.idle) { Heat.rest() }
+            val step = if (tooWarm(ctx)) 1000L else if (sparing(ctx)) 200L else 66L
             kotlinx.coroutines.delay(step - android.os.SystemClock.uptimeMillis() % step)
             // stands still while Booper is out of sight
             withFrameNanos { }

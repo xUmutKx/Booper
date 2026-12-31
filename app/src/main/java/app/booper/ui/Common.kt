@@ -495,7 +495,8 @@ fun androidx.compose.ui.Modifier.bgAnimation(kind: Int): androidx.compose.ui.Mod
         life.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
             var last = System.nanoTime()
             while (true) {
-                kotlinx.coroutines.delay(if (tooWarm(ctx) || app.booper.engine.Heat.idle) 1000L else if (sparing(ctx)) 140L else 66L)
+                if (app.booper.engine.Heat.idle) { app.booper.engine.Heat.rest(); last = System.nanoTime() }
+                kotlinx.coroutines.delay(if (tooWarm(ctx)) 1000L else if (sparing(ctx)) 140L else 66L)
                 val now = System.nanoTime()
                 if (!tooWarm(ctx) && !app.booper.engine.Heat.idle) ph.floatValue = (ph.floatValue + (now - last) / 1_000_000f / dur) % 1f
                 last = now
@@ -622,7 +623,9 @@ internal fun ticking(until: Long = Long.MAX_VALUE): androidx.compose.runtime.Sta
     androidx.compose.runtime.LaunchedEffect(until) {
         val from = System.nanoTime(); var step = 83L; var n = 0
         while (true) {
-            if (n++ % 10 == 0) step = if (sparing(ctx)) 250L else if (app.booper.engine.Heat.idle) 166L else 83L
+            // nobody touches the screen: the sign stands where it is and nothing is drawn until the next touch
+            if (app.booper.engine.Heat.idle) { app.booper.engine.Heat.rest(); n = 0 }
+            if (n++ % 10 == 0) step = if (sparing(ctx)) 250L else 83L
             // all of them in the same moment: three marks on a screen are one drawing then, not three
             kotlinx.coroutines.delay(step - android.os.SystemClock.uptimeMillis() % step)
             // stands still while Booper is out of sight

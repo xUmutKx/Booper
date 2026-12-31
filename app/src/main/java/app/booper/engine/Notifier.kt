@@ -677,13 +677,13 @@ object Notifier {
         synchronized(avatarCache) { avatarCache[at] }?.let { return it }
         val bmp = runCatching {
             val f = Engine.mediaFile(src)?.let { if (src.startsWith("av:") && Engine.isClip(it)) Engine.still(it) else it }
-            val raw = if (f != null) android.graphics.BitmapFactory.decodeFile(f.absolutePath)
+            val raw = if (f != null) picture(f, 256)
             else if (src.startsWith("http")) (java.net.URL(src).openConnection().apply { connectTimeout = 4000; readTimeout = 4000 }).getInputStream().use { android.graphics.BitmapFactory.decodeStream(it) }
             else if (src.startsWith("data:")) android.util.Base64.decode(src.substringAfter(','), android.util.Base64.DEFAULT).let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) }
             else null
             raw?.let { circle(it) }
         }.getOrNull()
-        if (bmp != null) synchronized(avatarCache) { if (avatarCache.size > 300) avatarCache.clear(); avatarCache[at] = bmp }
+        if (bmp != null) synchronized(avatarCache) { if (avatarCache.size > 80) avatarCache.clear(); avatarCache[at] = bmp }
         return bmp
     }
     /** AMOLED black circle with a white mark in its middle. */
@@ -767,7 +767,10 @@ object Notifier {
     }
 
     /** After an inline reply: keep the notification and show the sent message in the thread. */
-    private val threads = HashMap<String, Pair<NotificationCompat.Builder, NotificationCompat.MessagingStyle>>()
+    // each one holds its large picture, up to 1080 points: kept for every chat that ever rang, they filled the memory over a day
+    private val threads = object : LinkedHashMap<String, Pair<NotificationCompat.Builder, NotificationCompat.MessagingStyle>>(16, 0.75f, true) {
+        override fun removeEldestEntry(e: MutableMap.MutableEntry<String, Pair<NotificationCompat.Builder, NotificationCompat.MessagingStyle>>?) = size > 12
+    }
 
     /** Plain signs on the buttons unless coloured emojis are asked for. */
     private fun marks(): List<String> = if (Extra.flag("emojiButtons")) Prefs.v.emojis().take(3) else listOf("\u2713", "\u2717", "\u2665\uFE0E")
