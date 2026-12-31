@@ -102,6 +102,12 @@ object Nav {
     @Volatile var authEndedAt = 0L
 
     fun auth(title: String, pinOnly: Boolean = false, ok: () -> Unit) {
+        // Booper's own pattern, when it was chosen in place of Android's lock
+        PatternLock.load(); if (PatternLock.on && !pinOnly) { PatternLock.ask = title to ok; return }
+        systemAuth(title, pinOnly, ok)
+    }
+    /** Android's own lock: fingerprint first, then the phone's PIN or pattern. */
+    fun systemAuth(title: String, pinOnly: Boolean = false, ok: () -> Unit) {
         val a = activity ?: return ok()
         if (authing) return
         val bm = BiometricManager.from(a)
@@ -121,7 +127,7 @@ object Nav {
             }
             override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                 authing = false; authEndedAt = SystemClock.elapsedRealtime()
-                if (fingerOnly && errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON) auth(title, true, ok)
+                if (fingerOnly && errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON) systemAuth(title, true, ok)
             }
         }).authenticate(info)
     }
@@ -235,6 +241,7 @@ class MainActivity : FragmentActivity() {
                     androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background, contentColor = MaterialTheme.colorScheme.onBackground) {
                         if (locked) LockScreen { Nav.auth(L("Unlock Booper")) { locked = false; sessionUnlocked = true } }
                         else Box(Modifier.fillMaxSize().padding(top = if (app.booper.data.Extra.flag("oneHand")) (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.3f).dp else 0.dp)) { Root(); LiftLayer() }
+                        PatternGate()
                     }
                 }
             }
@@ -430,11 +437,14 @@ class BubbleActivity : FragmentActivity() {
             BooperTheme(s) {
                 androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background, contentColor = MaterialTheme.colorScheme.onBackground) {
                     if (locked) LockScreen {
+                        PatternLock.load()
+                        if (PatternLock.on) { PatternLock.ask = L("Unlock Booper") to { locked = false } } else {
                         androidx.biometric.BiometricPrompt(this, androidx.core.content.ContextCompat.getMainExecutor(this), object : androidx.biometric.BiometricPrompt.AuthenticationCallback() {
                             override fun onAuthenticationSucceeded(r: androidx.biometric.BiometricPrompt.AuthenticationResult) { locked = false }
                         }).authenticate(androidx.biometric.BiometricPrompt.PromptInfo.Builder().setTitle(L("Unlock Booper"))
-                            .setAllowedAuthenticators(androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK or androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL).build())
+                            .setAllowedAuthenticators(androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK or androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL).build()) }
                     } else Root(stack) { ChatView(key, quick = false, bubble = true, onClose = { finish() }) }
+                    PatternGate()
                 }
             }
         }

@@ -1292,6 +1292,22 @@ fun PrivacyScreen() {
     })
     SubPage(L("Privacy & lock")) {
         item { SwitchRow(Icons.Outlined.Fingerprint, L("App lock"), L("Biometrics / screen lock when opening"), s.appLock) { v -> Nav.auth(L("App lock")) { set { it.copy(appLock = v) } } } }
+        item {
+            PatternLock.load()
+            var setup by remember { mutableStateOf(false) }
+            if (setup) PatternSetup({ setup = false }) { setup = false }
+            Column(Modifier.padding(horizontal = 30.dp, vertical = 8.dp)) {
+                Text(L("Unlock with"), fontSize = 15.sp)
+                @Composable fun way(t: String, sub: String, chosen: Boolean, pick: () -> Unit) = Row(Modifier.fillMaxWidth().clickable(onClick = pick).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(chosen, pick, colors = RadioButtonDefaults.colors(selectedColor = Color.White))
+                    Column { Text(t, fontSize = 14.sp); Text(sub, fontSize = 12.sp, color = Color(0xFF9A9A9E)) }
+                }
+                // the old lock stays until the new pattern was drawn twice the same
+                way(L("Android's lock"), L("Fingerprint, PIN or the phone's pattern"), !PatternLock.on) { if (PatternLock.on) Nav.auth(L("Unlock with")) { PatternLock.off() } }
+                way(L("Booper pattern"), L("Its own pattern in the middle of the lock screen; Android's lock stays under it"), PatternLock.on) { if (!PatternLock.on) Nav.auth(L("Booper pattern")) { setup = true } }
+                if (PatternLock.on) Text(L("Change pattern"), Modifier.padding(start = 48.dp, top = 2.dp).clickable { Nav.auth(L("Change pattern")) { setup = true } }.padding(vertical = 6.dp), fontSize = 14.sp, color = Color.White)
+            }
+        }
         if (s.appLock) item {
             Column(Modifier.padding(horizontal = 32.dp)) {
                 Text(L("Lock after") + ": ${s.appLockTimeoutSec} s")
