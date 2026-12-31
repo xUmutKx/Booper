@@ -496,8 +496,10 @@ object Engine {
     /** What TikTok's page asks for through its own background worker passes by [WebViewClient]: its videos are turned away there too. */
     private fun swGuard(accId: String) = runCatching {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.SERVICE_WORKER_BASIC_USAGE) || !WebViewFeature.isFeatureSupported(WebViewFeature.SERVICE_WORKER_SHOULD_INTERCEPT_REQUEST)) return@runCatching
-        val c = if (multiProfile) ProfileStore.getInstance().getOrCreateProfile("acc_$accId").serviceWorkerController else androidx.webkit.ServiceWorkerControllerCompat.getInstance()
-        c.setServiceWorkerClient(object : androidx.webkit.ServiceWorkerClientCompat() {
+        if (multiProfile) ProfileStore.getInstance().getOrCreateProfile("acc_$accId").serviceWorkerController.setServiceWorkerClient(object : android.webkit.ServiceWorkerClient() {
+            override fun shouldInterceptRequest(r: WebResourceRequest): android.webkit.WebResourceResponse? = if (Clean.tiktokFilm(r)) Clean.refuse(r) else null
+        })
+        else androidx.webkit.ServiceWorkerControllerCompat.getInstance().setServiceWorkerClient(object : androidx.webkit.ServiceWorkerClientCompat() {
             override fun shouldInterceptRequest(r: WebResourceRequest): android.webkit.WebResourceResponse? = if (Clean.tiktokFilm(r)) Clean.refuse(r) else null
         })
     }

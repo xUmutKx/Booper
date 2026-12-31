@@ -39,11 +39,11 @@ internal fun turning(ms: Int, rest: Float = 1f): State<Float> {
     LaunchedEffect(ms) {
         while (true) {
             if (Heat.idle) { Heat.rest() }
-            val step = if (tooWarm(ctx)) 1000L else if (sparing(ctx)) 200L else 66L
+            val step = if (tooWarm(ctx)) 1000L else if (sparing(ctx)) 250L else 125L
             kotlinx.coroutines.delay(step - android.os.SystemClock.uptimeMillis() % step)
             // stands still while Booper is out of sight
             withFrameNanos { }
-            if (step < 1000L) at.floatValue = minOf((android.os.SystemClock.uptimeMillis() % ms) / ms.toFloat(), rest)
+            if (step < 1000L) at.floatValue = minOf((android.os.SystemClock.uptimeMillis() % (ms.toLong() * SLOW)) / (ms * SLOW).toFloat(), rest)
         }
     }
     return at

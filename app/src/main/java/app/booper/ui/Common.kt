@@ -487,7 +487,7 @@ fun androidx.compose.ui.Modifier.bgAnimation(kind: Int): androidx.compose.ui.Mod
     val look = app.booper.data.Prefs.s.collectAsState().value
     if (kind == 2 || kind == 7) return blackHole(speed, light, look.holeTint, look.holeSize.coerceIn(0.4f, 1.2f))
     // fifteen pictures a second, seven while the phone is warm or saving, none while the app is away or nobody touches the screen
-    val dur = (if (kind == 12) 72000 else if (kind == 5 || kind >= 9) 18000 else 12000) / (speed * 1.3f)
+    val dur = (if (kind == 12) 72000 else if (kind == 5 || kind >= 9) 18000 else 12000) * SLOW / (speed * 1.3f)
     val ph = remember { mutableFloatStateOf(0f) }
     val life = androidx.compose.ui.platform.LocalLifecycleOwner.current
     val ctx = androidx.compose.ui.platform.LocalContext.current
@@ -496,7 +496,7 @@ fun androidx.compose.ui.Modifier.bgAnimation(kind: Int): androidx.compose.ui.Mod
             var last = System.nanoTime()
             while (true) {
                 if (app.booper.engine.Heat.idle) { app.booper.engine.Heat.rest(); last = System.nanoTime() }
-                kotlinx.coroutines.delay(if (tooWarm(ctx)) 1000L else if (sparing(ctx)) 140L else 66L)
+                kotlinx.coroutines.delay(if (tooWarm(ctx)) 1000L else if (sparing(ctx)) 250L else 125L)
                 val now = System.nanoTime()
                 if (!tooWarm(ctx) && !app.booper.engine.Heat.idle) ph.floatValue = (ph.floatValue + (now - last) / 1_000_000f / dur) % 1f
                 last = now
@@ -613,6 +613,9 @@ fun EmojiBurst(emoji: String, onDone: () -> Unit) {
     }
 }
 
+/** How many times slower everything that only moves for show goes: few pictures a second, and each one a small step, so nothing jerks. */
+internal const val SLOW = 8
+
 /**
  * The milliseconds a small sign has been moving, for its drawing only: twelve steps a second, four while the phone is warm.
  * The screen's own rate, up to 120 a second, kept the whole phone at work for a sign of twenty points. After [until] it rests.
@@ -625,7 +628,7 @@ internal fun ticking(until: Long = Long.MAX_VALUE): androidx.compose.runtime.Sta
         while (true) {
             // nobody touches the screen: the sign stands where it is and nothing is drawn until the next touch
             if (app.booper.engine.Heat.idle) { app.booper.engine.Heat.rest(); n = 0 }
-            if (n++ % 10 == 0) step = if (sparing(ctx)) 250L else 83L
+            if (n++ % 10 == 0) step = if (sparing(ctx)) 250L else 125L
             // all of them in the same moment: three marks on a screen are one drawing then, not three
             kotlinx.coroutines.delay(step - android.os.SystemClock.uptimeMillis() % step)
             // stands still while Booper is out of sight
@@ -633,7 +636,8 @@ internal fun ticking(until: Long = Long.MAX_VALUE): androidx.compose.runtime.Sta
             val now = (System.nanoTime() - from) / 1_000_000
             if (now >= until) { ms.floatValue = 0f; break }
             // starts over now and then: a large number would lose the small steps
-            ms.floatValue = (now % 5_460_000L).toFloat()
+            // eight times slower than it was drawn before: each of the few pictures a second moves it only a little, so it glides
+            ms.floatValue = (now / SLOW % 5_460_000L).toFloat()
         }
     }
     return ms
@@ -645,7 +649,8 @@ fun TypingDots(color: Color = Color.White, dot: Dp = 7.dp) {
     val ms = ticking()
     androidx.compose.foundation.layout.Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(dot * 0.6f), verticalAlignment = Alignment.CenterVertically) {
         repeat(3) { i ->
-            Box(Modifier.graphicsLayer { val y = (1f - kotlin.math.abs(ms.value % 1100f - i * 150 - 220) / 220f).coerceAtLeast(0f); translationY = -y * dot.toPx() * 0.8f; alpha = 0.45f + 0.55f * y }.size(dot).clip(CircleShape).background(color))
+            // slow as it is now, a hop would look stuck: the light passes from dot to dot instead
+            Box(Modifier.graphicsLayer { val y = (kotlin.math.cos((ms.value / 150f - i * 0.7f).toDouble()).toFloat() + 1f) / 2f; alpha = 0.3f + 0.7f * y; scaleX = 0.85f + 0.15f * y; scaleY = scaleX }.size(dot).clip(CircleShape).background(color))
         }
     }
 }

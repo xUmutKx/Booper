@@ -181,9 +181,9 @@ internal fun Modifier.blackHole(speed: Float = 1f, light: Float = 1f, tint: Long
             // it sleeps in between: asking for every frame of the screen kept the phone awake for nothing
             if (shown != null && app.booper.engine.Heat.idle) { app.booper.engine.Heat.rest(); continue }
             if (shown != null && tooWarm(ctx)) { kotlinx.coroutines.delay(1000); continue }
-            kotlinx.coroutines.delay(((if (sparing(ctx)) 250L else 100L) - (System.nanoTime() - last) / 1_000_000).coerceAtLeast(0))
+            kotlinx.coroutines.delay(((if (sparing(ctx)) 500L else 250L) - (System.nanoTime() - last) / 1_000_000).coerceAtLeast(0))
             val now = withFrameNanos { it }
-            last = now; val t = from + (now - start) / 1e9 * (0.625 * 1.3 * speed)
+            last = now; val t = from + (now - start) / 1e9 * (0.625 * 1.3 * speed / SLOW)
             val b = two[n++ % 2]
             withContext(Dispatchers.Default) { val c = android.os.SystemClock.currentThreadTimeMillis(); Hole.draw(t, grown, b); app.booper.engine.Heat.drew(android.os.SystemClock.currentThreadTimeMillis() - c) }
             shown = b.asImageBitmap(); sec.floatValue = t.toFloat()

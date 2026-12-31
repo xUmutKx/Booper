@@ -37,16 +37,19 @@ internal fun WaitRing(modifier: Modifier = Modifier, color: Color = MaterialThem
         while (true) {
             // after its first moments it stands still while nobody touches the screen
             if (past >= 3000 && Heat.idle) { Heat.rest() }
-            withFrameNanos { t -> if (from == 0L) from = t; past = (t - from) / 1_000_000; at.floatValue = past % 1400L / 1400f }
-            val step = if (sparing(ctx)) 250L else if (past < 3000) 33L else 83L
+            withFrameNanos { t -> if (from == 0L) from = t; past = (t - from) / 1_000_000; at.floatValue = past % (1400L * SLOW) / (1400f * SLOW) }
+            val step = if (sparing(ctx)) 250L else if (past < 3000) 66L else 125L
             // in the same moment as every other moving mark
             delay(step - android.os.SystemClock.uptimeMillis() % step)
         }
     }
+    // slowly round, and the arc grows and shrinks while it goes: at a few pictures a second that reads as calm, not as stuck
     Canvas(modifier.size(40.dp)) {
-        val wide = strokeWidth.toPx()
-        if (trackColor.alpha > 0f) ring(trackColor, wide, 0f, 360f)
-        ring(color, wide, at.floatValue * 360f - 90f, 250f)
+        val wide = strokeWidth.toPx(); val p = at.floatValue
+        ring(if (trackColor.alpha > 0f) trackColor else color.copy(alpha = color.alpha * 0.16f), wide, 0f, 360f)
+        val breath = (kotlin.math.sin(p * 4 * Math.PI).toFloat() + 1f) / 2f
+        val sweep = 70f + 200f * breath
+        ring(color.copy(alpha = color.alpha * (0.55f + 0.45f * breath)), wide, p * 720f - 90f - sweep / 2, sweep)
     }
 }
 
