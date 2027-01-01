@@ -1,6 +1,6 @@
 // Lets the app's own Claude screens ask claude.ai with the sign-in of this page. Answers go back as they are.
 (function () {
-  if (window.__booperAsk && window.__booperAsk.ver === 5) return;
+  if (window.__booperAsk && window.__booperAsk.ver === 6) return;
   const running = {};
   const say = (o) => { try { BooperNative.post('claude', JSON.stringify(o)); } catch (e) {} };
   // a large file comes over in pieces: one string with all of it would not get through
@@ -82,7 +82,7 @@
     add: (i, b64) => { const raw = atob(b64), u = new Uint8Array(raw.length); for (let k = 0; k < raw.length; k++) u[k] = raw.charCodeAt(k); held[i].parts.push(u); return 'y'; },
     at: (path) => (location.pathname === path || location.pathname.includes(path.split('/').pop())) && box() ? 'y' : '',
     where: () => location.pathname,
-    write: (text, count) => {
+    write: (text, count, way) => {
       const c = box(); if (!c) return '';
       c.focus();
       if (count) {
@@ -95,14 +95,22 @@
       if (!text) return 'y';
       if (c.tagName === 'TEXTAREA') { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(c, text); c.dispatchEvent(new Event('input', { bubbles: true })); }
       else {
-        document.execCommand('selectAll', false, null); document.execCommand('insertText', false, text);
-        if (!words(c)) { const d = new DataTransfer(); d.setData('text/plain', text); c.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); }
+        const paste = () => { const d = new DataTransfer(); d.setData('text/plain', text); c.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); };
+        document.execCommand('selectAll', false, null);
+        if (way) { paste(); if (!words(c)) document.execCommand('insertText', false, text); }
+        else { document.execCommand('insertText', false, text); if (!words(c)) paste(); }
       }
       return words(c) ? 'y' : '';
     },
-    press: () => {
-      const b = Array.from(document.querySelectorAll('button[aria-label]')).find(x => /send( message)?$|^send message|gönder$/i.test(x.getAttribute('aria-label')) && !/feedback|geri bildirim/i.test(x.getAttribute('aria-label')) && !x.disabled);
-      if (b) { b.click(); return 'y'; }
+    press: (way) => {
+      const name = (x) => x.getAttribute('aria-label') || '';
+      let b = Array.from(document.querySelectorAll('button[aria-label]')).find(x => /send( message)?$|^send message|gönder$/i.test(name(x)) && !/feedback|geri bildirim/i.test(name(x)) && !x.disabled);
+      // the second time also a button that only its markup calls the sending one
+      if (!b && way) b = document.querySelector('button[data-testid*="send"]:not([disabled]), fieldset button[type="submit"]:not([disabled])');
+      if (b) {
+        if (way) for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) b.dispatchEvent(new (t[0] === 'p' ? PointerEvent : MouseEvent)(t, { bubbles: true, cancelable: true }));
+        b.click(); return 'y';
+      }
       const c = box(); if (c) c.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
       return '';
     },
@@ -137,5 +145,5 @@
     };
     s.onclose = (e) => { delete running[id]; say({ id, end: 1, status: e.code, body: e.reason || '' }); };
   };
-  window.__booperAsk = { ver: 5, watch, put, file: (...a) => { file(...a); }, ask: (...a) => { ask(...a); }, stop: (id) => { if (running[id]) running[id].abort(); } };
+  window.__booperAsk = { ver: 6, watch, put, file: (...a) => { file(...a); }, ask: (...a) => { ask(...a); }, stop: (id) => { if (running[id]) running[id].abort(); } };
 })();

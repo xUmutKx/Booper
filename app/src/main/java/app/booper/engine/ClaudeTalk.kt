@@ -385,6 +385,10 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
     /** A message written while Claude answers: it goes out as soon as the answer has been stopped. */
     var held by mutableStateOf<String?>(null)
         private set
+    /** A message Claude did not take, on its way back into the box it was written in. */
+    var unsent by mutableStateOf<ClaudeItem.Said?>(null)
+    /** Takes the failed message out of the conversation: its words and files stand in the box again. */
+    fun givenBack(s: ClaudeItem.Said) { unsent = null; items = items.filter { it.id != s.id } }
     private var cutting: Job? = null
     /** The server has begun to answer what was sent last. */
     @Volatile private var reached = false
@@ -608,7 +612,15 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
                 // refused from outside: the same message is written into claude.ai's own box
                 val refused = e is ClaudeApp.Failed && (e.code in 400..499 && e.code != 401 && e.code != 429 || "new Claude experience" in e.message.orEmpty())
                 if (!begun && refused && rewound == null && id.isNotEmpty() && !temp && onPage(text, files)) { good = true; begun = true; problem = ""; moved = false }
-                else { fail(e); if (!begun) items = items.map { if (it.id == mine.id) mine.copy(waiting = false, failed = true) else it } }
+                else {
+                    fail(e); if (!begun) items = items.map { if (it.id == mine.id) mine.copy(waiting = false, failed = true) else it }
+                    // refused: kept for this chat on the phone, also when it is closed by now
+                    if (!begun && refused && !temp && id.isNotEmpty()) {
+                        val key = "cl|${app.accId}|$kind|" + id
+                        if (AiDrafts.text(key).isEmpty() && AiDrafts.files(key).isEmpty()) { AiDrafts.setText(key, text); AiDrafts.setFiles(key, files) }
+                        unsent = mine.copy(waiting = false, failed = true)
+                    }
+                }
             } finally { working = false; doing = ""; if (uploading == mine.id) uploading = "" }
             answer = null
             if (begun) { rewound = null; runCatching { loadChat() } }
@@ -619,7 +631,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         }
     }
     /** Writes the message and its files into claude.ai's own box and sends it there; the page does the uploading. */
-    private suspend fun typeOnPage(path: String, text: String, files: List<ClaudeFile>): Boolean {
+    private suspend fun typeOnPage(path: String, text: String, files: List<ClaudeFile>, way: Int = 0): Boolean {
         fun q(s: String) = JSONObject.quote(s)
         Engine.openPage(app.accId, path)
         delay(2000)
@@ -634,11 +646,11 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
                 at += n
             }
         }
-        if (app.page("write(${q(text)},${files.size})") != "y") { pageWhy = L("the text could not be written into its box"); return false }
+        if (app.page("write(${q(text)},${files.size},$way)") != "y") { pageWhy = L("the text could not be written into its box"); return false }
         // files go up first: the button waits for them
         for (i in 0 until if (files.isEmpty()) 12 else 150) {
             delay(1000)
-            val pressed = app.page("press()") == "y"
+            val pressed = app.page("press($way)") == "y"
             delay(700)
             val left = if (text.isBlank()) "" else app.page("left()")
             // the box may be gone once it is sent
@@ -651,7 +663,14 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
     private suspend fun onPage(text: String, files: List<ClaudeFile>): Boolean {
         try {
             working = true; doing = L("Sending through Claude's page…")
-            if (!typeOnPage("/chat/$id", text, files)) return false
+            if (!typeOnPage("/chat/$id", text, files)) {
+                // did it go after all? sending it a second time would write it twice
+                runCatching { loadChat(true) }.onFailure { if (it is CancellationException) throw it }
+                if (items.none { it is ClaudeItem.Said && !it.failed && !it.waiting && it.text == text.trim() && text.isNotBlank() }) {
+                    // once more on a page loaded anew, the words pasted in and the button touched as by a finger
+                    if (!typeOnPage("/chat/$id", text, files, 1)) return false
+                }
+            }
             reached = true; doing = L("Thinking…")
             var last = ""; var same = 0
             for (i in 0 until 100) {

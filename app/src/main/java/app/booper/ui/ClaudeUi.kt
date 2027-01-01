@@ -873,6 +873,12 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
         if (sh.text.isNotBlank()) text = sh.text
         sh.uris.take(10).forEach { u -> files.addAll(withContext(Dispatchers.IO) { readFiles(ctx, u) }) }
     }
+    // a message Claude did not take comes back into the box, unless something new is being written there
+    LaunchedEffect(to, to.unsent) {
+        val s = to.unsent ?: return@LaunchedEffect
+        if (text.isBlank() && files.isEmpty()) { text = s.text; files.addAll(s.data) }
+        if (text == s.text) to.givenBack(s)
+    }
     val toEnd = stickToEnd(list, listOf(shown.size, shown.lastOrNull()?.second, to.working))
     val row = ClaudeRow(t.id, kind, t.title, "", 0, org = t.org)
     // opened from a notification the conversation may not know its own name yet: the list and the inbox do
@@ -989,8 +995,9 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                 val last = t.items.lastOrNull { it is ClaudeItem.Said && it.failed } as? ClaudeItem.Said
                 val past = t.items.filter { it !== last }.mapNotNull { x -> when (x) { is ClaudeItem.Said -> "Me: " + x.text; is ClaudeItem.Answer -> "Claude: " + x.text; else -> null } }.joinToString("\n\n")
                 val next = "cl|$accId|chat|new"
-                AiDrafts.setText(next, last?.text.orEmpty())
-                AiDrafts.setFiles(next, listOf(ClaudeFile("previous-chat.txt", "text/plain", past.takeLast(150_000).toByteArray())) + last?.data.orEmpty())
+                AiDrafts.setText(next, last?.text ?: text)
+                AiDrafts.setFiles(next, listOf(ClaudeFile("previous-chat.txt", "text/plain", past.takeLast(150_000).toByteArray())) + (last?.data ?: files.toList()))
+                text = ""; files.clear()
                 Nav.replace(Screen.ClaudeTalk(accId, "chat", "", ""))
             }) { Text(L("Go on in a new chat"), color = Color.White) }
         }
