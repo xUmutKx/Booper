@@ -617,8 +617,8 @@ fun EmojiBurst(emoji: String, onDone: () -> Unit) {
 internal const val SLOW = 8
 
 /**
- * The milliseconds a sign that something is under way has been moving, for its drawing only: a step with every frame of the screen,
- * also while power is being saved, and still while Booper is out of sight. After [until] it rests.
+ * The milliseconds a sign that something is under way has been moving, for its drawing only: thirty steps a second, also while power
+ * is being saved, half as many while nobody touches the screen, none while Booper is out of sight. After [until] it rests.
  */
 @androidx.compose.runtime.Composable
 internal fun ticking(until: Long = Long.MAX_VALUE): androidx.compose.runtime.State<Float> {
@@ -626,6 +626,9 @@ internal fun ticking(until: Long = Long.MAX_VALUE): androidx.compose.runtime.Sta
     androidx.compose.runtime.LaunchedEffect(until) {
         var from = 0L; var now = 0L
         while (now < until) {
+            val step = if (app.booper.engine.Heat.idle) 66L else 33L
+            // all of them in the same moment: three marks on a screen are one drawing then, not three
+            kotlinx.coroutines.delay(step - android.os.SystemClock.uptimeMillis() % step)
             androidx.compose.runtime.withFrameNanos { t -> if (from == 0L) from = t; now = (t - from) / 1_000_000 }
             // starts over now and then: a large number would lose the small steps
             ms.floatValue = (now % 5_460_000L).toFloat()

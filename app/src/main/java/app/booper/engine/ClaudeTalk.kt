@@ -1,5 +1,6 @@
 package app.booper.engine
 
+import kotlinx.coroutines.sync.withLock
 import app.booper.data.Extra
 import app.booper.data.Store
 import androidx.compose.runtime.getValue
@@ -442,7 +443,9 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         if (chatAt > 0 && (if (m.isNotEmpty()) isoTime(m) == isoTime(chatMark) else now - chatAt < 45_000) && !unanswered()) { same++; return }
         val had = leaf; loadChat(m = m); if (leaf != had) same = 0 else same++
     }
-    private suspend fun loadChat(mine: Boolean = false, m: String = "") {
+    // a long chat takes many times its size in memory while it is read: the same one is not read twice at once
+    private val reading = kotlinx.coroutines.sync.Mutex()
+    private suspend fun loadChat(mine: Boolean = false, m: String = "") = reading.withLock {
         var c: JSONObject? = null; var err: Throwable? = null
         for (o in app.orgsFor(org)) try { c = app.ask("GET", "/api/organizations/$o/chat_conversations/$id?tree=True&rendering_mode=messages&render_all_tools=true", org = o); org = o; break } catch (e: ClaudeApp.Failed) { err = e; if (e.code != 404 && e.code != 403) throw e }
         val o = c ?: throw (err ?: ClaudeApp.Failed(0, L("No answer")))

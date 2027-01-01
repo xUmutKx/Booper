@@ -131,7 +131,7 @@ class ClaudeApp private constructor(val accId: String) {
         val acc = Store.account(accId) ?: throw Failed(0, L("Account not connected"))
         // nearly always it is there already: the whole of it is not read anew for every question
         val quick = CompletableDeferred<String?>()
-        Engine.eval(acc, "location.host==='claude.ai'&&document.body&&window.BooperNative&&window.__booperAsk&&__booperAsk.ver===5?'y':''") { quick.complete(it) }
+        Engine.eval(acc, "location.host==='claude.ai'&&document.body&&window.BooperNative&&window.__booperAsk&&__booperAsk.ver===6?'y':''") { quick.complete(it) }
         if (withTimeoutOrNull(3000) { quick.await() } == "\"y\"") return
         var tries = 0
         val ok = withTimeoutOrNull(40_000) {
@@ -920,8 +920,10 @@ class ClaudeApp private constructor(val accId: String) {
      * a few dozen filled the whole 512 MB. Only the last few are held; one that comes back is read again from what was kept on the phone.
      */
     private fun trim() {
-        if (talks.size <= KEEP) return
-        talks.entries.filter { (_, t) -> !t.visible && !t.working && !t.listening }.sortedBy { usedAt[it.key] ?: 0L }.take(talks.size - KEEP)
+        // with memory running short only what is on the screen or at work stays
+        val r = Runtime.getRuntime(); val keep = if (r.totalMemory() - r.freeMemory() > r.maxMemory() * 6 / 10) 1 else KEEP
+        if (talks.size <= keep) return
+        talks.entries.filter { (_, t) -> !t.visible && !t.working && !t.listening }.sortedBy { usedAt[it.key] ?: 0L }.take(talks.size - keep)
             .forEach { (k, t) -> if (talks.remove(k, t)) usedAt.remove(k) }
     }
     private val KEEP = 8
