@@ -793,8 +793,10 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                     val tales = if (quick || chat?.group == true) emptyList() else storiesWith(links + key)
                     var tale by remember { mutableStateOf<List<StoryGroup>?>(null) }
                     tale?.let { l -> StoryViewer(l, 0) { tale = null } }
+                    var big by remember { mutableStateOf(false) }
+                    if (big && chat != null && head != null) FaceFly(chat, head, null, { Nav.push(Screen.ChatInfo(key)) }) { big = false }
                     Box {
-                        Box(Modifier.clip(CircleShape).clickable { if (quick) return@clickable; if (tales.isNotEmpty()) tale = tales else if (head != null) Nav.push(Screen.MediaView(head)) else Nav.push(Screen.ChatInfo(key)) }) {
+                        Box(Modifier.clip(CircleShape).combinedClickable(onLongClick = { if (!quick && head != null) big = true }) { if (quick) return@combinedClickable; if (tales.isNotEmpty()) tale = tales else if (head != null) Nav.push(Screen.MediaView(head)) else Nav.push(Screen.ChatInfo(key)) }) {
                             if (chat?.group == true && head == null) GroupHead(chat.key, 38.dp) else Avatar(head, chat?.name() ?: "", 38.dp, badge = false)
                         }
                         if (tales.isNotEmpty()) Box(Modifier.matchParentSize().storyEdge(tales.any { !it.seen }))

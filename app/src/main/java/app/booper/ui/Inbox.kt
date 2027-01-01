@@ -657,6 +657,9 @@ private fun Favorite(c: Chat, m: ChatMeta, s: Settings, index: Int, rows: Int, o
     val farPx = stepPx * 0.75f
     val act = if (pull < 0) s.favUp else s.favDown
     val cNow by androidx.compose.runtime.rememberUpdatedState(c)
+    var big by remember(c.key) { mutableStateOf(false) }
+    fun seeFace() = Store.meta(c.key).let { s.inboxRings && cNow.avatarSrc() != null && !it.locked && !it.obscure && !s.obscureAll && ringed(cNow) != null }
+    if (big) c.avatarSrc()?.let { FaceFly(c, it, null, { Nav.push(Screen.ChatInfo(c.key)) }) { big = false } }
     Column(Modifier.width(84.dp).zIndex(if (dragging) 1f else 0f)
         .graphicsLayer { translationX = off; translationY = (pull * 0.35f).coerceIn(-40f, 40f); scaleX = if (dragging) 1.1f else 1f; scaleY = if (dragging) 1.1f else 1f; alpha = if (dragging) 0.9f else 1f }
         .clickable { Nav.openChat(c.key) }
@@ -672,13 +675,15 @@ private fun Favorite(c: Chat, m: ChatMeta, s: Settings, index: Int, rows: Int, o
         .pointerInput(c.key, index, Panes.on) {
             // held sideways a favorite is carried into a column instead
             if (Panes.on) return@pointerInput
+            // held on the face of someone with a story and let go: the picture
+            var onFace = false
             detectDragGesturesAfterLongPress(
-                onDragStart = { dragging = true },
+                onDragStart = { dragging = true; onFace = it.y < 80.dp.toPx() },
                 onDrag = { ch, d -> ch.consume(); off += d.x },
                 onDragEnd = {
                     val moved = Math.round(off / stepPx)
                     dragging = false
-                    if (moved == 0 && Math.abs(off) < 20f) Ui.sheetFor = c.key else onMove(index, index + moved * rows)
+                    if (moved == 0 && Math.abs(off) < 20f) { if (onFace && seeFace()) big = true else Ui.sheetFor = c.key } else onMove(index, index + moved * rows)
                     off = 0f
                 },
                 onDragCancel = { dragging = false; off = 0f })
@@ -817,7 +822,12 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
             val at = if (gsrc == null || m.locked || m.obscure || s.obscureAll) null else place()
             if (at != null) big = at else Nav.openChat(c.key)
         }
-        fun holdFace() { if (Ui.selected.isNotEmpty()) Ui.toggle(c.key) else about() }
+        // with a ring the tap belongs to the story, so holding shows the picture
+        fun holdFace() {
+            if (Ui.selected.isNotEmpty()) { Ui.toggle(c.key); return }
+            val at = if (gsrc == null || m.locked || m.obscure || s.obscureAll || !s.inboxRings || ringed(c) == null) null else place()
+            if (at != null) big = at else about()
+        }
         big?.let { r -> if (gsrc != null) FaceFly(c, gsrc, r, { about() }) { big = null } }
         Box(Modifier.padding(top = if (s.compact) 8.dp else 11.dp).onGloballyPositioned { spot[0] = it }
             .combinedClickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null, onClick = { tapFace() }, onLongClick = { if (s.haptics) hap.performHapticFeedback(HapticFeedbackType.LongPress); holdFace() })

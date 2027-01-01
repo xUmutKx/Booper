@@ -518,6 +518,8 @@ private var mySubs: Pair<String?, Map<String, Boolean>>? = null
 private suspend fun redditSubs(): Map<String, Boolean> {
     val acc = redditAcc()
     mySubs?.let { if (it.first == acc) return it.second }
+    // the account gets no answers at the moment: the list from before, without waiting for a refusal
+    if (RedditWeb.asGuest) keptSubs().let { if (it.isNotEmpty()) return it else error(L("Your Reddit subreddits could not be read. Sign in to Reddit again.")) }
     val subs = LinkedHashMap<String, Boolean>()
     suspend fun read(mature: String) {
         var after = ""
@@ -1306,6 +1308,15 @@ fun FeedScreen() {
         val net by netTurn.collectAsState()
         var netWas by remember { mutableStateOf(net) }
         LaunchedEffect(net) { if (net != netWas) { netWas = net; if (board && (err.isNotBlank() || posts.isEmpty())) { kotlinx.coroutines.delay(1500); load(true) } } }
+        if (src == "rd" && RedditWeb.asGuest && posts.isNotEmpty() && query.isBlank()) Tucked {
+            var page by remember { mutableStateOf(false) }
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(L(if (RedditWeb.aged) "Reddit wants to verify the age of this account. Until then you see the normal posts, as without an account." else "Reddit gives this account nothing right now. You see the normal posts, as without an account."),
+                    Modifier.weight(1f), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                androidx.compose.material3.TextButton({ page = true }) { Text(L("Open Reddit's page")) }
+            }
+            if (page) RedditPage(false) { page = false; plainOff = 0L; RedditWeb.drop(); scope.launch { load(true) } }
+        }
         if (src == "rd" && redditAcc() != null && !loading && (err.isNotBlank() || posts.isEmpty())) {
             var page by remember { mutableStateOf(false) }
             var signIn by remember { mutableStateOf(false) }
@@ -1317,7 +1328,7 @@ fun FeedScreen() {
                 androidx.compose.material3.TextButton({ signIn = false; page = true }) { Text(L("Open Reddit's page")) }
                 androidx.compose.material3.TextButton({ app.booper.data.Extra.set("reddit_web", true) }) { Text(L("Read as a web page, also without an account")) }
             }
-            if (page) RedditPage(signIn) { page = false; plainOff = 0L; scope.launch { load(true) } }
+            if (page) RedditPage(signIn) { page = false; plainOff = 0L; RedditWeb.drop(); scope.launch { load(true) } }
         }
         // Reddit gave no list: its page stands in, so that there is something to read
         if (src == "rd" && !searching && !loading && posts.isEmpty() && err.isNotBlank() && query.trim().removePrefix("/").let { it.isEmpty() || it.startsWith("r/", true) || it.startsWith("u/", true) }) {

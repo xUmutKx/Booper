@@ -1,5 +1,6 @@
 package app.booper.ui
 
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.foundation.layout.offset
 import androidx.compose.material.icons.outlined.Add
@@ -199,7 +200,9 @@ fun StoriesScreen() {
                 val g = groups[i]
                 Row(Modifier.fillMaxWidth().combinedClickable(onClick = { open = groups to i }, onLongClick = { toggleHiddenStory(g.who); hv++ })
                     .graphicsLayer { alpha = if (g.hidden) 0.4f else 1f }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    StoryRing(g.who, 52, g.pic, g.hidden || g.seen, g.network, g.close)
+                    var big by remember(g.who) { mutableStateOf(false) }
+                    if (big) g.pic?.let { PictureFly(g.who, it, null, { null }, null) { big = false } }
+                    Box(Modifier.clip(CircleShape).combinedClickable(onClick = { open = groups to i }, onLongClick = { if (g.pic != null) big = true else { toggleHiddenStory(g.who); hv++ } })) { StoryRing(g.who, 52, g.pic, g.hidden || g.seen, g.network, g.close) }
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
                         Text(g.who, fontSize = 17.sp, fontWeight = FontWeight.Medium)
@@ -544,7 +547,11 @@ fun StoriesRow(instagram: Boolean = false) {
         val who = c.who
         val hidden = who in hiddenStories()
         val insta = c.note != null || c.instant != null || c.story?.network == app.booper.data.Network.INSTAGRAM
-        PersonSheet(who, c.story?.pic ?: c.instant?.pic ?: c.note?.pic, { menu = null }) {
+        val face = c.story?.pic ?: c.instant?.pic ?: c.note?.pic
+        var big by remember(who) { mutableStateOf(false) }
+        if (big && !face.isNullOrBlank()) PictureFly(who, face, null, { if (insta && own != null) igFace(own, who) else null }, null) { big = false; menu = null }
+        else PersonSheet(who, face, { menu = null }) {
+            if (!face.isNullOrBlank()) SheetRow(Icons.Outlined.Image, L("Profile picture")) { big = true }
             if (insta && own != null) SheetRow(Icons.Outlined.Person, L("Profile")) { menu = null; Nav.push(Screen.IgProfile(own, who)) }
             SheetRow(Icons.Outlined.PushPin, if (isPinnedPerson(who)) L("Unpin") else L("Pin")) { togglePinnedPerson(who); menu = null }
             SheetRow(if (hidden) Icons.Outlined.Notifications else Icons.Outlined.NotificationsOff, if (hidden) L("Unmute stories") else L("Mute stories")) { toggleHiddenStory(who); hv++; menu = null }
@@ -605,6 +612,8 @@ internal fun ringed(c: app.booper.data.Chat): Boolean? {
     val all = of(c.key, c.title) + if (Store.meta(c.key).link.isBlank()) emptyList() else Store.linked(c.key).flatMap { k -> Store.chat(k)?.let { of(k, it.title) }.orEmpty() }
     return if (all.isEmpty()) null else true in all
 }
+/** The Instagram username behind a chat; null while it is not known. */
+internal fun igHandle(key: String): String? = handles.value[key]?.ifBlank { null }
 /** The running stories of this chat's person, over everything else. */
 @Composable
 internal fun TaleOf(c: app.booper.data.Chat, done: () -> Unit) {

@@ -112,8 +112,8 @@ func (a *igAccount) ruploadAs(uploadID, kind string, data []byte) error {
 }
 
 // IgShare publishes a JPEG of width x height as kind "post", "story" or "instant". caption and track (one entry of
-// IgMusic as JSON, or "") are used by posts only.
-func IgShare(acc, kind string, data []byte, width, height int, caption, track string) error {
+// IgMusic as JSON, or "") are used by posts only, closeFriends by stories only.
+func IgShare(acc, kind string, data []byte, width, height int, caption, track string, closeFriends bool) error {
 	a := igEnsure(acc)
 	if a.s.Auth == "" {
 		return fmt.Errorf("instagram: not signed in")
@@ -162,6 +162,9 @@ func IgShare(acc, kind string, data []byte, width, height int, caption, track st
 		path = "media/configure_to_story/"
 		body["configure_mode"], body["client_timestamp"], body["client_shared_at"] = "1", strconv.FormatInt(now, 10), strconv.FormatInt(now-5, 10)
 		body["original_media_type"], body["capture_type"], body["creation_surface"] = "photo", "normal", "camera"
+		if closeFriends {
+			body["audience"] = igClose
+		}
 	case "instant":
 		path = "media/configure_to_quick_snap/"
 		body["audience"], body["product_type"], body["source_type"] = "mutual_followers", "quick_snap", "3"
@@ -170,8 +173,49 @@ func IgShare(acc, kind string, data []byte, width, height int, caption, track st
 	default:
 		return fmt.Errorf("instagram: unknown kind")
 	}
-	_, err = a.ask("POST", path, signed(body))
-	return err
+	res, err := a.ask("POST", path, signed(body))
+	if err != nil {
+		return err
+	}
+	if kind == "story" && closeFriends {
+		return a.onlyClose(res)
+	}
+	return nil
+}
+
+// igClose is Instagram's word for the close friends.
+const igClose = "besties"
+
+// storyFor tells who a story that was just published is for; "" when the answer does not say.
+func storyFor(res map[string]any) (id, audience string) {
+	m := obj(res["media"])
+	if m == nil {
+		if l := arr(res["items"]); len(l) > 0 {
+			m = obj(l[0])
+		}
+	}
+	return str(m["id"]), str(m["audience"])
+}
+
+// onlyClose makes sure that a story meant for the close friends is not out for everybody: what Instagram does not
+// confirm is taken back at once.
+func (a *igAccount) onlyClose(res map[string]any) error {
+	id, audience := storyFor(res)
+	if audience == igClose {
+		return nil
+	}
+	if id == "" {
+		return fmt.Errorf("Instagram did not say who can see this story. Check it in Instagram")
+	}
+	if more, err := a.ask("GET", "media/"+url.PathEscape(id)+"/info/", nil); err == nil {
+		if _, audience = storyFor(more); audience == igClose {
+			return nil
+		}
+	}
+	if err := IgDelete(a.id, id); err != nil {
+		return fmt.Errorf("Everyone may see this story, and it could not be deleted. Delete it in Instagram")
+	}
+	return fmt.Errorf("Instagram did not limit the story to close friends, so it was deleted again")
 }
 
 // IgPicture changes the own profile picture to a JPEG.
@@ -186,8 +230,8 @@ func IgPicture(acc string, data []byte) error {
 }
 
 // IgShareVideo publishes an mp4 as kind "post" (a reel that also shows in the grid) or "story"; cover is a JPEG of
-// its first picture.
-func IgShareVideo(acc, kind string, data, cover []byte, caption string) error {
+// its first picture. closeFriends is used by stories only.
+func IgShareVideo(acc, kind string, data, cover []byte, caption string, closeFriends bool) error {
 	a := igEnsure(acc)
 	if a.s.Auth == "" {
 		return fmt.Errorf("instagram: not signed in")
@@ -222,6 +266,9 @@ func IgShareVideo(acc, kind string, data, cover []byte, caption string) error {
 		path = "media/configure_to_story/?video=1"
 		body["configure_mode"], body["client_timestamp"], body["client_shared_at"] = "1", strconv.FormatInt(now, 10), strconv.FormatInt(now-5, 10)
 		body["original_media_type"], body["capture_type"], body["creation_surface"], body["video_result"] = "video", "normal", "camera", ""
+		if closeFriends {
+			body["audience"] = igClose
+		}
 	default:
 		return fmt.Errorf("instagram: unknown kind")
 	}
@@ -232,6 +279,9 @@ func IgShareVideo(acc, kind string, data, cover []byte, caption string) error {
 			return err
 		}
 		if code == 200 && str(res["status"]) != "fail" {
+			if kind == "story" && closeFriends {
+				return a.onlyClose(res)
+			}
 			return nil
 		}
 		msg := str(res["message"])

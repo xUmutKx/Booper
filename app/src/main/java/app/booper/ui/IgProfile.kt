@@ -193,7 +193,9 @@ fun IgProfileScreen(accId: String, user: String) {
                     val p = page.person
                     if (p != null) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.clip(CircleShape).clickable { if (page.story != null) showStory = true else if (p.pic.isNotBlank()) Nav.push(Screen.MediaView(p.pic)) }) {
+                            var big by remember { mutableStateOf(false) }
+                            if (big) PictureFly(p.user, p.pic, null, { null }, null) { big = false }
+                            Box(Modifier.clip(CircleShape).combinedClickable(onLongClick = { if (p.pic.isNotBlank()) big = true }) { if (page.story != null) showStory = true else if (p.pic.isNotBlank()) Nav.push(Screen.MediaView(p.pic)) }) {
                                 if (page.story != null) StoryRing(p.user, 88, p.pic, close = page.story?.close == true)
                                 else AsyncImage(p.pic, null, Modifier.size(88.dp).clip(CircleShape).background(Color.Black), contentScale = ContentScale.Crop)
                             }
