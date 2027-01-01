@@ -72,17 +72,17 @@ import java.io.ByteArrayOutputStream
 private fun tell(t: String?) = Toast.makeText(Engine.appContext(), t, Toast.LENGTH_LONG).show()
 
 /** The picture upright and not larger than needed. */
-private fun decoded(uri: Uri): Bitmap {
+internal fun decoded(uri: Uri, most: Int = 2160): Bitmap {
     val files = Engine.appContext().contentResolver
     if (android.os.Build.VERSION.SDK_INT >= 28) return android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(files, uri)) { d, info, _ ->
         d.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
         val long = maxOf(info.size.width, info.size.height)
-        if (long > 2160) d.setTargetSampleSize((long + 2159) / 2160)
+        if (long > most) d.setTargetSampleSize((long + most - 1) / most)
     }
     // Android 8: the turn a camera notes in the file has to be applied by hand
     val size = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
     files.openInputStream(uri)!!.use { android.graphics.BitmapFactory.decodeStream(it, null, size) }
-    val o = android.graphics.BitmapFactory.Options().apply { inSampleSize = (maxOf(size.outWidth, size.outHeight) / 2160).coerceAtLeast(1) }
+    val o = android.graphics.BitmapFactory.Options().apply { inSampleSize = (maxOf(size.outWidth, size.outHeight) / most).coerceAtLeast(1) }
     val b = files.openInputStream(uri)!!.use { android.graphics.BitmapFactory.decodeStream(it, null, o) }!!
     val turn = files.openInputStream(uri)!!.use { android.media.ExifInterface(it).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, 1) }
     val degrees = when (turn) { 3 -> 180f; 6 -> 90f; 8 -> 270f; else -> 0f }
@@ -90,14 +90,12 @@ private fun decoded(uri: Uri): Bitmap {
 }
 
 /**
- * The picked picture as Instagram takes it, at most 1080 wide: a story keeps all of it on black 9:16, a post is cut
- * to between 4:5 and 1.91:1, a profile picture to a square.
+ * The picked picture as Instagram takes it, at most 1080 wide: a post is cut to between 4:5 and 1.91:1, a profile picture to a square.
  */
 private fun prepared(uri: Uri, kind: String): Triple<ByteArray, Int, Int> {
     val full = decoded(uri)
     val ratio = full.width.toFloat() / full.height
     val (w, h) = when (kind) {
-        "story" -> 1080 to 1920
         "picture" -> minOf(1080, full.width, full.height).let { it to it }
         else -> {
             val r = ratio.coerceIn(0.8f, 1.91f)
@@ -108,8 +106,7 @@ private fun prepared(uri: Uri, kind: String): Triple<ByteArray, Int, Int> {
     val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
     val c = Canvas(out)
     c.drawColor(android.graphics.Color.BLACK)
-    // a story fits the picture in, the others fill the frame with it
-    val scale = if (kind == "story") minOf(w.toFloat() / full.width, h.toFloat() / full.height) else maxOf(w.toFloat() / full.width, h.toFloat() / full.height)
+    val scale = maxOf(w.toFloat() / full.width, h.toFloat() / full.height)
     val dw = full.width * scale; val dh = full.height * scale
     c.drawBitmap(full, null, android.graphics.RectF((w - dw) / 2, (h - dh) / 2, (w + dw) / 2, (h + dh) / 2), android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
     val bytes = ByteArrayOutputStream().also { out.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
@@ -121,6 +118,7 @@ private fun prepared(uri: Uri, kind: String): Triple<ByteArray, Int, Int> {
 internal fun OwnIgMenu(accId: String, user: String, pic: String? = null, note: (() -> Unit)? = null, close: () -> Unit) {
     var share by remember { mutableStateOf<String?>(null) }
     val kind = share
+    if (kind == "story") { StoryMaker(accId) { share = null; close() }; return }
     if (kind != null) { IgShareDialog(accId, kind) { share = null; close() }; return }
     var seen by remember { mutableStateOf<StoryGroup?>(null) }
     val scope = rememberCoroutineScope()
@@ -140,7 +138,7 @@ internal fun OwnIgMenu(accId: String, user: String, pic: String? = null, note: (
 
 /** Picks a picture and publishes it; a post also takes a caption and a song. */
 @Composable
-internal fun IgShareDialog(accId: String, kind: String, close: () -> Unit) {
+private fun IgShareDialog(accId: String, kind: String, close: () -> Unit) {
     val scope = rememberCoroutineScope()
     var picked by remember { mutableStateOf<Uri?>(null) }
     var caption by remember { mutableStateOf("") }
@@ -157,19 +155,15 @@ internal fun IgShareDialog(accId: String, kind: String, close: () -> Unit) {
         Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().imePadding()) {
             Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton({ if (!busy) close() }) { Icon(Icons.Outlined.Close, L("Close"), tint = Color.White) }
-                Text(when (kind) { "post" -> L("New post"); "story" -> L("New story"); else -> L("New Instant") }, Modifier.weight(1f), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                Text(when (kind) { "post" -> L("New post"); else -> L("New Instant") }, Modifier.weight(1f), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                 if (busy) WaitRing(Modifier.padding(end = 16.dp).size(24.dp), strokeWidth = 2.dp, color = Color.White)
                 else OutlinedButton({
                     val u = picked ?: return@OutlinedButton
                     busy = true
                     scope.launch {
                         val r = runCatching {
-                            // a video, and a story with a song, go out as a film; the rest as the picture
-                            if (video || (kind == "story" && song != null)) {
-                                val source = if (video) u else withContext(Dispatchers.IO) {
-                                    val f = java.io.File(Engine.appContext().cacheDir, "story.jpg"); f.writeBytes(prepared(u, "story").first); Uri.fromFile(f)
-                                }
-                                val film = igVideo(source, !video, kind == "story", song)
+                            if (video) {
+                                val film = igVideo(u, false, false, song)
                                 try { withContext(Dispatchers.IO) { Native.igShareVideo(accId, kind, film.readBytes(), igCover(film), caption.trim()) } } finally { film.delete() }
                             } else withContext(Dispatchers.IO) {
                                 val (bytes, w, h) = prepared(u, if (kind == "instant") "post" else kind)

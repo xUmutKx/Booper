@@ -14,3 +14,15 @@ func TestNoteSound(t *testing.T) {
 		t.Fatal("cut list")
 	}
 }
+
+func TestStoryFor(t *testing.T) {
+	m := map[string]any{"id": "1_2", "audience": "besties"}
+	for _, res := range []map[string]any{{"media": m}, {"items": []any{m}}} {
+		if id, who := storyFor(res); id != "1_2" || who != igClose {
+			t.Fatal(id, who)
+		}
+	}
+	if id, who := storyFor(map[string]any{"status": "ok"}); id != "" || who != "" {
+		t.Fatal(id, who)
+	}
+}
