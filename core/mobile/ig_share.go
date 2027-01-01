@@ -120,11 +120,15 @@ func (a *igAccount) ruploadAs(uploadID, kind string, data []byte) error {
 }
 
 // IgShare publishes a JPEG of width x height as kind "post", "story" or "instant". caption and track (one entry of
-// IgMusic as JSON, or "") are used by posts only, closeFriends and mentions (see igMentions) by stories only.
-func IgShare(acc, kind string, data []byte, width, height int, caption, track string, closeFriends bool, mentions string) error {
+// IgMusic as JSON, or "") are used by posts only; extra is an igExtra.
+func IgShare(acc, kind string, data []byte, width, height int, caption, track, extra string) error {
 	a := igEnsure(acc)
 	if a.s.Auth == "" {
 		return fmt.Errorf("instagram: not signed in")
+	}
+	more, err := igExtraOf(extra)
+	if err != nil {
+		return err
 	}
 	var song *igTrack
 	if track != "" && kind == "post" {
@@ -157,6 +161,7 @@ func IgShare(acc, kind string, data []byte, width, height int, caption, track st
 	case "post":
 		path = "media/configure/"
 		body["caption"] = caption
+		more.post(body)
 		if song != nil {
 			music := map[string]any{"audio_asset_id": song.ID, "audio_cluster_id": song.Cluster, "audio_asset_start_time_in_ms": song.Start,
 				"derived_content_start_time_in_ms": 0, "overlap_duration_in_ms": 30000, "product": "music_in_feed",
@@ -170,12 +175,7 @@ func IgShare(acc, kind string, data []byte, width, height int, caption, track st
 		path = "media/configure_to_story/"
 		body["configure_mode"], body["client_timestamp"], body["client_shared_at"] = "1", strconv.FormatInt(now, 10), strconv.FormatInt(now-5, 10)
 		body["original_media_type"], body["capture_type"], body["creation_surface"] = "photo", "normal", "camera"
-		if closeFriends {
-			body["audience"] = igClose
-		}
-		if err := igMentions(body, mentions); err != nil {
-			return err
-		}
+		more.story(body)
 	case "instant":
 		path = "media/configure_to_quick_snap/"
 		body["audience"], body["product_type"], body["source_type"] = "mutual_followers", "quick_snap", "3"
@@ -188,8 +188,8 @@ func IgShare(acc, kind string, data []byte, width, height int, caption, track st
 	if err != nil {
 		return err
 	}
-	if kind == "story" && closeFriends {
-		return a.onlyClose(res)
+	if kind == "story" {
+		return more.shared(a, res)
 	}
 	return nil
 }
@@ -241,11 +241,15 @@ func IgPicture(acc string, data []byte) error {
 }
 
 // IgShareVideo publishes an mp4 as kind "post" (a reel that also shows in the grid) or "story"; cover is a JPEG of
-// its first picture. closeFriends and mentions are used by stories only.
-func IgShareVideo(acc, kind string, data, cover []byte, caption string, closeFriends bool, mentions string) error {
+// its first picture. extra is an igExtra.
+func IgShareVideo(acc, kind string, data, cover []byte, caption, extra string) error {
 	a := igEnsure(acc)
 	if a.s.Auth == "" {
 		return fmt.Errorf("instagram: not signed in")
+	}
+	more, err := igExtraOf(extra)
+	if err != nil {
+		return err
 	}
 	ms, w, h, ok := mp4Info(data)
 	if !ok {
@@ -273,16 +277,12 @@ func IgShareVideo(acc, kind string, data, cover []byte, caption string, closeFri
 	switch kind {
 	case "post":
 		path, body["caption"], body["clips_share_preview_to_feed"] = "media/configure_to_clips/?video=1", caption, "1"
+		more.post(body)
 	case "story":
 		path = "media/configure_to_story/?video=1"
 		body["configure_mode"], body["client_timestamp"], body["client_shared_at"] = "1", strconv.FormatInt(now, 10), strconv.FormatInt(now-5, 10)
 		body["original_media_type"], body["capture_type"], body["creation_surface"], body["video_result"] = "video", "normal", "camera", ""
-		if closeFriends {
-			body["audience"] = igClose
-		}
-		if err := igMentions(body, mentions); err != nil {
-			return err
-		}
+		more.story(body)
 	default:
 		return fmt.Errorf("instagram: unknown kind")
 	}
@@ -293,8 +293,8 @@ func IgShareVideo(acc, kind string, data, cover []byte, caption string, closeFri
 			return err
 		}
 		if code == 200 && str(res["status"]) != "fail" {
-			if kind == "story" && closeFriends {
-				return a.onlyClose(res)
+			if kind == "story" {
+				return more.shared(a, res)
 			}
 			return nil
 		}

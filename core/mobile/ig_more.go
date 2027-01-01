@@ -272,8 +272,12 @@ func IgUpload(acc string, data []byte) (string, error) {
 }
 
 // IgAlbum publishes uploaded pictures, [{"id","w","h"}], as one post.
-func IgAlbum(acc, pictures, caption string) error {
+func IgAlbum(acc, pictures, caption, extra string) error {
 	a := igEnsure(acc)
+	more, err := igExtraOf(extra)
+	if err != nil {
+		return err
+	}
 	var l []struct {
 		ID string  `json:"id"`
 		W  float64 `json:"w"`
@@ -293,33 +297,9 @@ func IgAlbum(acc, pictures, caption string) error {
 			"extra": map[string]any{"source_width": p.W, "source_height": p.H}})
 	}
 	id := strconv.FormatInt(time.Now().UnixMilli(), 10)
-	_, err := a.ask("POST", "media/configure_sidecar/", signed(map[string]any{"client_sidecar_id": id, "upload_id": id, "children_metadata": children,
-		"caption": caption, "source_type": "4", "_uuid": a.s.UUID, "_uid": a.s.UserID, "device_id": a.s.AndroidID, "device": device}))
-	return err
-}
-
-// igMentions puts the people named on a story into it: marks is [{"id","x","y","w","h","turn"}], in parts of the page
-// and of a whole turn.
-func igMentions(body map[string]any, marks string) error {
-	if marks == "" {
-		return nil
-	}
-	var l []struct {
-		ID               string
-		X, Y, W, H, Turn float64
-	}
-	if err := json.Unmarshal([]byte(marks), &l); err != nil {
-		return err
-	}
-	if len(l) == 0 {
-		return nil
-	}
-	out := []any{}
-	for _, m := range l {
-		out = append(out, map[string]any{"type": "mention", "user_id": m.ID, "x": m.X, "y": m.Y, "z": 0, "width": m.W, "height": m.H, "rotation": m.Turn,
-			"is_sticker": false, "display_type": "mention_username"})
-	}
-	b, err := json.Marshal(out)
-	body["reel_mentions"], body["tap_models"] = string(b), string(b)
+	body := map[string]any{"client_sidecar_id": id, "upload_id": id, "children_metadata": children,
+		"caption": caption, "source_type": "4", "_uuid": a.s.UUID, "_uid": a.s.UserID, "device_id": a.s.AndroidID, "device": device}
+	more.post(body)
+	_, err = a.ask("POST", "media/configure_sidecar/", signed(body))
 	return err
 }

@@ -844,6 +844,15 @@ object Notifier {
         runCatching { NotificationManagerCompat.from(app).notify(key.hashCode() + 7, n) }
     }
 
+    /** What became of something scheduled for Instagram. */
+    fun planned(id: String, title: String, text: String) {
+        if (!canPost()) return
+        val open = PendingIntent.getActivity(app, id.hashCode(), Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val n = NotificationCompat.Builder(app, CH_REM).setSmallIcon(R.drawable.ic_notify).setContentTitle(title).setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text)).setAutoCancel(true).setContentIntent(open).build()
+        runCatching { NotificationManagerCompat.from(app).notify(id.hashCode(), n) }
+    }
+
     /** Someone you have not written with for [days] days. */
     fun nudge(key: String, days: Int) {
         if (!canPost()) return

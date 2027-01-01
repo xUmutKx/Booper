@@ -45,6 +45,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.FormatColorFill
 import androidx.compose.material.icons.outlined.Group
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
@@ -84,7 +85,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.booper.engine.Engine
-import app.booper.engine.Native
+import app.booper.engine.IgReady
+import app.booper.engine.Planned
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -122,10 +124,12 @@ private class Shown(pic: Bitmap, val say: Say? = null) {
 }
 
 /** A text, an emoji or the name of a person laid over the story. */
-private class Say(val text: String, val tint: Color, val plate: Boolean, /** The number of the person who is mentioned. */ val person: String = "") {
-    val big get() = person.isEmpty() && text.length <= 16 && text.isNotBlank() && text.none { it.isLetterOrDigit() || it.isWhitespace() } && text.any { it.code > 0x2000 }
+private class Say(val text: String, val tint: Color, val plate: Boolean, /** The number of the person who is mentioned. */ val person: String = "",
+                  /** Not null: a poll with these answers, or with none of them a question people write to. Instagram draws these itself. */ val answers: List<String>? = null) {
+    val big get() = answers == null && person.isEmpty() && text.length <= 16 && text.isNotBlank() && text.none { it.isLetterOrDigit() || it.isWhitespace() } && text.any { it.code > 0x2000 }
     /** The words as a picture, sharp enough to be made larger. */
     fun ink(): Bitmap {
+        if (answers != null) return card(answers)
         val pen = android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { textSize = if (big) 300f else 120f; color = tint.toArgb(); typeface = android.graphics.Typeface.DEFAULT_BOLD }
         val pad = if (plate && !big) 36 else 12
         val w = text.lines().maxOf { android.text.Layout.getDesiredWidth(it, pen) }.let { Math.ceil(it.toDouble()).toInt() }.coerceIn(1, 1300)
@@ -134,12 +138,33 @@ private class Say(val text: String, val tint: Color, val plate: Boolean, /** The
             if (plate && !big) c.drawRoundRect(0f, 0f, b.width.toFloat(), b.height.toFloat(), 40f, 40f, android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = (if (tint.luminance() > 0.5f) Color.Black else Color.White).toArgb() })
             c.translate(pad.toFloat(), pad.toFloat()); l.draw(c) }
     }
+    /** About how Instagram shows it: a white card with the question, and under it the answers or a field. */
+    private fun card(l: List<String>): Bitmap {
+        val w = 800; val pad = 40
+        fun lay(t: String, size: Float, c: Int, room: Int) = android.text.StaticLayout.Builder.obtain(t, 0, t.length, android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { textSize = size; color = c; typeface = android.graphics.Typeface.DEFAULT_BOLD }, room)
+            .setAlignment(android.text.Layout.Alignment.ALIGN_CENTER).setMaxLines(3).setEllipsize(android.text.TextUtils.TruncateAt.END).build()
+        val head = if (text.isBlank()) null else lay(text, 48f, android.graphics.Color.BLACK, w - 2 * pad)
+        val rows = l.ifEmpty { listOf(L("Type something…")) }.map { lay(it, 42f, if (l.isEmpty()) android.graphics.Color.GRAY else android.graphics.Color.BLACK, w - 4 * pad) }
+        val h = pad + (if (head == null) 0 else head.height + pad) + rows.sumOf { it.height + 56 + 20 } - 20 + pad
+        return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { b -> val c = android.graphics.Canvas(b); val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+            p.color = android.graphics.Color.WHITE; c.drawRoundRect(0f, 0f, w.toFloat(), h.toFloat(), 44f, 44f, p); p.color = 0xFFEDEDF0.toInt()
+            fun put(s: android.text.StaticLayout, x: Int, y: Int) { c.save(); c.translate(x.toFloat(), y.toFloat()); s.draw(c); c.restore() }
+            var y = pad; if (head != null) { put(head, pad, y); y += head.height + pad }
+            rows.forEach { r -> c.drawRoundRect(pad.toFloat(), y.toFloat(), (w - pad).toFloat(), (y + r.height + 56).toFloat(), 26f, 26f, p); put(r, 2 * pad, y + 28); y += r.height + 76 } }
+    }
 }
 private val inks = listOf(Color.White, Color.Black, Color(0xFFFF3B5C), Color(0xFFFF9500), Color(0xFFFFD60A), Color(0xFF34C759), Color(0xFF32ADE6), Color(0xFF5E5CE6), Color(0xFFBF5AF2), Color(0xFFFF7AB6))
 
-/** The people who are mentioned, and where, as the core takes them. */
-private fun mentions(marks: List<Shown>): String = marks.filter { it.say?.person.orEmpty().isNotEmpty() }.let { l -> if (l.isEmpty()) "" else org.json.JSONArray(l.map { m ->
-    JSONObject().put("id", m.say!!.person).put("x", m.mid.x.toDouble()).put("y", (m.mid.y / TALL).toDouble()).put("w", m.wide.toDouble()).put("h", (m.high / TALL).toDouble()).put("turn", (((m.angle % 360) + 360) % 360 / 360).toDouble()) }).toString() }
+/** What people can touch on the story, and who may see it, as the core takes it. */
+private fun extras(marks: List<Shown>, close: Boolean): String {
+    fun at(m: Shown) = JSONObject().put("x", m.mid.x.toDouble()).put("y", (m.mid.y / TALL).toDouble()).put("w", m.wide.toDouble()).put("h", (m.high / TALL).toDouble()).put("turn", (((m.angle % 360) + 360) % 360 / 360).toDouble())
+    val named = org.json.JSONArray(); val polls = org.json.JSONArray(); val questions = org.json.JSONArray()
+    marks.forEach { m -> val s = m.say ?: return@forEach; val a = s.answers
+        if (s.person.isNotEmpty()) named.put(at(m).put("id", s.person)) else if (a != null) (if (a.isEmpty()) questions else polls).put(at(m).put("text", s.text).put("options", org.json.JSONArray(a))) }
+    return JSONObject().put("close", close).put("mentions", named).put("polls", polls).put("questions", questions).toString()
+}
+/** Those that become part of the picture. */
+private fun drawn(marks: List<Shown>) = marks.filter { it.say?.answers == null }
 
 /** The height of the page in its widths. */
 private const val TALL = 16f / 9
@@ -202,7 +227,10 @@ internal fun StoryMaker(accId: String, close: () -> Unit) {
     var writing by remember { mutableStateOf<Pair<Shown?, Say>?>(null) }; var naming by remember { mutableStateOf(false) }; var emojis by remember { mutableStateOf(false) }
     fun put(say: Say, old: Shown? = null) {
         val new = Shown(say.ink(), say)
-        if (old == null) { new.wide = (new.pic.width / 1300f).coerceIn(0.12f, 0.9f); new.mid = Offset(0.5f, TALL * (0.4f + 0.07f * (marks.size % 5))) }
+        // Instagram takes one poll and one question
+        if (old == null && say.answers != null) marks.removeAll { m -> m.say?.answers?.let { it.isEmpty() == say.answers.isEmpty() } == true }
+        if (say.answers != null) { new.wide = old?.wide ?: 0.66f; new.mid = old?.mid ?: Offset(0.5f, TALL * 0.55f); new.turn = old?.turn ?: 0f; old?.let { marks.remove(it) } }
+        else if (old == null) { new.wide = (new.pic.width / 1300f).coerceIn(0.12f, 0.9f); new.mid = Offset(0.5f, TALL * (0.4f + 0.07f * (marks.size % 5))) }
         else { new.mid = old.mid; new.turn = old.turn; new.wide = (old.wide * new.pic.width / old.pic.width * (if (old.say!!.big == say.big) 1f else 0.6f)).coerceIn(0.12f, 1.2f); marks.remove(old) }
         new.level = (marks.maxOfOrNull { it.level } ?: 0) + 1; marks.add(new); mark = new; held = -1
     }
@@ -236,31 +264,39 @@ internal fun StoryMaker(accId: String, close: () -> Unit) {
         else if (MOST - shots.size == 1) one.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) else many.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
     LaunchedEffect(Unit) { choose() }
     val ways = remember(shots.size) { layouts(shots.size) }; val way = if (look < 0 || shots.size < 2) null else ways.getOrElse(look) { ways[0] }
-    fun share() {
+    /** The story drawn and packed, so that it only has to be sent. */
+    suspend fun ready(): IgReady {
+        val source = film; val top = drawn(marks); val more = extras(marks, friends)
+        val jpg = if (source != null) null else withContext(Dispatchers.Default) {
+            val out = Bitmap.createBitmap(1080, 1920, Bitmap.Config.ARGB_8888)
+            page(android.graphics.Canvas(out), 1080f, 1920f, shots.toList(), way, gap, round, back.toArgb()); loose(android.graphics.Canvas(out), 1080f, top)
+            ByteArrayOutputStream().also { out.compress(Bitmap.CompressFormat.JPEG, 92, it) }.toByteArray()
+        }
+        // a video, and a photo with a song, go out as a film
+        if (jpg != null && song == null) return IgReady("story", "", "", more, listOf(Triple(jpg, 1080, 1920)))
+        val over = if (source == null || top.isEmpty()) null else Bitmap.createBitmap(1080, 1920, Bitmap.Config.ARGB_8888).also { loose(android.graphics.Canvas(it), 1080f, top) }
+        val made = igVideo(source ?: withContext(Dispatchers.IO) { val f = File(Engine.appContext().cacheDir, "story.jpg"); f.writeBytes(jpg!!); Uri.fromFile(f) }, source == null, true, song, over)
+        return try { withContext(Dispatchers.IO) { IgReady("story", "", "", more, film = made.readBytes(), cover = igCover(made)) } } finally { made.delete() }
+    }
+    /** Shares it, or keeps it until [at]. */
+    fun share(at: Long) {
         busy = true; held = -1; mark = null
         scope.launch {
-            val r = runCatching {
-                val source = film
-                val jpg = if (source != null) null else withContext(Dispatchers.Default) {
-                    val out = Bitmap.createBitmap(1080, 1920, Bitmap.Config.ARGB_8888)
-                    page(android.graphics.Canvas(out), 1080f, 1920f, shots.toList(), way, gap, round, back.toArgb()); loose(android.graphics.Canvas(out), 1080f, marks.toList())
-                    ByteArrayOutputStream().also { out.compress(Bitmap.CompressFormat.JPEG, 92, it) }.toByteArray()
-                }
-                val named = mentions(marks)
-                val over = if (source == null || marks.isEmpty()) null else Bitmap.createBitmap(1080, 1920, Bitmap.Config.ARGB_8888).also { loose(android.graphics.Canvas(it), 1080f, marks.toList()) }
-                // a video, and a photo with a song, go out as a film
-                if (jpg == null || song != null) {
-                    val made = igVideo(source ?: withContext(Dispatchers.IO) { val f = File(Engine.appContext().cacheDir, "story.jpg"); f.writeBytes(jpg!!); Uri.fromFile(f) }, source == null, true, song, over)
-                    try { withContext(Dispatchers.IO) { Native.igShareVideo(accId, "story", made.readBytes(), igCover(made), "", friends, named) } } finally { made.delete() }
-                } else withContext(Dispatchers.IO) { Native.igShare(accId, "story", jpg, 1080, 1920, "", "", friends, named) }
-            }
+            val r = runCatching { val it = ready()
+                if (at > 0) { val id = java.util.UUID.randomUUID().toString().take(8); val rest = withContext(Dispatchers.IO) { Planned.write(id, it) }; Planned.add(id, accId, it, rest, at) }
+                else withContext(Dispatchers.IO) { it.send(accId) } }
             busy = false
-            r.onSuccess { say(L("Shared")); close() }.onFailure { say(it.message?.let { m -> L(m) }) }
+            r.onSuccess { say(L(if (at > 0) "Scheduled" else "Shared")); close() }.onFailure { say(it.message?.let { m -> L(m) }) }
         }
     }
+    var timing by remember { mutableStateOf(false) }; var asking by remember { mutableStateOf<Pair<Shown?, Say>?>(null) }
+    /** Opens what stands on [m] to change it. */
+    fun change(m: Shown) { val s = m.say ?: return; if (s.answers != null) asking = m to s else if (s.person.isEmpty()) writing = m to s }
     androidx.compose.ui.window.Dialog({ if (!busy) close() }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
         if (choosing) CloseFriends(accId) { choosing = false }
-        if (naming) IgFindOne(accId, { naming = false }) { p -> naming = false; if (marks.none { it.say?.person == p.id }) put(Say("@" + p.user, Color.Black, true, p.id)) }
+        if (timing) DateTimeDialog({ timing = false }) { timing = false; share(it) }
+        asking?.let { (old, say) -> AskDialog(say, { asking = null }) { asking = null; put(it, old) } }
+        if (naming) IgFindOne(accId, L("Whom do you want to mention?"), { naming = false }) { p -> naming = false; if (marks.none { it.say?.person == p.id }) put(Say("@" + p.user, Color.Black, true, p.id)) }
         writing?.let { (old, say) -> SayDialog(say, { writing = null }) { writing = null; put(it, old) } }
         if (emojis) Amoled { androidx.compose.material3.ModalBottomSheet({ emojis = false }, containerColor = Color.Black, contentColor = Color.White) { EmojiKeys(Modifier.fillMaxWidth().height(340.dp)) { emojis = false; put(Say(it, Color.White, false)) } } }
         CompositionLocalProvider(LocalContentColor provides Color.White) { Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding().imePadding()) {
@@ -268,7 +304,8 @@ internal fun StoryMaker(accId: String, close: () -> Unit) {
                 IconButton({ if (!busy) close() }) { Icon(Icons.Outlined.Close, L("Close")) }
                 Text(L("New story"), Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                 if (busy) WaitRing(Modifier.padding(end = 16.dp).size(24.dp), strokeWidth = 2.dp, color = Color.White)
-                else OutlinedButton({ share() }, Modifier.padding(end = 12.dp), enabled = shots.isNotEmpty() || film != null) { Text(L(if (friends) "Close friends" else "Share"), color = if (friends) Color(0xFF3FCB6B) else Color.White) }
+                else IconButton({ timing = true }, enabled = shots.isNotEmpty() || film != null) { Icon(Icons.Outlined.Schedule, L("Schedule")) }
+                if (!busy) OutlinedButton({ share(0L) }, Modifier.padding(end = 12.dp), enabled = shots.isNotEmpty() || film != null) { Text(L(if (friends) "Close friends" else "Share"), color = if (friends) Color(0xFF3FCB6B) else Color.White) }
             }
             Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
                 BoxWithConstraints(Modifier.aspectRatio(9f / 16f).clip(RoundedCornerShape(14.dp)).clipToBounds().border(1.dp, Color(0xFF2A2A2A), RoundedCornerShape(14.dp))
@@ -284,7 +321,7 @@ internal fun StoryMaker(accId: String, close: () -> Unit) {
                             if (moved) { val at = e.calculateCentroid(useCurrent = false); if (at != Offset.Unspecified) hit.move(at / size.width.toFloat(), pan / size.width.toFloat(), e.calculateZoom(), e.calculateRotation()) }
                             e.changes.forEach { it.consume() }
                         } while (e.changes.any { it.pressed })
-                        if (!moved && again && hit.say!!.person.isEmpty()) writing = hit to hit.say
+                        if (!moved && again) change(hit)
                     } }) {
                     val dense = LocalDensity.current; val w = constraints.maxWidth.toFloat(); val h = constraints.maxHeight.toFloat()
                     if (film != null) { cover?.let { androidx.compose.foundation.Image(it.asImageBitmap(), null, Modifier.fillMaxSize()) }; Text(L("Video"), Modifier.align(Alignment.BottomCenter).padding(10.dp)) }
@@ -335,9 +372,10 @@ internal fun StoryMaker(accId: String, close: () -> Unit) {
             Column(Modifier.fillMaxWidth().heightIn(max = 300.dp).verticalScroll(rememberScrollState()).padding(top = 8.dp)) {
                 if (film != null || shots.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     val m = mark
-                    if (m == null) listOf<Pair<String, () -> Unit>>("Add text" to { writing = null to Say("", Color.White, false) }, "Emoji" to { emojis = true }, "Mention" to { naming = true }).forEach { (t, f) -> TextButton(f, enabled = !busy) { Text(L(t), color = Color.White) } }
+                    if (m == null) listOf<Pair<String, () -> Unit>>("Add text" to { writing = null to Say("", Color.White, false) }, "Emoji" to { emojis = true }, "Mention" to { naming = true },
+                        "Poll" to { asking = null to Say("", Color.Black, true, answers = listOf("", "")) }, "Question" to { asking = null to Say("", Color.Black, true, answers = emptyList()) }).forEach { (t, f) -> TextButton(f, enabled = !busy) { Text(L(t), color = Color.White) } }
                     else {
-                        if (m.say!!.person.isEmpty()) TextButton({ writing = m to m.say }, enabled = !busy) { Text(L("Edit"), color = Color.White) }
+                        if (m.say!!.person.isEmpty()) TextButton({ change(m) }, enabled = !busy) { Text(L("Edit"), color = Color.White) }
                         else TextButton({ put(Say(m.say.text, if (m.say.tint == Color.Black) Color.White else Color.Black, true, m.say.person), m) }, enabled = !busy) { Text(L("Color"), color = Color.White) }
                         TextButton({ marks.remove(m); mark = null }, enabled = !busy) { Text(L("Remove"), color = Color.White) }
                         TextButton({ mark = null }) { Text(L("Done"), color = Color.White) }
@@ -387,4 +425,17 @@ private fun SayDialog(say: Say, close: () -> Unit, done: (Say) -> Unit) {
         }
         SwitchRow(Icons.Outlined.FormatColorFill, L("Background"), null, plate) { plate = it }
     } }, confirmButton = { TextButton({ done(Say(text.trim(), tint, plate)) }, enabled = text.isNotBlank()) { Text(L("Done")) } }, dismissButton = { TextButton(close) { Text(L("Cancel")) } }) }
+}
+
+/** The question and, for a poll, its two to four answers. */
+@Composable
+private fun AskDialog(say: Say, close: () -> Unit, done: (Say) -> Unit) {
+    val poll = say.answers!!.isNotEmpty(); var text by remember { mutableStateOf(say.text) }; val answers = remember { mutableStateListOf<String>().apply { addAll(say.answers) } }
+    val full = answers.map { it.trim() }.filter { it.isNotEmpty() }
+    Amoled { androidx.compose.material3.AlertDialog(close, containerColor = Color(0xFF111111), title = { Text(L(if (poll) "Poll" else "Question")) }, text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        androidx.compose.material3.OutlinedTextField(text, { text = it.take(90) }, Modifier.fillMaxWidth(), maxLines = 3, placeholder = { Text(L(if (poll) "Your question (may stay empty)" else "Ask me something")) })
+        answers.forEachIndexed { i, a -> androidx.compose.material3.OutlinedTextField(a, { answers[i] = it.take(30) }, Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text(L("Answer %d").format(i + 1)) }) }
+        if (poll && answers.size < 4) TextButton({ answers.add("") }) { Text(L("Add an answer"), color = Color.White) }
+        Text(L("Instagram draws this itself, so it may look a little different there. You see what comes in under \"Seen by\"."), color = Color(0xFF9A9A9E), fontSize = 12.sp)
+    } }, confirmButton = { TextButton({ done(Say(text.trim(), Color.Black, true, answers = full)) }, enabled = if (poll) full.size > 1 else text.isNotBlank()) { Text(L("Done")) } }, dismissButton = { TextButton(close) { Text(L("Cancel")) } }) }
 }

@@ -92,7 +92,7 @@ fun isStoryChat(id: String) = id == "status@broadcast" || id.endsWith("@status")
 
 /** One person's stories across networks. */
 /** Extra facts about an Instagram story item: its own link and the post shared into it. */
-private class StoryExtra(val acc: String, val link: String, val post: String, val media: String, /** The number of an Instant. */ val quick: String = "") { val key get() = media.ifBlank { quick } }
+private class StoryExtra(val acc: String, val link: String, val post: String, val media: String, /** The number of an Instant. */ val quick: String = "", /** Polls and questions on it. */ val asks: List<org.json.JSONObject> = emptyList()) { val key get() = media.ifBlank { quick } }
 /** How many looked at an own story, as far as it was asked. */
 private val storySeers = androidx.compose.runtime.mutableStateMapOf<String, Long>()
 /** What was just deleted, by its key or message id: gone from an open viewer and from what is read next. */
@@ -159,7 +159,7 @@ fun igStoryGroup(accId: String, o: org.json.JSONObject, kept: String = ""): Stor
                 val it = its.getJSONObject(k); val ts = it.optLong("ts")
                 val mid = "ig_${who}_${kept}_$k"
                 val pk = it.optString("id")
-                storyExtra[mid] = StoryExtra(accId, if (pk.isBlank()) "" else "https://www.instagram.com/stories/$who/$pk/", it.optString("post"), it.optString("media"))
+                storyExtra[mid] = StoryExtra(accId, if (pk.isBlank()) "" else "https://www.instagram.com/stories/$who/$pk/", it.optString("post"), it.optString("media"), asks = it.optJSONArray("asks")?.let { a -> (0 until a.length()).map(a::getJSONObject) }.orEmpty())
                 it.optString("media").let { m -> if (m.isNotBlank() && it.optBoolean("liked") && m !in storyLikes) storyLikes[m] = true }
                 Message(mid, false, "", java.text.SimpleDateFormat(if (kept.isEmpty()) "HH:mm" else "d MMM yyyy", java.util.Locale.getDefault()).format(java.util.Date(ts)), who,
                     media = listOf(app.booper.data.Media(it.optString("type"), it.optString("url"))), ts = ts)
@@ -372,7 +372,7 @@ fun StoryViewer(all: List<StoryGroup>, start: Int, onClose: () -> Unit) {
                         .clickable { onClose(); Nav.push(Screen.IgPost(extra.acc, extra.post)) }.padding(horizontal = 22.dp, vertical = 11.dp))
             }
         }
-        if (seers && extra != null) IgSeenBy(extra.acc, extra.media, { storySeers[extra.media] = it }, { seers = false }) { u -> onClose(); Nav.push(Screen.IgProfile(extra.acc, u)) }
+        if (seers && extra != null) IgSeenBy(extra.acc, extra.media, extra.asks, { storySeers[extra.media] = it }, { seers = false }) { u -> onClose(); Nav.push(Screen.IgProfile(extra.acc, u)) }
         if (away) DeleteAsk(L("Delete this story?"), { away = false }) {
             away = false
             fun tell(t: String?) = Toast.makeText(ctx, t, Toast.LENGTH_SHORT).show()

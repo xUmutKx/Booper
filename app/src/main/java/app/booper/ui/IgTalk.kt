@@ -79,7 +79,7 @@ private fun saidOf(a: JSONArray) = (0 until a.length()).map { IgSaid(a.getJSONOb
 /** The comments of an Instagram post with their replies and hearts, and a field to write one or to answer one. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun IgCommentSheet(post: String, close: () -> Unit) {
+internal fun IgCommentSheet(post: String, owner: String, close: () -> Unit) {
     val acc = igAcc() ?: return
     val list = remember(post) { mutableStateListOf<IgSaid>() }
     var next by remember(post) { mutableStateOf("") }; var busy by remember(post) { mutableStateOf(true) }
@@ -111,6 +111,12 @@ internal fun IgCommentSheet(post: String, close: () -> Unit) {
         scope.launch { withContext(Dispatchers.IO) { runCatching { Native.igCommentLike(acc, c.id, on) } }.onFailure { c.liked = !on; c.likes -= if (on) 1 else -1; tell(it.message) } }
     }
     fun answer(c: IgSaid, under: IgSaid) { to = c to under; typed = "@${c.user} "; scope.launch { delay(50); runCatching { field.requestFocus() } } }
+    var away by remember(post) { mutableStateOf<Pair<IgSaid, IgSaid>?>(null) }
+    away?.let { (c, under) -> DeleteAsk(L("Delete this comment?"), { away = null }) { away = null; scope.launch {
+        // an own comment goes with the account that wrote it, any other one with the account the post belongs to
+        withContext(Dispatchers.IO) { runCatching { Native.igCommentDelete(ownIg(c.user) ?: ownIg(owner) ?: acc, post, c.id) } }
+            .onSuccess { if (c === under) list.remove(c) else under.replies = under.replies?.filter { it.id != c.id } }.onFailure { tell(it.message) }
+    } } }
     @Composable fun Line(c: IgSaid, under: IgSaid) {
         val reply = c !== under
         Row(Modifier.fillMaxWidth().padding(start = if (reply) 56.dp else 16.dp, end = 4.dp, top = 6.dp, bottom = 2.dp)) {
@@ -123,6 +129,7 @@ internal fun IgCommentSheet(post: String, close: () -> Unit) {
                     Text(stamp(c.ts), fontSize = 12.sp, color = Dim)
                     if (c.likes > 0) Text(shortNumber(c.likes) + " " + L("likes"), Modifier.padding(start = 14.dp), fontSize = 12.sp, color = Dim)
                     Text(L("Reply"), Modifier.padding(start = 8.dp).clip(CircleShape).clickable { answer(c, under) }.padding(horizontal = 8.dp, vertical = 6.dp), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Dim)
+                    if (ownIg(c.user) != null || ownIg(owner) != null) Text(L("Delete"), Modifier.clip(CircleShape).clickable { away = c to under }.padding(horizontal = 8.dp, vertical = 6.dp), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Dim)
                 }
             }
             IconButton({ like(c) }) { Icon(if (c.liked) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder, L("Like"), Modifier.size(18.dp), tint = if (c.liked) Color(0xFFFF3B5C) else Dim) }
@@ -174,7 +181,7 @@ internal fun IgCommentSheet(post: String, close: () -> Unit) {
 /** Who looked at an own story. [told] gets how many they are. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun IgSeenBy(accId: String, media: String, told: (Long) -> Unit, close: () -> Unit, visit: (String) -> Unit) {
+internal fun IgSeenBy(accId: String, media: String, asks: List<JSONObject>, told: (Long) -> Unit, close: () -> Unit, visit: (String) -> Unit) {
     val all = remember { mutableStateListOf<Pair<IgPerson, Boolean>>() }
     var next by remember { mutableStateOf("") }; var busy by remember { mutableStateOf(true) }; var err by remember { mutableStateOf("") }; var n by remember { mutableLongStateOf(0L) }
     val rows = rememberLazyListState()
@@ -197,6 +204,7 @@ internal fun IgSeenBy(accId: String, media: String, told: (Long) -> Unit, close:
             if (err.isNotBlank()) Text(err, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
             else if (!busy && all.isEmpty()) Text(L("Nobody yet"), Modifier.padding(16.dp), color = Dim)
             LazyColumn(Modifier.fillMaxSize(), state = rows) {
+                items(asks.size) { i -> Asked(accId, media, asks[i], visit) }
                 items(all.size, key = { all[it].first.id }) { i -> val (p, liked) = all[i]
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.weight(1f)) { HitRow(p.pic, p.user, p.name, if (p.verified) Icons.Outlined.Verified else null) { visit(p.user) } }
@@ -212,7 +220,7 @@ internal fun IgSeenBy(accId: String, media: String, told: (Long) -> Unit, close:
 /** Finds one person on Instagram by name. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun IgFindOne(accId: String, close: () -> Unit, pick: (IgPerson) -> Unit) {
+internal fun IgFindOne(accId: String, hint: String, close: () -> Unit, pick: (IgPerson) -> Unit) {
     var typed by remember { mutableStateOf("") }; var found by remember { mutableStateOf<List<IgPerson>>(emptyList()) }; var busy by remember { mutableStateOf(false) }; var err by remember { mutableStateOf("") }
     LaunchedEffect(typed) {
         val q = typed.trim().removePrefix("@"); err = ""; if (q.isEmpty()) { found = emptyList(); busy = false; return@LaunchedEffect }
@@ -222,11 +230,38 @@ internal fun IgFindOne(accId: String, close: () -> Unit, pick: (IgPerson) -> Uni
     }
     Amoled { ModalBottomSheet(close, containerColor = Color.Black, contentColor = Color.White, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().height((LocalConfiguration.current.screenHeightDp * 0.85f).dp)) {
-            OutlinedTextField(typed, { typed = it }, Modifier.fillMaxWidth().padding(12.dp), singleLine = true, shape = CircleShape, placeholder = { Text(L("Whom do you want to mention?")) }, leadingIcon = { Icon(Icons.Outlined.Search, null) })
+            OutlinedTextField(typed, { typed = it }, Modifier.fillMaxWidth().padding(12.dp), singleLine = true, shape = CircleShape, placeholder = { Text(hint) }, leadingIcon = { Icon(Icons.Outlined.Search, null) })
             if (err.isNotBlank()) Text(err, Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.error)
             else if (!busy && found.isEmpty() && typed.isNotBlank()) Text(L("No results"), Modifier.padding(16.dp), color = Dim)
             LazyColumn(Modifier.fillMaxSize()) { items(found.size) { i -> val p = found[i]; HitRow(p.pic, p.user, p.name, if (p.verified) Icons.Outlined.Verified else null) { pick(p) } }
                 if (busy) item { Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) { WaitRing(Modifier.size(26.dp), strokeWidth = 2.dp) } } }
         }
     } }
+}
+
+/** What came in on a poll or a question of an own story. */
+@Composable
+private fun Asked(acc: String, media: String, o: JSONObject, visit: (String) -> Unit) = Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFF161618)).padding(14.dp)) {
+    Text(o.optString("text").ifBlank { L("Poll") }, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+    val options = o.optJSONArray("options"); val counts = o.optJSONArray("counts")
+    if (options != null) { val n = (0 until options.length()).sumOf { counts?.optLong(it) ?: 0L }
+        for (i in 0 until options.length()) { val c = counts?.optLong(i) ?: 0L; val part = if (n == 0L) 0f else c / n.toFloat()
+            Box(Modifier.fillMaxWidth().padding(top = 8.dp).height(36.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF2A2A2E))) {
+                Box(Modifier.fillMaxWidth(part).height(36.dp).background(Color(0xFF4A4A52)))
+                Text(options.optString(i), Modifier.align(Alignment.CenterStart).padding(start = 12.dp, end = 90.dp), fontSize = 14.sp, maxLines = 1)
+                Text("$c \u00b7 ${Math.round(part * 100)}%", Modifier.align(Alignment.CenterEnd).padding(end = 12.dp), fontSize = 13.sp, color = Dim)
+            } }
+    } else {
+        val said = remember { mutableStateListOf<JSONObject>() }; var next by remember { mutableStateOf<String?>("") }; var busy by remember { mutableStateOf(false) }; var err by remember { mutableStateOf("") }; val scope = rememberCoroutineScope()
+        suspend fun read() { busy = true
+            withContext(Dispatchers.IO) { runCatching { JSONObject(Native.igAnswers(acc, media, o.optString("id"), next.orEmpty())) } }
+                .onSuccess { r -> val a = r.getJSONArray("answers"); for (i in 0 until a.length()) said.add(a.getJSONObject(i)); next = r.optString("next").ifBlank { null }; if (a.length() == 0) next = null }.onFailure { err = it.message ?: "Instagram"; next = null }
+            busy = false }
+        LaunchedEffect(Unit) { read() }
+        said.forEach { a -> Column(Modifier.fillMaxWidth().clickable { visit(a.optString("user")) }.padding(top = 8.dp)) { Text(a.optString("user"), fontSize = 12.sp, color = Dim); Text(a.optString("text"), fontSize = 14.sp) } }
+        if (busy) WaitRing(Modifier.padding(top = 8.dp).size(20.dp), strokeWidth = 2.dp)
+        else if (err.isNotBlank()) Text(err, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
+        else if (said.isEmpty()) Text(L("No answers yet"), Modifier.padding(top = 6.dp), fontSize = 13.sp, color = Dim)
+        else if (next != null) Text(L("Show more"), Modifier.padding(top = 4.dp).clip(CircleShape).clickable { scope.launch { read() } }.padding(8.dp), fontSize = 13.sp, color = Dim)
+    }
 }

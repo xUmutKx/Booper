@@ -28,6 +28,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.ModeComment
+import androidx.compose.material.icons.outlined.PeopleOutline
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.Image
@@ -62,6 +66,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.booper.engine.Engine
+import app.booper.engine.IgReady
+import app.booper.engine.Planned
 import app.booper.engine.Native
 import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
@@ -121,6 +127,9 @@ internal fun OwnIgMenu(accId: String, user: String, pic: String? = null, note: (
     var share by remember { mutableStateOf<String?>(null) }
     val kind = share
     if (kind == "close") { CloseFriends(accId) { share = null; close() }; return }
+    if (kind == "planned") { IgPlannedList(accId) { share = null; close() }; return }
+    if (kind == "archived") { IgArchivedPosts(accId) { share = null; close() }; return }
+    if (kind == "circle") { IgCircleSheet(accId) { share = null; close() }; return }
     if (kind == "story") { StoryMaker(accId) { share = null; close() }; return }
     if (kind != null) { IgShareDialog(accId, kind) { share = null; close() }; return }
     var seen by remember { mutableStateOf<StoryGroup?>(null) }
@@ -136,6 +145,9 @@ internal fun OwnIgMenu(accId: String, user: String, pic: String? = null, note: (
         SheetRow(Icons.Outlined.Image, L("New post")) { share = "post" }
         SheetRow(Icons.Outlined.Add, L("New story")) { share = "story" }
         SheetRow(Icons.Outlined.PhotoCamera, L("New Instant")) { share = "instant" }
+        SheetRow(Icons.Outlined.Schedule, L("Scheduled posts and stories") + app.booper.engine.Planned.items.count { it.acc == accId }.let { if (it > 0) " ($it)" else "" }) { share = "planned" }
+        SheetRow(Icons.Outlined.Archive, L("Archived posts")) { share = "archived" }
+        SheetRow(Icons.Outlined.PeopleOutline, L("Who follows me back")) { share = "circle" }
         SheetRow(Icons.Outlined.Group, L("Choose close friends")) { share = "close" }
     }
 }
@@ -161,39 +173,43 @@ private fun IgShareDialog(accId: String, kind: String, close: () -> Unit) {
     // an Instant is a photo
     fun choose() = if (kind == "instant") pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) else several.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
     LaunchedEffect(Unit) { choose() }
+    var timing by remember { mutableStateOf(false) }; var naming by remember { mutableStateOf(false) }; var quiet by remember { mutableStateOf(false) }
+    /** Those who are asked to have the post on their profile too. */
+    val along = remember { androidx.compose.runtime.mutableStateListOf<IgPerson>() }
+    /** Everything cut and packed, so that it only has to be sent. */
+    suspend fun ready(): IgReady {
+        val all = picked.toList(); val words = caption.trim(); val track = song?.toString().orEmpty()
+        val more = if (kind != "post") "" else JSONObject().put("coauthors", org.json.JSONArray(along.map { it.id })).put("noComments", quiet).toString()
+        if (video) { val film = igVideo(all[0], false, false, song); return try { withContext(Dispatchers.IO) { IgReady(kind, words, "", more, film = film.readBytes(), cover = igCover(film)) } } finally { film.delete() } }
+        return withContext(Dispatchers.IO) {
+            val shape = if (all.size > 1) decoded(all[0], 400).let { it.width.toFloat() / it.height }.coerceIn(0.8f, 1.91f) else null
+            IgReady(kind, words, if (all.size > 1) "" else track, more, all.map { prepared(it, "post", shape) })
+        }
+    }
+    /** Shares it, or keeps it until [at]. */
+    fun go(at: Long) {
+        busy = true
+        scope.launch {
+            val r = runCatching { val it = ready()
+                if (at > 0) { val id = java.util.UUID.randomUUID().toString().take(8); val rest = withContext(Dispatchers.IO) { Planned.write(id, it) }; Planned.add(id, accId, it, rest, at) }
+                else withContext(Dispatchers.IO) { it.send(accId) { n -> step = n } } }
+            busy = false; step = 0
+            r.onSuccess { tell(L(if (at > 0) "Scheduled" else "Shared")); close() }.onFailure { tell(it.message?.let { m -> L(m) }) }
+        }
+    }
     androidx.compose.ui.window.Dialog({ if (!busy) close() }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
         Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().imePadding()) {
+            if (timing) DateTimeDialog({ timing = false }) { timing = false; go(it) }
+            if (naming) IgFindOne(accId, L("Who made this with you?"), { naming = false }) { p -> naming = false; if (along.none { it.id == p.id }) along.add(p) }
             Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton({ if (!busy) close() }) { Icon(Icons.Outlined.Close, L("Close"), tint = Color.White) }
                 Text(when (kind) { "post" -> L("New post"); else -> L("New Instant") }, Modifier.weight(1f), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                 if (busy && step > 0) Text("$step/${picked.size}", Modifier.padding(end = 10.dp), color = Color.White)
                 if (busy) WaitRing(Modifier.padding(end = 16.dp).size(24.dp), strokeWidth = 2.dp, color = Color.White)
-                else OutlinedButton({
-                    val all = picked.toList(); val u = all.firstOrNull() ?: return@OutlinedButton
-                    busy = true
-                    scope.launch {
-                        val r = runCatching {
-                            if (video) {
-                                val film = igVideo(u, false, false, song)
-                                try { withContext(Dispatchers.IO) { Native.igShareVideo(accId, kind, film.readBytes(), igCover(film), caption.trim()) } } finally { film.delete() }
-                            } else if (all.size > 1) withContext(Dispatchers.IO) {
-                                var shape: Float? = null; val sent = org.json.JSONArray()
-                                all.forEachIndexed { i, p ->
-                                    withContext(Dispatchers.Main) { step = i + 1 }
-                                    if (shape == null) shape = decoded(p, 400).let { it.width.toFloat() / it.height }.coerceIn(0.8f, 1.91f)
-                                    val (bytes, w, h) = prepared(p, "post", shape)
-                                    sent.put(JSONObject().put("id", Native.igUpload(accId, bytes)).put("w", w).put("h", h))
-                                }
-                                Native.igAlbum(accId, sent.toString(), caption.trim())
-                            } else withContext(Dispatchers.IO) {
-                                val (bytes, w, h) = prepared(u, if (kind == "instant") "post" else kind)
-                                Native.igShare(accId, kind, bytes, w, h, caption.trim(), song?.toString().orEmpty())
-                            }
-                        }
-                        busy = false; step = 0
-                        r.onSuccess { tell(L("Shared")); close() }.onFailure { tell(it.message) }
-                    }
-                }, Modifier.padding(end = 12.dp), enabled = picked.isNotEmpty()) { Text(L("Share"), color = Color.White) }
+                else {
+                    if (kind == "post") IconButton({ timing = true }, enabled = picked.isNotEmpty()) { Icon(Icons.Outlined.Schedule, L("Schedule"), tint = Color.White) }
+                    OutlinedButton({ go(0L) }, Modifier.padding(end = 12.dp), enabled = picked.isNotEmpty()) { Text(L("Share"), color = Color.White) }
+                }
             }
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (picked.size > 1) {
@@ -206,6 +222,12 @@ private fun IgShareDialog(accId: String, kind: String, close: () -> Unit) {
                 } else AsyncImage(picked.firstOrNull(), null, Modifier.fillMaxWidth().heightIn(min = 160.dp, max = 380.dp).clip(RoundedCornerShape(12.dp)).clickable(enabled = !busy) { choose() }, contentScale = ContentScale.Fit)
                 if (video) Text(L("Video"), color = Color.White)
                 if (kind == "post") OutlinedTextField(caption, { caption = it }, Modifier.fillMaxWidth(), placeholder = { Text(L("Add a caption")) }, maxLines = 4)
+                if (kind == "post") androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides Color.White) {
+                    along.toList().forEach { p -> Row(verticalAlignment = Alignment.CenterVertically) { Text("@" + p.user, Modifier.weight(1f)); IconButton({ along.remove(p) }, enabled = !busy) { Icon(Icons.Outlined.Close, L("Remove")) } } }
+                    if (along.size < 5) TextButton({ naming = true }, enabled = !busy) { Text(L("Add a co-author"), color = Color.White) }
+                    if (along.isNotEmpty()) Text(L("They get an invitation. Once they accept, the post is on both profiles."), color = Color(0xFF9A9A9E), fontSize = 13.sp)
+                    SwitchRow(Icons.Outlined.ModeComment, L("Turn off comments"), null, quiet) { if (!busy) quiet = it }
+                }
                 if (kind != "instant" && picked.size < 2) androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides Color.White) { SongPicker(accId, song) { song = it } }
             }
         }
