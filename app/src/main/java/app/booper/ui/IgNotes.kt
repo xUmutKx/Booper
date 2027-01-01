@@ -1,5 +1,6 @@
 package app.booper.ui
 
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Delete
@@ -186,14 +187,18 @@ internal object NoteSong {
     }
 }
 
-/** The song of this person's note as a small button on their face. */
+/** The song of this person's note, named in a small label on their face; a tap on it plays it. No wider than [wide]. */
 @Composable
-internal fun SongMark(c: app.booper.data.Chat, modifier: Modifier) {
+internal fun SongMark(c: app.booper.data.Chat, wide: androidx.compose.ui.unit.Dp, modifier: Modifier) {
     val n = songOf(c) ?: return
     androidx.compose.runtime.DisposableEffect(n.id) { onDispose { if (NoteSong.on == n.id) NoteSong.stop() } }
     val on = NoteSong.on == n.id
-    Icon(if (on) Icons.Outlined.Stop else Icons.Outlined.MusicNote, n.song, modifier.size(24.dp).clip(androidx.compose.foundation.shape.CircleShape).background(if (on) Color.White else Color.Black)
-        .border(1.dp, Color.White.copy(alpha = 0.5f), androidx.compose.foundation.shape.CircleShape).clickable { NoteSong.toggle(n) }.padding(4.dp), tint = if (on) Color.Black else Color.White)
+    val ink = if (on) Color.Black else Color.White
+    Row(modifier.widthIn(max = wide).clip(RoundedCornerShape(9.dp)).background(if (on) Color.White else Color.Black)
+        .border(1.dp, Color.White.copy(alpha = 0.5f), RoundedCornerShape(9.dp)).clickable { NoteSong.toggle(n) }.padding(horizontal = 5.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(if (on) Icons.Outlined.Stop else Icons.Outlined.MusicNote, null, Modifier.size(10.dp), tint = ink)
+        Text(n.song.substringBefore(" · "), Modifier.padding(start = 2.dp), color = ink, fontSize = 9.5.sp, lineHeight = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
 }
 
 /** Reads the notes outside the Social screen, for the inbox rings. */
