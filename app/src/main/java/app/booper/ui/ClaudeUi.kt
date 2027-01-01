@@ -1050,6 +1050,24 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                 Way(Icons.Outlined.MoreTime, L("Pick another time")) { if (text.isBlank()) text = L("Continue"); later = true }
             }
         }
+        // stopped by the safety filters: one tap asks again with a simpler model
+        if (kind != "duet" && t.flagged != null) {
+            val surface = if (kind == "chat") "chat" else "code"
+            val chosen = t.model.ifEmpty { app.model[surface].orEmpty() }
+            // one the user picks here is the one to ask again with
+            val was = remember(t.flagged?.at) { chosen }
+            val next = if (chosen != was) app.find(surface, chosen) else t.lower(); var pick by remember { mutableStateOf(false) }
+            if (pick) ModelSheet(app, t) { pick = false }
+            Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp).clip(RoundedCornerShape(18.dp)).background(Card).border(1.dp, Warn.copy(alpha = 0.5f), RoundedCornerShape(18.dp)).padding(14.dp)) {
+                Text(L("Claude's safety filters stopped this answer"), color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                Text(L("You can ask the same message again with another model, or write it differently."), color = Dim, fontSize = 13.sp)
+                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (next != null) Text(L("Try again with %s").format(next.name), Modifier.clip(CircleShape).background(Color.White).clickable { if (!t.again(next.id)) Toast.makeText(ctx, L("The model is changed. Send the message again with its files."), Toast.LENGTH_LONG).show() }.padding(horizontal = 16.dp, vertical = 9.dp), color = Color.Black, fontSize = 14.sp)
+                    else Text(L("Try again"), Modifier.clip(CircleShape).background(Color.White).clickable { t.again(chosen) }.padding(horizontal = 16.dp, vertical = 9.dp), color = Color.Black, fontSize = 14.sp)
+                    Text(L("Model"), Modifier.clip(CircleShape).border(1.dp, Line, CircleShape).clickable { pick = true }.padding(horizontal = 16.dp, vertical = 9.dp), color = Color.White, fontSize = 14.sp)
+                }
+            }
+        }
         // the sessions that work on this task of Duet's
         if (kind == "duet" && t.workers.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             t.workers.forEach { w -> Tag(Icons.Outlined.Code, L("Session") + ": " + w.title.ifBlank { "Claude Code" }.take(40)) { Nav.push(Screen.ClaudeTalk(accId, "code", w.id, t.org)) } }

@@ -33,6 +33,9 @@ internal fun plainCommand(c: String): String {
 data class ClaudeRunning(val id: String, val agent: Boolean, val title: String, val doing: String, val since: Long, val kind: String = "", val steps: List<String> = emptyList())
 data class ClaudeQuestion(val text: String, val head: String, val options: List<ClaudeOption>, val many: Boolean)
 
+/** Claude's safety filters stopped an answer. [at] tells one from the next, [to] is the model the session itself offers, [ask] its open question. */
+data class ClaudeFlag(val at: String, val to: String = "", val ask: String = "")
+
 sealed class ClaudeItem { abstract val id: String
     /** [sent]: Claude's server has taken it, Claude has not picked it up yet. [data]: the attached files that are at hand. */
     data class Said(override val id: String, val text: String, val files: List<String>, val at: Long, val waiting: Boolean = false, val failed: Boolean = false, val sent: Boolean = false, val data: List<ClaudeFile> = emptyList()) : ClaudeItem()
@@ -142,6 +145,42 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
     var todos by mutableStateOf<List<ClaudeTodo>>(emptyList())
     var running by mutableStateOf<List<ClaudeRunning>>(emptyList())
     var model by mutableStateOf("")
+    /** The last answer was stopped by the safety filters and nothing was done about it yet. */
+    var flagged by mutableStateOf<ClaudeFlag?>(null)
+        private set
+    /** Those the user has dealt with: they are not shown again with the next look at the history. */
+    private val unflagged = HashSet<String>()
+    private fun flag(f: ClaudeFlag?) { flagged = f?.takeIf { it.at !in unflagged } }
+
+    /** Which model to go on with: the one the session names, else the next simpler one of those there are. */
+    fun lower(): ClaudeModel? {
+        val all = app.models[if (kind == "chat") "chat" else "code"].orEmpty().filter { !it.off }
+        flagged?.to?.takeIf { it.isNotEmpty() }?.let { t -> return all.firstOrNull { it.id == t } ?: ClaudeModel(t, t, "", false, false, emptyList(), emptyList()) }
+        val now = model.ifEmpty { app.model[if (kind == "chat") "chat" else "code"].orEmpty() }
+        fun rank(m: String) = listOf("haiku", "sonnet", "opus").indexOfFirst { it in m.lowercase() }.let { if (it < 0) 3 else it }
+        return all.filter { it.id != now && rank(it.id) < rank(now) }.maxByOrNull { rank(it.id) }
+    }
+
+    /** Asks the last message once more, with [to]. Only this conversation changes its model. False when it has to be written again. */
+    fun again(to: String): Boolean {
+        val f = flagged ?: return false
+        val s = items.lastOrNull { it is ClaudeItem.Said && !(it as ClaudeItem.Said).waiting } as? ClaudeItem.Said
+        unflagged += f.at; flagged = null
+        model = to
+        if (s == null || s.files.size > s.data.size) { if (kind == "code" && id.isNotEmpty()) act { close(f); control("set_model") { put("model", to) } }; return false }
+        if (kind == "chat") {
+            rewound = parents[s.id].orEmpty().ifEmpty { ClaudeApp.ROOT }; silent = true
+            items = items.takeWhile { it.id != s.id }; send(s.text, s.data)
+        } else act { close(f); control("set_model") { put("model", to) }; send(s.text, s.data) }
+        return true
+    }
+    /** The session's own question is closed without an answer, so that it does not go on waiting for one. */
+    private suspend fun close(f: ClaudeFlag) {
+        if (f.ask.isEmpty()) return
+        synchronized(answered) { answered += f.ask }
+        post(JSONObject().put("type", "control_response").put("uuid", UUID.randomUUID().toString()).put("session_id", cse())
+            .put("response", JSONObject().put("subtype", "success").put("request_id", f.ask).put("response", JSONObject().put("behavior", "cancelled"))))
+    }
     var effort by mutableStateOf("")
     var permission by mutableStateOf("")
     var used by mutableLongStateOf(0L)
@@ -458,6 +497,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
             else blocks(x.str("uuid"), cont, at, false)
         }
         items = spoken + items.filter { it is ClaudeItem.Said && it.failed }; working = false; doing = ""
+        flag(list.lastOrNull()?.takeIf { it.str("stop_reason") == "refusal" }?.let { ClaudeFlag(it.str("uuid")) })
     }
 
     private fun sendChat(text: String, files: List<ClaudeFile>) {
@@ -465,8 +505,9 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         AiSent.keep(app.accId, text, files)
         val mine = ClaudeItem.Said("me" + System.nanoTime(), text, files.map { it.name }, System.currentTimeMillis(), true, data = files)
         items = items + mine
+        flagged = null
         answer = scope.launch {
-            var begun = false; var good = false
+            var begun = false; var good = false; var stopped = ""
             try {
                 app.start(); if (org.isEmpty()) org = app.org
                 val fresh = id.isEmpty(); if (fresh) id = app.newChat(temp, project, org)
@@ -493,7 +534,8 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
                 app.stream("POST", "/api/organizations/$org/chat_conversations/$id/completion", b, org) { d ->
                     val e = JSONObject(d); val n = e.optInt("index", -1)
                     when (e.str("type")) {
-                        "message_start" -> { begun = true; rewound = null }
+                        "message_start" -> { begun = true; rewound = null; stopped = e.optJSONObject("message").str("uuid") }
+                        "message_delta" -> if (e.optJSONObject("delta").str("stop_reason") == "refusal") stopped = "!" + stopped
                         "content_block_start" -> { val c = e.optJSONObject("content_block") ?: JSONObject(); synchronized(content) { while (content.size <= n) content += JSONObject(); content[n] = c }
                             doing = when (c.str("type")) { "thinking" -> L("Thinking…"); "tool_use" -> c.str("message").ifBlank { c.str("integration_name").ifBlank { c.str("name") } }; "text" -> L("Writing…"); else -> doing }; draw(true) }
                         "content_block_delta" -> synchronized(content) { content.getOrNull(n) }?.let { c ->
@@ -529,6 +571,8 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
             } finally { working = false; doing = ""; if (uploading == mine.id) uploading = "" }
             answer = null
             if (begun) { rewound = null; runCatching { loadChat() } }
+            // the history does not always say why it stopped
+            if (stopped.startsWith("!") && flagged == null) flag(ClaudeFlag(stopped.drop(1).ifEmpty { mine.id }))
             if (good) ended()
             if (follow?.isActive != true) return@launch
         }
@@ -858,6 +902,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         val closed = HashSet<String>(synchronized(answered) { answered.toSet() })
         list.forEach { p -> when (p.str("type")) { "control_response" -> closed += p.optJSONObject("response").str("request_id"); "control_cancel_request" -> closed += p.str("request_id") } }
         var on = false; var from = 0L; var todo: List<ClaudeTodo>? = null
+        var stop: ClaudeFlag? = null
         list.forEach { p ->
             val at = p.optLong("_at"); val uuid = p.str("uuid")
             if (p.str("parent_tool_use_id").isNotEmpty() && p.str("type") != "control_request") return@forEach
@@ -869,10 +914,12 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
                     val files = ((p.optJSONArray("file_attachments").objects() + p.optJSONArray("staged_files").objects()).map { it.str("file_name").ifBlank { it.str("filename") } }.filter { it.isNotEmpty() } + here.map { it.name }).distinct()
                     if (t.isEmpty() && files.isEmpty()) return@forEach
                     flush(); if (!on) from = at; on = true
+                    stop = null
                     out += if (t.startsWith("[Request interrupted")) ClaudeItem.Note(uuid, L("Stopped")).also { on = false } else ClaudeItem.Said(uuid, t, files, at, data = here)
                 }
                 "assistant" -> {
                     if (!on) { on = true; from = at }
+                    if (p.optJSONObject("message").str("stop_reason") == "refusal" && stop?.ask.isNullOrEmpty()) stop = ClaudeFlag(uuid, stop?.to.orEmpty())
                     val c = p.optJSONObject("message")?.opt("content")
                     val b = if (c is String) listOf(JSONObject().put("type", "text").put("text", c)) else (c as? JSONArray).objects()
                     b.forEachIndexed { n, x -> when (x.str("type")) {
@@ -901,10 +948,14 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
                 "system" -> when (p.str("subtype")) {
                     "compact_boundary" -> { p.optJSONObject("compact_metadata")?.let { if (it.str("trigger") == "auto") it.optLong("pre_tokens").let { n -> if (n != sumAt) { sumAt = n; summarizedAt(n) } } }; flush(); out += ClaudeItem.Note(uuid, L("Earlier messages were summarized")) }
                     "status" -> liveStatus = p.str("status")
+                    "model_refusal_no_fallback" -> if (stop?.ask.isNullOrEmpty()) stop = ClaudeFlag(uuid)
+                    // the session went on with another model by itself: only said
+                    "model_refusal_fallback" -> { stop = null; flush(); out += ClaudeItem.Note(uuid, L("The safety filters stopped this; it went on with %s").format(p.str("fallback_model"))) }
                     "init" -> { if (p.str("model").isNotEmpty() && model.isEmpty()) model = p.str("model"); p.optJSONArray("slash_commands").strings().map { it.trimStart('/') }.let { if (it.isNotEmpty() && it != slashes) slashes = it } }
                 }
                 "control_request" -> {
                     val r = p.optJSONObject("request") ?: return@forEach; val rid = p.str("request_id")
+                    if (r.str("subtype") == "request_user_dialog" && r.str("dialog_kind") == "refusal_fallback_prompt" && rid !in closed) stop = ClaudeFlag(rid, r.optJSONObject("payload").str("fallbackModel"), rid)
                     if (r.str("subtype") != "can_use_tool" || rid in closed || r.str("tool_use_id") in results) return@forEach
                     flush(); val i = r.optJSONObject("input") ?: JSONObject()
                     out += if (r.str("tool_name") == "AskUserQuestion") ClaudeItem.Choose(rid, i.optJSONArray("questions").objects().map { q -> ClaudeQuestion(q.str("question"), q.str("header"), q.optJSONArray("options").objects().map { ClaudeOption(it.str("label"), it.str("label"), it.str("description")) }, q.optBoolean("multiSelect")) }, r)
@@ -927,6 +978,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         todo?.let { todos = it }
         running = atWork(list, results, working)
         items = out
+        flag(stop)
         if (working) { if (!was) halted = false; awake() } else if (was) scope.launch { delay(2500); if (!working) ended() }
     }
     private var liveStatus = ""
