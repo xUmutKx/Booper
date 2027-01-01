@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Booper</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#000;color:#fff;font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{position:sticky;top:0;z-index:2;background:#000;border-bottom:1px solid #222;padding:10px 14px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+h1{font-size:18px;margin:0;flex:1 1 180px;min-width:0;overflow-wrap:anywhere}
+h1 small{display:block;font-size:12px;font-weight:400;color:#9a9a9e}
+input[type=search],button,label.btn{background:#1c1c1e;color:#fff;border:1px solid #333;border-radius:20px;padding:8px 14px;font:inherit;font-size:14px}
+label.btn,button{cursor:pointer}
+#note{width:100%;font-size:12px;color:#ffb454}
+main{max-width:860px;margin:0 auto;padding:10px}
+.day{display:table;margin:14px auto 8px;padding:3px 12px;border-radius:12px;background:#161618;color:#9a9a9e;font-size:12px}
+.row{display:flex;margin:3px 0}
+.row.out{justify-content:flex-end}
+.b{max-width:min(78%,560px);background:#1f1f22;border-radius:18px;padding:8px 12px;overflow-wrap:anywhere}
+.out .b{background:#0b4f8a}
+.who{font-size:12px;font-weight:700;margin-bottom:2px}
+.fwd,.gone{font-size:12px;font-style:italic;color:#b8b8bd}
+.q{border-left:3px solid #8ab4f8;padding:2px 8px;margin-bottom:5px;color:#c9c9ce;font-size:13px;max-height:4.2em;overflow:hidden;white-space:pre-wrap}
+.t{white-space:pre-wrap}
+.m{margin:3px 0}
+.m img,.m video{display:block;max-width:100%;width:auto;max-height:min(60vh,420px);border-radius:12px;background:#111}
+.m img.sticker{max-height:160px}
+.m audio{display:block;width:min(280px,100%)}
+.m a{color:#fff}
+.file{display:flex;gap:8px;align-items:center;background:rgba(0,0,0,.25);border-radius:12px;padding:8px 10px}
+.name{font-size:11px;color:#b8b8bd;margin-top:2px}
+.miss{border:1px dashed #555;border-radius:12px;padding:8px 10px;color:#b8b8bd;font-size:13px}
+.time{font-size:11px;color:#b8b8bd;text-align:right;margin-top:2px}
+.re{display:inline-block;margin-top:3px;background:#000;border:1px solid #333;border-radius:12px;padding:0 7px;font-size:13px}
+.hit{outline:2px solid #ffd60a}
+@media (orientation:landscape) and (max-height:560px){header{position:static}.m img,.m video{max-height:78vh}}
+</style>
+</head>
+<body>
+<header>
+<h1><span id="title"></span><small id="sub"></small></h1>
+<input type="search" id="find">
+<label class="btn"><span id="addtext"></span><input type="file" id="add" multiple hidden></label>
+<div id="note"></div>
+</header>
+<main id="list"></main>
+<script type="application/json" id="data">__DATA__</script>
+<script>
+var data = JSON.parse(document.getElementById('data').textContent)
+var say = data.say, all = new Map(), picked = new Map(), colors = ['#8ab4f8','#f28b82','#81c995','#fdd663','#c58af9','#78d9ec','#fcad70','#ff8bcb']
+function take(d){ d.msgs.forEach(function(m){ all.set(m.k, m) }) }
+take(data)
+function el(tag, cls, text){ var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e }
+function color(s){ var h = 0; for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0; return colors[h % colors.length] }
+function base(p){ return p.split('/').pop() }
+function addr(p){ return picked.get(base(p)) || p.split('/').map(encodeURIComponent).join('/') }
+function media(x){
+  var box = el('div','m')
+  if (!x.f) { box.className = 'm miss'; box.textContent = say.missing + ': ' + x.n; return box }
+  var src = addr(x.f), e
+  if (x.t === 'image' || x.t === 'sticker') { var a = el('a'); a.href = src; a.target = '_blank'; e = el('img', x.t); e.loading = 'lazy'; e.src = src; e.alt = base(x.f); a.appendChild(e); box.appendChild(a) }
+  else if (x.t === 'video' || x.t === 'audio') { e = el(x.t); e.controls = true; e.preload = 'metadata'; e.src = src; box.appendChild(e) }
+  else { var f = el('a','file'); f.href = src; f.target = '_blank'; f.appendChild(el('span','','\uD83D\uDCC4')); f.appendChild(el('span','',x.n)); box.appendChild(f) }
+  if (x.t !== 'file') box.appendChild(el('div','name',base(x.f)))
+  if (e) e.onerror = function(){ document.getElementById('note').textContent = say.open }
+  return box
+}
+function draw(){
+  var list = document.getElementById('list'), q = document.getElementById('find').value.trim().toLowerCase(), day = '', n = 0
+  list.textContent = ''
+  Array.from(all.values()).sort(function(a,b){ return a.ts - b.ts }).forEach(function(m){
+    if (q && (m.text + ' ' + m.who + ' ' + m.media.map(function(x){ return x.n }).join(' ')).toLowerCase().indexOf(q) < 0) return
+    if (m.day !== day) { day = m.day; if (day) list.appendChild(el('div','day',day)) }
+    var row = el('div', 'row' + (m.out ? ' out' : '')), b = el('div','b')
+    if (!m.out && m.who) { var w = el('div','who',m.who); w.style.color = color(m.who); b.appendChild(w) }
+    if (m.fwd) b.appendChild(el('div','fwd',m.fwd))
+    if (m.quoted) b.appendChild(el('div','q',m.quoted))
+    if (m.gone) b.appendChild(el('div','gone',m.gone))
+    m.media.forEach(function(x){ b.appendChild(media(x)) })
+    if (m.text) b.appendChild(el('div','t',m.text))
+    b.appendChild(el('div','time',m.time + (m.edited ? ' \u00b7 ' + say.edited : '')))
+    if (m.re) b.appendChild(el('div','re',m.re))
+    row.appendChild(b); list.appendChild(row); n++
+  })
+  document.getElementById('sub').textContent = data.net + ' \u00b7 ' + n + ' ' + say.messages
+}
+document.getElementById('title').textContent = document.title = data.title
+document.getElementById('find').placeholder = say.search
+document.getElementById('addtext').textContent = say.add
+document.getElementById('find').oninput = draw
+document.getElementById('add').onchange = function(ev){
+  Promise.all(Array.from(ev.target.files).map(function(f){
+    if (!/\.html?$/i.test(f.name)) { picked.set(f.name, URL.createObjectURL(f)); return null }
+    return f.text().then(function(s){
+      var d = new DOMParser().parseFromString(s, 'text/html').getElementById('data')
+      if (d) take(JSON.parse(d.textContent))
+    })
+  })).then(function(){ document.getElementById('note').textContent = ''; draw() })
+  ev.target.value = ''
+}
+draw()
+window.scrollTo(0, document.body.scrollHeight)
+</script>
+</body>
+</html>
