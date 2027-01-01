@@ -26,3 +26,10 @@ func TestStoryFor(t *testing.T) {
 		t.Fatal(id, who)
 	}
 }
+
+func TestCloseIs(t *testing.T) {
+	res := map[string]any{"friendship_statuses": map[string]any{"7": map[string]any{"is_bestie": true}}}
+	if closeIs(res, "7", true) != nil || closeIs(res, "7", false) == nil || closeIs(map[string]any{}, "7", true) != nil {
+		t.Fatal("close friends")
+	}
+}

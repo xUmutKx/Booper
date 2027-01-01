@@ -59,6 +59,7 @@ class BooperApp : Application(), coil.ImageLoaderFactory {
             Thread { val cut = System.currentTimeMillis() - d * 86_400_000L; Engine.mediaDir().listFiles()?.filter { it.lastModified() < cut }?.forEach { it.delete() } }.start()
         }
         app.booper.engine.AiQueue.rearm()
+        app.booper.engine.Planned.rearm()
         app.booper.engine.GitWatch.start()
         app.booper.engine.Expire.rearm()
         SyncService.start(this)

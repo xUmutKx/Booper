@@ -1862,21 +1862,30 @@ fun ChatInfoScreen(key: String, from: Screen.Person? = null) {
     val scope = rememberCoroutineScope()
     var dlg by remember { mutableStateOf("") }
     val mv by Engine.mediaVersion.collectAsState()
+    val title = c?.title ?: key
+    val netName = acc?.network?.title ?: ""
+    var exporting by remember { mutableStateOf(false) }
     val exportChat = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { u ->
-        if (u != null) scope.launch(Dispatchers.IO) {
-            val msgs = Store.messages.value[key].orEmpty()
-            val txt = buildString {
-                appendLine("${c?.title ?: key} · ${acc?.network?.title ?: ""} · ${msgs.size}")
-                appendLine()
-                msgs.forEach { x ->
-                    append("[${x.date} ${x.time}] ").append(if (x.out) L("You") else x.sender.ifBlank { c?.title ?: "" }).append(": ").append(x.text)
-                    x.media.forEach { md -> append(" <${md.type}>") }
-                    appendLine()
-                }
+        if (u != null) scope.launch(Dispatchers.IO) { ctx.contentResolver.openOutputStream(u, "wt")?.use { it.write(ChatExport.text(key, title, netName).toByteArray()) } }
+    }
+    val exportZip = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { u ->
+        if (u != null) {
+            Toast.makeText(ctx, L("Exporting…"), Toast.LENGTH_SHORT).show()
+            // it goes on when this screen is left
+            val app = ctx.applicationContext
+            feedScope.launch {
+                val r = kotlinx.coroutines.withContext(Dispatchers.IO) { runCatching { ChatExport.zip(app, key, title, netName, u) { _, _ -> } } }
+                Toast.makeText(app, r.fold({ if (it == 0) L("Exported") else L("Exported. %d files were not on this phone.").format(it) }, { L("Could not export") + ": " + it.message }), Toast.LENGTH_LONG).show()
             }
-            ctx.contentResolver.openOutputStream(u)?.use { it.write(txt.toByteArray()) }
         }
     }
+    val exportName = title.replace(Regex("[^\\p{L}\\p{N} ._-]"), "")
+    if (exporting) androidx.compose.material3.AlertDialog({ exporting = false }, containerColor = Color.Black, title = { Text(L("Export chat"), color = Color.White) }, text = {
+        Column {
+            MenuRow(Icons.Outlined.PhotoLibrary, L("ZIP with photos and files"), sub = L("A page that looks like the chat, and a text file")) { exporting = false; exportZip.launch("$exportName.zip") }
+            MenuRow(Icons.Outlined.Description, L("Text only"), sub = L("File names stand where the pictures were")) { exporting = false; exportChat.launch("$exportName.txt") }
+        }
+    }, confirmButton = { androidx.compose.material3.TextButton({ exporting = false }) { Text(L("Cancel")) } })
     val exportPdf = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { u ->
         if (u != null) {
             Toast.makeText(ctx, L("Making the PDF…"), Toast.LENGTH_SHORT).show()
@@ -2194,7 +2203,7 @@ fun ChatInfoScreen(key: String, from: Screen.Person? = null) {
         row("vault", m.hidden) { MenuRow(Icons.Outlined.VisibilityOff, if (m.hidden) L("Take out of the vault") else L("Move to hidden vault"), sub = L("Appears nowhere and sends no notifications")) {
             if (m.hidden) HiddenVault.hide(key, false) else { val had = HiddenVault.hasPin; HiddenVault.put(key); if (had) Nav.home() } } }
         row("pdf") { MenuRow(Icons.Outlined.PictureAsPdf, L("Export as PDF"), sub = L("With bubbles and photos, to read or print")) { exportPdf.launch(((c?.name() ?: "chat").replace(Regex("[^\\p{L}\\p{N} ._-]"), "") + ".pdf")) } }
-        row("export") { MenuRow(Icons.Outlined.Download, L("Export chat"), sub = L("Back up this chat as a text file")) { exportChat.launch(((c?.title ?: "chat").replace(Regex("[^\\p{L}\\p{N} ._-]"), "") + ".txt")) } }
+        row("export") { MenuRow(Icons.Outlined.Download, L("Export chat"), sub = L("With photos and files, or as text")) { exporting = true } }
     }
     }
     when (dlg) {

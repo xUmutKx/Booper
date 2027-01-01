@@ -31,7 +31,7 @@ object AiQueue {
     private val sp get() = Engine.appContext().getSharedPreferences("booper_aiq", 0)
     private val running = HashSet<String>()
     /** A message is going out right now: the service is to stay up for it. */
-    val busy get() = running.isNotEmpty()
+    val busy get() = running.isNotEmpty() || Planned.busy
     private var held by mutableStateOf<List<Item>?>(null)
     var items: List<Item>
         get() = held ?: runCatching {

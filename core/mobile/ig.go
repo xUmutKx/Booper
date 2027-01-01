@@ -1099,6 +1099,8 @@ type igStoryItem struct {
 	// Media is the full id ("item_owner") a like needs
 	Media string `json:"media"`
 	Liked bool   `json:"liked"`
+	// Asks are the polls and questions on it
+	Asks []igAsk `json:"asks,omitempty"`
 }
 
 func igStoryItems(list []any) []igStoryItem {
@@ -1126,7 +1128,7 @@ func igStoryItems(list []any) []igStoryItem {
 				}
 			}
 		}
-		out = append(out, igStoryItem{u, typ, num(it["taken_at"]) * 1000, str(it["pk"]), post, str(it["id"]), igYes(it["has_liked"])})
+		out = append(out, igStoryItem{u, typ, num(it["taken_at"]) * 1000, str(it["pk"]), post, str(it["id"]), igYes(it["has_liked"]), igAsksOf(it)})
 	}
 	return out
 }
@@ -1147,6 +1149,7 @@ type igPost struct {
 	TS      int64         `json:"ts"`
 	Media   []igPostMedia `json:"media"`
 	Link    string        `json:"link"`
+	Quiet   bool          `json:"quiet"` // nobody can comment
 }
 
 // igPostOf maps a post of any Instagram list; false when there is nothing to show.
@@ -1174,6 +1177,7 @@ func igPostOf(m map[string]any) (igPost, bool) {
 		p.Likes = -1
 	}
 	p.Liked = igYes(m["has_liked"])
+	p.Quiet = igYes(m["comments_disabled"])
 	if fs := obj(u["friendship_status"]); fs != nil && fs["following"] != nil {
 		p.Suggest = !igYes(fs["following"])
 	}
@@ -1204,6 +1208,9 @@ type igPerson struct {
 	Following bool     `json:"following"`
 	Requested bool     `json:"requested"`
 	FollowsMe bool     `json:"followsMe"`
+	Close     bool     `json:"close"`
+	Blocked   bool     `json:"blocked"`
+	Hidden    bool     `json:"hidden"`
 	Bio       string   `json:"bio"`
 	Link      string   `json:"link"`
 	Links     []igLink `json:"links,omitempty"`
@@ -1237,6 +1244,7 @@ func (p *igPerson) friendship(f map[string]any) {
 		return
 	}
 	p.Following, p.Requested, p.FollowsMe = igYes(f["following"]), igYes(f["outgoing_request"]), igYes(f["followed_by"])
+	p.Close, p.Blocked, p.Hidden = igYes(f["is_bestie"]), igYes(f["blocking"]), igYes(f["is_blocking_reel"])
 }
 
 func (a *igAccount) ask(method, path string, form url.Values) (map[string]any, error) {

@@ -30,6 +30,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.Group
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Search
@@ -80,6 +86,9 @@ internal class IgPerson(o: JSONObject) {
     val id: String = o.optString("id"); val user: String = o.optString("user"); val name: String = o.optString("name"); val pic: String = o.optString("pic")
     val private = o.optBoolean("private"); val verified = o.optBoolean("verified")
     var following by mutableStateOf(o.optBoolean("following")); var requested by mutableStateOf(o.optBoolean("requested")); val followsMe = o.optBoolean("followsMe")
+    var close by mutableStateOf(o.optBoolean("close"))
+    /** Blocked by the user; their stories are hidden from this person. */
+    var blocked by mutableStateOf(o.optBoolean("blocked")); var hidden by mutableStateOf(o.optBoolean("hidden"))
     val bio: String = o.optString("bio"); val link: String = o.optString("link")
     /** Every link with its title; the title may be empty. */
     val links: List<Pair<String, String>> = o.optJSONArray("links")?.let { a -> (0 until a.length()).map { a.getJSONObject(it).let { l -> l.optString("url") to l.optString("title") } } } ?: listOf(link to "").filter { link.isNotBlank() }
@@ -101,6 +110,7 @@ internal class IgPerson(o: JSONObject) {
 internal fun igFeedPost(p: JSONObject): FeedPost {
     val m = p.optJSONArray("media") ?: JSONArray()
     if (p.optBoolean("liked")) igLiked[p.optString("id")] = true
+    if (p.optBoolean("quiet")) igQuiet[p.optString("id")] = true
     return FeedPost(p.optString("id"), p.optString("user"), p.optString("pic"), p.optString("caption"), p.optLong("likes"), p.optLong("ts"),
         (0 until m.length()).map { FeedMedia(m.getJSONObject(it).optString("url"), m.getJSONObject(it).optString("type") == "video") }, link = p.optString("link"), suggested = p.optBoolean("suggested"))
 }
@@ -117,6 +127,8 @@ private class ProfilePage {
     var err by mutableStateOf("")
     val at = System.currentTimeMillis()
     val grid = LazyGridState()
+    /** Not a person's posts but those of Explore. */
+    var explore = false
 }
 private suspend fun ProfilePage.loadKept(accId: String) {
     val p = person ?: return
@@ -127,22 +139,76 @@ private suspend fun ProfilePage.loadKept(accId: String) {
 }
 /** The next posts of this profile. */
 private suspend fun ProfilePage.older(accId: String) {
-    val p = person ?: return
-    withContext(Dispatchers.IO) { runCatching { JSONObject(Native.igUserPosts(accId, p.id, next)) } }.onSuccess { o ->
+    val p = person ?: if (explore) null else return
+    withContext(Dispatchers.IO) { runCatching { JSONObject(if (p == null) Native.igExplore(accId, next) else Native.igUserPosts(accId, p.id, next)) } }.onSuccess { o ->
         val a = o.optJSONArray("posts") ?: JSONArray()
         val l = (0 until a.length()).map { igFeedPost(a.getJSONObject(it)) }.filter { n -> posts.none { it.id == n.id } }
         next = o.optString("next"); more = next.isNotBlank() && l.isNotEmpty()
         posts.addAll(l)
-    }.onFailure { more = false; if (!p.private || p.following) err = it.message ?: "Instagram" }
+    }.onFailure { more = false; if (p == null || !p.private || p.following) err = it.message ?: "Instagram" }
 }
 private val pages = object : LinkedHashMap<String, ProfilePage>(8, 0.75f, true) {
     override fun removeEldestEntry(e: MutableMap.MutableEntry<String, ProfilePage>?) = size > 6
 }
 
+/** Explore is open in place of the posts of those you follow. */
+internal var igExploring by mutableStateOf(false)
+/** What Explore showed last, by account. */
+private val finds = androidx.compose.runtime.mutableStateMapOf<String, ProfilePage>()
+
+/** Posts Instagram thinks you may like, as a grid; a tap opens the post with the others below it. */
+@Composable
+internal fun IgExplorePane(accId: String, mod: Modifier) {
+    fun new() = ProfilePage().also { it.explore = true; finds[accId] = it }
+    val page = finds[accId]?.takeIf { it.err.isBlank() && System.currentTimeMillis() - it.at < 30 * 60_000L } ?: remember(accId) { new() }
+    LaunchedEffect(page) {
+        snapshotFlow { ((page.grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= page.grid.layoutInfo.totalItemsCount - 9) to page.posts.size }.collect { (near, _) -> if (near && page.more) page.older(accId) }
+    }
+    Column(mod.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(L("Explore"), Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            IconButton({ new() }) { Icon(Icons.Outlined.Refresh, L("Refresh")) }
+        }
+        if (page.err.isNotBlank()) Text(page.err, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
+        else if (page.posts.isEmpty()) { if (page.more) Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { WaitRing() } else Text(L("Nothing here"), Modifier.padding(16.dp)) }
+        LazyVerticalGrid(GridCells.Fixed(3), Modifier.fillMaxSize(), state = page.grid, horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            items(page.posts.size, key = { page.posts[it].id }) { i -> Tile(accId, page.posts[i]) }
+        }
+    }
+}
+
+/** One post in a grid. */
+@Composable
+private fun Tile(accId: String, post: FeedPost) = Box(Modifier.aspectRatio(0.8f).background(Color.Black).clickable { Nav.push(Screen.IgPost(accId, post.id)) }) {
+    AsyncImage(post.media.first().url.substringBefore("#v="), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+    val mark = if (post.media.size > 1) Icons.Outlined.PhotoLibrary else if (post.media.first().video) Icons.Outlined.PlayArrow else null
+    if (mark != null) Icon(mark, null, Modifier.align(Alignment.TopEnd).padding(6.dp).size(18.dp), tint = Color.White)
+}
+
+/** What can be done about somebody: close friends, hiding the own stories from them, blocking. */
+@Composable
+private fun IgPersonMenu(accId: String, p: IgPerson, close: () -> Unit, changed: () -> Unit) {
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var sure by remember { mutableStateOf(false) }; var busy by remember { mutableStateOf(false) }
+    fun tell(t: String?) = Toast.makeText(app.booper.engine.Engine.appContext(), L(t ?: "Did not work"), Toast.LENGTH_LONG).show()
+    fun go(ok: String, done: () -> Unit, f: () -> Unit) { if (busy) return; busy = true; scope.launch { withContext(Dispatchers.IO) { runCatching(f) }.onSuccess { done(); tell(ok); close() }.onFailure { tell(it.message) }; busy = false } }
+    PersonSheet(p.user, p.pic, close) {
+        if (!p.blocked) {
+            SheetRow(Icons.Outlined.Group, L(if (p.close) "Remove from close friends" else "Add to close friends")) { val on = !p.close; go(if (on) "Added to close friends" else "Removed from close friends", { p.close = on }) { Native.igCloseSet(accId, p.id, on) } }
+            SheetRow(if (p.hidden) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff, L(if (p.hidden) "Show my stories to them again" else "Hide my stories from them")) { val on = !p.hidden; go(if (on) "They no longer see your stories" else "They see your stories again", { p.hidden = on }) { Native.igHideStory(accId, p.id, on) } }
+        }
+        SheetRow(Icons.Outlined.Block, L(if (p.blocked) "Unblock" else "Block")) { if (p.blocked) go("Unblocked", { p.blocked = false; changed() }) { Native.igBlock(accId, p.id, false) } else sure = true }
+    }
+    if (sure) androidx.compose.material3.AlertDialog({ sure = false }, containerColor = Color.Black, title = { Text(L("Block %s?").format(p.user)) },
+        text = { Text(L("They can no longer find your profile, posts and stories, and you stop following each other. They are not told.")) },
+        confirmButton = { androidx.compose.material3.TextButton({ sure = false; go("Blocked", { p.blocked = true; changed() }) { Native.igBlock(accId, p.id, true) } }) { Text(L("Block"), color = Color(0xFFFF453A)) } },
+        dismissButton = { androidx.compose.material3.TextButton({ sure = false }) { Text(L("Cancel")) } })
+}
+
 /** A deleted post leaves the opened profiles, and the page that shows only it closes. */
 internal fun igForget(id: String) {
-    val listed = pages.values.any { v -> v.posts.any { it.id == id } }
-    pages.values.forEach { v -> v.posts.removeAll { it.id == id } }
+    val listed = (pages.values + finds.values).any { v -> v.posts.any { it.id == id } }
+    (pages.values + finds.values).forEach { v -> v.posts.removeAll { it.id == id } }
     if (igOpened?.first == id) igOpened = null
     if (!listed && Nav.top is Screen.IgPost) Nav.pop()
 }
@@ -184,8 +250,14 @@ fun IgProfileScreen(accId: String, user: String) {
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, L("Back")) }
-            Text(user, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(user, Modifier.weight(1f, false), fontSize = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (page.person?.verified == true) Icon(Icons.Outlined.Verified, null, Modifier.padding(start = 6.dp).size(18.dp))
+            page.person?.takeIf { known && !mine }?.let { p ->
+                var more by remember { mutableStateOf(false) }
+                androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+                IconButton({ more = true }) { Icon(Icons.Outlined.MoreVert, L("More")) }
+                if (more) IgPersonMenu(accId, p, { more = false }) { reload++ }
+            }
         }
         LazyVerticalGrid(GridCells.Fixed(3), Modifier.fillMaxSize(), state = page.grid, horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             item(span = { GridItemSpan(maxLineSpan) }) {
@@ -221,7 +293,7 @@ fun IgProfileScreen(accId: String, user: String) {
                             }
                             Text(line, fontSize = 13.sp, lineHeight = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         } }
-                        if (!mine && known) FollowButton(accId, p) { reload++ }
+                        if (!mine && known) { if (p.blocked) Text(L("You blocked this account"), Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) else FollowButton(accId, p) { reload++ } }
                         if (mine) androidx.compose.material3.OutlinedButton({ editing = true }, Modifier.fillMaxWidth().padding(top = 8.dp)) { Text(L("Edit profile")) }
                     } else if (page.err.isBlank()) Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { WaitRing() }
                     if (page.kept.isNotEmpty() || (mine && p != null)) androidx.compose.foundation.lazy.LazyRow(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -253,11 +325,7 @@ fun IgProfileScreen(accId: String, user: String) {
             }
             items(page.posts.size, key = { page.posts[it].id }) { i ->
                 val post = page.posts[i]
-                Box(Modifier.aspectRatio(0.8f).background(Color.Black).clickable { Nav.push(Screen.IgPost(accId, post.id)) }) {
-                    AsyncImage(post.media.first().url.substringBefore("#v="), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                    val mark = if (post.media.size > 1) Icons.Outlined.PhotoLibrary else if (post.media.first().video) Icons.Outlined.PlayArrow else null
-                    if (mark != null) Icon(mark, null, Modifier.align(Alignment.TopEnd).padding(6.dp).size(18.dp), tint = Color.White)
-                }
+                Tile(accId, post)
             }
         }
     }
@@ -335,7 +403,7 @@ internal fun FollowSheet(accId: String, userId: String, kind: String, close: () 
 /** One Instagram post on a page of its own: from a profile, or one shared into a story. */
 @Composable
 fun IgPostScreen(accId: String, id: String) {
-    var post by remember(id) { mutableStateOf(pages.values.firstNotNullOfOrNull { p -> p.posts.firstOrNull { it.id == id } } ?: igOpened?.takeIf { it.first == id }?.second) }
+    var post by remember(id) { mutableStateOf((pages.values + finds.values).firstNotNullOfOrNull { p -> p.posts.firstOrNull { it.id == id } } ?: igOpened?.takeIf { it.first == id }?.second) }
     var err by remember(id) { mutableStateOf("") }
     LaunchedEffect(id) {
         if (post == null) withContext(Dispatchers.IO) { runCatching { igFeedPost(JSONObject(Native.igMedia(accId, id)).getJSONObject("post")).also { check(it.media.isNotEmpty()) { L("This post is not available") } } } }
@@ -346,7 +414,7 @@ fun IgPostScreen(accId: String, id: String) {
             IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, L("Back")) }
             Text(L("Post"), fontSize = 20.sp, fontWeight = FontWeight.Medium)
         }
-        val from = remember(id) { pages.entries.firstOrNull { (k, v) -> k.startsWith("$accId|") && v.posts.any { it.id == id } }?.value }
+        val from = remember(id) { pages.entries.firstOrNull { (k, v) -> k.startsWith("$accId|") && v.posts.any { it.id == id } }?.value ?: finds[accId]?.takeIf { f -> f.posts.any { it.id == id } } }
         val open: (FeedPost, String) -> Unit = { p, url ->
             val all = p.media.map { GalleryItem(it.url, it.video, link = p.link) }
             Nav.push(Screen.Gallery(all, all.indexOfFirst { it.src == url }.coerceAtLeast(0)))

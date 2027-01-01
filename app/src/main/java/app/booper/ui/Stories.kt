@@ -50,6 +50,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
@@ -91,7 +92,9 @@ fun isStoryChat(id: String) = id == "status@broadcast" || id.endsWith("@status")
 
 /** One person's stories across networks. */
 /** Extra facts about an Instagram story item: its own link and the post shared into it. */
-private class StoryExtra(val acc: String, val link: String, val post: String, val media: String, /** The number of an Instant. */ val quick: String = "") { val key get() = media.ifBlank { quick } }
+private class StoryExtra(val acc: String, val link: String, val post: String, val media: String, /** The number of an Instant. */ val quick: String = "", /** Polls and questions on it. */ val asks: List<org.json.JSONObject> = emptyList()) { val key get() = media.ifBlank { quick } }
+/** How many looked at an own story, as far as it was asked. */
+private val storySeers = androidx.compose.runtime.mutableStateMapOf<String, Long>()
 /** What was just deleted, by its key or message id: gone from an open viewer and from what is read next. */
 private val storyGone = androidx.compose.runtime.mutableStateListOf<String>()
 private fun gone(m: Message) = m.id in storyGone || storyExtra[m.id]?.key.orEmpty().let { it.isNotBlank() && it in storyGone }
@@ -156,7 +159,7 @@ fun igStoryGroup(accId: String, o: org.json.JSONObject, kept: String = ""): Stor
                 val it = its.getJSONObject(k); val ts = it.optLong("ts")
                 val mid = "ig_${who}_${kept}_$k"
                 val pk = it.optString("id")
-                storyExtra[mid] = StoryExtra(accId, if (pk.isBlank()) "" else "https://www.instagram.com/stories/$who/$pk/", it.optString("post"), it.optString("media"))
+                storyExtra[mid] = StoryExtra(accId, if (pk.isBlank()) "" else "https://www.instagram.com/stories/$who/$pk/", it.optString("post"), it.optString("media"), asks = it.optJSONArray("asks")?.let { a -> (0 until a.length()).map(a::getJSONObject) }.orEmpty())
                 it.optString("media").let { m -> if (m.isNotBlank() && it.optBoolean("liked") && m !in storyLikes) storyLikes[m] = true }
                 Message(mid, false, "", java.text.SimpleDateFormat(if (kept.isEmpty()) "HH:mm" else "d MMM yyyy", java.util.Locale.getDefault()).format(java.util.Date(ts)), who,
                     media = listOf(app.booper.data.Media(it.optString("type"), it.optString("url"))), ts = ts)
@@ -259,12 +262,13 @@ fun StoryViewer(all: List<StoryGroup>, start: Int, onClose: () -> Unit) {
     var typing by remember(gi) { mutableStateOf(false) }
     var reply by remember(gi, ii) { mutableStateOf("") }
     var away by remember(gi, ii) { mutableStateOf(false) }
+    var seers by remember(gi, ii) { mutableStateOf(false) }
     // the own story, the own Instant, or the own status on WhatsApp
     val own = if (extra != null) (extra.quick.isNotBlank() || extra.media.isNotBlank()) && ownIg(g.who) == extra.acc else m.out
     // pinched larger it stays so, and waits, until it is tapped
     val zoom = remember(gi, ii) { ZoomState(scope) }
     val large = zoom.zoom > 1.01f
-    val paused = held || sharing || typing || away || large
+    val paused = held || sharing || typing || away || seers || large
     var clean by remember { mutableStateOf(false) }
     LaunchedEffect(held) { if (held) kotlinx.coroutines.delay(220); clean = held }
     LaunchedEffect(gi, ii, paused) {
@@ -340,7 +344,12 @@ fun StoryViewer(all: List<StoryGroup>, start: Int, onClose: () -> Unit) {
                         IconButton(onClose) { Icon(Icons.Outlined.Close, null, tint = Color.White) }
                     }
                 }
-                if (extra != null && extra.media.isNotBlank()) Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().imePadding().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (own && extra != null && extra.media.isNotBlank()) Row(Modifier.align(Alignment.BottomCenter).padding(16.dp).clip(RoundedCornerShape(24.dp)).background(Color.Black.copy(alpha = 0.6f)).border(1.dp, Color.White.copy(alpha = 0.5f), RoundedCornerShape(24.dp))
+                    .clickable { seers = true }.padding(horizontal = 18.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.Visibility, null, Modifier.size(20.dp), tint = Color.White)
+                    Text(L("Seen by") + (storySeers[extra.media]?.let { " $it" } ?: "…"), Modifier.padding(start = 8.dp), color = Color.White, fontSize = 15.sp)
+                }
+                if (!own && extra != null && extra.media.isNotBlank()) Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().imePadding().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     fun answer() {
                         val t = reply.trim(); if (t.isEmpty()) return
                         reply = ""; focus.clearFocus()
@@ -363,6 +372,7 @@ fun StoryViewer(all: List<StoryGroup>, start: Int, onClose: () -> Unit) {
                         .clickable { onClose(); Nav.push(Screen.IgPost(extra.acc, extra.post)) }.padding(horizontal = 22.dp, vertical = 11.dp))
             }
         }
+        if (seers && extra != null) IgSeenBy(extra.acc, extra.media, extra.asks, { storySeers[extra.media] = it }, { seers = false }) { u -> onClose(); Nav.push(Screen.IgProfile(extra.acc, u)) }
         if (away) DeleteAsk(L("Delete this story?"), { away = false }) {
             away = false
             fun tell(t: String?) = Toast.makeText(ctx, t, Toast.LENGTH_SHORT).show()

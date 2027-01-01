@@ -15,7 +15,7 @@ import (
 
 // ---- Sharing from the own account: a post (with a song if wanted), a story, an Instant ----
 
-// IgMe says who the signed-in account is: {"user":..,"pic":..}.
+// IgMe says who the signed-in account is: {"id":..,"user":..,"pic":..}.
 func IgMe(acc string) (string, error) {
 	a := igEnsure(acc)
 	res, err := a.ask("GET", "accounts/current_user/?edit=true", nil)
@@ -23,7 +23,7 @@ func IgMe(acc string) (string, error) {
 		return "", err
 	}
 	u := obj(res["user"])
-	b, err := json.Marshal(map[string]any{"user": str(u["username"]), "pic": str(u["profile_pic_url"])})
+	b, err := json.Marshal(map[string]any{"id": a.s.UserID, "user": str(u["username"]), "pic": str(u["profile_pic_url"])})
 	return string(b), err
 }
 
@@ -86,11 +86,19 @@ func (a *igAccount) rupload(data []byte) (string, error) {
 	return uploadID, a.ruploadAs(uploadID, "1", data)
 }
 
-// ruploadAs sends a picture under a given upload; kind "2" is the cover of a video.
+// ruploadAs sends a picture under a given upload; kind "2" is the cover of a video, "album" one picture of several.
 func (a *igAccount) ruploadAs(uploadID, kind string, data []byte) error {
 	entity := uploadID + "_0_" + strconv.FormatInt(1000000000+time.Now().UnixNano()%8999999999, 10)
-	params, _ := json.Marshal(map[string]any{"upload_id": uploadID, "media_type": kind, "retry_context": `{"num_step_auto_retry":0,"num_reupload":0,"num_step_manual_retry":0}`,
-		"image_compression": `{"lib_name":"moz","lib_version":"3.1.m","quality":"80"}`, "xsharing_user_ids": "[]"})
+	album := kind == "album"
+	if album {
+		kind = "1"
+	}
+	about := map[string]any{"upload_id": uploadID, "media_type": kind, "retry_context": `{"num_step_auto_retry":0,"num_reupload":0,"num_step_manual_retry":0}`,
+		"image_compression": `{"lib_name":"moz","lib_version":"3.1.m","quality":"80"}`, "xsharing_user_ids": "[]"}
+	if album {
+		about["is_sidecar"] = "1"
+	}
+	params, _ := json.Marshal(about)
 	req, err := http.NewRequest("POST", "https://i.instagram.com/rupload_igphoto/"+entity, bytes.NewReader(data))
 	if err != nil {
 		return err
@@ -112,11 +120,15 @@ func (a *igAccount) ruploadAs(uploadID, kind string, data []byte) error {
 }
 
 // IgShare publishes a JPEG of width x height as kind "post", "story" or "instant". caption and track (one entry of
-// IgMusic as JSON, or "") are used by posts only, closeFriends by stories only.
-func IgShare(acc, kind string, data []byte, width, height int, caption, track string, closeFriends bool) error {
+// IgMusic as JSON, or "") are used by posts only; extra is an igExtra.
+func IgShare(acc, kind string, data []byte, width, height int, caption, track, extra string) error {
 	a := igEnsure(acc)
 	if a.s.Auth == "" {
 		return fmt.Errorf("instagram: not signed in")
+	}
+	more, err := igExtraOf(extra)
+	if err != nil {
+		return err
 	}
 	var song *igTrack
 	if track != "" && kind == "post" {
@@ -149,6 +161,7 @@ func IgShare(acc, kind string, data []byte, width, height int, caption, track st
 	case "post":
 		path = "media/configure/"
 		body["caption"] = caption
+		more.post(body)
 		if song != nil {
 			music := map[string]any{"audio_asset_id": song.ID, "audio_cluster_id": song.Cluster, "audio_asset_start_time_in_ms": song.Start,
 				"derived_content_start_time_in_ms": 0, "overlap_duration_in_ms": 30000, "product": "music_in_feed",
@@ -162,9 +175,7 @@ func IgShare(acc, kind string, data []byte, width, height int, caption, track st
 		path = "media/configure_to_story/"
 		body["configure_mode"], body["client_timestamp"], body["client_shared_at"] = "1", strconv.FormatInt(now, 10), strconv.FormatInt(now-5, 10)
 		body["original_media_type"], body["capture_type"], body["creation_surface"] = "photo", "normal", "camera"
-		if closeFriends {
-			body["audience"] = igClose
-		}
+		more.story(body)
 	case "instant":
 		path = "media/configure_to_quick_snap/"
 		body["audience"], body["product_type"], body["source_type"] = "mutual_followers", "quick_snap", "3"
@@ -177,8 +188,8 @@ func IgShare(acc, kind string, data []byte, width, height int, caption, track st
 	if err != nil {
 		return err
 	}
-	if kind == "story" && closeFriends {
-		return a.onlyClose(res)
+	if kind == "story" {
+		return more.shared(a, res)
 	}
 	return nil
 }
@@ -230,11 +241,15 @@ func IgPicture(acc string, data []byte) error {
 }
 
 // IgShareVideo publishes an mp4 as kind "post" (a reel that also shows in the grid) or "story"; cover is a JPEG of
-// its first picture. closeFriends is used by stories only.
-func IgShareVideo(acc, kind string, data, cover []byte, caption string, closeFriends bool) error {
+// its first picture. extra is an igExtra.
+func IgShareVideo(acc, kind string, data, cover []byte, caption, extra string) error {
 	a := igEnsure(acc)
 	if a.s.Auth == "" {
 		return fmt.Errorf("instagram: not signed in")
+	}
+	more, err := igExtraOf(extra)
+	if err != nil {
+		return err
 	}
 	ms, w, h, ok := mp4Info(data)
 	if !ok {
@@ -262,13 +277,12 @@ func IgShareVideo(acc, kind string, data, cover []byte, caption string, closeFri
 	switch kind {
 	case "post":
 		path, body["caption"], body["clips_share_preview_to_feed"] = "media/configure_to_clips/?video=1", caption, "1"
+		more.post(body)
 	case "story":
 		path = "media/configure_to_story/?video=1"
 		body["configure_mode"], body["client_timestamp"], body["client_shared_at"] = "1", strconv.FormatInt(now, 10), strconv.FormatInt(now-5, 10)
 		body["original_media_type"], body["capture_type"], body["creation_surface"], body["video_result"] = "video", "normal", "camera", ""
-		if closeFriends {
-			body["audience"] = igClose
-		}
+		more.story(body)
 	default:
 		return fmt.Errorf("instagram: unknown kind")
 	}
@@ -279,8 +293,8 @@ func IgShareVideo(acc, kind string, data, cover []byte, caption string, closeFri
 			return err
 		}
 		if code == 200 && str(res["status"]) != "fail" {
-			if kind == "story" && closeFriends {
-				return a.onlyClose(res)
+			if kind == "story" {
+				return more.shared(a, res)
 			}
 			return nil
 		}
