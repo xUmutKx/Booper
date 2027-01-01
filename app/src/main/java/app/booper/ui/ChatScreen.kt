@@ -1439,7 +1439,7 @@ fun linkified(t: String, chatKey: String = ""): androidx.compose.ui.text.Annotat
                 val url = if (raw.startsWith("http")) raw else "https://$raw"
                 withLink(androidx.compose.ui.text.LinkAnnotation.Clickable(url, androidx.compose.ui.text.TextLinkStyles(androidx.compose.ui.text.SpanStyle(color = col, textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline))) {
                     if (inviteNetwork(url) != null) Ui.joinLink = url
-                    else runCatching { Engine.appContext().startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(app.booper.engine.Clean.url(url))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    else visitLink(url)
                 }) { append(raw) }
                 append(mt.value.substring(raw.length))
                 i = mt.range.last + 1
@@ -1609,16 +1609,20 @@ private fun Bubble(msg: Message, m: ChatMeta, s0: Settings, grouped: Boolean, la
         else if (place != null) PlaceCard(chatKey, msg, place, bg, fg, shape, onLong)
         else if (!msg.viewOnce && msg.text.isNotBlank()) {
             val url = if (s.linkPreviews) urlRe.find(msg.text)?.value else null
+            val og = url?.let { linkLook(it) }
+            // a message that is only a link stands as its picture; the address comes out with a long press
+            var address by remember(msg.id) { mutableStateOf(false) }
+            val bare = og != null && msg.text.trim() == url && !address
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.widthIn(max = 330.dp).clip(shape).background(bg).bubbleFx(s, shape).glassEdge(shape).let { if (s.bubbleBorder) it.border(0.8.dp, Color.White.copy(alpha = 0.28f), shape) else it }
                     .combinedClickable(onClick = { if (obscure) reveal = !reveal }, onDoubleClick = doubleTap(msg, chatKey, onReply), onLongClick = { if (s.haptics) hap.performHapticFeedback(HapticFeedbackType.LongPress); onLong() })) {
                     // the replied-to message sits inside the bubble; mine is labelled "You"
                     if (msg.quoted.isNotBlank() && !quoteApart) QuoteBox(msg.quoted, quotedMsg, mv, Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp), onQuote)
-                    if (url != null) LinkCard(url)
+                    if (url != null && og != null) LinkCard(url, og) { if (s.haptics) hap.performHapticFeedback(HapticFeedbackType.LongPress); address = true; onLong() }
                     var expanded by remember(msg.id) { mutableStateOf(false) }
                     var overflow by remember(msg.id) { mutableStateOf(false) }
                     val maxL = if (expanded || s.collapseLines <= 0) Int.MAX_VALUE else s.collapseLines
-                    Text(if (obscure && !reveal) androidx.compose.ui.text.AnnotatedString(msg.text) else linkified(msg.text, chatKey), color = fg, fontSize = s.msgFontSize.sp, lineHeight = (s.msgFontSize * 1.25f).sp, maxLines = maxL, overflow = TextOverflow.Ellipsis,
+                    if (!bare) Text(if (obscure && !reveal) androidx.compose.ui.text.AnnotatedString(msg.text) else linkified(msg.text, chatKey), color = fg, fontSize = s.msgFontSize.sp, lineHeight = (s.msgFontSize * 1.25f).sp, maxLines = maxL, overflow = TextOverflow.Ellipsis,
                         onTextLayout = { if (!expanded) overflow = it.hasVisualOverflow || (it.lineCount >= maxL && maxL != Int.MAX_VALUE && it.didOverflowHeight) },
                         modifier = Modifier.padding(start = 13.dp, end = 13.dp, top = 7.dp, bottom = if (overflow || expanded) 2.dp else 7.dp)
                             .let { if (obscure && !reveal && Build.VERSION.SDK_INT >= 31) it.blur(8.dp) else it })
@@ -1781,16 +1785,20 @@ private fun fetchOg(url: String): Og? = runCatching {
     Og(android.text.Html.fromHtml(title, 0).toString(), android.text.Html.fromHtml(meta("og:description") ?: "", 0).toString(), meta("og:image") ?: "", URL(url).host.removePrefix("www."))
 }.getOrNull()
 
+/** What a page says of itself for a preview; null while it is not known, or when it says nothing. */
 @Composable
-private fun LinkCard(url: String) {
+private fun linkLook(url: String): Og? {
     val og by produceState(initialValue = ogCache[url], url) {
         if (!ogCache.containsKey(url)) { val r = withContext(Dispatchers.IO) { fetchOg(url) }; ogCache[url] = r; value = r }
     }
-    val ctx = LocalContext.current
-    val o = og ?: return
-    Column(Modifier.widthIn(max = 330.dp).clickable { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(app.booper.engine.Clean.url(url)))) }) {
+    return og
+}
+
+@Composable
+private fun LinkCard(url: String, o: Og, onLong: () -> Unit) {
+    Column(Modifier.widthIn(max = 330.dp).combinedClickable(onLongClick = onLong) { visitLink(url) }) {
         if (o.image.isNotBlank()) AsyncImage(o.image, null, Modifier.widthIn(max = 330.dp).heightIn(max = 220.dp).background(Color.Black), contentScale = ContentScale.Crop)
-        Column(Modifier.padding(start = 18.dp, end = 18.dp, top = 14.dp)) {
+        Column(Modifier.padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 8.dp)) {
             Text(o.title, fontSize = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (o.desc.isNotBlank()) Text(o.desc, fontSize = 16.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
             Text(o.site, fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))

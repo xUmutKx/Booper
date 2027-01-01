@@ -179,6 +179,11 @@ internal object AiInbox {
 }
 fun aiScreen(n: Network, accId: String): Screen = if (n == Network.CLAUDE_WEB) Screen.Claude(accId) else Screen.Ai(accId)
 fun aiHome(n: Network, accId: String): Screen { aiPrefs().edit().putString("aiLast_${n.id}", accId).apply(); return aiScreen(n, accId) }
+/** The Claude account picked stays the one in use: it is kept for the next time, and the Claude page left underneath shows it too. */
+internal fun keepClaude(accId: String) {
+    val home = aiHome(Network.CLAUDE_WEB, accId)
+    Nav.stack.indices.forEach { i -> if (Nav.stack[i] is Screen.Claude) Nav.stack[i] = home }
+}
 fun aiAccount(n: Network, l0: List<Account>): Account? { val l = l0.filter { it.network == n && it.enabled }; return l.firstOrNull { it.id == aiPrefs().getString("aiLast_${n.id}", "") } ?: l.firstOrNull { it.loggedIn } ?: l.firstOrNull() }
 
 /** How one side of a conversation looks: Booper's own quiet look, or the bubbles of all other chats when that is chosen. */

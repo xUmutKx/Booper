@@ -80,7 +80,7 @@ private fun stateColor(s: String) = when (s) { "needs_input" -> tone(0xFFFFB31A)
 /** Duet's sign: a white line that runs in loops around a point. It runs while there is work; otherwise it goes round once and rests. */
 @Composable
 internal fun DuetMark(busy: Boolean, size: Int) {
-    val ms by ticking(if (busy) Long.MAX_VALUE else 6500L * SLOW); val round = if (busy) 1500f else 6500f
+    val ms by ticking(if (busy) Long.MAX_VALUE else 6500L); val round = if (busy) 1500f else 6500f
     val high by animateFloatAsState(if (busy) 1f else 0.62f, tween(500), label = "high")
     Canvas(Modifier.size(size.dp)) {
         val turn = ms % round / round; val w = this.size.width; val h = this.size.height; val p = Path(); val full = 2 * Math.PI

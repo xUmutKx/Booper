@@ -260,7 +260,7 @@ fun ClaudeHome(accId: String) {
             // one tap on a face brings that account to the front
             if (others.isNotEmpty()) (ClaudeJoin.others("").map { it.id }).forEach { a ->
                 // a tap on the one already chosen, or a long press on any: its name and picture
-                Box(Modifier.clip(CircleShape).border(2.dp, if (a == accId) Color.White else Color.Transparent, CircleShape).combinedClickable(onLongClick = { naming = a }) { if (a != accId) Nav.replace(Screen.Claude(a)) else naming = a }.padding(4.dp)) { AccountFace(a, 30) }
+                Box(Modifier.clip(CircleShape).border(2.dp, if (a == accId) Color.White else Color.Transparent, CircleShape).combinedClickable(onLongClick = { naming = a }) { if (a != accId) keepClaude(a) else naming = a }.padding(4.dp)) { AccountFace(a, 30) }
             }
             Round(Icons.Outlined.Search, L("Search"), find != null) { find = if (find == null) "" else null }
             LaunchedEffect(accId) { runCatching { app.loadUsage() }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it } }
@@ -873,6 +873,12 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
         if (sh.text.isNotBlank()) text = sh.text
         sh.uris.take(10).forEach { u -> files.addAll(withContext(Dispatchers.IO) { readFiles(ctx, u) }) }
     }
+    // a message Claude did not take comes back into the box, unless something new is being written there
+    LaunchedEffect(to, to.unsent) {
+        val s = to.unsent ?: return@LaunchedEffect
+        if (text.isBlank() && files.isEmpty()) { text = s.text; files.addAll(s.data) }
+        if (text == s.text) to.givenBack(s)
+    }
     val toEnd = stickToEnd(list, listOf(shown.size, shown.lastOrNull()?.second, to.working))
     val row = ClaudeRow(t.id, kind, t.title, "", 0, org = t.org)
     // opened from a notification the conversation may not know its own name yet: the list and the inbox do
@@ -890,6 +896,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
         ClaudeCarry.repo = t.repo; ClaudeCarry.branch = t.branch
         if (join == null && t.id.isNotEmpty()) { ClaudeCarry.from = ClaudeJoin.Ref(accId, t.id, t.org); ClaudeCarry.to = "$other|$kind" }
         text = ""; files.clear()
+        keepClaude(other)
         Nav.replace(Screen.ClaudeTalk(other, kind, "", ""))
     }
     // a merged conversation goes on in the one that is there already, only an account without one gets a new one
@@ -988,8 +995,9 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                 val last = t.items.lastOrNull { it is ClaudeItem.Said && it.failed } as? ClaudeItem.Said
                 val past = t.items.filter { it !== last }.mapNotNull { x -> when (x) { is ClaudeItem.Said -> "Me: " + x.text; is ClaudeItem.Answer -> "Claude: " + x.text; else -> null } }.joinToString("\n\n")
                 val next = "cl|$accId|chat|new"
-                AiDrafts.setText(next, last?.text.orEmpty())
-                AiDrafts.setFiles(next, listOf(ClaudeFile("previous-chat.txt", "text/plain", past.takeLast(150_000).toByteArray())) + last?.data.orEmpty())
+                AiDrafts.setText(next, last?.text ?: text)
+                AiDrafts.setFiles(next, listOf(ClaudeFile("previous-chat.txt", "text/plain", past.takeLast(150_000).toByteArray())) + (last?.data ?: files.toList()))
+                text = ""; files.clear()
                 Nav.replace(Screen.ClaudeTalk(accId, "chat", "", ""))
             }) { Text(L("Go on in a new chat"), color = Color.White) }
         }
@@ -1114,6 +1122,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                         // what was typed and attached goes along to the other account
                         if (text.isNotBlank()) AiDrafts.setText("cl|$other|$kind|new", text)
                         if (files.isNotEmpty()) AiDrafts.setFiles("cl|$other|$kind|new", files.toList())
+                        keepClaude(other)
                         Nav.replace(Screen.ClaudeTalk(other, kind, "", ""))
                     }
                     else -> scope.launch {

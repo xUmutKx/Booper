@@ -617,28 +617,20 @@ fun EmojiBurst(emoji: String, onDone: () -> Unit) {
 internal const val SLOW = 8
 
 /**
- * The milliseconds a small sign has been moving, for its drawing only: twelve steps a second, four while the phone is warm.
- * The screen's own rate, up to 120 a second, kept the whole phone at work for a sign of twenty points. After [until] it rests.
+ * The milliseconds a sign that something is under way has been moving, for its drawing only: a step with every frame of the screen,
+ * also while power is being saved, and still while Booper is out of sight. After [until] it rests.
  */
 @androidx.compose.runtime.Composable
 internal fun ticking(until: Long = Long.MAX_VALUE): androidx.compose.runtime.State<Float> {
-    val ms = remember { mutableFloatStateOf(0f) }; val ctx = androidx.compose.ui.platform.LocalContext.current
+    val ms = remember { mutableFloatStateOf(0f) }
     androidx.compose.runtime.LaunchedEffect(until) {
-        val from = System.nanoTime(); var step = 83L; var n = 0
-        while (true) {
-            // nobody touches the screen: the sign stands where it is and nothing is drawn until the next touch
-            if (app.booper.engine.Heat.idle) { app.booper.engine.Heat.rest(); n = 0 }
-            if (n++ % 10 == 0) step = if (sparing(ctx)) 250L else 125L
-            // all of them in the same moment: three marks on a screen are one drawing then, not three
-            kotlinx.coroutines.delay(step - android.os.SystemClock.uptimeMillis() % step)
-            // stands still while Booper is out of sight
-            androidx.compose.runtime.withFrameNanos { }
-            val now = (System.nanoTime() - from) / 1_000_000
-            if (now >= until) { ms.floatValue = 0f; break }
+        var from = 0L; var now = 0L
+        while (now < until) {
+            androidx.compose.runtime.withFrameNanos { t -> if (from == 0L) from = t; now = (t - from) / 1_000_000 }
             // starts over now and then: a large number would lose the small steps
-            // eight times slower than it was drawn before: each of the few pictures a second moves it only a little, so it glides
-            ms.floatValue = (now / SLOW % 5_460_000L).toFloat()
+            ms.floatValue = (now % 5_460_000L).toFloat()
         }
+        ms.floatValue = 0f
     }
     return ms
 }
