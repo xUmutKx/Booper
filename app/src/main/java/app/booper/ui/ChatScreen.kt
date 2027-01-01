@@ -256,14 +256,6 @@ import kotlin.math.roundToInt
 
 private fun mediaModel(src0: String): Any? { val src = src0.substringBefore("#v="); return Engine.mediaFile(src) ?: src.takeIf { it.startsWith("http") } }
 
-private val emojiSet: List<String> = run {
-    val s = "😀😂🥹😍🥰😘😎🤔😴😭😡👍👎🙏👏🔥❤️💔✨🎉🤝💯😅😇🤗😬🙄😱🤯🥳😏😉🤩😋😜🤤😷🤒🤧💪👀🙌👌✌️🤞👋🌹🌸⭐🌙☀️⚡❄️🍕🍔☕🍺🎂⚽🎮🎵📷💻📱🚗✈️🏠💰🎁"
-    val out = mutableListOf<String>(); val bi = java.text.BreakIterator.getCharacterInstance(); bi.setText(s)
-    var st = bi.first(); var en = bi.next()
-    while (en != java.text.BreakIterator.DONE) { out += s.substring(st, en); st = en; en = bi.next() }
-    out
-}
-
 /** Shared player for voice messages: seek, speed, progress. */
 /** The file of a voice message, fetched first when it is not here yet; Instagram gives an address, the others a name. */
 internal suspend fun voiceFile(key: String, src: String): File? {
@@ -1110,7 +1102,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                 IconButton({ reply = null }, Modifier.size(28.dp)) { Icon(Icons.Outlined.Close, null) }
             }
         }
-        if (!readOnly) Row(Modifier.fillMaxWidth().let { if (!attach && !emojis) it.navigationBarsPadding() else it }.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (!readOnly) Row(Modifier.fillMaxWidth().let { if (!attach && !emojis && !stickers && aside.hold == 0) it.navigationBarsPadding() else it }.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(42.dp).clip(CircleShape).background(if (attach) Color.White else Color.Transparent).clickable { attach = !attach; emojis = false; stickers = false; if (attach) aside.hide() else aside.back() }, contentAlignment = Alignment.Center) {
                 Icon(if (attach) Icons.Outlined.Close else Icons.Outlined.Add, null, Modifier.size(24.dp), tint = if (attach) Color.Black else MaterialTheme.colorScheme.onSurface)
             }
@@ -1158,9 +1150,10 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                 SendButton(s.sendStyle, onLong = { if (acc?.network == Network.WHATSAPP || acc?.network == Network.TELEGRAM) holdSend = true else schedule = true }) { send() }
             }
         }
-        if (attach && !readOnly) LazyRow(Modifier.navigationBarsPadding().padding(bottom = 14.dp), contentPadding = PaddingValues(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        AsideRoom(aside, attach && !readOnly, false) {
+        LazyRow(Modifier.navigationBarsPadding().padding(bottom = 14.dp), contentPadding = PaddingValues(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             item { AttachBtn(Icons.Outlined.MotionPhotosOn, L("Camera")) { phone.open(ctx) } }
-            item { AttachBtn(Icons.Outlined.PhotoLibrary, L("Gallery")) { bigGrid = !bigGrid } }
+            item { AttachBtn(Icons.Outlined.PhotoLibrary, L("Gallery")) { aside.hold = 0; bigGrid = !bigGrid } }
             item { AttachBtn(Icons.Outlined.LocationOn, L("Location")) { attach = false; locSheet = true } }
             if (acc?.network == Network.WHATSAPP || acc?.network == Network.TELEGRAM) item { AttachBtn(Icons.Outlined.Poll, L("Poll")) { attach = false; newPoll = true } }
             item { AttachBtn(Icons.Outlined.Event, L("Event")) { attach = false; newEvent = true } }
@@ -1179,13 +1172,13 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
             item { AttachBtn(Icons.Outlined.EmojiEmotions, L("Emojis")) { attach = false; emojis = true } }
         }
         // the grid stays open: what is chosen stands above the text at once, a tap there opens it for changes
-        if (attach && !readOnly && aside.room) RecentMedia(bigGrid, pending.map { madeFrom[it.first] ?: it.first }, phone, { camera() }, { attach = false; aside.back() }) { add, drop ->
+        if (aside.room) RecentMedia(bigGrid, pending.map { madeFrom[it.first] ?: it.first }, phone, { camera() }, { attach = false; aside.back() }) { add, drop ->
             pending = pending.filter { (madeFrom[it.first] ?: it.first) !in drop } + add
         }
-        if (stickers && !readOnly) Box(Modifier.navigationBarsPadding()) { StickerPanel(key) { stickers = false } }
-        if (emojis && !readOnly) LazyRow(Modifier.navigationBarsPadding().padding(bottom = 10.dp), contentPadding = PaddingValues(horizontal = 12.dp)) {
-            items(emojiSet) { e -> Text(e, fontSize = 30.sp, modifier = Modifier.clip(CircleShape).clickable { text += e }.padding(8.dp)) }
         }
+        if (stickers && !readOnly) Box(Modifier.navigationBarsPadding()) { StickerPanel(key) { stickers = false } }
+        androidx.activity.compose.BackHandler(emojis) { emojis = false }
+        if (emojis && !readOnly) EmojiKeys(Modifier.navigationBarsPadding()) { e -> text += e }
     }
 
     selected?.let { msg ->
@@ -1202,6 +1195,8 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
             SideEffect {
                 (dv.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.let { w ->
                     w.setDimAmount(0f)
+                    // nothing is typed here: an open keyboard stays as it is, and the chat behind does not move
+                    w.addFlags(android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
                     if (Build.VERSION.SDK_INT >= 31) { w.addFlags(android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND); w.attributes = w.attributes.apply { blurBehindRadius = 60 } }
                 }
             }
@@ -1241,9 +1236,6 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                         Box(Modifier.padding(horizontal = 4.dp).size(28.dp).clip(CircleShape).clickable { morePick = !morePick }, contentAlignment = Alignment.Center) {
                             Icon(Icons.Outlined.AddCircleOutline, null, Modifier.size(24.dp), tint = Color.White)
                         }
-                    }
-                    if (morePick) LazyRow(Modifier.padding(top = 6.dp).widthIn(max = 330.dp).clip(RoundedCornerShape(24.dp)).background(Color.Black).padding(horizontal = 6.dp, vertical = 3.dp)) {
-                        items(emojiSet) { e -> Text(e, fontSize = 22.sp, modifier = Modifier.clip(CircleShape).clickable { Engine.react(sk(msg), msg.id, e); burst = e; close() }.padding(horizontal = 5.dp, vertical = 4.dp)) }
                     }
                 }
                 @Composable fun Choices(m: Modifier) = Column(m.width(218.dp).clip(RoundedCornerShape(20.dp)).background(Color.Black).verticalScroll(rememberScrollState()).padding(vertical = 6.dp)) {
@@ -1306,8 +1298,10 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                 } else Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), horizontalAlignment = side) {
                     Held(Modifier.weight(1f, false))
                     Spacer(Modifier.height(8.dp))
-                    Choices(Modifier.heightIn(max = high * 0.62f))
+                    if (!morePick) Choices(Modifier.heightIn(max = high * 0.62f)) else Spacer(Modifier.height(330.dp))
                 }
+                // where a keyboard would be: every emoji there is
+                if (morePick) EmojiKeys(Modifier.align(Alignment.BottomCenter).clickable(enabled = false) {}.navigationBarsPadding()) { e -> Engine.react(sk(msg), msg.id, e); burst = e; close() }
             }
         }
     }
@@ -1652,7 +1646,7 @@ private fun Bubble(msg: Message, m: ChatMeta, s0: Settings, grouped: Boolean, la
         }
         if (msg.reactions.isNotBlank() || bookmarked || (msg.time.isNotBlank() && lastOfRun)) Row(Modifier.padding(horizontal = 10.dp, vertical = 1.dp), verticalAlignment = Alignment.CenterVertically) {
             if (bookmarked) Icon(Icons.Outlined.Bookmark, null, Modifier.size(13.dp), tint = MaterialTheme.colorScheme.primary)
-            if (msg.reactions.isNotBlank()) Text(msg.reactions, fontSize = 15.sp, modifier = Modifier.padding(end = 6.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 6.dp))
+            if (msg.reactions.isNotBlank()) Reacted(msg, Store.isCrowd(chatKey))
             // the time and the ticks stand under the last of a run only
             if (msg.time.isNotBlank() && lastOfRun) {
                 // a tap on the ticks tells when it was delivered and read
@@ -2705,3 +2699,25 @@ private fun doubleTap(msg: Message, chatKey: String, reply: () -> Unit): (() -> 
 @Composable
 internal fun Modifier.glassEdge(shape: androidx.compose.ui.graphics.Shape): Modifier =
     if (app.booper.data.Extra.flag("glass")) border(1.dp, Color((app.booper.data.Prefs.s.collectAsState().value.accent or 0xFF000000).toInt()).copy(alpha = 0.75f), shape) else this
+
+/** The reactions under a message. In a group the first name stands beside them; a tap lists who reacted with what. */
+@Composable
+private fun Reacted(msg: Message, crowd: Boolean) {
+    var open by remember(msg.id) { mutableStateOf(false) }
+    fun name(r: app.booper.data.Reactor) = if (r.mine) L("You") else r.who
+    val known = msg.reactors.filter { name(it).isNotBlank() }
+    Box {
+        Row(Modifier.padding(end = 6.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant).clickable(enabled = known.isNotEmpty()) { open = true }.padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(msg.reactions, fontSize = 15.sp, maxLines = 1)
+            val more = msg.reactors.size - 1
+            if (crowd && known.isNotEmpty()) Text(name(known.last()).substringBefore(' ').take(14) + if (more > 0) " +$more" else "", Modifier.padding(start = 5.dp), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
+            else if (more > 0) Text("${more + 1}", Modifier.padding(start = 5.dp), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
+        }
+        DropdownMenu(open, { open = false }, containerColor = Color.Black, border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)), shadowElevation = 0.dp, tonalElevation = 0.dp) {
+            known.forEach { r -> Row(Modifier.widthIn(min = 160.dp, max = 280.dp).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(r.emoji, fontSize = 20.sp); Spacer(Modifier.width(12.dp)); Text(name(r), color = Color.White, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) } }
+            val rest = msg.reactors.size - known.size
+            if (rest > 0) Text("+$rest", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = Color(0xFF9A9A9E), fontSize = 14.sp)
+        }
+    }
+}

@@ -81,6 +81,8 @@ import androidx.compose.material.icons.outlined.AccessTime
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AddBox
 import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.SelectAll
+import androidx.compose.material.icons.outlined.Unarchive
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.Bedtime
 import androidx.compose.material.icons.outlined.Close
@@ -203,6 +205,8 @@ object Ui {
     var searching by mutableStateOf(false)
     var sheetFor by mutableStateOf<String?>(null)
     val selected = androidx.compose.runtime.mutableStateListOf<String>()
+    /** What the list shows at the moment, for "select all". */
+    var listed: List<String> = emptyList()
     fun toggle(k: String) { if (k in selected) selected.remove(k) else selected.add(k) }
     var labelDialog by mutableStateOf(false)
     var newChat by mutableStateOf(false)
@@ -375,6 +379,7 @@ fun InboxScreen() {
     }
     val pinned = if (s.showFavorites && Ui.space == "inbox" && !Ui.searching) list.filter { meta[it.key]?.pinned == true }.sortedBy { meta[it.key]?.pinOrder ?: 0L } else emptyList()
     val rest = list - pinned.toSet()
+    androidx.compose.runtime.SideEffect { Ui.listed = (pinned + rest).map { it.key } }
 
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
@@ -908,6 +913,14 @@ private fun SelectBar() {
     Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 8.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton({ Ui.selected.clear() }) { Icon(Icons.Outlined.Close, null, Modifier.size(28.dp)) }
         Text("${Ui.selected.size}", fontSize = 20.sp, modifier = Modifier.weight(1f).padding(start = 8.dp))
+        val whole = Ui.listed.isNotEmpty() && Ui.listed.all { it in Ui.selected }
+        IconButton({ val l = Ui.listed; Ui.selected.clear(); if (!whole) Ui.selected.addAll(l) }) { Icon(Icons.Outlined.SelectAll, L("Select all"), Modifier.size(28.dp), tint = if (whole) MaterialTheme.colorScheme.primary else androidx.compose.material3.LocalContentColor.current) }
+        // in the archive the same button brings them back
+        val back = Ui.selected.all { Store.meta(it).archived }
+        IconButton({
+            Ui.selected.toList().forEach { k -> Store.editMeta(k) { it.copy(archived = !back) } }
+            Ui.selected.clear()
+        }) { Icon(if (back) Icons.Outlined.Unarchive else Icons.Outlined.Archive, L(if (back) "Unarchive" else "Archive"), Modifier.size(28.dp)) }
         IconButton({
             Ui.selected.toList().forEach { k -> Store.linked(k).forEach { x -> Store.editMeta(x) { it.copy(lowPriority = true, archived = false) } } }
             Ui.selected.clear()

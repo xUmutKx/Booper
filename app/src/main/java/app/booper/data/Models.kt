@@ -131,8 +131,21 @@ data class Message(
     val fwd: Int = 0,
     val fwdFrom: String = "",
     /** When they first listened to it, or opened it when it can be seen once; 0 not yet. */
-    val heard: Long = 0
-)
+    val heard: Long = 0,
+    /** Who reacted with what, as far as it is known; [reactions] are the emoji of all of them. */
+    val reactors: List<Reactor> = emptyList()
+) {
+    /** One person has one reaction: a new one takes the place of the old one, an empty one takes it back. */
+    fun reacted(emoji: String, who: String, mine: Boolean): Message {
+        // reactions from before the names were kept stay as somebody's
+        val known = reactors.ifEmpty { if (reactions.isBlank()) emptyList() else listOf(Reactor(reactions, "", false)) }
+        fun same(r: Reactor) = r.mine == mine && (mine || r.who == who)
+        val had = known.any(::same)
+        val l = known.filterNot(::same).let { if (emoji.isNotEmpty()) it + Reactor(emoji, who, mine) else if (had) it else it.filterNot { r -> !r.mine && r.who.isEmpty() } }
+        return copy(reactions = l.map { it.emoji }.distinct().joinToString(""), reactors = l)
+    }
+}
+data class Reactor(val emoji: String, val who: String, val mine: Boolean)
 
 /** Local-only per-chat state (pin, archive, labels, snooze…). */
 data class ChatMeta(

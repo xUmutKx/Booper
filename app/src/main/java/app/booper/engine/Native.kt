@@ -462,7 +462,7 @@ object Native : Listener {
     private fun olderCame(key: String, state: Int) = io.launch(Dispatchers.Main) { if (state == 0) older.remove(key) else older[key] = state }
     fun react(key: String, msg: String, emoji: String) = io.launch {
         runCatching { Mobile.react(key.substringBefore('|'), net(key), chatId(key), msg, emoji) }
-        Store.editMessage(key, msg) { it.copy(reactions = emoji) }
+        Store.editMessage(key, msg) { it.reacted(emoji, "", true) }
     }
     /** A clear preview of a picture that still waits for its tap. Only worth it on Wi-Fi. */
     fun sharpen(key: String, src: String) = io.launch {
@@ -830,6 +830,10 @@ object Native : Listener {
         return Message(o.getString("id"), o.optBoolean("out"), o.optString("text").let { if (o.optString("id").startsWith("call_") || it in dcNotes) L(it) else Contacts.tags(it) }, o.optString("time"), Contacts.name(o.optString("sender")),
             (0 until med.length()).map { i -> med.getJSONObject(i).let { Media(it.optString("type"), it.optString("src"), null, it.optInt("w"), it.optInt("h"), it.optString("dur")) } },
             o.optString("react"), Contacts.tags(o.optString("quote")), o.optString("date"), o.optLong("ts"), viewOnce = o.optBoolean("vo"), replyId = o.optString("qid"), mention = o.optBoolean("me"), fwd = o.optInt("fwd"), fwdFrom = o.optString("from"), seen = o.optBoolean("seen"), delivered = o.optBoolean("dl"))
+            .let { m -> val l = o.optJSONArray("reacts"); if (l == null) m else (0 until l.length()).map { l.getJSONObject(it) }.fold(m.copy(reactions = "")) { x, r ->
+                // several whose name is not known are several all the same
+                if (!r.optBoolean("m") && r.optString("w").isEmpty()) x.copy(reactions = x.reactions.let { s -> if (r.optString("e") in s) s else s + r.optString("e") }, reactors = x.reactors + app.booper.data.Reactor(r.optString("e"), "", false))
+                else x.reacted(r.optString("e"), Contacts.name(r.optString("w")), r.optBoolean("m")) } }
             .also { m -> if (o.optLong("dlAt") > 0) receipt(m.id, false, o.optLong("dlAt")); if (o.optLong("seenAt") > 0) receipt(m.id, true, o.optLong("seenAt")) }
             .also { m -> if (m.viewOnce) m.media.forEach { md -> voFiles.add(md.src.removePrefix("bm:").substringBefore('.')) } }
     }
@@ -908,13 +912,16 @@ object Native : Listener {
                             time = if (stale) p.time else c.time.ifBlank { p.time }, order = if (stale || c.order <= 0) p.order else c.order, readOnly = p.readOnly)
                     } + l.filter { it.id !in ids }
                 }
+                Store.adopt(acc)
                 resolveLids(acc)
                 nameOld(acc)
             }
             "chat" -> {
                 val c = chatOf(acc, o.getJSONObject("chat"))
                 val again = c.unread < 0 && repeated.remove("${c.key}|${c.order}")
+                val first = Store.chat(c.key) == null
                 Store.upsertChat(if (again) c.copy(unread = Store.chat(c.key)?.unread ?: 0) else c, Engine.looking(c.key), counted = again)
+                if (first) Store.adopt(acc)
             }
             // a WhatsApp channel that is followed: its unread number stays as counted here
             "channel" -> {
@@ -955,7 +962,8 @@ object Native : Listener {
                 if (again) { if (!m.out) repeated.add("$key|${m.ts}") }
                 else if (!m.out) {
                     arrived(key)
-                    AutoArchive.onIncoming(key)
+                    // after a reconnect old messages come as well: only one from after the archiving brings the chat back
+                    if (m.ts == 0L || m.ts > Store.meta(key).archivedAt) AutoArchive.onIncoming(key)
                     // it is being looked at right now
                     if (Engine.looking(key)) { val told = !Prefs.v.incognito; if (told) markRead(key); Store.markSeen(listOf(key), told) }
                     // "only when I am mentioned" also reaches through a mute that was set on the network
@@ -964,7 +972,7 @@ object Native : Listener {
                     else if (!o.optBoolean("muted")) Notifier.native(account, key, m)
                 }
                 // I wrote to them from another device (phone, WhatsApp Web…): the chat leaves the archive here too
-                else { if (m.ts > 0) Store.readElsewhere(key, m.ts); if (m.ts == 0L || System.currentTimeMillis() - m.ts < 10 * 60_000L) AutoArchive.onOutgoing(key) }
+                else { if (m.ts > 0) Store.readElsewhere(key, m.ts); if (m.ts == 0L || System.currentTimeMillis() - m.ts < 10 * 60_000L && m.ts > Store.meta(key).archivedAt) AutoArchive.onOutgoing(key) }
             }
             // a poll with new votes, an edited text, a live location that moved
             "edited" -> Store.rewrite("$acc|${o.getString("chat")}", o.getString("id"), Contacts.tags(o.getString("text")))
@@ -1048,7 +1056,7 @@ object Native : Listener {
             }
             "reaction" -> {
                 val key = "$acc|${o.getString("chat")}"; val id = o.getString("id"); val emoji = o.optString("emoji")
-                Store.editMessage(key, id) { it.copy(reactions = emoji) }
+                Store.editMessage(key, id) { it.reacted(emoji, Contacts.name(o.optString("who")), o.optBoolean("mine")) }
                 // the inbox row tells about the reaction until something newer is written
                 val m = Store.messages.value[key]?.firstOrNull { it.id == id }
                 val what = m?.text?.takeIf { it.isNotBlank() && !it.startsWith("vo:") }?.let { shortText(it) }?.replace('\n', ' ')?.take(80)

@@ -1178,8 +1178,8 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                 }, contentAlignment = Alignment.Center) { Icon(Icons.Outlined.ArrowUpward, L("Send"), tint = if (can) Color.Black else Dim) }
             }
         }
-        if (plus) AttachPanel(files, taken, aside, scope, { u -> readFiles(ctx, u) }, { pick.launch("*/*") }, { plus = false; aside.back() })
-        else foot?.invoke()
+        AsideRoom(aside, plus, true) { AttachPanel(files, taken, aside, scope, { u -> readFiles(ctx, u) }, { pick.launch("*/*") }, { plus = false; aside.back() }) }
+        if (!plus && aside.hold == 0) foot?.invoke()
     }
     }
     if (later) AiScheduleSheet(AiTarget(to.app.accId, true, kind, to.id, to.org, to.title), text, files.toList(), { text = ""; files.clear() }) { later = false }

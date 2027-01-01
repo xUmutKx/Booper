@@ -65,6 +65,13 @@ type jMedia struct {
 	Dur  string `json:"dur"`
 }
 
+// jReact is the reaction of one person; W is empty outside groups.
+type jReact struct {
+	E string `json:"e"`
+	W string `json:"w,omitempty"`
+	M bool   `json:"m,omitempty"`
+}
+
 type jMsg struct {
 	ID     string   `json:"id"`
 	Out    bool     `json:"out"`
@@ -75,6 +82,7 @@ type jMsg struct {
 	Media  []jMedia `json:"media"`
 	Quote  string   `json:"quote"`
 	React  string   `json:"react"`
+	Reacts []jReact `json:"reacts,omitempty"`
 	TS     int64    `json:"ts"`
 	VO     bool     `json:"vo,omitempty"`
 	QID    string   `json:"qid,omitempty"` // the message this one answers
