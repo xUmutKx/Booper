@@ -338,6 +338,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         if (id.isNotEmpty() && kind != "duet") Notifier.cancel(app.accId + "|" + address)
         if (follow?.isActive == true) return
         if (id.isEmpty()) { loading = false; app.run { }; return }
+        chatAt = 0; same = 0
         follow = scope.launch {
             restore()
             if (!Net.on && items.isEmpty()) problem = L("You're offline")
@@ -349,7 +350,8 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
                         // the whole conversation comes over each time it is read: only with somebody looking, and only when it changed
                         if (!loading) Engine.front.first { it > 0 }
                         if (answer?.isActive != true) freshChat(); problem = ""; loading = false
-                        delay(if (working) 5_000 else 12_000L shl minOf(same, 2)) } }
+                        // a message without its answer yet: it was written elsewhere and is being answered
+                        delay(if (working || unanswered()) 4_000L else if (same < 4) 6_000L else 12_000L) } }
                     wait = 1500L; bad = 0L
                 } catch (e: CancellationException) { throw e } catch (e: Throwable) {
                     if (fine) { fine = false; bad = 0L; wait = 1500L }
@@ -376,6 +378,16 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
     private var fine = false
     /** Claude no longer takes messages for this chat from here: it was moved to its new form. */
     var moved by mutableStateOf(false)
+    /** Why writing it into claude.ai's own box did not work either; empty when that was not tried or it did work. */
+    var pageWhy by mutableStateOf("")
+        private set
+    fun hideMoved() { moved = false; problem = ""; pageWhy = "" }
+    /** A message written while Claude answers: it goes out as soon as the answer has been stopped. */
+    var held by mutableStateOf<String?>(null)
+        private set
+    private var cutting: Job? = null
+    /** The server has begun to answer what was sent last. */
+    @Volatile private var reached = false
     private fun fail(e: Throwable) { problem = e.message ?: L("Did not work"); if ("new Claude experience" in problem) moved = true }
     private fun act(f: suspend () -> Unit) = scope.launch { try { app.start(); f() } catch (e: CancellationException) { throw e } catch (e: Throwable) { fail(e) } }
 
@@ -419,10 +431,12 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
     private var chatMark = ""; private var chatAt = 0L; private var same = 0
     /** The project it belongs to: its chats may be missing from the list of all, whatever happened in them. */
     private var belongs = ""
+    /** The last message has no answer yet; after a while without anything new it is taken that none comes. */
+    private fun unanswered() = same < 30 && (items.lastOrNull() as? ClaudeItem.Said)?.failed == false
     private suspend fun freshChat() {
         val m = if (temp || org.isEmpty() || id.isEmpty()) "" else app.changed(id, org, chatMark, belongs); val now = System.currentTimeMillis()
-        if (chatAt > 0 && (if (m.isNotEmpty()) isoTime(m) == isoTime(chatMark) else now - chatAt < 120_000)) { same++; return }
-        loadChat(m = m); same = 0
+        if (chatAt > 0 && (if (m.isNotEmpty()) isoTime(m) == isoTime(chatMark) else now - chatAt < 45_000) && !unanswered()) { same++; return }
+        val had = leaf; loadChat(m = m); if (leaf != had) same = 0 else same++
     }
     private suspend fun loadChat(mine: Boolean = false, m: String = "") {
         var c: JSONObject? = null; var err: Throwable? = null
@@ -442,8 +456,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         if (id.isEmpty() || temp || items.isNotEmpty()) return
         runCatching {
             if (kind == "chat") { val t = TalkShelf.read(app.accId, "chat|$id"); if (t.isNotEmpty()) { val o = JSONObject(t); if (!TalkShelf.complete(app.accId, o)) return; showChat(o, false); stale = true
-                // unchanged since then: it is not fetched again
-                if (items.isNotEmpty()) { chatMark = o.str("_mark"); belongs = o.str("project_uuid"); if (chatMark.isNotEmpty()) chatAt = 1 } } }
+                if (items.isNotEmpty()) belongs = o.str("project_uuid") } }
             else if (kind == "code") {
                 val t = TalkShelf.read(app.accId, "code|" + bare()); if (t.isEmpty()) return
                 val o = JSONObject(t); TalkShelf.pack(app.accId, o); if (!TalkShelf.complete(app.accId, o)) return
@@ -500,12 +513,40 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         flag(list.lastOrNull()?.takeIf { it.str("stop_reason") == "refusal" }?.let { ClaudeFlag(it.str("uuid")) })
     }
 
+    /** Stops the answer, keeps what it has said, and sends [text] after it. Nothing that was written goes away. */
+    private fun cutIn(text: String, files: List<ClaudeFile>) {
+        held = text.ifBlank { files.joinToString(", ") { it.name } }
+        cutting = scope.launch { try {
+            val a = answer; val first = items.lastOrNull { it is ClaudeItem.Said && it.waiting } as? ClaudeItem.Said
+            // what is on its way arrives first, or there is nothing to continue
+            withTimeoutOrNull(90_000) { while (a?.isActive == true && !reached) delay(200) }
+            if (a?.isActive == true) {
+                halted = true
+                runCatching { app.ask("POST", "/api/organizations/$org/chat_conversations/$id/stop_response", JSONObject(), org) }
+                if (withTimeoutOrNull(8_000) { a.join() } == null) { a.cancel(); a.join() }
+            }
+            answer = null; working = false; doing = ""
+            runCatching { loadChat() }
+            var words = text; var with = files
+            // stopped before a word of an answer: there is nothing to hang it under, so the two go as one message
+            val last = items.lastOrNull() as? ClaudeItem.Said
+            if (last != null && !last.failed && last.id in parents && last.files.size <= last.data.size) {
+                rewound = parents[last.id].orEmpty().ifEmpty { ClaudeApp.ROOT }; silent = true
+                items = items.filter { it.id != last.id }; words = (last.text + "\n\n" + text).trim(); with = last.data + files
+            } else if (!reached && first != null && items.none { it is ClaudeItem.Said && it.text == first.text.trim() }) {
+                words = (first.text + "\n\n" + text).trim(); with = first.data + files
+            }
+            held = null
+            sendChat(words, with)
+        } finally { held = null } }
+    }
+
     private fun sendChat(text: String, files: List<ClaudeFile>) {
         files.forEach { local[it.name] = it }
         AiSent.keep(app.accId, text, files)
         val mine = ClaudeItem.Said("me" + System.nanoTime(), text, files.map { it.name }, System.currentTimeMillis(), true, data = files)
         items = items + mine
-        flagged = null
+        flagged = null; reached = false; pageWhy = ""
         answer = scope.launch {
             var begun = false; var good = false; var stopped = ""
             try {
@@ -534,7 +575,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
                 app.stream("POST", "/api/organizations/$org/chat_conversations/$id/completion", b, org) { d ->
                     val e = JSONObject(d); val n = e.optInt("index", -1)
                     when (e.str("type")) {
-                        "message_start" -> { begun = true; rewound = null; stopped = e.optJSONObject("message").str("uuid") }
+                        "message_start" -> { begun = true; reached = true; rewound = null; stopped = e.optJSONObject("message").str("uuid") }
                         "message_delta" -> if (e.optJSONObject("delta").str("stop_reason") == "refusal") stopped = "!" + stopped
                         "content_block_start" -> { val c = e.optJSONObject("content_block") ?: JSONObject(); synchronized(content) { while (content.size <= n) content += JSONObject(); content[n] = c }
                             doing = when (c.str("type")) { "thinking" -> L("Thinking…"); "tool_use" -> c.str("message").ifBlank { c.str("integration_name").ifBlank { c.str("name") } }; "text" -> L("Writing…"); else -> doing }; draw(true) }
@@ -582,25 +623,28 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         fun q(s: String) = JSONObject.quote(s)
         Engine.openPage(app.accId, path)
         delay(2000)
-        if (withTimeoutOrNull(30_000) { while (app.page("at(${q(path)})") != "y") delay(500); true } != true) return false
+        if (withTimeoutOrNull(30_000) { while (app.page("at(${q(path)})") != "y") delay(500); true } != true) { pageWhy = L("the chat did not open there") + " " + app.page("where()"); return false }
         delay(1200)
         for ((i, f) in files.withIndex()) {
-            if (app.page("begin($i,${q(f.name)},${q(f.mime)})") != "y") return false
+            if (app.page("begin($i,${q(f.name)},${q(f.mime)})") != "y") { pageWhy = L("a file could not be handed over"); return false }
             var at = 0
             while (at < f.bytes.size) {
                 val n = minOf(786_432, f.bytes.size - at)
-                if (app.page("add($i,'${Base64.encodeToString(f.bytes, at, n, Base64.NO_WRAP)}')") != "y") return false
+                if (app.page("add($i,'${Base64.encodeToString(f.bytes, at, n, Base64.NO_WRAP)}')") != "y") { pageWhy = L("a file could not be handed over"); return false }
                 at += n
             }
         }
-        if (app.page("write(${q(text)},${files.size})") != "y") return false
+        if (app.page("write(${q(text)},${files.size})") != "y") { pageWhy = L("the text could not be written into its box"); return false }
         // files go up first: the button waits for them
         for (i in 0 until if (files.isEmpty()) 12 else 150) {
             delay(1000)
             val pressed = app.page("press()") == "y"
             delay(700)
-            if (if (text.isBlank()) pressed else app.page("left()") == "y") return true
+            val left = if (text.isBlank()) "" else app.page("left()")
+            // the box may be gone once it is sent
+            if (if (text.isBlank()) pressed else left == "y" || pressed && left == "gone") return true
         }
+        pageWhy = L("its send button did not take it")
         return false
     }
     /** Sends through claude.ai's own screen and follows the answer by reading the chat. False when it did not go. */
@@ -608,7 +652,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         try {
             working = true; doing = L("Sending through Claude's page…")
             if (!typeOnPage("/chat/$id", text, files)) return false
-            doing = L("Thinking…")
+            reached = true; doing = L("Thinking…")
             var last = ""; var same = 0
             for (i in 0 until 100) {
                 delay(3000)
@@ -1066,15 +1110,20 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
 
     fun stop() {
         halted = true
-        if (kind == "chat") { val a = answer; act { if (id.isNotEmpty()) runCatching { app.ask("POST", "/api/organizations/$org/chat_conversations/$id/stop_response", JSONObject(), org) }; delay(600); a?.cancel(); working = false; doing = "" ; runCatching { loadChat() } } }
+        if (kind == "chat") { val a = answer; val said = (items.lastOrNull() as? ClaudeItem.Said)?.takeIf { it.waiting }
+            act { if (id.isNotEmpty()) runCatching { app.ask("POST", "/api/organizations/$org/chat_conversations/$id/stop_response", JSONObject(), org) }; delay(600); a?.cancel(); working = false; doing = "" ; runCatching { loadChat() }
+                // not on the server yet: it stays here, to be sent again
+                if (said != null && items.none { it is ClaudeItem.Said && it.text == said.text.trim() }) items = items + said.copy(waiting = false, failed = true) } }
         else if (kind == "code") act { control("interrupt") }
     }
 
     /** False when it cannot go out now, so that the text stays where it was typed. */
-    fun send(text: String, files: List<ClaudeFile> = emptyList(), env: String = "", at: ClaudeRepo? = null, onBranch: String = ""): Boolean {
+    fun send(text: String, files: List<ClaudeFile> = emptyList(), env: String = "", at: ClaudeRepo? = null, onBranch: String = "", over: Boolean = false): Boolean {
         problem = ""; AiLive.poke()
         when (kind) {
-            "chat" -> { if (answer?.isActive == true) return false; if (id in app.away) app.putAway(id, false); sendChat(text, files) }
+            "chat" -> { if (cutting?.isActive == true) return false
+                if (answer?.isActive == true) { if (!over) return false; cutIn(text, files) }
+                else { if (id in app.away) app.putAway(id, false); sendChat(text, files) } }
             "duet" -> sendDuet(text, files)
             else -> if (id.isEmpty()) {
                 if (loading) return false
@@ -1119,7 +1168,7 @@ class ClaudeTalk(val app: ClaudeApp, id0: String, val kind: String, org0: String
         // a chat that was not read yet would take the message as the start of a new branch
         if (kind == "chat" && items.isEmpty()) { loadChat(); loading = false }
         val before = items.map { it.id }.toSet()
-        if (!send(text)) return@runCatching false
+        if (!send(text, over = true)) return@runCatching false
         kotlinx.coroutines.withTimeoutOrNull(25_000L) {
             while (true) {
                 val mine = items.lastOrNull { it is ClaudeItem.Said && it.id !in before } as? ClaudeItem.Said

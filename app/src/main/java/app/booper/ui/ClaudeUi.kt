@@ -978,7 +978,12 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
             }
         }
         if (t.moved && kind == "chat") Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp).clip(RoundedCornerShape(16.dp)).background(Color.Black).padding(14.dp)) {
-            Text(L("Claude moved this chat to its new form and does not take messages for it here. You can go on in a new chat that gets this one as a file."), color = Color.White, fontSize = 13.5.sp)
+            Row(verticalAlignment = Alignment.Top) {
+                Text(L("Claude's server did not take this message from here. You can write it on Claude's own page, or go on in a new chat that gets this one as a file."), Modifier.weight(1f), color = Color.White, fontSize = 13.5.sp)
+                Icon(Icons.Outlined.Close, L("Close"), Modifier.size(30.dp).clip(CircleShape).clickable { t.hideMoved() }.padding(5.dp), tint = Dim)
+            }
+            if (t.pageWhy.isNotEmpty()) Text(L("Writing it there by itself did not work: %s").format(t.pageWhy), color = Dim, fontSize = 12.5.sp)
+            TextButton({ Nav.push(Screen.Link("https://claude.ai/chat/${t.id}", accId)) }) { Text(L("Open this chat on Claude's page"), color = Color.White) }
             TextButton({
                 val last = t.items.lastOrNull { it is ClaudeItem.Said && it.failed } as? ClaudeItem.Said
                 val past = t.items.filter { it !== last }.mapNotNull { x -> when (x) { is ClaudeItem.Said -> "Me: " + x.text; is ClaudeItem.Answer -> "Claude: " + x.text; else -> null } }.joinToString("\n\n")
@@ -1125,6 +1130,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                 }
             })
             if (files.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { files.toList().forEach { f -> FileThumb(f, if (typing) 52 else 72, remove = { files.remove(f) }, all = files.toList()) } }
+            if (kind == "chat") to.held?.let { Text(L("Next: %s").format(it), Modifier.padding(horizontal = 12.dp, vertical = 2.dp), color = Dim, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
             if (app.hearing) Listening()
             if (splitting) SplitDialog(text.trim(), Int.MAX_VALUE, { splitting = false }) { l -> l.forEachIndexed { i, p -> files.add(ClaudeFile("message-${i + 1}of${l.size}.txt", "text/plain", p.toByteArray())) }; text = "" }
             // one line for all that can be done with a long text, so that the text itself stays in sight
@@ -1157,7 +1163,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                 // the arrow makes the box as high as the screen allows, and small again
                 Box(Modifier.fillMaxWidth()) {
                 Box(Modifier.fillMaxWidth().heightIn(max = if (tall) 560.dp else 190.dp).verticalScroll(box)) { BasicTextField(if (typed.text == text) typed else androidx.compose.ui.text.input.TextFieldValue(text, androidx.compose.ui.text.TextRange(text.length)), { typed = it; if (text != it.text) text = it.text }, visualTransformation = coming, modifier = Modifier.focusRequester(keys).fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 12.dp, vertical = 8.dp), textStyle = TextStyle(color = Color.White, fontSize = 16.5.sp, lineHeight = 22.sp), cursorBrush = SolidColor(Clay),
-                    decorationBox = { inner -> Box { if (text.isEmpty()) Text((if (kind == "code") (if (t.working) L("Add something while it works") else L("Tell Claude what to do")) else if (kind == "duet") L("Write to Duet") else L("Ask Claude")) + (if (mate != null) " · " + ClaudeJoin.name(to.app.accId) else ""), color = Dim, fontSize = 16.5.sp); inner() } }) }
+                    decorationBox = { inner -> Box { if (text.isEmpty()) Text((if (kind == "chat" && to.working) L("Add something while it works") else if (kind == "code") (if (t.working) L("Add something while it works") else L("Tell Claude what to do")) else if (kind == "duet") L("Write to Duet") else L("Ask Claude")) + (if (mate != null) " · " + ClaudeJoin.name(to.app.accId) else ""), color = Dim, fontSize = 16.5.sp); inner() } }) }
                 if (tall || box.maxValue in 1 until Int.MAX_VALUE) Icon(if (tall) Icons.Outlined.ExpandMore else Icons.Outlined.ExpandLess, L(if (tall) "Smaller" else "Larger"),
                     Modifier.align(Alignment.TopEnd).size(34.dp).clip(CircleShape).background(Color(0xFF161616)).clickable { tall = !tall }.padding(6.dp), tint = Color.White)
                 }
@@ -1183,16 +1189,12 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                     else if (micFree(ctx)) listen()
                     else allow.launch(android.Manifest.permission.RECORD_AUDIO)
                 }, contentAlignment = Alignment.Center) { Icon(if (app.hearing) Icons.Outlined.Stop else Icons.Outlined.Mic, L("Speak"), tint = Color.White) }
-                if (to.working && kind != "duet") StopTwice {
-                    // stopped before a word was answered: the message comes back with its files
-                    val m = to.items.lastOrNull() as? ClaudeItem.Said
-                    if (m != null && kind == "chat" && to.takeBack(m)) { text = if (text.isBlank()) m.text else m.text + "\n" + text; files.addAll(m.data) } else to.stop()
-                }
-                val can = (text.isNotBlank() || files.isNotEmpty()) && !(kind == "chat" && to.working) && !(kind == "code" && fresh && (env.isEmpty() || t.loading))
+                if (to.working && kind != "duet") StopTwice { to.stop() }
+                val can = (text.isNotBlank() || files.isNotEmpty()) && !(kind == "chat" && to.held != null) && !(kind == "code" && fresh && (env.isEmpty() || t.loading))
                 if (can || !to.working) Box(Modifier.size(44.dp).clip(CircleShape).background(if (can) Color.White else Color(0xFF1E1E1E)).combinedClickable(onLongClick = { if (kind != "duet") later = true }) {
                     app.stopHearing(true)
                     if (can && files.isEmpty() && slash?.done(text) == true) return@combinedClickable
-                    if (can && to.send(text.trim(), files.toList(), env, repo, branch.ifBlank { repo?.branch.orEmpty() })) { text = ""; files.clear(); if (plus) { plus = false; aside.back() }; toEnd(); scope.launch { list.scrollToItem(0) } }
+                    if (can && to.send(text.trim(), files.toList(), env, repo, branch.ifBlank { repo?.branch.orEmpty() }, over = true)) { text = ""; files.clear(); if (plus) { plus = false; aside.back() }; toEnd(); scope.launch { list.scrollToItem(0) } }
                 }, contentAlignment = Alignment.Center) { Icon(Icons.Outlined.ArrowUpward, L("Send"), tint = if (can) Color.Black else Dim) }
             }
         }

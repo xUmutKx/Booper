@@ -80,7 +80,8 @@
   window.__booperPage = {
     begin: (i, name, mime) => { if (i === 0) held = []; held[i] = { name, mime, parts: [] }; return 'y'; },
     add: (i, b64) => { const raw = atob(b64), u = new Uint8Array(raw.length); for (let k = 0; k < raw.length; k++) u[k] = raw.charCodeAt(k); held[i].parts.push(u); return 'y'; },
-    at: (path) => location.pathname === path && box() ? 'y' : '',
+    at: (path) => (location.pathname === path || location.pathname.includes(path.split('/').pop())) && box() ? 'y' : '',
+    where: () => location.pathname,
     write: (text, count) => {
       const c = box(); if (!c) return '';
       c.focus();
@@ -100,12 +101,12 @@
       return words(c) ? 'y' : '';
     },
     press: () => {
-      const b = Array.from(document.querySelectorAll('button[aria-label]')).find(x => /^(send|gönder)/i.test(x.getAttribute('aria-label')) && !x.disabled);
+      const b = Array.from(document.querySelectorAll('button[aria-label]')).find(x => /send( message)?$|^send message|gönder$/i.test(x.getAttribute('aria-label')) && !/feedback|geri bildirim/i.test(x.getAttribute('aria-label')) && !x.disabled);
       if (b) { b.click(); return 'y'; }
       const c = box(); if (c) c.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
       return '';
     },
-    left: () => { const c = box(); return c && !words(c) ? 'y' : ''; }
+    left: () => { const c = box(); return !c ? 'gone' : words(c) ? '' : 'y'; }
   };
   // a file is handed to the app in pieces
   const file = async (id, path, headers, body) => {
