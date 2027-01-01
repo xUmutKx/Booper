@@ -589,13 +589,11 @@ internal fun RingsKeeper() {
         }
     }
     val hidden = hiddenStories().map { it.lowercase() }.toSet()
-    val songs = singing()
     val seenCount = seenItems.size
-    LaunchedEffect(msgs, ig, tt, seenCount, hidden, songs) { 
+    LaunchedEffect(msgs, ig, tt, seenCount, hidden) { 
         val day = System.currentTimeMillis() - 24 * 3600_000L
         val now = HashMap<String, Boolean>()
         (storyGroups() + ig + tt).filter { it.items.isNotEmpty() && (it.last == 0L || it.last > day) }.forEach { g -> val k = g.who.lowercase(); now[k] = now[k] == true || !g.seen }
-        songs.forEach { now[it] = true }
         rings.value = now - hidden
     }
 }
@@ -606,6 +604,21 @@ internal fun ringed(c: app.booper.data.Chat): Boolean? {
     fun of(k: String, title: String) = listOfNotNull(handles.value[k]?.let { on[it] }, on[title.lowercase()])
     val all = of(c.key, c.title) + if (Store.meta(c.key).link.isBlank()) emptyList() else Store.linked(c.key).flatMap { k -> Store.chat(k)?.let { of(k, it.title) }.orEmpty() }
     return if (all.isEmpty()) null else true in all
+}
+/** The running stories of this chat's person, over everything else. */
+@Composable
+internal fun TaleOf(c: app.booper.data.Chat, done: () -> Unit) {
+    val now = storiesWith((listOf(c.key) + Store.linked(c.key)).distinct())
+    val l = remember { now }
+    if (l.isEmpty()) LaunchedEffect(Unit) { done(); Nav.openChat(c.key) } else StoryViewer(l, 0, done)
+}
+/** The song in the note of the person this chat is with, also when it is a merged chat. */
+internal fun songOf(c: app.booper.data.Chat): IgNoteRow? {
+    if (c.group) return null
+    val all = singing(); if (all.isEmpty()) return null
+    val hidden = hiddenStories().map { it.lowercase() }.toSet()
+    return (listOf(c.key) + if (Store.meta(c.key).link.isBlank()) emptyList() else Store.linked(c.key)).firstNotNullOfOrNull { k ->
+        handles.value[k]?.takeIf { it !in hidden }?.let { all[it] } ?: Store.chat(k)?.takeIf { Store.account(it.accountId)?.network == app.booper.data.Network.INSTAGRAM }?.title?.lowercase()?.takeIf { it !in hidden }?.let { all[it] } }
 }
 internal fun Modifier.storyEdge(new: Boolean) = border(2.dp, if (new) Brush.sweepGradient(listOf(Color(0xFFFEDA75), Color(0xFFFA7E1E), Color(0xFFD62976), Color(0xFF962FBF), Color(0xFFFEDA75))) else Brush.linearGradient(listOf(Color.Gray, Color.Gray)), CircleShape)
 

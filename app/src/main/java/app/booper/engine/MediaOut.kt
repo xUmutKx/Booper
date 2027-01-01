@@ -18,8 +18,8 @@ import java.io.File
  * again until it has left or was cancelled.
  */
 object MediaOut {
-    class Item(val pid: String, val key: String, val mime: String, val name: String, val caption: String, val after: String,
-        val wave: String, val once: Boolean, val reply: String, val file: String, val at: Long = System.currentTimeMillis()) {
+    class Item(val pid: String, val key: String, @Volatile var mime: String, @Volatile var name: String, val caption: String, val after: String,
+        val wave: String, val once: Boolean, val reply: String, @Volatile var file: String, val at: Long = System.currentTimeMillis()) {
         @Volatile var tries = 0
         @Volatile var next = 0L
         @Volatile var busy = false
@@ -44,6 +44,8 @@ object MediaOut {
 
     /** [i] is being sent for the first time by the caller. */
     fun add(i: Item) { load(); i.busy = true; items += i; save() }
+    /** The file of one was made into another one. */
+    fun changed() = save()
     fun gone(pid: String) { load(); if (items.removeAll { it.pid == pid }) save() }
     /** The connection was not there: again later, for two days. False when it is given up. */
     fun later(i: Item): Boolean {
@@ -65,10 +67,9 @@ object MediaOut {
             i.busy = true
             io.launch { one.withLock {
                 if (items.none { it === i }) return@withLock
-                val data = runCatching { File(Engine.mediaDir(), i.file).readBytes() }.getOrNull()
-                if (data == null || Store.account(i.key.substringBefore('|')) == null) {
+                if (!File(Engine.mediaDir(), i.file).exists() || Store.account(i.key.substringBefore('|')) == null) {
                     gone(i.pid); Store.editMessage(i.key, i.pid) { it.copy(text = "⚠ " + app.booper.ui.L("Not sent")) }
-                } else Native.upload(i, data)
+                } else Native.upload(i)
             } }
         }
         if (items.isNotEmpty()) main.postDelayed(round, 5_000)

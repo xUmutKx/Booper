@@ -105,20 +105,49 @@ object Store {
     fun addAccount(net: Network): Account {
         val n = accounts.value.count { it.network == net }
         val a = Account(UUID.randomUUID().toString().take(8), net, if (n == 0) net.title else "${net.title} ${n + 1}")
-        accounts.value = accounts.value + a; save(); return a
+        accounts.value = accounts.value + a; Extra.put("acc_at_${a.id}", System.currentTimeMillis()); save(); return a
     }
     fun updateAccount(a: Account) { accounts.value = accounts.value.map { if (it.id == a.id) a else it }; save() }
     fun removeAccount(id: String) {
+        account(id)?.let { a -> Extra.keep("gone_accounts", (Extra.list("gone_accounts") + "$id|${a.network.id}|${System.currentTimeMillis()}").takeLast(40)) }
         accounts.value = accounts.value.filterNot { it.id == id }
         chats.value = chats.value - id
         messages.value = messages.value.filterKeys { !it.startsWith("$id|") }
         save(); app.booper.engine.Past.drop("$id|")
     }
+    /** Nothing was chosen for this chat by hand. */
+    private fun plain(m: ChatMeta) = m.copy(link = "", noMerge = false, lastSeenMsg = "", markedUnread = false) == ChatMeta()
+    /** An account that was taken out and added again has a new number of its own here: pinned, archived, Low Priority and all
+     *  else that was chosen for its chats goes over to them. */
+    @Synchronized fun adopt(acc: String) {
+        val a = account(acc) ?: return
+        val live = accounts.value.map { it.id }.toSet()
+        val left = meta.value.filterKeys { '|' in it && it.substringBefore('|') !in live }
+        if (left.isEmpty()) return
+        val gone = Extra.list("gone_accounts").map { it.split('|') }.filter { it.size == 3 }.associate { it[0] to (it[1] to (it[2].toLongOrNull() ?: 0L)) }
+        val from = Extra.long("acc_at_$acc"); val only = accounts.value.count { it.network == a.network } == 1
+        val wa = listOf("@s.whatsapp.net", "@g.us", "@lid", "@newsletter")
+        val mine = left.entries.filter { (k, m) -> !plain(m) && (gone[k.substringBefore('|')]?.let { it.first == a.network.id && from >= it.second }
+            ?: (only && a.network == Network.WHATSAPP && wa.any { k.endsWith(it) })) }
+        if (mine.isEmpty()) return
+        val alias = aliasPrefs()
+        // the hidden id of a person may have become their number
+        val by = HashMap<String, MutableList<Map.Entry<String, ChatMeta>>>()
+        mine.forEach { e -> setOf(e.key.substringAfter('|'), alias.getString(e.key, null)?.substringAfter('|') ?: "").filter { it.isNotEmpty() }.forEach { by.getOrPut(it) { ArrayList() } += e } }
+        var now = meta.value
+        chats.value[acc].orEmpty().forEach { c ->
+            val l = by[c.id] ?: return@forEach; val own = now[c.key] ?: ChatMeta()
+            if (!plain(own)) return@forEach
+            val best = l.maxWith(compareBy<Map.Entry<String, ChatMeta>> { gone[it.key.substringBefore('|')]?.second ?: 0L }.thenBy { it.value.pinned || it.value.archived || it.value.lowPriority })
+            now = now - l.map { it.key }.toSet() + (c.key to best.value.copy(link = own.link.ifBlank { best.value.link }, lastSeenMsg = own.lastSeenMsg, markedUnread = own.markedUnread))
+        }
+        if (now != meta.value) { meta.value = now; save() }
+    }
     fun account(id: String) = accounts.value.firstOrNull { it.id == id }
 
     // ---------- chats/messages (from engine)
     /** A chat list as a web page shows it: its unread numbers are the page's own. */
-    fun setChats(accountId: String, list: List<Chat>) { val l = list.map { it.copy(unread = unreadOf(it.key, it.unread, 0L)) }; change { it + (accountId to l) } }
+    fun setChats(accountId: String, list: List<Chat>) { val l = list.map { it.copy(unread = unreadOf(it.key, it.unread, 0L)) }; change { it + (accountId to l) }; adopt(accountId) }
     /** Changes the list in place; the unread numbers in it are ours already. */
     fun editChats(accountId: String, f: (List<Chat>) -> List<Chat>) { change { it + (accountId to f(it[accountId].orEmpty())) } }
     /** Nothing is written, and nobody is told, where all is as it was. */
@@ -227,6 +256,9 @@ object Store {
             val changed = (where == Network.INSTAGRAM || where == Network.TELEGRAM || where == Network.DISCORD || where == Network.SIGNAL) && rewritten(o, n.text)
             // sent again or fetched again: it was written when it was first seen, never later
             (if (o.ts in 1 until n.ts) n.copy(ts = o.ts, time = o.time, date = o.date) else n).copy(deleted = o.deleted && where != Network.INSTAGRAM, edits = if (changed) o.edits + o.text else o.edits, seen = n.seen || o.seen, delivered = n.delivered || o.delivered, heard = maxOf(n.heard, o.heard), fwd = maxOf(n.fwd, o.fwd), fwdFrom = n.fwdFrom.ifEmpty { o.fwdFrom })
+                .let { x -> // WhatsApp and Signal tell reactions one by one, not with the message
+                    val r = if (where == Network.WHATSAPP || where == Network.SIGNAL) x.reactions.ifBlank { o.reactions } else x.reactions
+                    x.copy(reactions = r, reactors = x.reactors.ifEmpty { if (r == o.reactions) o.reactors else emptyList() }) }
         } ?: n }
         val merged = Timeline.withoutLocalTwins((old.filterNot { it.id in ids } + fresh).sortedBy { it.ts }).takeLast(3000)
         messages.value = messages.value + (key to merged); save()
@@ -420,6 +452,11 @@ object Store {
     /** WhatsApp told us a LID chat id and a phone-number chat id are the same person; remembered and applied on every save. */
     private fun aliasPrefs() = app.booper.engine.Engine.appContext().getSharedPreferences("lidAlias", 0)
     fun addAlias(lidKey: String, pnKey: String) {
+        if (aliasPrefs().getString(lidKey, null) != pnKey) {
+            // the first time the two are known as one: what was chosen for the one holds for the other
+            val a = meta(lidKey); val b = meta(pnKey)
+            if (!plain(a) && plain(b)) meta.value = meta.value + (pnKey to a.copy(link = b.link.ifBlank { a.link }))
+        }
         aliasPrefs().edit().putString(lidKey, pnKey).apply()
         app.booper.engine.Contacts.learn(lidKey, pnKey)
         save()
@@ -560,7 +597,8 @@ object Store {
 
     fun msgJson(m: Message) = JSONObject().put("id", m.id).put("out", m.out).put("text", m.text).put("time", m.time)
         .put("sender", m.sender).put("react", m.reactions).put("quote", m.quoted).put("date", m.date).put("ts", m.ts).put("seen", m.seen).put("dl", m.delivered).put("vo", m.viewOnce)
-        .apply { if (m.deleted) put("del", true); if (m.edits.isNotEmpty()) put("ed", JSONArray(m.edits)); if (m.replyId.isNotEmpty()) put("rid", m.replyId); if (m.mention) put("me", true); if (m.fwd > 0) put("fw", m.fwd); if (m.fwdFrom.isNotEmpty()) put("ff", m.fwdFrom); if (m.heard > 0) put("hd", m.heard) }
+        .apply { if (m.deleted) put("del", true); if (m.edits.isNotEmpty()) put("ed", JSONArray(m.edits)); if (m.replyId.isNotEmpty()) put("rid", m.replyId); if (m.mention) put("me", true); if (m.fwd > 0) put("fw", m.fwd); if (m.fwdFrom.isNotEmpty()) put("ff", m.fwdFrom); if (m.heard > 0) put("hd", m.heard)
+            if (m.reactors.isNotEmpty()) put("rw", JSONArray(m.reactors.map { JSONObject().put("e", it.emoji).put("w", it.who).put("m", it.mine) })) }
         .put("media", JSONArray(m.media.map { JSONObject().put("type", it.type).put("src", it.src).put("local", it.local ?: "").put("w", it.w).put("h", it.h).put("dur", it.dur) }))
     fun msgsFrom(a: JSONArray): List<Message> = (0 until a.length()).map { i ->
         val o = a.getJSONObject(i)
@@ -570,7 +608,8 @@ object Store {
             if (med == null) emptyList() else (0 until med.length()).map { j ->
                 val m = med.getJSONObject(j); Media(m.optString("type", "image"), m.optString("src"), m.optString("local").ifBlank { null }, m.optInt("w"), m.optInt("h"), m.optString("dur"))
             },
-            o.optString("react"), o.optString("quote"), o.optString("date"), o.optLong("ts"), o.optBoolean("seen"), o.optBoolean("dl"), o.optBoolean("vo"), o.optBoolean("del"), o.optJSONArray("ed").strings(), o.optString("rid"), o.optBoolean("me"), o.optInt("fw"), o.optString("ff"), o.optLong("hd")
+            o.optString("react"), o.optString("quote"), o.optString("date"), o.optLong("ts"), o.optBoolean("seen"), o.optBoolean("dl"), o.optBoolean("vo"), o.optBoolean("del"), o.optJSONArray("ed").strings(), o.optString("rid"), o.optBoolean("me"), o.optInt("fw"), o.optString("ff"), o.optLong("hd"),
+            o.optJSONArray("rw")?.let { l -> (0 until l.length()).map { k -> l.getJSONObject(k).let { Reactor(it.optString("e"), it.optString("w"), it.optBoolean("m")) } } }.orEmpty()
         )
     }
 }

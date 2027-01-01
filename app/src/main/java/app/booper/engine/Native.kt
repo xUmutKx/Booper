@@ -462,7 +462,7 @@ object Native : Listener {
     private fun olderCame(key: String, state: Int) = io.launch(Dispatchers.Main) { if (state == 0) older.remove(key) else older[key] = state }
     fun react(key: String, msg: String, emoji: String) = io.launch {
         runCatching { Mobile.react(key.substringBefore('|'), net(key), chatId(key), msg, emoji) }
-        Store.editMessage(key, msg) { it.copy(reactions = emoji) }
+        Store.editMessage(key, msg) { it.reacted(emoji, "", true) }
     }
     /** A clear preview of a picture that still waits for its tap. Only worth it on Wi-Fi. */
     fun sharpen(key: String, src: String) = io.launch {
@@ -707,7 +707,7 @@ object Native : Listener {
         val ext = name.substringAfterLast('.', "bin").lowercase().take(5)
         val type = when { mime.startsWith("doc:") -> "file"; mime.startsWith("image/") -> "image"; mime.startsWith("video/") -> "file"; mime.startsWith("audio/") -> "audio"; else -> "file" }
         runCatching { File(Engine.mediaDir(), "$pid.$ext").writeBytes(data) }
-        val sz = if (data.size > 1 shl 20) "%.1f MB".format(data.size / 1048576f) else "${data.size / 1024} KB"
+        val sz = sizeText(data.size.toLong())
         val live = type == "image" && !vo && net(key) == "whatsapp" && Upright.clipAt(data) != null
         val size = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
         if (type == "image") runCatching { android.graphics.BitmapFactory.decodeByteArray(data, 0, data.size, size) }
@@ -715,14 +715,43 @@ object Native : Listener {
             media = listOf(app.booper.data.Media(type, "bm:$pid.$ext", w = size.outWidth.coerceAtLeast(0), h = size.outHeight.coerceAtLeast(0), dur = if (live) "live" else "$name|$sz")), ts = System.currentTimeMillis(), replyId = replyTo)))
         val item = MediaOut.Item(pid, key, mime, name, caption, after, wave, vo, replyTo, "$pid.$ext")
         MediaOut.add(item)
-        upload(item, data)
+        upload(item)
     }
+    /** Videos, documents and the like: copied from [open] onto the phone and sent from there, never as a whole in memory. */
+    fun sendStream(key: String, mime: String, name: String, caption0: String, once: Boolean = false, replyTo: String = "", open: () -> java.io.InputStream?) = io.launch {
+        val cap = if (net(key) == "telegram") 1024 else Store.account(key.substringBefore('|'))?.network?.textLimit ?: 20000
+        val after = if (caption0.length > cap) caption0 else ""
+        val caption = if (after.isEmpty()) caption0 else ""
+        AutoArchive.onOutgoing(key)
+        val vo = once && (net(key) == "whatsapp" || net(key) == "telegram") && (mime.startsWith("video/") || mime.startsWith("audio/"))
+        val pid = "pending_" + pids.updateAndGet { maxOf(it + 1, System.currentTimeMillis()) }
+        val f = File(Engine.mediaDir(), pid + "." + name.substringAfterLast('.', "bin").lowercase().filter { it.isLetterOrDigit() }.take(5).ifEmpty { "bin" })
+        val there = runCatching { open()!!.use { i -> f.outputStream().use { i.copyTo(it, 1 shl 16) } }
+            if (Store.hidePlace && (mime.contains("image/") || mime.contains("video/"))) PlaceFree.clean(f) }
+        fun show(text: String) = Store.mergeMessages(key, listOf(Message(pid, true, text, viewOnce = vo, media = listOf(Media(if (mime.startsWith("audio/")) "audio" else "file", "bm:${f.name}", w = 0, h = 0, dur = name + "|" + sizeText(f.length()))), ts = System.currentTimeMillis(), replyId = replyTo)))
+        if (there.isFailure) { f.delete(); show("⚠ " + L("Not sent") + ": " + there.exceptionOrNull()?.message.orEmpty()); return@launch }
+        show(caption)
+        val item = MediaOut.Item(pid, key, mime, name, caption, after, "", vo, replyTo, f.name)
+        MediaOut.add(item)
+        upload(item)
+    }
+    private fun sizeText(n: Long) = if (n > 1 shl 20) "%.1f MB".format(n / 1048576f) else "${n / 1024} KB"
     /** Sends [i]; what only the connection stopped is tried again later. */
-    suspend fun upload(i: MediaOut.Item, data: ByteArray) {
+    suspend fun upload(i: MediaOut.Item) {
         val key = i.key; val pid = i.pid
         if (i.reply.isNotBlank()) messageOf(key, i.reply).let { m -> runCatching { Mobile.replyWith(pid, i.reply, m?.let { quoted(it) }.orEmpty(), m?.sender.orEmpty(), m?.out == true) } }
         sending.incrementAndGet()
-        runCatching { try { Mobile.sendMediaC(pid, key.substringBefore('|'), net(key), chatId(key), i.mime, i.name, data, i.wave.ifBlank { i.caption }, i.once) } finally { sending.decrementAndGet() } }
+        runCatching { try {
+            // an AVI plays almost nowhere: it leaves as an MP4, or as it is when this phone can not read what is in it
+            if (Avi.isOne(i.name, i.mime)) Avi.toMp4(File(Engine.mediaDir(), i.file)) { pid in cancelled }?.let { mp4 ->
+                val to = File(Engine.mediaDir(), "$pid.mp4"); mp4.renameTo(to); File(Engine.mediaDir(), i.file).delete()
+                i.file = to.name; i.name = i.name.substringBeforeLast('.') + ".mp4"; i.mime = (if (i.mime.startsWith("doc:")) "doc:" else "") + "video/mp4"
+                MediaOut.changed()
+                Store.editMessage(key, pid) { m -> m.copy(media = m.media.map { it.copy(src = "bm:" + to.name, dur = i.name + "|" + sizeText(to.length())) }) }
+            }
+            if (pid in cancelled) error("cancelled")
+            Mobile.sendFileC(pid, key.substringBefore('|'), net(key), chatId(key), i.mime, i.name, File(Engine.mediaDir(), i.file).path, i.wave.ifBlank { i.caption }, i.once)
+        } finally { sending.decrementAndGet() } }
             .onSuccess { MediaOut.gone(pid); Store.removeMessage(key, pid); if (i.after.isNotEmpty()) sendParts(key, i.after, "") }
             .onFailure {
                 if (pid in cancelled) { cancelled.remove(pid); MediaOut.gone(pid); Store.removeMessage(key, pid); return@onFailure }
@@ -801,6 +830,10 @@ object Native : Listener {
         return Message(o.getString("id"), o.optBoolean("out"), o.optString("text").let { if (o.optString("id").startsWith("call_") || it in dcNotes) L(it) else Contacts.tags(it) }, o.optString("time"), Contacts.name(o.optString("sender")),
             (0 until med.length()).map { i -> med.getJSONObject(i).let { Media(it.optString("type"), it.optString("src"), null, it.optInt("w"), it.optInt("h"), it.optString("dur")) } },
             o.optString("react"), Contacts.tags(o.optString("quote")), o.optString("date"), o.optLong("ts"), viewOnce = o.optBoolean("vo"), replyId = o.optString("qid"), mention = o.optBoolean("me"), fwd = o.optInt("fwd"), fwdFrom = o.optString("from"), seen = o.optBoolean("seen"), delivered = o.optBoolean("dl"))
+            .let { m -> val l = o.optJSONArray("reacts"); if (l == null) m else (0 until l.length()).map { l.getJSONObject(it) }.fold(m.copy(reactions = "")) { x, r ->
+                // several whose name is not known are several all the same
+                if (!r.optBoolean("m") && r.optString("w").isEmpty()) x.copy(reactions = x.reactions.let { s -> if (r.optString("e") in s) s else s + r.optString("e") }, reactors = x.reactors + app.booper.data.Reactor(r.optString("e"), "", false))
+                else x.reacted(r.optString("e"), Contacts.name(r.optString("w")), r.optBoolean("m")) } }
             .also { m -> if (o.optLong("dlAt") > 0) receipt(m.id, false, o.optLong("dlAt")); if (o.optLong("seenAt") > 0) receipt(m.id, true, o.optLong("seenAt")) }
             .also { m -> if (m.viewOnce) m.media.forEach { md -> voFiles.add(md.src.removePrefix("bm:").substringBefore('.')) } }
     }
@@ -879,13 +912,16 @@ object Native : Listener {
                             time = if (stale) p.time else c.time.ifBlank { p.time }, order = if (stale || c.order <= 0) p.order else c.order, readOnly = p.readOnly)
                     } + l.filter { it.id !in ids }
                 }
+                Store.adopt(acc)
                 resolveLids(acc)
                 nameOld(acc)
             }
             "chat" -> {
                 val c = chatOf(acc, o.getJSONObject("chat"))
                 val again = c.unread < 0 && repeated.remove("${c.key}|${c.order}")
+                val first = Store.chat(c.key) == null
                 Store.upsertChat(if (again) c.copy(unread = Store.chat(c.key)?.unread ?: 0) else c, Engine.looking(c.key), counted = again)
+                if (first) Store.adopt(acc)
             }
             // a WhatsApp channel that is followed: its unread number stays as counted here
             "channel" -> {
@@ -926,7 +962,8 @@ object Native : Listener {
                 if (again) { if (!m.out) repeated.add("$key|${m.ts}") }
                 else if (!m.out) {
                     arrived(key)
-                    AutoArchive.onIncoming(key)
+                    // after a reconnect old messages come as well: only one from after the archiving brings the chat back
+                    if (m.ts == 0L || m.ts > Store.meta(key).archivedAt) AutoArchive.onIncoming(key)
                     // it is being looked at right now
                     if (Engine.looking(key)) { val told = !Prefs.v.incognito; if (told) markRead(key); Store.markSeen(listOf(key), told) }
                     // "only when I am mentioned" also reaches through a mute that was set on the network
@@ -935,7 +972,7 @@ object Native : Listener {
                     else if (!o.optBoolean("muted")) Notifier.native(account, key, m)
                 }
                 // I wrote to them from another device (phone, WhatsApp Web…): the chat leaves the archive here too
-                else { if (m.ts > 0) Store.readElsewhere(key, m.ts); if (m.ts == 0L || System.currentTimeMillis() - m.ts < 10 * 60_000L) AutoArchive.onOutgoing(key) }
+                else { if (m.ts > 0) Store.readElsewhere(key, m.ts); if (m.ts == 0L || System.currentTimeMillis() - m.ts < 10 * 60_000L && m.ts > Store.meta(key).archivedAt) AutoArchive.onOutgoing(key) }
             }
             // a poll with new votes, an edited text, a live location that moved
             "edited" -> Store.rewrite("$acc|${o.getString("chat")}", o.getString("id"), Contacts.tags(o.getString("text")))
@@ -1019,7 +1056,7 @@ object Native : Listener {
             }
             "reaction" -> {
                 val key = "$acc|${o.getString("chat")}"; val id = o.getString("id"); val emoji = o.optString("emoji")
-                Store.editMessage(key, id) { it.copy(reactions = emoji) }
+                Store.editMessage(key, id) { it.reacted(emoji, Contacts.name(o.optString("who")), o.optBoolean("mine")) }
                 // the inbox row tells about the reaction until something newer is written
                 val m = Store.messages.value[key]?.firstOrNull { it.id == id }
                 val what = m?.text?.takeIf { it.isNotBlank() && !it.startsWith("vo:") }?.let { shortText(it) }?.replace('\n', ' ')?.take(80)

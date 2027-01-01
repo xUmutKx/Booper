@@ -47,6 +47,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.verticalScroll
@@ -80,6 +81,8 @@ import androidx.compose.material.icons.outlined.AccessTime
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AddBox
 import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.SelectAll
+import androidx.compose.material.icons.outlined.Unarchive
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.Bedtime
 import androidx.compose.material.icons.outlined.Close
@@ -202,6 +205,8 @@ object Ui {
     var searching by mutableStateOf(false)
     var sheetFor by mutableStateOf<String?>(null)
     val selected = androidx.compose.runtime.mutableStateListOf<String>()
+    /** What the list shows at the moment, for "select all". */
+    var listed: List<String> = emptyList()
     fun toggle(k: String) { if (k in selected) selected.remove(k) else selected.add(k) }
     var labelDialog by mutableStateOf(false)
     var newChat by mutableStateOf(false)
@@ -374,6 +379,7 @@ fun InboxScreen() {
     }
     val pinned = if (s.showFavorites && Ui.space == "inbox" && !Ui.searching) list.filter { meta[it.key]?.pinned == true }.sortedBy { meta[it.key]?.pinOrder ?: 0L } else emptyList()
     val rest = list - pinned.toSet()
+    androidx.compose.runtime.SideEffect { Ui.listed = (pinned + rest).map { it.key } }
 
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
@@ -680,7 +686,10 @@ private fun Favorite(c: Chat, m: ChatMeta, s: Settings, index: Int, rows: Int, o
         horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.paneSource(Screen.Chat(c.key), c.name(), { Nav.openChat(c.key) }, { Ui.sheetFor = c.key }) { if (c.group && c.avatarSrc() == null) GroupDefault(44.dp) else Avatar(c.avatarSrc(), c.name(), 44.dp, acc?.network, m.locked, accId = c.accountId) }) {
             if (c.group && c.avatarSrc() == null) GroupDefault(80.dp) else Avatar(c.avatarSrc(), c.name(), 80.dp, null, m.locked)
-            if (s.inboxRings) ringed(c)?.let { Box(Modifier.size(80.dp).storyEdge(it)) }
+            var tale by remember(c.key) { mutableStateOf(false) }
+            if (tale) TaleOf(c) { tale = false }
+            if (s.inboxRings) ringed(c)?.let { Box(Modifier.size(80.dp).storyEdge(it).then(if (m.locked) Modifier else Modifier.clip(CircleShape).clickable { tale = true })) }
+            if (s.inboxRings && !m.locked) SongMark(c, Modifier.align(Alignment.TopStart))
             if (c.unread > 0 || m.markedUnread) Box(Modifier.align(Alignment.TopEnd).size(22.dp).clip(CircleShape).background(MaterialTheme.colorScheme.background).padding(3.dp).clip(CircleShape).background(if (m.muted) Color.Black else MaterialTheme.colorScheme.onSurface).then(if (m.muted) Modifier.border(1.dp, Color.Gray, CircleShape) else Modifier))
             if (acc != null && s.netBadges) NetBadge(acc.network, Modifier.align(Alignment.BottomEnd), 24.dp, acc.id)
             val p = (Math.abs(pull) / farPx).coerceIn(0f, 1f)
@@ -793,6 +802,9 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
         val spot = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
         val screen = androidx.compose.ui.platform.LocalView.current
         var big by remember(c.key) { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+        // a face with a ring opens the story, as in the chat itself
+        var tale by remember(c.key) { mutableStateOf(false) }
+        if (tale) TaleOf(c) { tale = false }
         fun place() = spot[0]?.takeIf { it.isAttached }?.let { l -> androidx.compose.ui.geometry.Rect(l.positionInWindow(), androidx.compose.ui.geometry.Size(l.size.width.toFloat(), l.size.height.toFloat())) }
         fun about() {
             val at = place()
@@ -801,6 +813,7 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
         }
         fun tapFace() {
             if (Ui.selected.isNotEmpty()) { Ui.toggle(c.key); return }
+            if (s.inboxRings && !m.locked && ringed(c) != null) { tale = true; return }
             val at = if (gsrc == null || m.locked || m.obscure || s.obscureAll) null else place()
             if (at != null) big = at else Nav.openChat(c.key)
         }
@@ -810,8 +823,11 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
             .combinedClickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null, onClick = { tapFace() }, onLongClick = { if (s.haptics) hap.performHapticFeedback(HapticFeedbackType.LongPress); holdFace() })
             .paneSource(Screen.Chat(c.key), app.booper.engine.Contacts.name(c.name()), { tapFace() }, { holdFace() }) { if (c.group && gsrc == null) GroupHead(c.key, 44.dp) else Avatar(gsrc, c.name(), 44.dp, acc?.network, m.locked, true, c.accountId) }) {
             if (c.group && gsrc == null) GroupHead(c.key, av)
-            else Avatar(gsrc, c.name(), av, acc?.network, m.locked, s.netBadges, c.accountId)
+            else Avatar(gsrc, c.name(), av, null, m.locked)
             if (s.inboxRings) ringed(c)?.let { Box(Modifier.matchParentSize().storyEdge(it)) }
+            // above the ring, so that the network stays readable
+            if (acc != null && s.netBadges && !(c.group && gsrc == null)) NetBadge(acc.network, Modifier.align(Alignment.BottomEnd).offset(x = 2.dp, y = 2.dp), (av * 0.414f).coerceAtLeast(18.dp), c.accountId)
+            if (s.inboxRings && !m.locked) SongMark(c, Modifier.align(Alignment.TopStart).offset(x = (-4).dp, y = (-4).dp))
             if (!c.group) OnlineDot(listOf(c.key), 14.dp, Modifier.align(Alignment.TopEnd))
             if (c.key in Ui.selected) Icon(Icons.Outlined.CheckCircle, null, Modifier.align(Alignment.BottomStart).size(22.dp).clip(CircleShape).background(Color.Black), tint = Color.White)
         }
@@ -897,6 +913,14 @@ private fun SelectBar() {
     Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 8.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton({ Ui.selected.clear() }) { Icon(Icons.Outlined.Close, null, Modifier.size(28.dp)) }
         Text("${Ui.selected.size}", fontSize = 20.sp, modifier = Modifier.weight(1f).padding(start = 8.dp))
+        val whole = Ui.listed.isNotEmpty() && Ui.listed.all { it in Ui.selected }
+        IconButton({ val l = Ui.listed; Ui.selected.clear(); if (!whole) Ui.selected.addAll(l) }) { Icon(Icons.Outlined.SelectAll, L("Select all"), Modifier.size(28.dp), tint = if (whole) MaterialTheme.colorScheme.primary else androidx.compose.material3.LocalContentColor.current) }
+        // in the archive the same button brings them back
+        val back = Ui.selected.all { Store.meta(it).archived }
+        IconButton({
+            Ui.selected.toList().forEach { k -> Store.editMeta(k) { it.copy(archived = !back) } }
+            Ui.selected.clear()
+        }) { Icon(if (back) Icons.Outlined.Unarchive else Icons.Outlined.Archive, L(if (back) "Unarchive" else "Archive"), Modifier.size(28.dp)) }
         IconButton({
             Ui.selected.toList().forEach { k -> Store.linked(k).forEach { x -> Store.editMeta(x) { it.copy(lowPriority = true, archived = false) } } }
             Ui.selected.clear()

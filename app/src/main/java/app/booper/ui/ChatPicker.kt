@@ -108,7 +108,7 @@ fun ChatPicker(title: String, action: String, start: Set<String> = emptySet(), w
 /** Sends a message on to any number of chats, whatever network they are on. It goes on when the screen is left. */
 object ForwardTo {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private class Part(val name: String, val mime: String, val bytes: ByteArray, val sticker: Boolean)
+    private class Part(val name: String, val mime: String, val file: java.io.File, val sticker: Boolean)
 
     fun run(from: String, msg: Message, to: Collection<String>) = scope.launch {
         val ctx = Engine.appContext()
@@ -136,7 +136,7 @@ object ForwardTo {
                 if (f.length() > 90L * 1024 * 1024) return@mapNotNull null
                 val name = when (md.type) { "file" -> md.dur.substringBefore('|').ifBlank { "file" }; "video" -> "video.mp4"; "audio" -> "voice.ogg"; "sticker" -> "sticker.webp"; else -> "photo.jpg" }
                 val mime = when (md.type) { "file" -> mimeOf(name); "video" -> "video/mp4"; "audio" -> "audio/ogg; codecs=opus"; "sticker" -> "image/webp"; else -> "image/jpeg" }
-                withContext(Dispatchers.IO) { runCatching { f.readBytes() }.getOrNull() }?.let { Part(name, mime, it, md.type == "sticker") }
+                Part(name, mime, f, md.type == "sticker")
             }
             val shown = left.filter { k -> Store.messages.value[k].orEmpty().any { it.id == pid } }.toSet()
             left.forEach { Store.removeMessage(it, pid) }
@@ -146,8 +146,10 @@ object ForwardTo {
                 if (acc?.network?.kind != app.booper.data.Kind.NATIVE) { not += Store.chat(k)?.name() ?: acc?.name.orEmpty(); continue }
                 if (k !in shown) continue
                 parts.forEachIndexed { i, p ->
-                    if (p.sticker && (acc.network == Network.WHATSAPP || acc.network == Network.TELEGRAM)) Native.sendSticker(k, p.bytes)
-                    else Engine.sendFile(k, p.name, p.mime, p.bytes, if (i == 0) msg.text else "")
+                    if (!p.mime.contains("image/") && !p.mime.startsWith("audio/")) { Native.sendStream(k, p.mime, p.name, if (i == 0) msg.text else "") { p.file.inputStream() }; delay(150); return@forEachIndexed }
+                    val bytes = withContext(Dispatchers.IO) { runCatching { p.file.readBytes() }.getOrNull() } ?: return@forEachIndexed
+                    if (p.sticker && (acc.network == Network.WHATSAPP || acc.network == Network.TELEGRAM)) Native.sendSticker(k, bytes)
+                    else Engine.sendFile(k, p.name, p.mime, bytes, if (i == 0) msg.text else "")
                     delay(150)
                 }
                 sent++

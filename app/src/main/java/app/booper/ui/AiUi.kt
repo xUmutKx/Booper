@@ -548,7 +548,7 @@ fun AiTalkScreen(accId: String, id: String, title: String, path: String = "", te
                 }, contentAlignment = Alignment.Center) { Icon(Icons.Outlined.ArrowUpward, L("Send"), tint = if (can) Color.Black else Dim) }
             }
         }
-        if (plus) AttachPanel(files, taken, aside, scope, { u -> listOfNotNull(readFile(ctx, u)) }, { pick.launch("*/*") }, { plus = false; aside.back() }) { sheet = "plus" }
+        AsideRoom(aside, plus, true) { AttachPanel(files, taken, aside, scope, { u -> listOfNotNull(readFile(ctx, u)) }, { pick.launch("*/*") }, { plus = false; aside.back() }) { sheet = "plus" } }
     }
     }
     if (later) AiScheduleSheet(AiTarget(accId, false, "", t.id, "", t.title), text, files.toList(), { text = ""; files.clear() }) { later = false }

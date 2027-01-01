@@ -200,6 +200,8 @@ private object ShareSend {
                     if (size > Split.limit(key)) {
                         if (net?.kind != Kind.NATIVE) error("too large")
                         Split.send(ctx, key, u, name, size).join()
+                    } else if (net?.kind == Kind.NATIVE && !mime.startsWith("image/")) {
+                        app.booper.engine.Native.sendStream(key, mime, name, if (i == 0) note else "") { ctx.contentResolver.openInputStream(u) }
                     } else {
                         val bytes = withContext(Dispatchers.IO) { ctx.contentResolver.openInputStream(u)!!.use { it.readBytes() } }
                         Engine.sendFile(key, name, mime, bytes, if (i == 0) note else "")

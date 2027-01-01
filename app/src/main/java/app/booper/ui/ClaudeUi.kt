@@ -1057,16 +1057,18 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
         // Duet's tasks that are being worked on now, and the browser Claude has open
         val hall = if (kind == "duet") remember(t.id) { Duet.of(app, t.id.substringBefore('#'), t.org) } else null
         val busy = hall?.tasks.orEmpty().filter { it.status == "working" || it.workers.any { w -> w.working } }
-        if (hall != null && '#' !in t.id && WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) == 0) busy.take(3).forEach { x -> DuetTaskCard(x, Modifier.padding(horizontal = 14.dp, vertical = 4.dp).clip(RoundedCornerShape(18.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(18.dp))) { Nav.push(Screen.ClaudeTalk(app.accId, "duet", hall.id + "#" + x.id, t.org)) } }
-        if ((kind == "code" || kind == "duet") && t.id.isNotEmpty()) LiveBrowsers(app, t.org, if (kind == "code") listOf(t.id) else (t.workers + busy.flatMap { it.workers }).map { it.id }.distinct(), t.working || busy.isNotEmpty())
+        // while the keyboard is open, or a lot waits in the box, the room belongs to what is being written
+        val typing = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
+        if (hall != null && '#' !in t.id && !typing && busy.isNotEmpty()) BusyTasks(busy) { x -> Nav.push(Screen.ClaudeTalk(app.accId, "duet", hall.id + "#" + x.id, t.org)) }
+        if (!typing && (kind == "code" || kind == "duet") && t.id.isNotEmpty()) LiveBrowsers(app, t.org, if (kind == "code") listOf(t.id) else (t.workers + busy.flatMap { it.workers }).map { it.id }.distinct(), t.working || busy.isNotEmpty())
         // what is running at this moment: agents and commands
-        if (kind == "code" && t.running.isNotEmpty()) RunningCard(t.running)
+        if (kind == "code" && !typing && t.running.isNotEmpty()) RunningCard(t.running)
         // the plan it works through
         val open = t.todos.count { it.state != "completed" }
-        if (kind == "code" && open > 0) { var all by remember { mutableStateOf(false) }
+        if (kind == "code" && !typing && open > 0) { var all by remember { mutableStateOf(false) }
             Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp).clip(RoundedCornerShape(18.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(18.dp)).clickable { all = !all }.animateContentSize().padding(horizontal = 14.dp, vertical = 10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Outlined.Checklist, null, Modifier.size(18.dp), tint = Dim); Spacer(Modifier.width(10.dp)); Text((t.todos.firstOrNull { it.state == "in_progress" } ?: t.todos.first { it.state != "completed" }).text, Modifier.weight(1f), color = Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis); Text("${t.todos.size - open}/${t.todos.size}", color = Dim, fontSize = 13.sp) }
-                if (all) t.todos.forEach { d -> Row(Modifier.padding(top = 7.dp)) { Icon(if (d.state == "completed") Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked, null, Modifier.size(17.dp), tint = if (d.state == "completed") Plus else if (d.state == "in_progress") Clay else Dim); Spacer(Modifier.width(10.dp)); Text(d.text, color = if (d.state == "completed") Dim else Color.White, fontSize = 14.sp) } }
+                if (all) Column(Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState())) { t.todos.forEach { d -> Row(Modifier.padding(top = 7.dp)) { Icon(if (d.state == "completed") Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked, null, Modifier.size(17.dp), tint = if (d.state == "completed") Plus else if (d.state == "in_progress") Clay else Dim); Spacer(Modifier.width(10.dp)); Text(d.text, color = if (d.state == "completed") Dim else Color.White, fontSize = 14.sp) } } }
             } }
         AiPickBar { l -> text = l.joinToString("") { quoted(it, "") } + text }
         // how full the conversation is, and what the last message cost
@@ -1104,15 +1106,21 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                     }
                 }
             })
-            if (files.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { files.toList().forEach { f -> FileThumb(f, 72, remove = { files.remove(f) }, all = files.toList()) } }
+            if (files.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { files.toList().forEach { f -> FileThumb(f, if (typing) 52 else 72, remove = { files.remove(f) }, all = files.toList()) } }
             if (app.hearing) Listening()
-            // a small text file can just as well be part of the message
-            files.firstOrNull { it.isText() && it.bytes.size <= 4000 }?.let { f -> if (!app.hearing) TextButton({ text = (text.trimEnd() + "\n\n" + String(f.bytes, Charsets.UTF_8).trim()).trim(); files.remove(f) }) { Text(L("Put the text into the message"), color = Color.White) } }
-            if (text.length > 4000 && kind != "duet" && !app.hearing) TextButton({ splitting = true }) { Text(L("Split into several .txt files…"), color = Color.White) }
             if (splitting) SplitDialog(text.trim(), Int.MAX_VALUE, { splitting = false }) { l -> l.forEachIndexed { i, p -> files.add(ClaudeFile("message-${i + 1}of${l.size}.txt", "text/plain", p.toByteArray())) }; text = "" }
-            if (text.length > 4000 && kind != "duet" && !app.hearing) TextButton({ files.add(ClaudeFile("message-${files.size + 1}.txt", "text/plain", text.toByteArray())); text = "" }) { Text(L("Send as a .txt file"), color = Color.White) }
+            // one line for all that can be done with a long text, so that the text itself stays in sight
+            val small = files.firstOrNull { it.isText() && it.bytes.size <= 4000 }; val long = text.length > 4000 && kind != "duet"
+            if (!app.hearing && (small != null || long)) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                // a small text file can just as well be part of the message
+                if (small != null) TextButton({ text = (text.trimEnd() + "\n\n" + String(small.bytes, Charsets.UTF_8).trim()).trim(); files.remove(small) }) { Text(L("Put the text into the message"), color = Color.White) }
+                if (long) TextButton({ files.add(ClaudeFile("message-${files.size + 1}.txt", "text/plain", text.toByteArray())); text = "" }) { Text(L("Send as a .txt file"), color = Color.White) }
+                if (long) TextButton({ splitting = true }) { Text(L("Split into several .txt files…"), color = Color.White) }
+            }
             val slash = if (kind == "duet") null else Slash(to, permissions(), { sheet = it }, { text = it })
             if (slash != null && !app.hearing) SlashList(text, slash.lines(text))
+            var tall by remember { mutableStateOf(false) }
+            if (text.isEmpty()) tall = false
             PasteTarget({ u, _ -> scope.launch(kotlinx.coroutines.Dispatchers.IO) { val f = readFiles(ctx, u); kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { files.addAll(f) } } }, Modifier.weight(1f, fill = false).fillMaxWidth()) {
                 val box = rememberScrollState()
                 // what is put into the box from outside (a command, a quote) leaves the cursor at its end
@@ -1128,8 +1136,13 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                     var end = 0
                     androidx.compose.runtime.snapshotFlow { box.maxValue }.collect { m -> if (m != Int.MAX_VALUE) { if (app.hearing || box.value >= end - 60) box.scrollTo(m); end = m } }
                 }
-                Box(Modifier.fillMaxWidth().heightIn(max = 190.dp).verticalScroll(box)) { BasicTextField(if (typed.text == text) typed else androidx.compose.ui.text.input.TextFieldValue(text, androidx.compose.ui.text.TextRange(text.length)), { typed = it; if (text != it.text) text = it.text }, visualTransformation = coming, modifier = Modifier.focusRequester(keys).fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 12.dp, vertical = 8.dp), textStyle = TextStyle(color = Color.White, fontSize = 16.5.sp, lineHeight = 22.sp), cursorBrush = SolidColor(Clay),
+                // the arrow makes the box as high as the screen allows, and small again
+                Box(Modifier.fillMaxWidth()) {
+                Box(Modifier.fillMaxWidth().heightIn(max = if (tall) 560.dp else 190.dp).verticalScroll(box)) { BasicTextField(if (typed.text == text) typed else androidx.compose.ui.text.input.TextFieldValue(text, androidx.compose.ui.text.TextRange(text.length)), { typed = it; if (text != it.text) text = it.text }, visualTransformation = coming, modifier = Modifier.focusRequester(keys).fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 12.dp, vertical = 8.dp), textStyle = TextStyle(color = Color.White, fontSize = 16.5.sp, lineHeight = 22.sp), cursorBrush = SolidColor(Clay),
                     decorationBox = { inner -> Box { if (text.isEmpty()) Text((if (kind == "code") (if (t.working) L("Add something while it works") else L("Tell Claude what to do")) else if (kind == "duet") L("Write to Duet") else L("Ask Claude")) + (if (mate != null) " · " + ClaudeJoin.name(to.app.accId) else ""), color = Dim, fontSize = 16.5.sp); inner() } }) }
+                if (tall || box.maxValue in 1 until Int.MAX_VALUE) Icon(if (tall) Icons.Outlined.ExpandMore else Icons.Outlined.ExpandLess, L(if (tall) "Smaller" else "Larger"),
+                    Modifier.align(Alignment.TopEnd).size(34.dp).clip(CircleShape).background(Color(0xFF161616)).clickable { tall = !tall }.padding(6.dp), tint = Color.White)
+                }
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Round(if (plus) Icons.Outlined.Close else Icons.Outlined.Add, L("Attach"), plus) {
@@ -1165,8 +1178,8 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                 }, contentAlignment = Alignment.Center) { Icon(Icons.Outlined.ArrowUpward, L("Send"), tint = if (can) Color.Black else Dim) }
             }
         }
-        if (plus) AttachPanel(files, taken, aside, scope, { u -> readFiles(ctx, u) }, { pick.launch("*/*") }, { plus = false; aside.back() })
-        else foot?.invoke()
+        AsideRoom(aside, plus, true) { AttachPanel(files, taken, aside, scope, { u -> readFiles(ctx, u) }, { pick.launch("*/*") }, { plus = false; aside.back() }) }
+        if (!plus && aside.hold == 0) foot?.invoke()
     }
     }
     if (later) AiScheduleSheet(AiTarget(to.app.accId, true, kind, to.id, to.org, to.title), text, files.toList(), { text = ""; files.clear() }) { later = false }
@@ -1294,16 +1307,18 @@ private fun StepView(s: ClaudeStep, live: Boolean) {
 
 @Composable
 private fun RunningCard(l: List<app.booper.engine.ClaudeRunning>) {
-    var all by rememberSaveable { mutableStateOf(true) }
+    // folded until it is wanted, and it stays as it was left
+    var all by remember { mutableStateOf(Extra.flag("claude_running", false)) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); kotlinx.coroutines.delay(1000) } }
     fun took(from: Long) = if (from <= 0) "" else ((now - from) / 1000).coerceAtLeast(0).let { if (it < 60) "${it}s" else "${it / 60}m ${it % 60}s" }
     val agents = l.count { it.agent }
     val head = listOfNotNull(agents.takeIf { it > 0 }?.let { L("%d agents").format(it) }, (l.size - agents).takeIf { it > 0 }?.let { L("%d tasks").format(it) }).joinToString(" · ")
-    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp).clip(RoundedCornerShape(18.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(18.dp)).clickable { all = !all }.animateContentSize().padding(horizontal = 14.dp, vertical = 10.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp).clip(RoundedCornerShape(18.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(18.dp)).clickable { all = !all; Extra.set("claude_running", all) }.animateContentSize().padding(horizontal = 14.dp, vertical = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             BusyMark(Clay, Modifier.size(15.dp)); Spacer(Modifier.width(10.dp))
-            Text(L("Running") + ": " + head, color = Color.White, fontSize = 14.sp)
+            Text(L("Running") + ": " + head, Modifier.weight(1f), color = Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Icon(if (all) Icons.Outlined.ExpandMore else Icons.Outlined.ExpandLess, null, Modifier.size(20.dp), tint = Dim)
         }
         if (all) Column(Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState())) {
             // agents first; a tap on one shows what it has done so far
@@ -1319,6 +1334,20 @@ private fun RunningCard(l: List<app.booper.engine.ClaudeRunning>) {
                     }
                 } }
         }
+    }
+}
+
+/** Duet's tasks that are being worked on, as one line; a tap unfolds them, another folds them again. */
+@Composable
+private fun BusyTasks(l: List<app.booper.engine.DuetTask>, go: (app.booper.engine.DuetTask) -> Unit) {
+    var all by remember { mutableStateOf(Extra.flag("duet_running", false)) }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp).clip(RoundedCornerShape(18.dp)).background(Card).border(1.dp, Line, RoundedCornerShape(18.dp)).animateContentSize()) {
+        Row(Modifier.fillMaxWidth().clickable { all = !all; Extra.set("duet_running", all) }.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            BusyMark(Clay, Modifier.size(15.dp)); Spacer(Modifier.width(10.dp))
+            Text(L("%d tasks").format(l.size) + if (all) "" else " · " + l.first().title, Modifier.weight(1f), color = Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Icon(if (all) Icons.Outlined.ExpandMore else Icons.Outlined.ExpandLess, null, Modifier.size(20.dp), tint = Dim)
+        }
+        if (all) Column(Modifier.heightIn(max = 230.dp).verticalScroll(rememberScrollState())) { l.forEach { x -> DuetTaskCard(x) { go(x) } } }
     }
 }
 

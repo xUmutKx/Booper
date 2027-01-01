@@ -641,7 +641,16 @@ func (a *igAccount) item(it map[string]any, names map[string]string, group bool)
 		m.Sender = names[uid]
 	}
 	for _, r := range arr(obj(it["reactions"])["emojis"]) {
-		m.React += str(obj(r)["emoji"])
+		e, by := str(obj(r)["emoji"]), str(obj(r)["sender_id"])
+		if e == "" {
+			continue
+		}
+		m.React += e
+		one := jReact{E: e, M: by != "" && by == a.s.UserID}
+		if group && !one.M {
+			one.W = names[by]
+		}
+		m.Reacts = append(m.Reacts, one)
 	}
 	switch str(it["item_type"]) {
 	case "text":

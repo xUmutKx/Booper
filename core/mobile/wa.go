@@ -748,6 +748,18 @@ func (a *waAccount) historySync(e *events.HistorySync) {
 						}
 					}
 				}
+				for _, r := range hm.GetMessage().GetReactions() {
+					if r.GetText() == "" {
+						continue
+					}
+					one := jReact{E: r.GetText(), M: r.GetKey().GetFromMe()}
+					if jid.Server == types.GroupServer && !one.M {
+						if who, err := types.ParseJID(r.GetKey().GetParticipant()); err == nil && !who.IsEmpty() {
+							one.W = a.senderName(who, types.EmptyJID, "")
+						}
+					}
+					m.Reacts = append(m.Reacts, one)
+				}
 				if t := a.oldVotes(m.ID, jid, hm.GetMessage()); t != "" {
 					m.Text = t
 				}
