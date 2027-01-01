@@ -105,8 +105,12 @@ internal fun AiScheduleSheet(to: AiTarget, text: String, files: List<ClaudeFile>
 internal fun KeepDraft(key: String, text: String, files: List<ClaudeFile>) {
     if (key.isEmpty()) return
     val now by rememberUpdatedState(text)
-    // at once: what was said or typed must be there however the screen is left
-    LaunchedEffect(key, text) { AiDrafts.setText(key, text) }
+    // once the typing pauses, and away from the screen's own thread: locking it in the phone's safe chip takes long enough that
+    // doing it with every letter made the keyboard crawl. Leaving the screen still writes it at once.
+    LaunchedEffect(key, text) {
+        if (text.isEmpty()) AiDrafts.setText(key, "")
+        else { kotlinx.coroutines.delay(600); kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { AiDrafts.setText(key, text) } }
+    }
     val held = files.toList()
     LaunchedEffect(key, held) { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { AiDrafts.setFiles(key, held) } }
     DisposableEffect(key) { onDispose { AiDrafts.setText(key, now) } }
