@@ -786,14 +786,9 @@ internal fun GitJoinScreen(repo: String, base: String, head: String) {
             val made = there ?: JSONObject(GitHub.send("POST", "repos/$repo/pulls", JSONObject().put("title", title).put("head", head).put("base", into)))
             val n = made.optInt("number")
             busy = L("Merging…")
-            // GitHub first works out whether it fits, which takes it a moment
-            var o = made; var look = 0
-            while (o.isNull("mergeable") && look++ < 15) { delay(1000); o = JSONObject(GitHub.get("repos/$repo/pulls/$n")) }
-            if (o.optBoolean("draft")) throw java.io.IOException(L("It is still a draft."))
-            if (o.str("mergeable_state") == "dirty") throw java.io.IOException(L("It has conflicts, GitHub will refuse."))
-            val done = JSONObject(GitHub.send("PUT", "repos/$repo/pulls/$n/merge", JSONObject().put("merge_method", "merge").put("sha", seen))).str("sha")
+            val done = mergePull(repo, n, seen)
             busy = L("Waiting for the build…")
-            var run = 0L; look = 0
+            var run = 0L; var look = 0
             while (run == 0L && look++ < 12) { delay(2000); run = runCatching { list(JSONObject(GitHub.get("repos/$repo/actions/runs?per_page=5&head_sha=$done")).optJSONArray("workflow_runs")).firstOrNull()?.optLong("id") ?: 0L }.getOrDefault(0L) }
             toast(L("Merged"))
             // left meanwhile: whatever is open now stays
@@ -820,6 +815,63 @@ internal fun GitJoinScreen(repo: String, base: String, head: String) {
             }
         }
     }
+}
+
+/** Merges a pull request, a draft is made ready first. Only the version [seen], not one pushed since. Gives back the new version of the branch it went into. */
+private suspend fun mergePull(repo: String, n: Int, seen: String): String {
+    var o = JSONObject(GitHub.get("repos/$repo/pulls/$n"))
+    if (o.optBoolean("merged")) return o.str("merge_commit_sha")
+    if (o.optBoolean("draft")) {
+        val r = JSONObject(GitHub.send("POST", "graphql", JSONObject().put("query", "mutation(\$i:ID!){markPullRequestReadyForReview(input:{pullRequestId:\$i}){pullRequest{isDraft}}}").put("variables", JSONObject().put("i", o.str("node_id")))))
+        r.optJSONArray("errors")?.optJSONObject(0)?.let { throw java.io.IOException(it.str("message").ifBlank { L("It is still a draft.") }) }
+        o = JSONObject(GitHub.get("repos/$repo/pulls/$n"))
+    }
+    // GitHub first works out whether it fits, which takes it a moment
+    var look = 0
+    while (o.isNull("mergeable") && look++ < 15) { delay(1000); o = JSONObject(GitHub.get("repos/$repo/pulls/$n")) }
+    if (o.str("mergeable_state") == "dirty") throw java.io.IOException(L("It has conflicts, GitHub will refuse."))
+    // a repository may allow only some of the ways
+    val home = JSONObject(GitHub.get("repos/$repo"))
+    val way = if (home.optBoolean("allow_merge_commit", true)) "merge" else if (home.optBoolean("allow_squash_merge")) "squash" else "rebase"
+    return JSONObject(GitHub.send("PUT", "repos/$repo/pulls/$n/merge", JSONObject().put("merge_method", way).put("sha", seen))).str("sha")
+}
+
+/** The button that merges, after one question. It goes on when the screen is left. */
+@Composable
+private fun MergeButton(repo: String, n: Int, pull: JSONObject, modifier: Modifier = Modifier, merged: () -> Unit) {
+    var ask by remember { mutableStateOf(false) }; var busy by remember(repo, n) { mutableStateOf(false) }
+    val into = pull.optJSONObject("base")?.str("ref").orEmpty(); val seen = pull.optJSONObject("head")?.str("sha").orEmpty()
+    Box(modifier.clip(CircleShape).background(if (busy) Color(0xFF26272B) else Color.White).clickable(enabled = !busy && seen.isNotEmpty()) { ask = true }.padding(horizontal = 18.dp, vertical = 9.dp), contentAlignment = Alignment.Center) {
+        Text(if (busy) L("Merging…") else L("Merge"), color = if (busy) Color.White else Color.Black, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    }
+    if (ask) AlertDialog({ ask = false }, { TextButton({ ask = false; busy = true
+        feedScope.launch { try { mergePull(repo, n, seen); toast(L("Merged")); merged() } catch (e: CancellationException) { throw e } catch (e: Exception) { toast(e.message) } finally { busy = false } }
+    }) { Text(L("Merge")) } }, dismissButton = { TextButton({ ask = false }) { Text(L("Cancel")) } }, containerColor = Color.Black, title = { Text(L("Merge this pull request?")) },
+        text = { Text("$repo #$n\n" + pull.str("title") + "\n\n" + L("Goes into %s. A build or release that runs there starts by itself.").format(into), color = Dim) })
+}
+
+private val pullLink = Regex("""https://(?:www\.)?github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)""")
+/** Under an answer that names pull requests: each with its state and, while it is open, the button that merges it. */
+@Composable
+internal fun PullCards(text: String) {
+    if (!GitHub.on) return
+    val l = remember(text) { pullLink.findAll(text).mapNotNull { m -> m.groupValues[2].toIntOrNull()?.let { m.groupValues[1] to it } }.distinct().take(3).toList() }
+    l.forEach { (repo, n) -> androidx.compose.runtime.key(repo, n) {
+        var tick by remember { mutableIntStateOf(0) }
+        val d = gitData("repos/$repo/pulls/$n", tick) { if (it.obj?.str("state") == "open") 30 else 0 }
+        d.obj?.let { o ->
+            val open = o.str("state") == "open"; val merged = o.optBoolean("merged")
+            val push = if (open) gitData("repos/$repo").obj?.optJSONObject("permissions")?.optBoolean("push") == true else false
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(18.dp)).background(Color.Black).border(1.dp, Line, RoundedCornerShape(18.dp)).clickable { Nav.push(Screen.GitTalk(repo, n)) }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.AutoMirrored.Outlined.CallMerge, null, Modifier.size(22.dp), tint = if (merged) Purple else if (open) Green else Red)
+                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                    Text(o.str("title"), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text("#$n · " + (if (merged) L("Merged") else if (!open) L("Closed") else if (o.str("mergeable_state") == "dirty") L("Has conflicts") else L("Open now")) + " · +${o.optInt("additions")} −${o.optInt("deletions")}", color = Dim, fontSize = 13.sp)
+                }
+                if (open && push) MergeButton(repo, n, o) { tick++ }
+            }
+        }
+    } }
 }
 
 /** An issue or a pull request as a chat. */
@@ -906,8 +958,11 @@ internal fun GitTalkScreen(repo: String, n: Int) {
             }
         }
         val from0 = more.obj?.optJSONObject("head"); val to0 = more.obj?.optJSONObject("base")
-        if (pr && open && push && o?.optBoolean("draft") == false && from0?.optJSONObject("repo")?.str("full_name").equals(repo, true)) Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp).clip(CircleShape).background(Color.White)
-            .clickable { Nav.push(Screen.GitJoin(repo, to0?.str("ref").orEmpty(), from0?.str("ref").orEmpty())) }.padding(vertical = 12.dp), contentAlignment = Alignment.Center) { Text(L("Look and approve"), color = Color.Black, fontWeight = FontWeight.SemiBold) }
+        if (pr && open && push && more.obj != null) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (from0?.optJSONObject("repo")?.str("full_name").equals(repo, true)) Box(Modifier.weight(1f).clip(CircleShape).border(1.dp, Color(0xFF333336), CircleShape)
+                .clickable { Nav.push(Screen.GitJoin(repo, to0?.str("ref").orEmpty(), from0?.str("ref").orEmpty())) }.padding(vertical = 9.dp), contentAlignment = Alignment.Center) { Text(L("Look first"), color = Color.White, fontWeight = FontWeight.SemiBold) }
+            MergeButton(repo, n, more.obj!!, Modifier.weight(1f)) { tick++ }
+        }
         Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.Bottom) {
             OutlinedTextField(text, { text = it }, Modifier.weight(1f), placeholder = { Text(L("Message")) }, shape = RoundedCornerShape(26.dp), maxLines = 6)
             IconButton({ busy = true; scope.launch {

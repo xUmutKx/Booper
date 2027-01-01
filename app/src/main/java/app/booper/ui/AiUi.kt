@@ -200,6 +200,7 @@ private const val MADE = "https://made.booper.invalid/"
 internal fun AiAnswer(text: String) {
     val look = aiLook(false)
     Box(Modifier.fillMaxWidth(if (look.bubbles) 0.94f else 1f).clip(look.shape).background(look.back).aiEdge(look).padding(horizontal = 14.dp, vertical = 10.dp)) { MarkdownText(text, color = look.ink) }
+    PullCards(text)
 }
 
 /** A black bubble on black is told apart by its thin edge. */
