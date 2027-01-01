@@ -847,7 +847,9 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
     LaunchedEffect(toMate, pair) { if (pair != null) Extra.put("claude_to_$pair", if (toMate) join?.acc.orEmpty() else accId) }
     var joining by remember { mutableStateOf("") }
     val to = if (toMate && mate != null) mate else t
-    val shown = ClaudeJoin.merged(t, mate)
+    // gathered anew only when a message changes, not with every letter typed below
+    val shown = remember(t, mate, t.items, mate?.items) { ClaudeJoin.merged(t, mate) }
+    val listed by remember(shown) { derivedStateOf { shown.asReversed().filter { (by, x) -> when (x) { is ClaudeItem.Said -> x.waiting || !AiGone.has(by.app.accId + by.id, x.id, x.text); is ClaudeItem.Answer -> !AiGone.has(by.app.accId + by.id, x.id, x.text); else -> true } } } }
     // the inbox shows the newest words of what stands here
     LaunchedEffect(shown.size, t.working, mate?.working) {
         val (who, x) = shown.lastOrNull { (_, x) -> x is ClaudeItem.Said || x is ClaudeItem.Answer } ?: return@LaunchedEffect
@@ -1010,7 +1012,7 @@ fun ClaudeTalkScreen(accId: String, kind: String, id: String, org: String, chatK
                 if (to.rewinding) item(key = "rewinding") { Row(verticalAlignment = Alignment.CenterVertically) { BusyMark(Color.White, Modifier.size(14.dp)); Spacer(Modifier.width(10.dp)); Text(L("Rewinding…"), color = Dim, fontSize = 14.sp) } }
                 if (to.rewound != null && !to.silent && !to.working) item(key = "rewound") { Row(verticalAlignment = Alignment.CenterVertically) { Text(L("Rewound. The next message replaces what came after."), Modifier.weight(1f), color = Dim, fontSize = 13.sp); TextButton({ to.unwind() }) { Text(L("Undo"), color = Color.White) } } }
                 val taken = { m: ClaudeItem.Said -> text = if (text.isBlank()) m.text else m.text + "\n" + text; files.addAll(m.data); Unit }
-                items(shown.asReversed().filter { (by, x) -> when (x) { is ClaudeItem.Said -> x.waiting || !AiGone.has(by.app.accId + by.id, x.id, x.text); is ClaudeItem.Answer -> !AiGone.has(by.app.accId + by.id, x.id, x.text); else -> true } }, key = { it.first.app.accId + "|" + it.second.id }) { (by, x) ->
+                items(listed, key = { it.first.app.accId + "|" + it.second.id }) { (by, x) ->
                     val mine = x is ClaudeItem.Said
                     // under every message whose it is, when asked for
                     if (Extra.flag("claude_who") && (mine || x is ClaudeItem.Answer)) Column(Modifier.fillMaxWidth()) {
