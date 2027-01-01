@@ -24,6 +24,21 @@ object PlaceFree {
         return out
     }
 
+    /** The same for a file of any size, a piece at a time; the pieces overlap, so that nothing is missed between two. */
+    fun clean(f: java.io.File) = java.io.RandomAccessFile(f, "rw").use { r ->
+        val step = 4 shl 20; val buf = ByteArray(step + (2 shl 20)); var at = 0L
+        while (at < r.length()) {
+            val n = minOf(buf.size.toLong(), r.length() - at).toInt()
+            val b = if (n == buf.size) buf else ByteArray(n)
+            r.seek(at); r.readFully(b)
+            val was = java.util.zip.CRC32().apply { update(b) }.value
+            clean(b)
+            if (java.util.zip.CRC32().apply { update(b) }.value != was) { r.seek(at); r.write(b) }
+            if (at + n >= r.length()) break
+            at += step
+        }
+    }
+
     private fun says(b: ByteArray, at: Int, s: String) = at + s.length <= b.size && s.indices.all { b[at + it].toInt() == s[it].code }
     private fun digit(b: ByteArray, at: Int) = at < b.size && b[at] in 0x30..0x39
     private fun int(b: ByteArray, at: Int, little: Boolean): Int {

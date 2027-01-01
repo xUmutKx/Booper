@@ -37,6 +37,16 @@ type igTrack struct {
 	URL       string `json:"url"` // the sound itself, for putting it into a video
 }
 
+// dashSound is the first address in a DASH list, or "".
+func dashSound(m string) string {
+	if i := strings.Index(m, "<BaseURL>"); i >= 0 {
+		if j := strings.Index(m[i:], "</BaseURL>"); j > 0 {
+			return html.UnescapeString(m[i+len("<BaseURL>") : i+j])
+		}
+	}
+	return ""
+}
+
 // IgMusic searches Instagram's music for a song to put on a post.
 func IgMusic(acc, query string) (string, error) {
 	a := igEnsure(acc)
@@ -61,12 +71,7 @@ func IgMusic(acc, query string) (string, error) {
 		sound := str(t["progressive_download_url"])
 		if sound == "" {
 			// only a DASH list: its first address is the sound
-			m := str(t["dash_manifest"])
-			if i := strings.Index(m, "<BaseURL>"); i >= 0 {
-				if j := strings.Index(m[i:], "</BaseURL>"); j > 0 {
-					sound = html.UnescapeString(m[i+len("<BaseURL>") : i+j])
-				}
-			}
+			sound = dashSound(str(t["dash_manifest"]))
 		}
 		if id != "" && str(t["audio_cluster_id"]) != "" {
 			out = append(out, igTrack{id, str(t["audio_cluster_id"]), str(t["music_canonical_id"]), str(t["title"]), str(t["display_artist"]), start, sound})

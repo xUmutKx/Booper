@@ -615,8 +615,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
                     for (i in 0 until n) {
                         val f = VideoCut.run(ctx, uri, clip, clip.ms * i / n, clip.ms * (i + 1) / n, 0, 0) {}
                         if (f == null || f.length() > Split.limit(key)) { Split.send(ctx, key, uri, name, size); break }
-                        val data = withContext(Dispatchers.IO) { f.readBytes().also { f.delete() } }
-                        Native.sendMedia(key, "video/mp4", "video_${i + 1}.mp4", data, "${i + 1}/$n").join()
+                        Native.sendStream(key, "video/mp4", "video_${i + 1}.mp4", "${i + 1}/$n") { f.inputStream() }.join(); f.delete()
                     }
                 }
             }) { Text(L("Send")) } },
@@ -632,7 +631,14 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
             else Toast.makeText(ctx, L("File too large"), Toast.LENGTH_SHORT).show()
             return@launch
         }
-        var bytes = withContext(Dispatchers.IO) { cr.openInputStream(uri)?.use { it.readBytes() } } ?: return@launch
+        if (!mime.startsWith("image/") && acc?.network?.kind == app.booper.data.Kind.NATIVE) {
+            val app = ctx.applicationContext
+            Native.sendStream(key, mime, withContext(Dispatchers.IO) { displayName(ctx, uri) }, caption, once, answer) { app.contentResolver.openInputStream(uri) }; replied = true
+            return@launch
+        }
+        val read = withContext(Dispatchers.IO) { try { cr.openInputStream(uri)?.use { it.readBytes() } } catch (e: OutOfMemoryError) { null } }
+        if (read == null) { Toast.makeText(ctx, L("File too large"), Toast.LENGTH_SHORT).show(); return@launch }
+        var bytes: ByteArray = read
         var outMime = mime
         if (!hd && mime.startsWith("image/") && !mime.contains("gif")) {
             // SD: 1280px JPEG, upright. A live photo keeps the short video behind it.

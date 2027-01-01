@@ -47,6 +47,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.verticalScroll
@@ -680,7 +681,10 @@ private fun Favorite(c: Chat, m: ChatMeta, s: Settings, index: Int, rows: Int, o
         horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.paneSource(Screen.Chat(c.key), c.name(), { Nav.openChat(c.key) }, { Ui.sheetFor = c.key }) { if (c.group && c.avatarSrc() == null) GroupDefault(44.dp) else Avatar(c.avatarSrc(), c.name(), 44.dp, acc?.network, m.locked, accId = c.accountId) }) {
             if (c.group && c.avatarSrc() == null) GroupDefault(80.dp) else Avatar(c.avatarSrc(), c.name(), 80.dp, null, m.locked)
-            if (s.inboxRings) ringed(c)?.let { Box(Modifier.size(80.dp).storyEdge(it)) }
+            var tale by remember(c.key) { mutableStateOf(false) }
+            if (tale) TaleOf(c) { tale = false }
+            if (s.inboxRings) ringed(c)?.let { Box(Modifier.size(80.dp).storyEdge(it).then(if (m.locked) Modifier else Modifier.clip(CircleShape).clickable { tale = true })) }
+            if (s.inboxRings && !m.locked) SongMark(c, Modifier.align(Alignment.TopStart))
             if (c.unread > 0 || m.markedUnread) Box(Modifier.align(Alignment.TopEnd).size(22.dp).clip(CircleShape).background(MaterialTheme.colorScheme.background).padding(3.dp).clip(CircleShape).background(if (m.muted) Color.Black else MaterialTheme.colorScheme.onSurface).then(if (m.muted) Modifier.border(1.dp, Color.Gray, CircleShape) else Modifier))
             if (acc != null && s.netBadges) NetBadge(acc.network, Modifier.align(Alignment.BottomEnd), 24.dp, acc.id)
             val p = (Math.abs(pull) / farPx).coerceIn(0f, 1f)
@@ -793,6 +797,9 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
         val spot = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
         val screen = androidx.compose.ui.platform.LocalView.current
         var big by remember(c.key) { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+        // a face with a ring opens the story, as in the chat itself
+        var tale by remember(c.key) { mutableStateOf(false) }
+        if (tale) TaleOf(c) { tale = false }
         fun place() = spot[0]?.takeIf { it.isAttached }?.let { l -> androidx.compose.ui.geometry.Rect(l.positionInWindow(), androidx.compose.ui.geometry.Size(l.size.width.toFloat(), l.size.height.toFloat())) }
         fun about() {
             val at = place()
@@ -801,6 +808,7 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
         }
         fun tapFace() {
             if (Ui.selected.isNotEmpty()) { Ui.toggle(c.key); return }
+            if (s.inboxRings && !m.locked && ringed(c) != null) { tale = true; return }
             val at = if (gsrc == null || m.locked || m.obscure || s.obscureAll) null else place()
             if (at != null) big = at else Nav.openChat(c.key)
         }
@@ -810,8 +818,11 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
             .combinedClickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null, onClick = { tapFace() }, onLongClick = { if (s.haptics) hap.performHapticFeedback(HapticFeedbackType.LongPress); holdFace() })
             .paneSource(Screen.Chat(c.key), app.booper.engine.Contacts.name(c.name()), { tapFace() }, { holdFace() }) { if (c.group && gsrc == null) GroupHead(c.key, 44.dp) else Avatar(gsrc, c.name(), 44.dp, acc?.network, m.locked, true, c.accountId) }) {
             if (c.group && gsrc == null) GroupHead(c.key, av)
-            else Avatar(gsrc, c.name(), av, acc?.network, m.locked, s.netBadges, c.accountId)
+            else Avatar(gsrc, c.name(), av, null, m.locked)
             if (s.inboxRings) ringed(c)?.let { Box(Modifier.matchParentSize().storyEdge(it)) }
+            // above the ring, so that the network stays readable
+            if (acc != null && s.netBadges && !(c.group && gsrc == null)) NetBadge(acc.network, Modifier.align(Alignment.BottomEnd).offset(x = 2.dp, y = 2.dp), (av * 0.414f).coerceAtLeast(18.dp), c.accountId)
+            if (s.inboxRings && !m.locked) SongMark(c, Modifier.align(Alignment.TopStart).offset(x = (-4).dp, y = (-4).dp))
             if (!c.group) OnlineDot(listOf(c.key), 14.dp, Modifier.align(Alignment.TopEnd))
             if (c.key in Ui.selected) Icon(Icons.Outlined.CheckCircle, null, Modifier.align(Alignment.BottomStart).size(22.dp).clip(CircleShape).background(Color.Black), tint = Color.White)
         }

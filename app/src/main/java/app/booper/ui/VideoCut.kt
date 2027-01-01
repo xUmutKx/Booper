@@ -97,6 +97,7 @@ internal object VideoCut {
         val side = n(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION) % 180 != 0L
         Clip(n(MediaMetadataRetriever.METADATA_KEY_DURATION), if (side) h else w, if (side) w else h, n(MediaMetadataRetriever.METADATA_KEY_BITRATE))
     }?.takeIf { it.ms > 0 && it.w > 0 && it.h > 0 }
+        ?: runCatching { ctx.contentResolver.openInputStream(u)?.use { app.booper.engine.Avi.info(it, app.booper.engine.Split.size(ctx, u)) } }.getOrNull()
 
     fun strip(ctx: android.content.Context, u: Uri, ms: Long, n: Int): List<Bitmap?> = read(ctx, u) { r ->
         List(n) { i ->
@@ -127,7 +128,7 @@ internal object VideoCut {
         val ok = try {
             suspendCancellableCoroutine<Boolean> { co ->
                 val t = Transformer.Builder(ctx).setVideoMimeType(MimeTypes.VIDEO_H264).setAudioMimeType(MimeTypes.AUDIO_AAC).apply {
-                    if (short > 0) setEncoderFactory(DefaultEncoderFactory.Builder(ctx).setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(rate).build()).build())
+                    if (rate > 0) setEncoderFactory(DefaultEncoderFactory.Builder(ctx).setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(rate).build()).build())
                 }.addListener(object : Transformer.Listener {
                     override fun onCompleted(composition: Composition, exportResult: ExportResult) { if (co.isActive) co.resume(true) }
                     override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {

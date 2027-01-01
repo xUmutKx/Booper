@@ -707,7 +707,7 @@ object Native : Listener {
         val ext = name.substringAfterLast('.', "bin").lowercase().take(5)
         val type = when { mime.startsWith("doc:") -> "file"; mime.startsWith("image/") -> "image"; mime.startsWith("video/") -> "file"; mime.startsWith("audio/") -> "audio"; else -> "file" }
         runCatching { File(Engine.mediaDir(), "$pid.$ext").writeBytes(data) }
-        val sz = if (data.size > 1 shl 20) "%.1f MB".format(data.size / 1048576f) else "${data.size / 1024} KB"
+        val sz = sizeText(data.size.toLong())
         val live = type == "image" && !vo && net(key) == "whatsapp" && Upright.clipAt(data) != null
         val size = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
         if (type == "image") runCatching { android.graphics.BitmapFactory.decodeByteArray(data, 0, data.size, size) }
@@ -715,14 +715,43 @@ object Native : Listener {
             media = listOf(app.booper.data.Media(type, "bm:$pid.$ext", w = size.outWidth.coerceAtLeast(0), h = size.outHeight.coerceAtLeast(0), dur = if (live) "live" else "$name|$sz")), ts = System.currentTimeMillis(), replyId = replyTo)))
         val item = MediaOut.Item(pid, key, mime, name, caption, after, wave, vo, replyTo, "$pid.$ext")
         MediaOut.add(item)
-        upload(item, data)
+        upload(item)
     }
+    /** Videos, documents and the like: copied from [open] onto the phone and sent from there, never as a whole in memory. */
+    fun sendStream(key: String, mime: String, name: String, caption0: String, once: Boolean = false, replyTo: String = "", open: () -> java.io.InputStream?) = io.launch {
+        val cap = if (net(key) == "telegram") 1024 else Store.account(key.substringBefore('|'))?.network?.textLimit ?: 20000
+        val after = if (caption0.length > cap) caption0 else ""
+        val caption = if (after.isEmpty()) caption0 else ""
+        AutoArchive.onOutgoing(key)
+        val vo = once && (net(key) == "whatsapp" || net(key) == "telegram") && (mime.startsWith("video/") || mime.startsWith("audio/"))
+        val pid = "pending_" + pids.updateAndGet { maxOf(it + 1, System.currentTimeMillis()) }
+        val f = File(Engine.mediaDir(), pid + "." + name.substringAfterLast('.', "bin").lowercase().filter { it.isLetterOrDigit() }.take(5).ifEmpty { "bin" })
+        val there = runCatching { open()!!.use { i -> f.outputStream().use { i.copyTo(it, 1 shl 16) } }
+            if (Store.hidePlace && (mime.contains("image/") || mime.contains("video/"))) PlaceFree.clean(f) }
+        fun show(text: String) = Store.mergeMessages(key, listOf(Message(pid, true, text, viewOnce = vo, media = listOf(Media(if (mime.startsWith("audio/")) "audio" else "file", "bm:${f.name}", w = 0, h = 0, dur = name + "|" + sizeText(f.length()))), ts = System.currentTimeMillis(), replyId = replyTo)))
+        if (there.isFailure) { f.delete(); show("⚠ " + L("Not sent") + ": " + there.exceptionOrNull()?.message.orEmpty()); return@launch }
+        show(caption)
+        val item = MediaOut.Item(pid, key, mime, name, caption, after, "", vo, replyTo, f.name)
+        MediaOut.add(item)
+        upload(item)
+    }
+    private fun sizeText(n: Long) = if (n > 1 shl 20) "%.1f MB".format(n / 1048576f) else "${n / 1024} KB"
     /** Sends [i]; what only the connection stopped is tried again later. */
-    suspend fun upload(i: MediaOut.Item, data: ByteArray) {
+    suspend fun upload(i: MediaOut.Item) {
         val key = i.key; val pid = i.pid
         if (i.reply.isNotBlank()) messageOf(key, i.reply).let { m -> runCatching { Mobile.replyWith(pid, i.reply, m?.let { quoted(it) }.orEmpty(), m?.sender.orEmpty(), m?.out == true) } }
         sending.incrementAndGet()
-        runCatching { try { Mobile.sendMediaC(pid, key.substringBefore('|'), net(key), chatId(key), i.mime, i.name, data, i.wave.ifBlank { i.caption }, i.once) } finally { sending.decrementAndGet() } }
+        runCatching { try {
+            // an AVI plays almost nowhere: it leaves as an MP4, or as it is when this phone can not read what is in it
+            if (Avi.isOne(i.name, i.mime)) Avi.toMp4(File(Engine.mediaDir(), i.file)) { pid in cancelled }?.let { mp4 ->
+                val to = File(Engine.mediaDir(), "$pid.mp4"); mp4.renameTo(to); File(Engine.mediaDir(), i.file).delete()
+                i.file = to.name; i.name = i.name.substringBeforeLast('.') + ".mp4"; i.mime = (if (i.mime.startsWith("doc:")) "doc:" else "") + "video/mp4"
+                MediaOut.changed()
+                Store.editMessage(key, pid) { m -> m.copy(media = m.media.map { it.copy(src = "bm:" + to.name, dur = i.name + "|" + sizeText(to.length())) }) }
+            }
+            if (pid in cancelled) error("cancelled")
+            Mobile.sendFileC(pid, key.substringBefore('|'), net(key), chatId(key), i.mime, i.name, File(Engine.mediaDir(), i.file).path, i.wave.ifBlank { i.caption }, i.once)
+        } finally { sending.decrementAndGet() } }
             .onSuccess { MediaOut.gone(pid); Store.removeMessage(key, pid); if (i.after.isNotEmpty()) sendParts(key, i.after, "") }
             .onFailure {
                 if (pid in cancelled) { cancelled.remove(pid); MediaOut.gone(pid); Store.removeMessage(key, pid); return@onFailure }

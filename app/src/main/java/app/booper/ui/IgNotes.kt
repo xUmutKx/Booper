@@ -18,6 +18,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -77,7 +79,7 @@ internal fun SongPicker(accId: String, song: JSONObject?, pick: (JSONObject?) ->
     }
 }
 
-internal class IgNoteRow(val id: String, val userId: String, val user: String, val pic: String, val text: String, val song: String, val mine: Boolean)
+internal class IgNoteRow(val id: String, val userId: String, val user: String, val pic: String, val text: String, val song: String, val mine: Boolean, val sound: String = "", val start: Int = 0)
 
 private val noteCache = mutableStateOf(listOf<IgNoteRow>())
 /** When the notes were read last; 0 makes the next look read them again. */
@@ -93,7 +95,7 @@ internal fun igNotes(accId: String?, round: Int): Pair<List<IgNoteRow>, String> 
         if (round == 0 && notes.isNotEmpty() && System.currentTimeMillis() - notesAt < 5 * 60_000L) return@LaunchedEffect
         withContext(Dispatchers.IO) { runCatching {
             val a = JSONArray(Native.igNotes(acc))
-            (0 until a.length()).map { a.getJSONObject(it).let { o -> IgNoteRow(o.optString("id"), o.optString("userId"), o.optString("user"), o.optString("pic"), o.optString("text"), o.optString("song"), o.optBoolean("mine")) } }
+            (0 until a.length()).map { a.getJSONObject(it).let { o -> IgNoteRow(o.optString("id"), o.optString("userId"), o.optString("user"), o.optString("pic"), o.optString("text"), o.optString("song"), o.optBoolean("mine"), o.optString("sound"), o.optInt("start")) } }
         } }.onSuccess { notes = it; notesAt = System.currentTimeMillis(); err = "" }.onFailure { err = it.message.orEmpty() }
     }
     return notes to err
@@ -142,10 +144,11 @@ internal fun NoteDialog(accId: String, old: IgNoteRow?, done: (Boolean) -> Unit)
 internal fun ReadNoteDialog(accId: String, n: IgNoteRow, done: () -> Unit) {
     val scope = rememberCoroutineScope()
     var reply by remember { mutableStateOf("") }
+    androidx.compose.runtime.DisposableEffect(n.id) { onDispose { if (NoteSong.on == n.id) NoteSong.stop() } }
     PersonSheet(n.user, n.pic, done) {
         if (n.text.isNotBlank()) Text(n.text, Modifier.fillMaxWidth(), fontSize = 18.sp, textAlign = TextAlign.Center)
-        if (n.song.isNotBlank()) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Outlined.MusicNote, null, Modifier.size(18.dp)); Text(n.song, Modifier.padding(start = 6.dp))
+        if (n.song.isNotBlank()) Row(Modifier.fillMaxWidth().clickable(enabled = n.sound.isNotBlank()) { NoteSong.toggle(n) }.padding(vertical = 8.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+            Icon(if (n.sound.isBlank()) Icons.Outlined.MusicNote else if (NoteSong.on == n.id) Icons.Outlined.Stop else Icons.Outlined.PlayArrow, null, Modifier.size(20.dp)); Text(n.song, Modifier.padding(start = 6.dp))
         }
         OutlinedTextField(reply, { reply = it }, Modifier.fillMaxWidth(), placeholder = { Text(L("Send message")) }, maxLines = 4, shape = RoundedCornerShape(20.dp),
             trailingIcon = {
@@ -160,13 +163,43 @@ internal fun ReadNoteDialog(accId: String, n: IgNoteRow, done: () -> Unit) {
     }
 }
 
-/** Who put a song up in a note that is read here, lower-case usernames. */
-internal fun singing(): Set<String> = noteCache.value.filter { !it.mine && it.song.isNotBlank() }.map { it.user.lowercase() }.toSet()
+/** The notes with a song that can be heard, under the lower-case username. */
+internal fun singing(): Map<String, IgNoteRow> = noteCache.value.filter { !it.mine && it.song.isNotBlank() && it.sound.isNotBlank() }.associateBy { it.user.lowercase() }
+
+/** Plays the song of a note right where it is tapped; a second tap ends it. */
+internal object NoteSong {
+    private var mp: android.media.MediaPlayer? = null
+    var on by mutableStateOf(""); private set
+    fun stop() { runCatching { mp?.release() }; mp = null; on = "" }
+    fun toggle(n: IgNoteRow) {
+        val same = on == n.id; stop(); if (same) return
+        Voice.stop(); on = n.id
+        fun lost() { if (on == n.id) { stop(); tell(L("Did not work")) } }
+        runCatching { mp = android.media.MediaPlayer().apply {
+            setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build())
+            setDataSource(n.sound)
+            setOnPreparedListener { if (n.start in 1 until it.duration) it.seekTo(n.start); it.start() }
+            setOnCompletionListener { if (on == n.id) stop() }
+            setOnErrorListener { _, _, _ -> lost(); true }
+            prepareAsync()
+        } }.onFailure { lost() }
+    }
+}
+
+/** The song of this person's note as a small button on their face. */
+@Composable
+internal fun SongMark(c: app.booper.data.Chat, modifier: Modifier) {
+    val n = songOf(c) ?: return
+    androidx.compose.runtime.DisposableEffect(n.id) { onDispose { if (NoteSong.on == n.id) NoteSong.stop() } }
+    val on = NoteSong.on == n.id
+    Icon(if (on) Icons.Outlined.Stop else Icons.Outlined.MusicNote, n.song, modifier.size(24.dp).clip(androidx.compose.foundation.shape.CircleShape).background(if (on) Color.White else Color.Black)
+        .border(1.dp, Color.White.copy(alpha = 0.5f), androidx.compose.foundation.shape.CircleShape).clickable { NoteSong.toggle(n) }.padding(4.dp), tint = if (on) Color.Black else Color.White)
+}
 
 /** Reads the notes outside the Social screen, for the inbox rings. */
 internal suspend fun readNotes(accId: String) {
     withContext(Dispatchers.IO) { runCatching {
         val a = JSONArray(Native.igNotes(accId))
-        (0 until a.length()).map { a.getJSONObject(it).let { o -> IgNoteRow(o.optString("id"), o.optString("userId"), o.optString("user"), o.optString("pic"), o.optString("text"), o.optString("song"), o.optBoolean("mine")) } }
+        (0 until a.length()).map { a.getJSONObject(it).let { o -> IgNoteRow(o.optString("id"), o.optString("userId"), o.optString("user"), o.optString("pic"), o.optString("text"), o.optString("song"), o.optBoolean("mine"), o.optString("sound"), o.optInt("start")) } }
     } }.onSuccess { noteCache.value = it; notesAt = System.currentTimeMillis() }
 }

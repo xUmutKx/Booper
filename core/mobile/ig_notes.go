@@ -26,6 +26,8 @@ type igNote struct {
 	Pic    string `json:"pic"`
 	Text   string `json:"text"`
 	Song   string `json:"song"`
+	Sound  string `json:"sound"`
+	Start  int64  `json:"start"`
 	Mine   bool   `json:"mine"`
 }
 
@@ -72,6 +74,30 @@ func deep(v any, key string) string {
 		}
 	}
 	return ""
+}
+
+// deepNum finds the first number above 0 under a key anywhere inside v.
+func deepNum(v any, key string) int64 {
+	switch x := v.(type) {
+	case map[string]any:
+		if y, ok := x[key]; ok {
+			if n := num(y); n > 0 {
+				return n
+			}
+		}
+		for _, y := range x {
+			if n := deepNum(y, key); n > 0 {
+				return n
+			}
+		}
+	case []any:
+		for _, y := range x {
+			if n := deepNum(y, key); n > 0 {
+				return n
+			}
+		}
+	}
+	return 0
 }
 
 // IgNotes lists the notes above the inbox, the own one marked.
@@ -127,6 +153,10 @@ func IgNotes(acc string) (string, error) {
 		}
 		if title := deep(n, "title"); title != "" {
 			note.Song = strings.Trim(title+" · "+deep(n, "display_artist"), " ·")
+			if note.Sound = deep(n, "progressive_download_url"); note.Sound == "" {
+				note.Sound = dashSound(deep(n, "dash_manifest"))
+			}
+			note.Start = deepNum(n, "audio_asset_start_time_in_ms")
 		}
 		note.Mine = note.UserID == a.s.UserID
 		out = append(out, note)

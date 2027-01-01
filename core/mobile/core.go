@@ -644,6 +644,15 @@ func SendMediaC(token, acc, network, chat, mime, name string, data []byte, capti
 	return SendMedia(acc, network, chat, mime, name, data, caption)
 }
 
+// SendFileC is SendMediaC for a file on the phone: it is read here, outside the small memory Android gives the app's own objects.
+func SendFileC(token, acc, network, chat, mime, name, path, caption string, viewOnce bool) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	return SendMediaC(token, acc, network, chat, mime, name, data, caption, viewOnce)
+}
+
 // CancelUpload aborts a running SendMediaC upload.
 func CancelUpload(token string) {
 	upMu.Lock()
