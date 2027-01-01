@@ -522,6 +522,8 @@ object Native : Listener {
     fun igOwnInstants(acc: String): String = Mobile.igOwnInstants(acc)
     fun igPicture(acc: String, data: ByteArray) = Mobile.igPicture(acc, data)
     fun igShareVideo(acc: String, kind: String, data: ByteArray, cover: ByteArray, caption: String, close: Boolean = false) = Mobile.igShareVideo(acc, kind, data, cover, caption, close)
+    fun igClose(acc: String): String = Mobile.igClose(acc)
+    fun igCloseSet(acc: String, user: String, on: Boolean) = Mobile.igCloseSet(acc, user, on)
     fun igNotes(acc: String): String = Mobile.igNotes(acc)
     fun igNote(acc: String, text: String, track: String, close: Boolean) = Mobile.igNote(acc, text, track, close)
     fun igNoteDelete(acc: String, id: String) = Mobile.igNoteDelete(acc, id)

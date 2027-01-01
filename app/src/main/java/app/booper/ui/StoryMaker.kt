@@ -164,6 +164,7 @@ internal fun StoryMaker(accId: String, close: () -> Unit) {
     // -1: no layout, the photos lie loose
     var look by remember { mutableIntStateOf(-1) }; var gap by remember { mutableFloatStateOf(0.012f) }; var round by remember { mutableFloatStateOf(0f) }
     var back by remember { mutableStateOf(Color.Black) }; var held by remember { mutableIntStateOf(-1) }
+    var choosing by remember { mutableStateOf(false) }
     fun say(t: String?) = Toast.makeText(Engine.appContext(), t ?: L("Did not work"), Toast.LENGTH_LONG).show()
     /** Spreads the photos from [from] on over the page. */
     fun spread(from: Int) { val l = cells(layouts(shots.size)[0], 1f, TALL, if (shots.size > 1) 0.04f else 0f); for (i in from until shots.size) { shots[i].put(l[i]); shots[i].level = i + 1 + (shots.maxOfOrNull { it.level } ?: 0) } }
@@ -215,6 +216,7 @@ internal fun StoryMaker(accId: String, close: () -> Unit) {
         }
     }
     androidx.compose.ui.window.Dialog({ if (!busy) close() }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        if (choosing) CloseFriends(accId) { choosing = false }
         CompositionLocalProvider(LocalContentColor provides Color.White) { Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding().imePadding()) {
             Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton({ if (!busy) close() }) { Icon(Icons.Outlined.Close, L("Close")) }
@@ -290,7 +292,8 @@ internal fun StoryMaker(accId: String, close: () -> Unit) {
                     }
                 }
                 Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) { SongPicker(accId, song) { song = it } }
-                SwitchRow(Icons.Outlined.Group, L("Close friends only"), L("Only you choose who is on that list, in Instagram"), friends) { if (!busy) friends = it }
+                SwitchRow(Icons.Outlined.Group, L("Close friends only"), null, friends) { if (!busy) friends = it }
+                TextButton({ choosing = true }, Modifier.padding(start = 8.dp), enabled = !busy) { Text(L("Choose close friends"), color = Color.White) }
             }
         } }
     }

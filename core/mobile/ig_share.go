@@ -15,7 +15,7 @@ import (
 
 // ---- Sharing from the own account: a post (with a song if wanted), a story, an Instant ----
 
-// IgMe says who the signed-in account is: {"user":..,"pic":..}.
+// IgMe says who the signed-in account is: {"id":..,"user":..,"pic":..}.
 func IgMe(acc string) (string, error) {
 	a := igEnsure(acc)
 	res, err := a.ask("GET", "accounts/current_user/?edit=true", nil)
@@ -23,7 +23,7 @@ func IgMe(acc string) (string, error) {
 		return "", err
 	}
 	u := obj(res["user"])
-	b, err := json.Marshal(map[string]any{"user": str(u["username"]), "pic": str(u["profile_pic_url"])})
+	b, err := json.Marshal(map[string]any{"id": a.s.UserID, "user": str(u["username"]), "pic": str(u["profile_pic_url"])})
 	return string(b), err
 }
 

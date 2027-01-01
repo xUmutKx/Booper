@@ -29,6 +29,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PlayArrow
@@ -118,6 +119,7 @@ private fun prepared(uri: Uri, kind: String): Triple<ByteArray, Int, Int> {
 internal fun OwnIgMenu(accId: String, user: String, pic: String? = null, note: (() -> Unit)? = null, close: () -> Unit) {
     var share by remember { mutableStateOf<String?>(null) }
     val kind = share
+    if (kind == "close") { CloseFriends(accId) { share = null; close() }; return }
     if (kind == "story") { StoryMaker(accId) { share = null; close() }; return }
     if (kind != null) { IgShareDialog(accId, kind) { share = null; close() }; return }
     var seen by remember { mutableStateOf<StoryGroup?>(null) }
@@ -133,6 +135,7 @@ internal fun OwnIgMenu(accId: String, user: String, pic: String? = null, note: (
         SheetRow(Icons.Outlined.Image, L("New post")) { share = "post" }
         SheetRow(Icons.Outlined.Add, L("New story")) { share = "story" }
         SheetRow(Icons.Outlined.PhotoCamera, L("New Instant")) { share = "instant" }
+        SheetRow(Icons.Outlined.Group, L("Choose close friends")) { share = "close" }
     }
 }
 

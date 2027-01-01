@@ -80,6 +80,7 @@ internal class IgPerson(o: JSONObject) {
     val id: String = o.optString("id"); val user: String = o.optString("user"); val name: String = o.optString("name"); val pic: String = o.optString("pic")
     val private = o.optBoolean("private"); val verified = o.optBoolean("verified")
     var following by mutableStateOf(o.optBoolean("following")); var requested by mutableStateOf(o.optBoolean("requested")); val followsMe = o.optBoolean("followsMe")
+    var close by mutableStateOf(o.optBoolean("close"))
     val bio: String = o.optString("bio"); val link: String = o.optString("link")
     /** Every link with its title; the title may be empty. */
     val links: List<Pair<String, String>> = o.optJSONArray("links")?.let { a -> (0 until a.length()).map { a.getJSONObject(it).let { l -> l.optString("url") to l.optString("title") } } } ?: listOf(link to "").filter { link.isNotBlank() }
