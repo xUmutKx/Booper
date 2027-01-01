@@ -45,17 +45,50 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.booper.data.Network
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
 import app.booper.data.Store
 import app.booper.engine.Engine
 
-/** A link of one of the networks, from anywhere on the phone: shown in Booper. */
-internal fun openLink(link: String): Boolean {
+/** A link that was tapped inside Booper: its own screen for it where there is one, else whatever the phone opens it with. */
+internal fun visitLink(url: String) {
+    val clean = app.booper.engine.Clean.url(url)
+    if (!openLink(clean, home = false)) runCatching { Engine.appContext().startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(clean)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+}
+
+/** The number behind the letters in the address of an Instagram post; those of private ones carry more after the first eleven. */
+private fun igNumber(code: String): String? {
+    val letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    var n = java.math.BigInteger.ZERO
+    for (c in code.take(11)) { val i = letters.indexOf(c); if (i < 0) return null; n = n.multiply(64.toBigInteger()).add(i.toBigInteger()) }
+    return n.toString().takeIf { code.isNotEmpty() }
+}
+
+/** A short TikTok address says which video only when it is asked; then it is opened like the long one. */
+private fun tiktokShort(link: String, home: Boolean) = feedScope.launch {
+    val long = withContext(Dispatchers.IO) { runCatching {
+        val c = java.net.URL(link).openConnection() as java.net.HttpURLConnection
+        c.instanceFollowRedirects = false; c.connectTimeout = 8000; c.readTimeout = 8000; c.setRequestProperty("User-Agent", Engine.MOBILE_UA)
+        try { c.getHeaderField("Location").orEmpty() } finally { c.disconnect() }
+    }.getOrDefault("") }
+    if (long.startsWith("https://") && "/video/" in long) openLink(long, home) else {
+        if (home) Nav.home(); Nav.push(Screen.Link(link, Store.accounts.value.firstOrNull { it.network == Network.TIKTOK && it.enabled }?.id.orEmpty()))
+    }
+}
+
+/**
+ * A link of one of the networks, from anywhere on the phone: shown in Booper.
+ * [home]: it came from outside, and what was open before is left.
+ */
+internal fun openLink(link: String, home: Boolean = true): Boolean {
+    fun fresh() { if (home) Nav.home() }
     val u = Uri.parse(link)
     val host = u.host.orEmpty().removePrefix("www.").removePrefix("m.")
     fun on(vararg h: String) = h.any { host == it || host.endsWith(".$it") }
     // whatsapp://chat?code=… is the same invite as the web address
     if (u.scheme == "whatsapp") {
-        u.getQueryParameter("code")?.let { Nav.home(); Ui.joinLink = "https://chat.whatsapp.com/$it"; return true }
+        u.getQueryParameter("code")?.let { fresh(); Ui.joinLink = "https://chat.whatsapp.com/$it"; return true }
     }
     if (u.scheme == "whatsapp" || host == "wa.me" || host == "api.whatsapp.com") {
         val number = (u.getQueryParameter("phone") ?: u.pathSegments.firstOrNull().orEmpty()).filter { it.isDigit() }
@@ -63,15 +96,32 @@ internal fun openLink(link: String): Boolean {
         if (acc == null || number.length < 7) return false
         val key = "${acc.id}|$number@s.whatsapp.net"
         u.getQueryParameter("text")?.let { if (Ui.drafts[key].isNullOrBlank()) Ui.setDraft(key, it) }
-        Nav.home(); Nav.openChat(key); return true
+        fresh(); Nav.openChat(key); return true
     }
     // GitHub opens on Booper's own pages when an account is signed in there
     if (on("github.com") && gitOpen(link)) return true
-    postOf(link)?.let { (src, id) -> Nav.home(); Nav.push(Screen.PostPage(src, id)); return true }
-    if (inviteNetwork(link) != null) { Nav.home(); Ui.joinLink = link; return true }
-    if (on("reddit.com", "redd.it")) { Nav.home(); Nav.push(Screen.Look((u.encodedPath.orEmpty()).trimStart('/'))); return true }
+    postOf(link)?.let { (src, id) -> fresh(); Nav.push(Screen.PostPage(src, id)); return true }
+    if (inviteNetwork(link) != null) { fresh(); Ui.joinLink = link; return true }
+    val path = u.pathSegments
+    // one Reddit post with its comments, on a page of Booper's own
+    if (host == "redd.it" && path.size == 1 || on("reddit.com") && ("comments" in path || path.size >= 4 && path[0] == "r" && path[2] == "s")) {
+        fresh(); Nav.push(Screen.PostPage("rs", if (host == "redd.it") "https://redd.it/" + path[0] else "https://www.reddit.com" + u.encodedPath)); return true
+    }
+    if (on("instagram.com")) socialAcc(Network.INSTAGRAM)?.id?.let { acc ->
+        val at = path.indexOfFirst { it == "p" || it == "reel" || it == "reels" || it == "tv" }
+        val post = if (at in 0..1) path.getOrNull(at + 1)?.let { igNumber(it) } else null
+        val who = when { path.size == 1 -> path[0]; path.size >= 2 && path[0] == "stories" -> path[1]; else -> "" }
+        if (post != null) { fresh(); Nav.push(Screen.IgPost(acc, post)); return true }
+        if (who.isNotEmpty() && who !in setOf("explore", "reels", "direct", "accounts", "about", "highlights", "p", "reel", "tv") && who.all { it.isLetterOrDigit() || it == '.' || it == '_' }) { fresh(); Nav.push(Screen.IgProfile(acc, who)); return true }
+    }
+    if (on("tiktok.com")) {
+        if (host.startsWith("vm.") || host.startsWith("vt.") || path.firstOrNull() == "t") { tiktokShort(link, home); return true }
+        val video = path.getOrNull(path.indexOf("video") + 1)?.takeIf { "video" in path && it.isNotEmpty() && it.all { c -> c.isDigit() } }
+        if (video != null) { fresh(); Nav.push(Screen.Gallery(listOf(GalleryItem("#v=https://www.tiktok.com/embed/v2/$video", true, link = link)), 0)); return true }
+    }
+    if (on("reddit.com", "redd.it")) { fresh(); Nav.push(Screen.Look((u.encodedPath.orEmpty()).trimStart('/'))); return true }
     val net = when { on("instagram.com") -> Network.INSTAGRAM; on("tiktok.com") -> Network.TIKTOK; on("x.com", "twitter.com", "bsky.app", "pixiv.net", "tumblr.com") -> Network.TWITTER; on("discord.com", "discordapp.com") -> Network.DISCORD; else -> return false }
-    Nav.home(); Nav.push(Screen.Link(link, if (net == Network.TWITTER && !on("x.com", "twitter.com")) "" else Store.accounts.value.firstOrNull { it.network == net && it.enabled }?.id.orEmpty()))
+    fresh(); Nav.push(Screen.Link(link, if (net == Network.TWITTER && !on("x.com", "twitter.com")) "" else Store.accounts.value.firstOrNull { it.network == net && it.enabled }?.id.orEmpty()))
     return true
 }
 
