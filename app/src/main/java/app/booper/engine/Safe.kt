@@ -74,9 +74,10 @@ object Safe {
     /** Content of a stored file; files from before the encryption come back as they are. */
     fun open(b: ByteArray): ByteArray = if (SafeBox.isSealed(b)) SafeBox.open(key ?: error("locked"), b) else b
 
-    fun write(f: File, text: String) {
+    fun write(f: File, text: String) = write(f, text.toByteArray())
+    fun write(f: File, b: ByteArray) {
         val tmp = File(f.parentFile, f.name + ".tmp")
-        tmp.writeBytes(seal(text.toByteArray())); tmp.renameTo(f)
+        tmp.writeBytes(seal(b)); check(tmp.renameTo(f))
     }
     fun read(f: File): String = String(open(f.readBytes()))
 

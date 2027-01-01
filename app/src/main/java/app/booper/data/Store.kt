@@ -532,7 +532,11 @@ object Store {
         io.launch { delay(1500); if (dirty.getAndSet(false)) writeAll() }
     }
     /** The app goes to the background and may be closed there: write now. */
-    fun flush() { if (dirty.getAndSet(false)) io.launch { writeAll() } }
+    fun flush() { if (dirty.getAndSet(false) || messages.value !== written) io.launch { writeAll(true) } }
+    /** The messages as they stand in the file, and when that was written. */
+    @Volatile private var written: Any? = null
+    private var writtenAt = 0L
+    private val waits = java.util.concurrent.atomic.AtomicBoolean(false)
     // ---------- messages that must not be lost
     // The store is written a moment after a change. If the app dies in that moment the message is gone for good: the network
     // does not send it twice. So each one is put into a small file of its own at once, emptied when the store is written.
@@ -567,10 +571,7 @@ object Store {
         if (any) save()
     }
 
-    @Synchronized private fun writeAll() {
-        // what comes in while this writes goes into a new file
-        val now = File(dir, "journal.txt"); val before = File(dir, "journal.old")
-        synchronized(log) { if (now.exists()) runCatching { if (before.exists()) { before.appendText(now.readText()); now.delete() } else now.renameTo(before) } }
+    @Synchronized private fun writeAll(atOnce: Boolean = false) {
         runCatching { autoMerge() }
         runCatching { app.booper.engine.Tally.count(messages.value) }
         write("accounts", JSONArray(accounts.value.map { it.toJson() }))
@@ -579,8 +580,39 @@ object Store {
         write("labels", JSONArray(labels.value.map { JSONObject().put("id", it.id).put("n", it.name).put("c", it.color) }))
         write("scheduled", JSONArray(scheduled.value.map { it.toJson() }))
         write("chats", JSONObject().apply { chats.value.forEach { (k, v) -> put(k, JSONArray(v.map(::chatJson))) } })
-        val ok = write("messages", JSONObject().apply { messages.value.forEach { (k, v) -> put(k, JSONArray(v.takeLast(300).map(::msgJson))) } })
-        if (ok.isSuccess && !Safe.locked) before.delete()
+        // the messages are by far the largest part: written only when they changed, and not more than every ten seconds.
+        // What arrived meanwhile is in the journal.
+        if (messages.value === written) return
+        val wait = 10_000L - (android.os.SystemClock.elapsedRealtime() - writtenAt)
+        if (atOnce || wait <= 0) writeMessages()
+        else if (!waits.getAndSet(true)) io.launch { delay(wait); waits.set(false); writeMessages() }
+    }
+
+    @Synchronized private fun writeMessages() {
+        val all = messages.value
+        if (all === written || Safe.locked) return
+        // what comes in while this writes goes into a new file
+        val now = File(dir, "journal.txt"); val before = File(dir, "journal.old")
+        synchronized(log) { if (now.exists()) runCatching { if (before.exists()) { before.appendText(now.readText()); now.delete() } else now.renameTo(before) } }
+        // message by message into bytes: all of it as one tree and one string took several times its size and ran the phone out of memory
+        val ok = runCatching {
+            val bytes = java.io.ByteArrayOutputStream(maxOf(65_536, File(dir, "messages.json").length().toInt() + 65_536))
+            bytes.writer().use { w ->
+                w.write("{")
+                var first = true
+                all.forEach { (k, v) ->
+                    if (!first) w.write(",")
+                    first = false
+                    w.write(JSONObject.quote(k)); w.write(":[")
+                    v.takeLast(300).forEachIndexed { i, m -> if (i > 0) w.write(","); w.write(msgJson(m).toString()) }
+                    w.write("]")
+                }
+                w.write("}")
+            }
+            Safe.write(File(dir, "messages.json"), bytes.toByteArray())
+        }
+        writtenAt = android.os.SystemClock.elapsedRealtime()
+        if (ok.isSuccess) { written = all; before.delete() }
     }
 
     fun clearCache() { messages.value = emptyMap(); save(); app.booper.engine.Past.drop("") }

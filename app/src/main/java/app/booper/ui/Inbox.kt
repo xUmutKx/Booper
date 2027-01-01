@@ -694,7 +694,7 @@ private fun Favorite(c: Chat, m: ChatMeta, s: Settings, index: Int, rows: Int, o
             var tale by remember(c.key) { mutableStateOf(false) }
             if (tale) TaleOf(c) { tale = false }
             if (s.inboxRings) ringed(c)?.let { Box(Modifier.size(80.dp).storyEdge(it).then(if (m.locked) Modifier else Modifier.clip(CircleShape).clickable { tale = true })) }
-            if (s.inboxRings && !m.locked) SongMark(c, Modifier.align(Alignment.TopStart))
+            if (s.inboxRings && !m.locked) SongMark(c, 80.dp, Modifier.align(Alignment.TopCenter).offset(y = (-6).dp))
             if (c.unread > 0 || m.markedUnread) Box(Modifier.align(Alignment.TopEnd).size(22.dp).clip(CircleShape).background(MaterialTheme.colorScheme.background).padding(3.dp).clip(CircleShape).background(if (m.muted) Color.Black else MaterialTheme.colorScheme.onSurface).then(if (m.muted) Modifier.border(1.dp, Color.Gray, CircleShape) else Modifier))
             if (acc != null && s.netBadges) NetBadge(acc.network, Modifier.align(Alignment.BottomEnd), 24.dp, acc.id)
             val p = (Math.abs(pull) / farPx).coerceIn(0f, 1f)
@@ -837,7 +837,7 @@ fun ChatRow(c: Chat, m: ChatMeta, s: Settings) {
             if (s.inboxRings) ringed(c)?.let { Box(Modifier.matchParentSize().storyEdge(it)) }
             // above the ring, so that the network stays readable
             if (acc != null && s.netBadges && !(c.group && gsrc == null)) NetBadge(acc.network, Modifier.align(Alignment.BottomEnd).offset(x = 2.dp, y = 2.dp), (av * 0.414f).coerceAtLeast(18.dp), c.accountId)
-            if (s.inboxRings && !m.locked) SongMark(c, Modifier.align(Alignment.TopStart).offset(x = (-4).dp, y = (-4).dp))
+            if (s.inboxRings && !m.locked) SongMark(c, av, Modifier.align(Alignment.TopCenter).offset(y = (-8).dp))
             if (!c.group) OnlineDot(listOf(c.key), 14.dp, Modifier.align(Alignment.TopEnd))
             if (c.key in Ui.selected) Icon(Icons.Outlined.CheckCircle, null, Modifier.align(Alignment.BottomStart).size(22.dp).clip(CircleShape).background(Color.Black), tint = Color.White)
         }
