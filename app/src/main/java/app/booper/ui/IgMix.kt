@@ -24,9 +24,9 @@ import kotlin.coroutines.resume
 /**
  * Makes the mp4 Instagram takes. [source] is a video, or with [still] a ready story picture that is shown for 15
  * seconds. A [song] (one entry of the music search) takes the place of the sound. A story fills 9:16 and ends after
- * 60 seconds, a post keeps its shape and ends after 90.
+ * 60 seconds, a post keeps its shape and ends after 90. [over] is laid over a story, as large as its page.
  */
-internal suspend fun igVideo(source: Uri, still: Boolean, story: Boolean, song: JSONObject?): File {
+internal suspend fun igVideo(source: Uri, still: Boolean, story: Boolean, song: JSONObject?, over: android.graphics.Bitmap? = null): File {
     val ctx = Engine.appContext()
     val limit = if (story) 60_000L else 90_000L
     val length = if (still) 15_000L else withContext(Dispatchers.IO) {
@@ -48,7 +48,8 @@ internal suspend fun igVideo(source: Uri, still: Boolean, story: Boolean, song: 
         if (still) setFrameRate(30)
         if (sound != null && !still) setRemoveAudio(true)
         val frame = if (story) Presentation.createForWidthAndHeight(1080, 1920, Presentation.LAYOUT_SCALE_TO_FIT) else Presentation.createForHeight(1280)
-        setEffects(Effects(emptyList(), listOf(frame)))
+        setEffects(Effects(emptyList(), if (over == null) listOf(frame) else listOf(frame, androidx.media3.effect.OverlayEffect(
+            com.google.common.collect.ImmutableList.of<androidx.media3.effect.TextureOverlay>(androidx.media3.effect.BitmapOverlay.createStaticBitmapOverlay(over))))))
     }.build()
     val tracks = mutableListOf(EditedMediaItemSequence(listOf(picture)))
     if (sound != null) {

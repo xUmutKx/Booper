@@ -76,6 +76,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.NoAdultContent
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.DropdownMenuItem
@@ -1179,8 +1180,8 @@ fun FeedScreen() {
     val bar = sub && board && !savedOpen && (src == "lm" || !app.booper.data.Extra.flag("reddit_web"))
     // the page's own beginning; from there, its first post
     fun goHome() {
-        val away = query.isNotBlank() || searching || savedOpen
-        typed = ""; query = ""; searching = false; savedOpen = false
+        val away = query.isNotBlank() || searching || savedOpen || (src == "ig" && igExploring)
+        typed = ""; query = ""; searching = false; savedOpen = false; igExploring = false
         if (src == "fo") forumsHome() else if (!away && src != "gh") scope.launch { cache.list.requestScrollToItem(0) }
     }
     val tapped = FeedCache.home.intValue
@@ -1215,7 +1216,8 @@ fun FeedScreen() {
             }
             Box(Modifier.size(44.dp).clip(CircleShape).clickable { adding = true }, contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Add, L("Add account"), Modifier.graphicsLayer { alpha = 0.7f }) }
             }
-            if ((src == "ig" && ig != null) || (src == "rd" && rd != null)) IconButton({ savedOpen = !savedOpen }) { Icon(if (savedOpen) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder, L("Bookmarks")) }
+            if (src == "ig" && ig != null) IconButton({ igExploring = !igExploring; savedOpen = false }) { Icon(Icons.Outlined.Explore, L("Explore"), Modifier.graphicsLayer { alpha = if (igExploring) 1f else 0.7f }) }
+            if ((src == "ig" && ig != null) || (src == "rd" && rd != null)) IconButton({ savedOpen = !savedOpen; igExploring = false }) { Icon(if (savedOpen) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder, L("Bookmarks")) }
             if (board && (src == "lm" || !app.booper.data.Extra.flag("reddit_web"))) ShelfButton(src, if (src == "lm") "Lemmy" else "Reddit") { n ->
                 fun new() = posts.filter { visible(it) && it.link.isNotBlank() && !Shelf.has(it.link) }
                 var tries = 0
@@ -1296,6 +1298,11 @@ fun FeedScreen() {
         if (savedOpen && ((src == "ig" && ig != null) || (src == "rd" && rd != null))) {
             androidx.activity.compose.BackHandler { savedOpen = false }
             androidx.compose.runtime.key(src) { SavedPane(src, { sub -> savedOpen = false; query = sub; typed = sub }, Modifier.weight(1f)) }
+            return@Column
+        }
+        if (src == "ig" && ig != null && igExploring && query.isBlank() && !searching) {
+            androidx.activity.compose.BackHandler { igExploring = false }
+            androidx.compose.runtime.key(ig.id) { IgExplorePane(ig.id, Modifier.weight(1f)) }
             return@Column
         }
         // the posts as a page: with an account or without, from the source that is chosen there
@@ -1694,51 +1701,6 @@ internal val igLiked = androidx.compose.runtime.mutableStateMapOf<String, Boolea
 private fun pinPost(who: String) {
     togglePinnedPerson(who)
     Toast.makeText(app.booper.engine.Engine.appContext(), if (isPinnedPerson(who)) L("Pinned") else L("Unpinned"), Toast.LENGTH_SHORT).show()
-}
-
-/** The comments of an Instagram post, and a field to write one. */
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
-@Composable
-private fun IgCommentSheet(post: String, close: () -> Unit) {
-    val acc = igAcc() ?: return
-    var list by remember(post) { mutableStateOf<List<Pair<String, String>>?>(null) }
-    var err by remember(post) { mutableStateOf("") }
-    var typed by remember(post) { mutableStateOf("") }
-    var round by remember(post) { mutableStateOf(0) }
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
-    LaunchedEffect(post, round) {
-        withContext(Dispatchers.IO) { runCatching { val a = org.json.JSONArray(Native.igComments(acc, post)); (0 until a.length()).map { a.getJSONObject(it).let { o -> o.optString("user") to o.optString("text") } } } }
-            .onSuccess { list = it }.onFailure { err = it.message ?: "Instagram"; if (list == null) list = emptyList() }
-    }
-    Amoled {
-    androidx.compose.material3.ModalBottomSheet(close, containerColor = Color.Black, contentColor = Color.White, sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        val most = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.62f).dp
-        val l = list
-        if (l == null) Text("…", Modifier.fillMaxWidth().padding(30.dp))
-        else if (l.isEmpty()) Text(err.ifBlank { L("No comments") }, Modifier.fillMaxWidth().padding(30.dp))
-        else androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxWidth().heightIn(max = most)) {
-            items(l.size) { i ->
-                val (user, text) = l[i]
-                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
-                    Text(user, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = nameColor(user))
-                    Text(text, Modifier.padding(top = 2.dp), fontSize = 14.sp)
-                }
-            }
-        }
-        fun send() {
-            val t = typed.trim(); if (t.isEmpty()) return
-            typed = ""
-            scope.launch {
-                withContext(Dispatchers.IO) { runCatching { Native.igComment(acc, post, t) } }
-                    .onSuccess { round++ }.onFailure { typed = t; Toast.makeText(app.booper.engine.Engine.appContext(), it.message, Toast.LENGTH_SHORT).show() }
-            }
-        }
-        Row(Modifier.fillMaxWidth().imePadding().navigationBarsPadding().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            androidx.compose.material3.OutlinedTextField(typed, { typed = it }, Modifier.weight(1f), maxLines = 4, shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp), placeholder = { Text(L("Add a comment")) })
-            IconButton({ send() }, enabled = typed.isNotBlank()) { Icon(Icons.AutoMirrored.Outlined.Send, L("Send")) }
-        }
-    }
-    }
 }
 
 /** Height of each post's picture as seen once, so a post keeps its size when scrolled back to. */

@@ -25,37 +25,6 @@ func IgLike(acc, media string, on bool) error {
 	return err
 }
 
-type igComment struct {
-	User string `json:"user"`
-	Text string `json:"text"`
-}
-
-// IgComments reads the first page of a post's comments.
-func IgComments(acc, media string) (string, error) {
-	a := igEnsure(acc)
-	res, err := a.ask("GET", "media/"+url.PathEscape(media)+"/comments/?can_support_threading=true", nil)
-	if err != nil {
-		return "", err
-	}
-	out := []igComment{}
-	for _, c := range arr(res["comments"]) {
-		m := obj(c)
-		out = append(out, igComment{str(obj(m["user"])["username"]), str(m["text"])})
-	}
-	b, err := json.Marshal(out)
-	return string(b), err
-}
-
-// IgComment writes a comment under a post.
-func IgComment(acc, media, text string) error {
-	a := igEnsure(acc)
-	_, err := a.ask("POST", "media/"+url.PathEscape(media)+"/comment/", url.Values{
-		"comment_text": {text}, "_uuid": {a.s.UUID}, "container_module": {"comments_v2"},
-		"idempotence_token": {strconv.FormatInt(time.Now().UnixNano(), 10)},
-	})
-	return err
-}
-
 // IgStoryReply answers a story as a direct message; media is the item's full id, "media_owner".
 func IgStoryReply(acc, media, text string) error {
 	a := igEnsure(acc)

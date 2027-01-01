@@ -93,14 +93,15 @@ internal fun decoded(uri: Uri, most: Int = 2160): Bitmap {
 /**
  * The picked picture as Instagram takes it, at most 1080 wide: a post is cut to between 4:5 and 1.91:1, a profile picture to a square.
  */
-private fun prepared(uri: Uri, kind: String): Triple<ByteArray, Int, Int> {
+private fun prepared(uri: Uri, kind: String, shape: Float? = null): Triple<ByteArray, Int, Int> {
     val full = decoded(uri)
-    val ratio = full.width.toFloat() / full.height
+    // the pictures of an album all take the shape of the first
+    val ratio = shape ?: (full.width.toFloat() / full.height)
     val (w, h) = when (kind) {
         "picture" -> minOf(1080, full.width, full.height).let { it to it }
         else -> {
             val r = ratio.coerceIn(0.8f, 1.91f)
-            val w = minOf(1080, full.width).coerceAtLeast(320)
+            val w = if (shape != null) 1080 else minOf(1080, full.width).coerceAtLeast(320)
             w to (w / r).toInt()
         }
     }
@@ -143,46 +144,69 @@ internal fun OwnIgMenu(accId: String, user: String, pic: String? = null, note: (
 @Composable
 private fun IgShareDialog(accId: String, kind: String, close: () -> Unit) {
     val scope = rememberCoroutineScope()
-    var picked by remember { mutableStateOf<Uri?>(null) }
+    val picked = remember { androidx.compose.runtime.mutableStateListOf<Uri>() }
     var caption by remember { mutableStateOf("") }
     var song by remember { mutableStateOf<JSONObject?>(null) }
     var video by remember { mutableStateOf(false) }
+    var step by remember { mutableStateOf(0) }
     var busy by remember { mutableStateOf(false) }
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { u ->
-        if (u != null) { picked = u; video = Engine.appContext().contentResolver.getType(u)?.startsWith("video") == true } else if (picked == null) close()
+    fun took(l: List<Uri>) {
+        if (l.isEmpty()) { if (picked.isEmpty()) close(); return }
+        val (films, photos) = l.partition { Engine.appContext().contentResolver.getType(it)?.startsWith("video") == true }
+        if (films.isNotEmpty() && l.size > 1) tell(L("Several at once works with photos only"))
+        video = photos.isEmpty(); picked.clear(); picked.addAll(if (video) films.take(1) else photos.take(10)); if (picked.size > 1) song = null
     }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { took(listOfNotNull(it)) }
+    val several = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { took(it) }
     // an Instant is a photo
-    fun choose() = pick.launch(PickVisualMediaRequest(if (kind == "instant") ActivityResultContracts.PickVisualMedia.ImageOnly else ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+    fun choose() = if (kind == "instant") pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) else several.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
     LaunchedEffect(Unit) { choose() }
     androidx.compose.ui.window.Dialog({ if (!busy) close() }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
         Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().imePadding()) {
             Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton({ if (!busy) close() }) { Icon(Icons.Outlined.Close, L("Close"), tint = Color.White) }
                 Text(when (kind) { "post" -> L("New post"); else -> L("New Instant") }, Modifier.weight(1f), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                if (busy && step > 0) Text("$step/${picked.size}", Modifier.padding(end = 10.dp), color = Color.White)
                 if (busy) WaitRing(Modifier.padding(end = 16.dp).size(24.dp), strokeWidth = 2.dp, color = Color.White)
                 else OutlinedButton({
-                    val u = picked ?: return@OutlinedButton
+                    val all = picked.toList(); val u = all.firstOrNull() ?: return@OutlinedButton
                     busy = true
                     scope.launch {
                         val r = runCatching {
                             if (video) {
                                 val film = igVideo(u, false, false, song)
                                 try { withContext(Dispatchers.IO) { Native.igShareVideo(accId, kind, film.readBytes(), igCover(film), caption.trim()) } } finally { film.delete() }
+                            } else if (all.size > 1) withContext(Dispatchers.IO) {
+                                var shape: Float? = null; val sent = org.json.JSONArray()
+                                all.forEachIndexed { i, p ->
+                                    withContext(Dispatchers.Main) { step = i + 1 }
+                                    if (shape == null) shape = decoded(p, 400).let { it.width.toFloat() / it.height }.coerceIn(0.8f, 1.91f)
+                                    val (bytes, w, h) = prepared(p, "post", shape)
+                                    sent.put(JSONObject().put("id", Native.igUpload(accId, bytes)).put("w", w).put("h", h))
+                                }
+                                Native.igAlbum(accId, sent.toString(), caption.trim())
                             } else withContext(Dispatchers.IO) {
                                 val (bytes, w, h) = prepared(u, if (kind == "instant") "post" else kind)
                                 Native.igShare(accId, kind, bytes, w, h, caption.trim(), song?.toString().orEmpty())
                             }
                         }
-                        busy = false
+                        busy = false; step = 0
                         r.onSuccess { tell(L("Shared")); close() }.onFailure { tell(it.message) }
                     }
-                }, Modifier.padding(end = 12.dp), enabled = picked != null) { Text(L("Share"), color = Color.White) }
+                }, Modifier.padding(end = 12.dp), enabled = picked.isNotEmpty()) { Text(L("Share"), color = Color.White) }
             }
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                AsyncImage(picked, null, Modifier.fillMaxWidth().heightIn(min = 160.dp, max = 380.dp).clip(RoundedCornerShape(12.dp)).clickable(enabled = !busy) { choose() }, contentScale = ContentScale.Fit)
+                if (picked.size > 1) {
+                    Text(L("The first photo is the cover and gives the shape. Tap a photo to put it first."), color = Color(0xFF9A9A9E), fontSize = 13.sp)
+                    androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { items(picked.size) { i -> val u = picked[i]
+                        Box { AsyncImage(u, null, Modifier.size(150.dp, 188.dp).clip(RoundedCornerShape(12.dp)).clickable(enabled = !busy) { picked.remove(u); picked.add(0, u) }, contentScale = ContentScale.Crop)
+                            IconButton({ picked.remove(u) }, Modifier.align(Alignment.TopEnd).size(36.dp), enabled = !busy) { Icon(Icons.Outlined.Close, L("Remove"), Modifier.size(22.dp).clip(RoundedCornerShape(11.dp)).background(Color.Black.copy(alpha = 0.6f)), tint = Color.White) }
+                            Text("${i + 1}", Modifier.align(Alignment.BottomStart).padding(8.dp), color = Color.White, fontWeight = FontWeight.Bold) } } }
+                    TextButton({ choose() }, enabled = !busy) { Text(L("Pick another"), color = Color.White) }
+                } else AsyncImage(picked.firstOrNull(), null, Modifier.fillMaxWidth().heightIn(min = 160.dp, max = 380.dp).clip(RoundedCornerShape(12.dp)).clickable(enabled = !busy) { choose() }, contentScale = ContentScale.Fit)
                 if (video) Text(L("Video"), color = Color.White)
                 if (kind == "post") OutlinedTextField(caption, { caption = it }, Modifier.fillMaxWidth(), placeholder = { Text(L("Add a caption")) }, maxLines = 4)
-                if (kind != "instant") androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides Color.White) { SongPicker(accId, song) { song = it } }
+                if (kind != "instant" && picked.size < 2) androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides Color.White) { SongPicker(accId, song) { song = it } }
             }
         }
     }

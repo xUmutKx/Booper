@@ -1205,6 +1205,8 @@ type igPerson struct {
 	Requested bool     `json:"requested"`
 	FollowsMe bool     `json:"followsMe"`
 	Close     bool     `json:"close"`
+	Blocked   bool     `json:"blocked"`
+	Hidden    bool     `json:"hidden"`
 	Bio       string   `json:"bio"`
 	Link      string   `json:"link"`
 	Links     []igLink `json:"links,omitempty"`
@@ -1238,7 +1240,7 @@ func (p *igPerson) friendship(f map[string]any) {
 		return
 	}
 	p.Following, p.Requested, p.FollowsMe = igYes(f["following"]), igYes(f["outgoing_request"]), igYes(f["followed_by"])
-	p.Close = igYes(f["is_bestie"])
+	p.Close, p.Blocked, p.Hidden = igYes(f["is_bestie"]), igYes(f["blocking"]), igYes(f["is_blocking_reel"])
 }
 
 func (a *igAccount) ask(method, path string, form url.Values) (map[string]any, error) {

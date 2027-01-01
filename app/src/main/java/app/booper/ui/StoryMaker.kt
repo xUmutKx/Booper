@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -42,6 +43,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.FormatColorFill
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -66,13 +68,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -91,7 +96,7 @@ import java.io.File
  * One photo of a story. In a layout [zoom] 1 fills its cell and [off] is how far it was moved, in widths of the cell.
  * Loose on the page it has its middle at [mid], its width [wide] and its turn [turn]; lengths are in widths of the page.
  */
-private class Shown(pic: Bitmap) {
+private class Shown(pic: Bitmap, val say: Say? = null) {
     var pic by mutableStateOf(pic)
     var zoom by mutableFloatStateOf(1f)
     var off by mutableStateOf(Offset.Zero)
@@ -115,6 +120,26 @@ private class Shown(pic: Bitmap) {
         return RectF(x - w / 2, y - h / 2, x + w / 2, y + h / 2)
     }
 }
+
+/** A text, an emoji or the name of a person laid over the story. */
+private class Say(val text: String, val tint: Color, val plate: Boolean, /** The number of the person who is mentioned. */ val person: String = "") {
+    val big get() = person.isEmpty() && text.length <= 16 && text.isNotBlank() && text.none { it.isLetterOrDigit() || it.isWhitespace() } && text.any { it.code > 0x2000 }
+    /** The words as a picture, sharp enough to be made larger. */
+    fun ink(): Bitmap {
+        val pen = android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { textSize = if (big) 300f else 120f; color = tint.toArgb(); typeface = android.graphics.Typeface.DEFAULT_BOLD }
+        val pad = if (plate && !big) 36 else 12
+        val w = text.lines().maxOf { android.text.Layout.getDesiredWidth(it, pen) }.let { Math.ceil(it.toDouble()).toInt() }.coerceIn(1, 1300)
+        val l = android.text.StaticLayout.Builder.obtain(text, 0, text.length, pen, w).setAlignment(android.text.Layout.Alignment.ALIGN_CENTER).build()
+        return Bitmap.createBitmap(w + 2 * pad, l.height + 2 * pad, Bitmap.Config.ARGB_8888).also { b -> val c = android.graphics.Canvas(b)
+            if (plate && !big) c.drawRoundRect(0f, 0f, b.width.toFloat(), b.height.toFloat(), 40f, 40f, android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = (if (tint.luminance() > 0.5f) Color.Black else Color.White).toArgb() })
+            c.translate(pad.toFloat(), pad.toFloat()); l.draw(c) }
+    }
+}
+private val inks = listOf(Color.White, Color.Black, Color(0xFFFF3B5C), Color(0xFFFF9500), Color(0xFFFFD60A), Color(0xFF34C759), Color(0xFF32ADE6), Color(0xFF5E5CE6), Color(0xFFBF5AF2), Color(0xFFFF7AB6))
+
+/** The people who are mentioned, and where, as the core takes them. */
+private fun mentions(marks: List<Shown>): String = marks.filter { it.say?.person.orEmpty().isNotEmpty() }.let { l -> if (l.isEmpty()) "" else org.json.JSONArray(l.map { m ->
+    JSONObject().put("id", m.say!!.person).put("x", m.mid.x.toDouble()).put("y", (m.mid.y / TALL).toDouble()).put("w", m.wide.toDouble()).put("h", (m.high / TALL).toDouble()).put("turn", (((m.angle % 360) + 360) % 360 / 360).toDouble()) }).toString() }
 
 /** The height of the page in its widths. */
 private const val TALL = 16f / 9
@@ -141,18 +166,24 @@ private fun page(c: android.graphics.Canvas, w: Float, h: Float, shots: List<Sho
     c.drawRect(0f, 0f, w, h, android.graphics.Paint().apply { color = back })
     val pen = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG or android.graphics.Paint.ANTI_ALIAS_FLAG)
     fun round(r: RectF) = android.graphics.Path().apply { addRoundRect(r, round * w, round * w, android.graphics.Path.Direction.CW) }
-    if (l == null) { shots.sortedBy { it.level }.forEach { s ->
-        val x = s.mid.x * w; val y = s.mid.y * w; val a = s.wide * w / 2; val b = s.high * w / 2; val r = RectF(x - a, y - b, x + a, y + b)
-        c.save(); c.rotate(s.angle, x, y); if (round > 0) c.clipPath(round(r)); c.drawBitmap(s.pic, null, r, pen); c.restore() }; return }
+    if (l == null) { loose(c, w, shots) { if (round > 0) c.clipPath(round(it)) }; return }
     cells(l, w, h, gap * w).forEachIndexed { i, cell -> val s = shots.getOrNull(i) ?: return@forEachIndexed
         c.save(); c.clipPath(round(cell))
         c.drawBitmap(s.pic, null, s.at(cell), pen); c.restore() }
+}
+
+private fun loose(c: android.graphics.Canvas, w: Float, l: List<Shown>, cut: (RectF) -> Unit = {}) {
+    val pen = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG or android.graphics.Paint.ANTI_ALIAS_FLAG)
+    l.sortedBy { it.level }.forEach { s ->
+        val x = s.mid.x * w; val y = s.mid.y * w; val a = s.wide * w / 2; val b = s.high * w / 2; val r = RectF(x - a, y - b, x + a, y + b)
+        c.save(); c.rotate(s.angle, x, y); cut(r); c.drawBitmap(s.pic, null, r, pen); c.restore() }
 }
 
 private val backs = listOf(Color.Black, Color.White, Color(0xFF8E8E93), Color(0xFFF5E6D3), Color(0xFFF7B6C8), Color(0xFFB39DDB), Color(0xFF90CAF9), Color(0xFFA5D6A7), Color(0xFFFFCC80), Color(0xFF1B2A49))
 private const val MOST = 6
 
 /** A new story: a video, or up to six photos, moved freely on the page or in a collage layout; with a song if wanted, for everyone or for the close friends. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 internal fun StoryMaker(accId: String, close: () -> Unit) {
     val scope = rememberCoroutineScope(); val files = Engine.appContext().contentResolver
@@ -165,6 +196,16 @@ internal fun StoryMaker(accId: String, close: () -> Unit) {
     var look by remember { mutableIntStateOf(-1) }; var gap by remember { mutableFloatStateOf(0.012f) }; var round by remember { mutableFloatStateOf(0f) }
     var back by remember { mutableStateOf(Color.Black) }; var held by remember { mutableIntStateOf(-1) }
     var choosing by remember { mutableStateOf(false) }
+    /** Words, emojis and people on top of it all, and the one that is chosen. */
+    val marks = remember { mutableStateListOf<Shown>() }; var mark by remember { mutableStateOf<Shown?>(null) }
+    /** Words being written: the mark that is changed, or null within it for a new one. */
+    var writing by remember { mutableStateOf<Pair<Shown?, Say>?>(null) }; var naming by remember { mutableStateOf(false) }; var emojis by remember { mutableStateOf(false) }
+    fun put(say: Say, old: Shown? = null) {
+        val new = Shown(say.ink(), say)
+        if (old == null) { new.wide = (new.pic.width / 1300f).coerceIn(0.12f, 0.9f); new.mid = Offset(0.5f, TALL * (0.4f + 0.07f * (marks.size % 5))) }
+        else { new.mid = old.mid; new.turn = old.turn; new.wide = (old.wide * new.pic.width / old.pic.width * (if (old.say!!.big == say.big) 1f else 0.6f)).coerceIn(0.12f, 1.2f); marks.remove(old) }
+        new.level = (marks.maxOfOrNull { it.level } ?: 0) + 1; marks.add(new); mark = new; held = -1
+    }
     fun say(t: String?) = Toast.makeText(Engine.appContext(), t ?: L("Did not work"), Toast.LENGTH_LONG).show()
     /** Spreads the photos from [from] on over the page. */
     fun spread(from: Int) { val l = cells(layouts(shots.size)[0], 1f, TALL, if (shots.size > 1) 0.04f else 0f); for (i in from until shots.size) { shots[i].put(l[i]); shots[i].level = i + 1 + (shots.maxOfOrNull { it.level } ?: 0) } }
@@ -196,20 +237,22 @@ internal fun StoryMaker(accId: String, close: () -> Unit) {
     LaunchedEffect(Unit) { choose() }
     val ways = remember(shots.size) { layouts(shots.size) }; val way = if (look < 0 || shots.size < 2) null else ways.getOrElse(look) { ways[0] }
     fun share() {
-        busy = true; held = -1
+        busy = true; held = -1; mark = null
         scope.launch {
             val r = runCatching {
                 val source = film
                 val jpg = if (source != null) null else withContext(Dispatchers.Default) {
                     val out = Bitmap.createBitmap(1080, 1920, Bitmap.Config.ARGB_8888)
-                    page(android.graphics.Canvas(out), 1080f, 1920f, shots.toList(), way, gap, round, back.toArgb())
+                    page(android.graphics.Canvas(out), 1080f, 1920f, shots.toList(), way, gap, round, back.toArgb()); loose(android.graphics.Canvas(out), 1080f, marks.toList())
                     ByteArrayOutputStream().also { out.compress(Bitmap.CompressFormat.JPEG, 92, it) }.toByteArray()
                 }
+                val named = mentions(marks)
+                val over = if (source == null || marks.isEmpty()) null else Bitmap.createBitmap(1080, 1920, Bitmap.Config.ARGB_8888).also { loose(android.graphics.Canvas(it), 1080f, marks.toList()) }
                 // a video, and a photo with a song, go out as a film
                 if (jpg == null || song != null) {
-                    val made = igVideo(source ?: withContext(Dispatchers.IO) { val f = File(Engine.appContext().cacheDir, "story.jpg"); f.writeBytes(jpg!!); Uri.fromFile(f) }, source == null, true, song)
-                    try { withContext(Dispatchers.IO) { Native.igShareVideo(accId, "story", made.readBytes(), igCover(made), "", friends) } } finally { made.delete() }
-                } else withContext(Dispatchers.IO) { Native.igShare(accId, "story", jpg, 1080, 1920, "", "", friends) }
+                    val made = igVideo(source ?: withContext(Dispatchers.IO) { val f = File(Engine.appContext().cacheDir, "story.jpg"); f.writeBytes(jpg!!); Uri.fromFile(f) }, source == null, true, song, over)
+                    try { withContext(Dispatchers.IO) { Native.igShareVideo(accId, "story", made.readBytes(), igCover(made), "", friends, named) } } finally { made.delete() }
+                } else withContext(Dispatchers.IO) { Native.igShare(accId, "story", jpg, 1080, 1920, "", "", friends, named) }
             }
             busy = false
             r.onSuccess { say(L("Shared")); close() }.onFailure { say(it.message?.let { m -> L(m) }) }
@@ -217,6 +260,9 @@ internal fun StoryMaker(accId: String, close: () -> Unit) {
     }
     androidx.compose.ui.window.Dialog({ if (!busy) close() }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
         if (choosing) CloseFriends(accId) { choosing = false }
+        if (naming) IgFindOne(accId, { naming = false }) { p -> naming = false; if (marks.none { it.say?.person == p.id }) put(Say("@" + p.user, Color.Black, true, p.id)) }
+        writing?.let { (old, say) -> SayDialog(say, { writing = null }) { writing = null; put(it, old) } }
+        if (emojis) Amoled { androidx.compose.material3.ModalBottomSheet({ emojis = false }, containerColor = Color.Black, contentColor = Color.White) { EmojiKeys(Modifier.fillMaxWidth().height(340.dp)) { emojis = false; put(Say(it, Color.White, false)) } } }
         CompositionLocalProvider(LocalContentColor provides Color.White) { Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding().imePadding()) {
             Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton({ if (!busy) close() }) { Icon(Icons.Outlined.Close, L("Close")) }
@@ -225,7 +271,21 @@ internal fun StoryMaker(accId: String, close: () -> Unit) {
                 else OutlinedButton({ share() }, Modifier.padding(end = 12.dp), enabled = shots.isNotEmpty() || film != null) { Text(L(if (friends) "Close friends" else "Share"), color = if (friends) Color(0xFF3FCB6B) else Color.White) }
             }
             Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
-                BoxWithConstraints(Modifier.aspectRatio(9f / 16f).clip(RoundedCornerShape(14.dp)).clipToBounds().border(1.dp, Color(0xFF2A2A2A), RoundedCornerShape(14.dp))) {
+                BoxWithConstraints(Modifier.aspectRatio(9f / 16f).clip(RoundedCornerShape(14.dp)).clipToBounds().border(1.dp, Color(0xFF2A2A2A), RoundedCornerShape(14.dp))
+                    // a finger on a word moves it, whatever lies below; everything else gets what is left
+                    .pointerInput(busy) { if (!busy) awaitEachGesture {
+                        val first = awaitFirstDown(false, PointerEventPass.Initial); val hit = marks.filter { it.under(first.position / size.width.toFloat()) }.maxByOrNull { it.level }
+                        if (hit == null) { mark = null; return@awaitEachGesture }
+                        first.consume(); val again = mark === hit; mark = hit; held = -1; hit.level = marks.maxOf { it.level } + 1
+                        var moved = false; var path = Offset.Zero
+                        do {
+                            val e = awaitPointerEvent(PointerEventPass.Initial); val pan = e.calculatePan(); path += pan
+                            if (!moved && (e.changes.count { it.pressed } > 1 || path.getDistance() > viewConfiguration.touchSlop)) moved = true
+                            if (moved) { val at = e.calculateCentroid(useCurrent = false); if (at != Offset.Unspecified) hit.move(at / size.width.toFloat(), pan / size.width.toFloat(), e.calculateZoom(), e.calculateRotation()) }
+                            e.changes.forEach { it.consume() }
+                        } while (e.changes.any { it.pressed })
+                        if (!moved && again && hit.say!!.person.isEmpty()) writing = hit to hit.say
+                    } }) {
                     val dense = LocalDensity.current; val w = constraints.maxWidth.toFloat(); val h = constraints.maxHeight.toFloat()
                     if (film != null) { cover?.let { androidx.compose.foundation.Image(it.asImageBitmap(), null, Modifier.fillMaxSize()) }; Text(L("Video"), Modifier.align(Alignment.BottomCenter).padding(10.dp)) }
                     else {
@@ -265,9 +325,24 @@ internal fun StoryMaker(accId: String, close: () -> Unit) {
                                 } })
                         }
                     }
+                    Canvas(Modifier.fillMaxSize()) {
+                        drawIntoCanvas { loose(it.nativeCanvas, size.width, marks) }
+                        mark?.let { s -> val x = s.mid * size.width; val b = androidx.compose.ui.geometry.Size(s.wide * size.width, s.high * size.width)
+                            rotate(s.angle, x) { drawRect(Color.White, Offset(x.x - b.width / 2, x.y - b.height / 2), b, style = androidx.compose.ui.graphics.drawscope.Stroke(1.5.dp.toPx())) } }
+                    }
                 }
             }
             Column(Modifier.fillMaxWidth().heightIn(max = 300.dp).verticalScroll(rememberScrollState()).padding(top = 8.dp)) {
+                if (film != null || shots.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val m = mark
+                    if (m == null) listOf<Pair<String, () -> Unit>>("Add text" to { writing = null to Say("", Color.White, false) }, "Emoji" to { emojis = true }, "Mention" to { naming = true }).forEach { (t, f) -> TextButton(f, enabled = !busy) { Text(L(t), color = Color.White) } }
+                    else {
+                        if (m.say!!.person.isEmpty()) TextButton({ writing = m to m.say }, enabled = !busy) { Text(L("Edit"), color = Color.White) }
+                        else TextButton({ put(Say(m.say.text, if (m.say.tint == Color.Black) Color.White else Color.Black, true, m.say.person), m) }, enabled = !busy) { Text(L("Color"), color = Color.White) }
+                        TextButton({ marks.remove(m); mark = null }, enabled = !busy) { Text(L("Remove"), color = Color.White) }
+                        TextButton({ mark = null }) { Text(L("Done"), color = Color.White) }
+                    }
+                }
                 if (film != null) TextButton({ choose() }, Modifier.padding(horizontal = 8.dp), enabled = !busy) { Text(L("Pick another"), color = Color.White) }
                 if (film == null && shots.isNotEmpty()) {
                     val now = shots.getOrNull(held)
@@ -297,4 +372,19 @@ internal fun StoryMaker(accId: String, close: () -> Unit) {
             }
         } }
     }
+}
+
+/** The words, their colour, and whether they stand on a plate. */
+@Composable
+private fun SayDialog(say: Say, close: () -> Unit, done: (Say) -> Unit) {
+    var text by remember { mutableStateOf(say.text) }; var tint by remember { mutableStateOf(say.tint) }; var plate by remember { mutableStateOf(say.plate) }
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(Unit) { kotlinx.coroutines.delay(150); runCatching { focus.requestFocus() } }
+    Amoled { androidx.compose.material3.AlertDialog(close, containerColor = Color(0xFF111111), title = { Text(L("Text")) }, text = { Column {
+        androidx.compose.material3.OutlinedTextField(text, { text = it.take(300) }, Modifier.fillMaxWidth().focusRequester(focus), maxLines = 5, placeholder = { Text(L("Write something")) })
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            inks.forEach { c -> Box(Modifier.size(30.dp).clip(CircleShape).background(c).border(if (c == tint) 3.dp else 1.dp, if (c == tint) Color(0xFF3FCB6B) else Color(0xFF5A5A5E), CircleShape).clickable { tint = c }) }
+        }
+        SwitchRow(Icons.Outlined.FormatColorFill, L("Background"), null, plate) { plate = it }
+    } }, confirmButton = { TextButton({ done(Say(text.trim(), tint, plate)) }, enabled = text.isNotBlank()) { Text(L("Done")) } }, dismissButton = { TextButton(close) { Text(L("Cancel")) } }) }
 }

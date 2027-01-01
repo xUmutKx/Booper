@@ -86,11 +86,19 @@ func (a *igAccount) rupload(data []byte) (string, error) {
 	return uploadID, a.ruploadAs(uploadID, "1", data)
 }
 
-// ruploadAs sends a picture under a given upload; kind "2" is the cover of a video.
+// ruploadAs sends a picture under a given upload; kind "2" is the cover of a video, "album" one picture of several.
 func (a *igAccount) ruploadAs(uploadID, kind string, data []byte) error {
 	entity := uploadID + "_0_" + strconv.FormatInt(1000000000+time.Now().UnixNano()%8999999999, 10)
-	params, _ := json.Marshal(map[string]any{"upload_id": uploadID, "media_type": kind, "retry_context": `{"num_step_auto_retry":0,"num_reupload":0,"num_step_manual_retry":0}`,
-		"image_compression": `{"lib_name":"moz","lib_version":"3.1.m","quality":"80"}`, "xsharing_user_ids": "[]"})
+	album := kind == "album"
+	if album {
+		kind = "1"
+	}
+	about := map[string]any{"upload_id": uploadID, "media_type": kind, "retry_context": `{"num_step_auto_retry":0,"num_reupload":0,"num_step_manual_retry":0}`,
+		"image_compression": `{"lib_name":"moz","lib_version":"3.1.m","quality":"80"}`, "xsharing_user_ids": "[]"}
+	if album {
+		about["is_sidecar"] = "1"
+	}
+	params, _ := json.Marshal(about)
 	req, err := http.NewRequest("POST", "https://i.instagram.com/rupload_igphoto/"+entity, bytes.NewReader(data))
 	if err != nil {
 		return err
@@ -112,8 +120,8 @@ func (a *igAccount) ruploadAs(uploadID, kind string, data []byte) error {
 }
 
 // IgShare publishes a JPEG of width x height as kind "post", "story" or "instant". caption and track (one entry of
-// IgMusic as JSON, or "") are used by posts only, closeFriends by stories only.
-func IgShare(acc, kind string, data []byte, width, height int, caption, track string, closeFriends bool) error {
+// IgMusic as JSON, or "") are used by posts only, closeFriends and mentions (see igMentions) by stories only.
+func IgShare(acc, kind string, data []byte, width, height int, caption, track string, closeFriends bool, mentions string) error {
 	a := igEnsure(acc)
 	if a.s.Auth == "" {
 		return fmt.Errorf("instagram: not signed in")
@@ -164,6 +172,9 @@ func IgShare(acc, kind string, data []byte, width, height int, caption, track st
 		body["original_media_type"], body["capture_type"], body["creation_surface"] = "photo", "normal", "camera"
 		if closeFriends {
 			body["audience"] = igClose
+		}
+		if err := igMentions(body, mentions); err != nil {
+			return err
 		}
 	case "instant":
 		path = "media/configure_to_quick_snap/"
@@ -230,8 +241,8 @@ func IgPicture(acc string, data []byte) error {
 }
 
 // IgShareVideo publishes an mp4 as kind "post" (a reel that also shows in the grid) or "story"; cover is a JPEG of
-// its first picture. closeFriends is used by stories only.
-func IgShareVideo(acc, kind string, data, cover []byte, caption string, closeFriends bool) error {
+// its first picture. closeFriends and mentions are used by stories only.
+func IgShareVideo(acc, kind string, data, cover []byte, caption string, closeFriends bool, mentions string) error {
 	a := igEnsure(acc)
 	if a.s.Auth == "" {
 		return fmt.Errorf("instagram: not signed in")
@@ -268,6 +279,9 @@ func IgShareVideo(acc, kind string, data, cover []byte, caption string, closeFri
 		body["original_media_type"], body["capture_type"], body["creation_surface"], body["video_result"] = "video", "normal", "camera", ""
 		if closeFriends {
 			body["audience"] = igClose
+		}
+		if err := igMentions(body, mentions); err != nil {
+			return err
 		}
 	default:
 		return fmt.Errorf("instagram: unknown kind")
