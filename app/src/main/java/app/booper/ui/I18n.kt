@@ -1393,6 +1393,7 @@ private val TR: Map<String, String> = hashMapOf(
     "Writing it there by itself did not work: %s" to "Oraya kendiliğinden yazmak da olmadı: %s",
     "Open this chat on Claude's page" to "Bu sohbeti Claude'un sayfasında aç",
     "Next: %s" to "Sırada: %s",
+    "In WhatsApp's own app the others may see it as ended right away." to "WhatsApp'ın kendi uygulamasında karşı taraf bunu hemen bitti olarak görebilir.",
     "Server behind the names" to "Adların arkasında sunucu",
     "recording a voice message…" to "ses kaydediyor…",
     "Forwarded many times" to "Çok kez iletildi",

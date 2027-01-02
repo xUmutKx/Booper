@@ -99,7 +99,7 @@ private val night = ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(
 
 /** OpenStreetMap around ([x], [y]) in map units, with the pin at ([px], [py]). */
 @Composable
-private fun TileMap(x: Double, y: Double, px: Double, py: Double, zoom: Int, live: Boolean, modifier: Modifier) {
+private fun TileMap(x: Double, y: Double, px: Double, py: Double, zoom: Int, live: Boolean, modifier: Modifier, way: List<Pair<Double, Double>> = emptyList()) {
     val ctx = LocalContext.current
     BoxWithConstraints(modifier.clipToBounds().background(Color.Black)) {
         val ts = with(LocalDensity.current) { TILE.dp.toPx() }.roundToInt()
@@ -113,6 +113,15 @@ private fun TileMap(x: Double, y: Double, px: Double, py: Double, zoom: Int, liv
                 val req = remember { ImageRequest.Builder(ctx).data("https://tile.openstreetmap.org/$zoom/${Math.floorMod(tx, n)}/$ty.png").setHeader("User-Agent", "BooperAndroid/0.2").build() }
                 AsyncImage(req, null, colorFilter = night, modifier = Modifier.offset { IntOffset((tx.toLong() * ts - left).roundToInt(), (ty.toLong() * ts - top).roundToInt()) }.size(size))
             }
+        }
+        // the way it has come, up to where it is now
+        if (way.size > 1) androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+            val line = androidx.compose.ui.graphics.Path()
+            way.forEachIndexed { i, (la, lo) ->
+                val ax = (mx(lo) * n * ts - left).toFloat(); val ay = (my(la) * n * ts - top).toFloat()
+                if (i == 0) line.moveTo(ax, ay) else line.lineTo(ax, ay)
+            }
+            drawPath(line, Color(0xFF1FA855), style = androidx.compose.ui.graphics.drawscope.Stroke(4.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round))
         }
         val half = with(LocalDensity.current) { 11.dp.toPx() }
         Box(Modifier.offset { IntOffset((px * n * ts - left - half).roundToInt(), (py * n * ts - top - half).roundToInt()) }.size(22.dp).clip(CircleShape)
@@ -137,7 +146,7 @@ private fun placeState(p: Place, start: Long): String {
 internal fun PlaceCard(key: String, msg: Message, p: Place, bg: Color, fg: Color, shape: Shape, onLong: () -> Unit) {
     val at = glide(p)
     Column(Modifier.padding(vertical = 2.dp).width(270.dp).clip(shape).background(bg).combinedClickable(onClick = { Nav.push(Screen.Place(key, msg.id, msg.text)) }, onLongClick = onLong)) {
-        TileMap(at.first, at.second, at.first, at.second, 15, p.live, Modifier.fillMaxWidth().height(160.dp))
+        TileMap(at.first, at.second, at.first, at.second, 15, p.live, Modifier.fillMaxWidth().height(160.dp), app.booper.engine.Trail.of(msg.id))
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(placeState(p, msg.ts), Modifier.weight(1f), color = fg, fontSize = 14.sp)
             if (msg.out && p.live && Native.sharing[key] == true) Text(L("Stop"), Modifier.clickable { Native.stopLocation(key) }.padding(start = 8.dp), color = Color(0xFFFF6B6B), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
@@ -175,7 +184,7 @@ fun PlaceScreen(key: String, id: String, first: String) {
     val now by rememberUpdatedState(at)
     val px = with(LocalDensity.current) { TILE.dp.toPx() }
     Box(Modifier.fillMaxSize()) {
-        TileMap(if (follow) at.first else cx, if (follow) at.second else cy, at.first, at.second, zoom, p.live, Modifier.fillMaxSize().pointerInput(Unit) {
+        TileMap(if (follow) at.first else cx, if (follow) at.second else cy, at.first, at.second, zoom, p.live, way = app.booper.engine.Trail.of(id), modifier = Modifier.fillMaxSize().pointerInput(Unit) {
             detectTransformGestures { _, pan, z, _ ->
                 if (follow) { cx = now.first; cy = now.second; follow = false }
                 val world = (1 shl zoom) * px

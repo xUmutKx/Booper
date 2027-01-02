@@ -49,6 +49,8 @@ internal fun LocationSheet(key: String, canLive: Boolean, onDismiss: () -> Unit)
                 Pill(L("Send current location"), false) { go(0) }
                 if (canLive) {
                     Text(L("Share live location"), fontSize = 13.sp)
+                    if (app.booper.data.Store.account(key.substringBefore('|'))?.network == app.booper.data.Network.WHATSAPP)
+                        Text(L("In WhatsApp's own app the others may see it as ended right away."), fontSize = 12.sp, color = Color(0xFFFF9F6B))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Pill(L("15 min"), false) { go(15 * 60) }
                         Pill(L("1 hour"), false) { go(3600) }
