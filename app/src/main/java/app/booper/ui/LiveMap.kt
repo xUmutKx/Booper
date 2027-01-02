@@ -1,11 +1,14 @@
 package app.booper.ui
 
+import kotlinx.coroutines.launch
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.material.icons.outlined.Navigation
+import androidx.compose.foundation.layout.requiredSize
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -40,7 +43,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -97,38 +99,87 @@ private val night = ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(
     -0.34f, -0.68f, -0.13f, 0f, 275f,
     0f, 0f, 0f, 1f, 0f)))
 
-/** OpenStreetMap around ([x], [y]) in map units, with the pin at ([px], [py]). */
+/** A point of the map: where it is, and the colour of its dot. */
+private class Dot(val lat: Double, val lng: Double, val color: Color)
+
+private val red = Color(0xFFE5484D); private val green = Color(0xFF1FA855); private val mine = Color(0xFF2F7CF6)
+
+/**
+ * OpenStreetMap with ([x], [y]), in map units, in its middle, at any [zoom] between the levels and turned by [turn] degrees.
+ * Under the level shown lies a coarser one, so that while sharper pieces come in there is never a hole or a jump.
+ */
 @Composable
-private fun TileMap(x: Double, y: Double, px: Double, py: Double, zoom: Int, live: Boolean, modifier: Modifier, way: List<Pair<Double, Double>> = emptyList()) {
+private fun TileMap(x: Double, y: Double, zoom: Float, turn: Float, dots: List<Dot>, modifier: Modifier, way: List<Pair<Double, Double>> = emptyList()) {
     val ctx = LocalContext.current
     BoxWithConstraints(modifier.clipToBounds().background(Color.Black)) {
         val ts = with(LocalDensity.current) { TILE.dp.toPx() }.roundToInt()
-        val n = 1 shl zoom
         val w = constraints.maxWidth; val h = constraints.maxHeight
-        val left = x * n * ts - w / 2.0; val top = y * n * ts - h / 2.0
-        val size = with(LocalDensity.current) { ts.toDp() }
-        for (ty in floor(top / ts).toInt()..floor((top + h) / ts).toInt()) for (tx in floor(left / ts).toInt()..floor((left + w) / ts).toInt()) {
-            if (ty < 0 || ty >= n) continue
-            androidx.compose.runtime.key(zoom, tx, ty) {
-                val req = remember { ImageRequest.Builder(ctx).data("https://tile.openstreetmap.org/$zoom/${Math.floorMod(tx, n)}/$ty.png").setHeader("User-Agent", "BooperAndroid/0.2").build() }
-                AsyncImage(req, null, colorFilter = night, modifier = Modifier.offset { IntOffset((tx.toLong() * ts - left).roundToInt(), (ty.toLong() * ts - top).roundToInt()) }.size(size))
+        val level = floor(zoom + 0.5f).toInt().coerceIn(2, 19)
+        // as far as a corner reaches, however the map is turned
+        val reach = kotlin.math.hypot(w.toDouble(), h.toDouble()) / 2
+        val size = with(LocalDensity.current) { (ts + 1).toDp() }
+        for (l in listOf(level - 2, level).filter { it >= 0 }) {
+            val n = 1 shl l
+            val scale = Math.pow(2.0, (zoom - l).toDouble()).toFloat()
+            val cx = x * n * ts; val cy = y * n * ts; val r = reach / scale
+            Box(Modifier.fillMaxSize().graphicsLayer { scaleX = scale; scaleY = scale; rotationZ = turn }) {
+                for (ty in floor((cy - r) / ts).toInt()..floor((cy + r) / ts).toInt()) for (tx in floor((cx - r) / ts).toInt()..floor((cx + r) / ts).toInt()) {
+                    if (ty < 0 || ty >= n) continue
+                    androidx.compose.runtime.key(l, tx, ty) {
+                        val req = remember { ImageRequest.Builder(ctx).data("https://tile.openstreetmap.org/$l/${Math.floorMod(tx, n)}/$ty.png").size(256).setHeader("User-Agent", "BooperAndroid/0.2").build() }
+                        AsyncImage(req, null, colorFilter = night, modifier = Modifier.align(Alignment.Center).offset { IntOffset((tx.toLong() * ts - cx + ts / 2.0).roundToInt(), (ty.toLong() * ts - cy + ts / 2.0).roundToInt()) }.requiredSize(size))
+                    }
+                }
             }
         }
-        // the way it has come, up to where it is now
-        if (way.size > 1) androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
-            val line = androidx.compose.ui.graphics.Path()
-            way.forEachIndexed { i, (la, lo) ->
-                val ax = (mx(lo) * n * ts - left).toFloat(); val ay = (my(la) * n * ts - top).toFloat()
-                if (i == 0) line.moveTo(ax, ay) else line.lineTo(ax, ay)
+        // the way and the dots are drawn over it, each turned to its place: they stay the same size at any zoom
+        androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+            val world = Math.pow(2.0, zoom.toDouble()) * ts
+            val a = Math.toRadians(turn.toDouble()); val cos = Math.cos(a); val sin = Math.sin(a)
+            fun at(la: Double, lo: Double): androidx.compose.ui.geometry.Offset {
+                val dx = (mx(lo) - x) * world; val dy = (my(la) - y) * world
+                return androidx.compose.ui.geometry.Offset((this.size.width / 2 + dx * cos - dy * sin).toFloat(), (this.size.height / 2 + dx * sin + dy * cos).toFloat())
             }
-            drawPath(line, Color(0xFF1FA855), style = androidx.compose.ui.graphics.drawscope.Stroke(4.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round))
+            if (way.size > 1) {
+                val line = androidx.compose.ui.graphics.Path()
+                way.forEachIndexed { i, (la, lo) -> val o = at(la, lo); if (i == 0) line.moveTo(o.x, o.y) else line.lineTo(o.x, o.y) }
+                drawPath(line, green, style = androidx.compose.ui.graphics.drawscope.Stroke(4.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round))
+            }
+            dots.forEach { d -> val o = at(d.lat, d.lng); drawCircle(Color.White, 11.dp.toPx(), o); drawCircle(d.color, 8.dp.toPx(), o) }
         }
-        val half = with(LocalDensity.current) { 11.dp.toPx() }
-        Box(Modifier.offset { IntOffset((px * n * ts - left - half).roundToInt(), (py * n * ts - top - half).roundToInt()) }.size(22.dp).clip(CircleShape)
-            .background(if (live) Color(0xFF1FA855) else Color(0xFFE5484D)).border(3.dp, Color.White, CircleShape))
         Text("© OpenStreetMap", Modifier.align(Alignment.BottomEnd).background(Color.Black.copy(alpha = 0.7f)).padding(horizontal = 4.dp), color = Color.LightGray, fontSize = 9.sp, lineHeight = 12.sp)
     }
 }
+
+/** Where this phone is while a map is open: only when Booper may already ask and location is on; nothing is asked for here. */
+@Composable
+private fun whereAmI(): android.location.Location? {
+    val ctx = LocalContext.current
+    var here by remember { mutableStateOf<android.location.Location?>(null) }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        val may = listOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION).any { ctx.checkSelfPermission(it) == android.content.pm.PackageManager.PERMISSION_GRANTED }
+        val lm = ctx.getSystemService(android.location.LocationManager::class.java)
+        val listener = object : android.location.LocationListener {
+            override fun onLocationChanged(l: android.location.Location) {
+                // a rough fix does not take the place of a sharp one just heard
+                val old = here
+                if (old == null || l.accuracy <= old.accuracy * 2 || l.time - old.time > 20_000) here = l
+            }
+            @Deprecated("Deprecated in Java") override fun onStatusChanged(p: String?, s: Int, b: android.os.Bundle?) {}
+            override fun onProviderEnabled(p: String) {}
+            override fun onProviderDisabled(p: String) {}
+        }
+        if (may && lm != null) runCatching {
+            val on = lm.getProviders(true)
+            here = on.mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }.filter { System.currentTimeMillis() - it.time < 10 * 60_000L }.maxByOrNull { it.time }
+            listOf(android.location.LocationManager.GPS_PROVIDER, android.location.LocationManager.NETWORK_PROVIDER).filter { it in on }.forEach { runCatching { lm.requestLocationUpdates(it, 3000L, 2f, listener, android.os.Looper.getMainLooper()) } }
+        }
+        onDispose { runCatching { lm?.removeUpdates(listener) } }
+    }
+    return here
+}
+
+private fun far(m: Float) = if (m < 1000) "${m.roundToInt()} m" else if (m < 100_000) "%.1f km".format(m / 1000) else "${(m / 1000).roundToInt()} km"
 
 /** What stands under a live location: still running, last heard of, or over. */
 @Composable
@@ -146,7 +197,7 @@ private fun placeState(p: Place, start: Long): String {
 internal fun PlaceCard(key: String, msg: Message, p: Place, bg: Color, fg: Color, shape: Shape, onLong: () -> Unit) {
     val at = glide(p)
     Column(Modifier.padding(vertical = 2.dp).width(270.dp).clip(shape).background(bg).combinedClickable(onClick = { Nav.push(Screen.Place(key, msg.id, msg.text)) }, onLongClick = onLong)) {
-        TileMap(at.first, at.second, at.first, at.second, 15, p.live, Modifier.fillMaxWidth().height(160.dp), app.booper.engine.Trail.of(msg.id))
+        TileMap(at.first, at.second, 15f, 0f, listOf(Dot(p.lat, p.lng, if (p.live) green else red)), Modifier.fillMaxWidth().height(160.dp), app.booper.engine.Trail.of(msg.id))
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(placeState(p, msg.ts), Modifier.weight(1f), color = fg, fontSize = 14.sp)
             if (msg.out && p.live && Native.sharing[key] == true) Text(L("Stop"), Modifier.clickable { Native.stopLocation(key) }.padding(start = 8.dp), color = Color(0xFFFF6B6B), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
@@ -168,7 +219,10 @@ private fun glide(p: Place): Pair<Double, Double> {
     return fx to fy
 }
 
-/** The whole map. It follows a live location until it is dragged; the round button goes back to following. */
+/**
+ * The whole map: two fingers zoom and turn it, one drags it. It follows the shared place until it is dragged; the round button goes
+ * back to following. This phone's own place stands on it as a blue dot, with how far apart the two are.
+ */
 @Composable
 fun PlaceScreen(key: String, id: String, first: String) {
     val all by Store.messages.collectAsState()
@@ -176,33 +230,57 @@ fun PlaceScreen(key: String, id: String, first: String) {
     val p = (msg?.text ?: first).let { placeOf(it) } ?: placeOf(first) ?: return
     val ctx = LocalContext.current
     val at = glide(p)
+    val me = whereAmI()
     var follow by remember { mutableStateOf(true) }
     var cx by remember { mutableDoubleStateOf(at.first) }
     var cy by remember { mutableDoubleStateOf(at.second) }
-    var zoom by remember { mutableIntStateOf(16) }
-    var pinch by remember { mutableFloatStateOf(1f) }
+    // opens as the small map looked and comes closer by itself, without a jump
+    var zoom by remember { mutableFloatStateOf(15f) }
+    var turn by remember { mutableFloatStateOf(0f) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var moving by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    fun glideZoom(to: Float) { moving?.cancel(); moving = scope.launch { androidx.compose.animation.core.animate(zoom, to.coerceIn(3f, 19f), animationSpec = tween(350)) { v, _ -> zoom = v } } }
+    LaunchedEffect(Unit) { glideZoom(16.5f) }
     val now by rememberUpdatedState(at)
-    val px = with(LocalDensity.current) { TILE.dp.toPx() }
+    val px = with(LocalDensity.current) { TILE.dp.toPx() }.roundToInt()
+    val slack = with(LocalDensity.current) { 24.dp.toPx() }
+    val dots = listOfNotNull(me?.let { Dot(it.latitude, it.longitude, mine) }, Dot(p.lat, p.lng, if (p.live) green else red))
+    // one's own share is this phone: there is no distance to tell
+    val apart = me?.takeIf { msg?.out != true }?.let { val r = FloatArray(1); android.location.Location.distanceBetween(it.latitude, it.longitude, p.lat, p.lng, r); r[0] }
     Box(Modifier.fillMaxSize()) {
-        TileMap(if (follow) at.first else cx, if (follow) at.second else cy, at.first, at.second, zoom, p.live, way = app.booper.engine.Trail.of(id), modifier = Modifier.fillMaxSize().pointerInput(Unit) {
-            detectTransformGestures { _, pan, z, _ ->
-                if (follow) { cx = now.first; cy = now.second; follow = false }
-                val world = (1 shl zoom) * px
-                cx = (cx - pan.x / world).coerceIn(0.0, 1.0); cy = (cy - pan.y / world).coerceIn(0.0, 1.0)
-                pinch *= z
-                if (pinch > 1.5f && zoom < 19) { zoom++; pinch = 1f } else if (pinch < 0.67f && zoom > 3) { zoom--; pinch = 1f }
+        TileMap(if (follow) at.first else cx, if (follow) at.second else cy, zoom, turn, dots, way = app.booper.engine.Trail.of(id), modifier = Modifier.fillMaxSize().pointerInput(Unit) {
+            var dragged = androidx.compose.ui.geometry.Offset.Zero
+            detectTransformGestures { _, pan, z, r ->
+                moving?.cancel()
+                // two fingers zoom and turn without letting go of the place; a drag of some length does
+                if (z != 1f || r != 0f) dragged = androidx.compose.ui.geometry.Offset.Zero else if (follow) dragged += pan
+                if (z > 0f) zoom = (zoom + (kotlin.math.ln(z) / kotlin.math.ln(2f))).coerceIn(3f, 19f)
+                turn = (turn + r) % 360f
+                if (follow && dragged.getDistance() > slack) { cx = now.first; cy = now.second; follow = false }
+                if (!follow) {
+                    val world = Math.pow(2.0, zoom.toDouble()) * px
+                    val a = Math.toRadians(-turn.toDouble())
+                    cx = (cx - (pan.x * Math.cos(a) - pan.y * Math.sin(a)) / world).coerceIn(0.0, 1.0)
+                    cy = (cy - (pan.x * Math.sin(a) + pan.y * Math.cos(a)) / world).coerceIn(0.0, 1.0)
+                }
             }
         })
         Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background.copy(alpha = 0.85f)).statusBarsPadding().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ Nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null) }
-            Text(placeState(p, msg?.ts ?: 0), Modifier.weight(1f), fontSize = 17.sp)
+            Column(Modifier.weight(1f)) {
+                Text(placeState(p, msg?.ts ?: 0), fontSize = 17.sp)
+                apart?.let { Text(L("%s away from you").format(far(it)), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            }
             TextButton({ runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:${p.lat},${p.lng}?q=${p.lat},${p.lng}"))) } }) { Text(L("Directions")) }
         }
         Column(Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(16.dp).padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             val round = Modifier.size(46.dp).clip(CircleShape).background(MaterialTheme.colorScheme.background)
+            // turned: a needle that shows where north is; a tap sets it upright
+            if (turn != 0f) IconButton({ moving?.cancel(); val from = if (turn > 180f) turn - 360f else if (turn < -180f) turn + 360f else turn
+                moving = scope.launch { androidx.compose.animation.core.animate(from, 0f, animationSpec = tween(300)) { v, _ -> turn = v } } }, round) { Icon(Icons.Outlined.Navigation, L("North up"), Modifier.graphicsLayer { rotationZ = turn }) }
             if (!follow) IconButton({ follow = true }, round) { Icon(Icons.Outlined.MyLocation, null) }
-            IconButton({ if (zoom < 19) zoom++ }, round) { Icon(Icons.Outlined.Add, null) }
-            IconButton({ if (zoom > 3) zoom-- }, round) { Icon(Icons.Outlined.Remove, null) }
+            IconButton({ glideZoom(zoom + 1f) }, round) { Icon(Icons.Outlined.Add, null) }
+            IconButton({ glideZoom(zoom - 1f) }, round) { Icon(Icons.Outlined.Remove, null) }
         }
     }
 }
