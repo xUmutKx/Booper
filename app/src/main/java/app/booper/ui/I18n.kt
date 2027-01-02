@@ -1395,6 +1395,8 @@ private val TR: Map<String, String> = hashMapOf(
     "Next: %s" to "Sırada: %s",
     "Tell WhatsApp what I read" to "WhatsApp'a okuduğumu bildir",
     "Off: they do not see blue ticks from you, and the chat stays unread on your phone" to "Kapalı: senden mavi tik görmezler, sohbet telefonunda okunmamış kalır",
+    "%s away from you" to "senden %s uzakta",
+    "North up" to "Kuzey yukarıda",
     "Server behind the names" to "Adların arkasında sunucu",
     "recording a voice message…" to "ses kaydediyor…",
     "Forwarded many times" to "Çok kez iletildi",
