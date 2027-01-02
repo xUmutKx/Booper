@@ -170,7 +170,7 @@ class ActionReceiver : BroadcastReceiver() {
             }
             PICK -> Notifier.pick(i.getStringExtra("chat") ?: return, i.getStringExtra("set") ?: return)
             MUTE -> { val key = i.getStringExtra("chat") ?: return; Store.editMeta(key) { it.copy(muted = true) }; Notifier.cancel(key) }
-            READ -> { val key = i.getStringExtra("chat") ?: return; Store.linked(key).let { l -> l.forEach { Engine.markRead(it); Notifier.cancel(it) }; Store.markSeen(l, true) } }
+            READ -> { val key = i.getStringExtra("chat") ?: return; Store.linked(key).let { l -> l.forEach { Engine.markRead(it); Notifier.cancel(it) }; Store.markSeen(l, l.all { app.booper.engine.Native.tells(it) }) } }
             DECLINE -> { val id = i.getStringExtra("x") ?: return; if (app.booper.engine.Voip.now.value?.let { it.id == id && it.step == app.booper.engine.Voip.Step.RINGING } == true) app.booper.engine.Voip.decline() else { app.booper.engine.Native.declineCall(i.getStringExtra("acc") ?: return, id); Notifier.callEnd(id) } }
             HANGUP -> app.booper.engine.Voip.hangup()
             CALL_MUTE -> app.booper.engine.Voip.mute()

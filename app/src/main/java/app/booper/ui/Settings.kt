@@ -1315,6 +1315,7 @@ fun PrivacyScreen() {
             }
         }
         item { SwitchRow(Icons.Outlined.Lock, L("Chat lock"), L("Open locked chats with biometrics"), s.chatLock) { v -> set { it.copy(chatLock = v) } } }
+        item { SwitchRow(Icons.Outlined.VisibilityOff, L("Tell WhatsApp what I read"), L("Off: they do not see blue ticks from you, and the chat stays unread on your phone"), app.booper.data.Extra.flag("wa_seen")) { v -> app.booper.data.Extra.set("wa_seen", v) } }
         item { SwitchRow(Icons.Outlined.VisibilityOff, L("Tell Instagram what I read"), L("Off: they do not see \"seen\" from you"), app.booper.data.Extra.flag("ig_seen")) { v -> app.booper.data.Extra.set("ig_seen", v) } }
         item { SwitchRow(Icons.Outlined.VisibilityOff, L("Incognito mode"), L("No read receipts until you mark a chat read"), s.incognito) { v -> set { it.copy(incognito = v) } } }
         item { SwitchRow(Icons.Outlined.Contrast, L("Blur all messages"), null, s.obscureAll) { v -> set { it.copy(obscureAll = v) } } }

@@ -245,6 +245,8 @@ object Store {
     /** Native core: union by id, ordered by timestamp. */
     fun mergeMessages(key: String, got: List<Message>) {
         val list = kept(key, got); if (list.isEmpty() && got.isNotEmpty()) return
+        // every update of a live location is the same message in a new place: the places are kept as its way
+        list.forEach { if (it.text.startsWith("Location Live")) app.booper.engine.Trail.add(it.id, it.text) }
         val old = messages.value[key].orEmpty()
         val ids = list.map { it.id }.toHashSet()
         val had = old.filter { it.id in ids }.associateBy { it.id }
@@ -278,6 +280,7 @@ object Store {
     private fun holder(key: String, id: String): String? = (listOf(key) + linked(key)).firstOrNull { k -> messages.value[k]?.any { it.id == id } == true }
     fun rewrite(key: String, id: String, text: String) {
         val k = holder(key, id) ?: return
+        if (text.startsWith("Location Live")) app.booper.engine.Trail.add(id, text)
         editMessage(k, id) { if (it.viewOnce) it else it.copy(text = text, edits = if (rewritten(it, text)) (it.edits + it.text).takeLast(20) else it.edits) }
     }
     private fun flags() = app.booper.engine.Engine.appContext().getSharedPreferences("booper", 0)

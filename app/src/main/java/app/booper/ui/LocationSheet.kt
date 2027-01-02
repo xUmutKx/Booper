@@ -25,7 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.booper.engine.Native
 
-/** Send where you are once, or live for a chosen time (WhatsApp and Telegram). */
+/** Send where you are once, or live for a chosen time (only Telegram). */
 @Composable
 internal fun LocationSheet(key: String, canLive: Boolean, onDismiss: () -> Unit) {
     val ctx = LocalContext.current

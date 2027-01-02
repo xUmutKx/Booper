@@ -77,7 +77,7 @@ object Engine {
     fun leftChat(key: String) { opened.remove(key) }
     /** The chat was looked at: its messages are read under every id of the person. */
     fun seen(key: String, keepNotice: Boolean = false) {
-        val told = !Prefs.v.incognito
+        val told = !Prefs.v.incognito && Store.linked(key).all { Native.tells(it) }
         Store.linked(key).forEach { k ->
             if (told && (Store.chat(k)?.unread ?: 0) > 0) markRead(k)
             if (Store.meta(k).markedUnread) Store.editMeta(k) { it.copy(markedUnread = false) }
