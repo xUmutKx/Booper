@@ -666,7 +666,7 @@ private fun ChatViewInner(key: String, home: String, quick: Boolean, bubble: Boo
         Native.sendEvent(key, name, about, place, at, plain) { err -> if (err != null) Toast.makeText(ctx, err, Toast.LENGTH_LONG).show() }
     }
     var locSheet by remember { mutableStateOf(false) }
-    if (locSheet) LocationSheet(key, acc?.network == Network.WHATSAPP || acc?.network == Network.TELEGRAM) { locSheet = false }
+    if (locSheet) LocationSheet(key, acc?.network == Network.TELEGRAM) { locSheet = false }
     val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(30)) { l ->
         if (l.isNotEmpty()) {
             // skip pictures that cannot be opened (broken files, unsupported formats) instead of queueing a black preview

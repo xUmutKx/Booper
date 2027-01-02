@@ -363,7 +363,8 @@ object Native : Listener {
         val acc = key.substringBefore('|'); val n = net(key); val cid = chatId(key)
         val native = n == "whatsapp" || n == "telegram"
         shareJobs.remove(key)?.cancel()
-        val on = seconds > 0 && native
+        // not on WhatsApp: its own app shows such a share as ended, and every update came back as one more message, also after deleting it
+        val on = seconds > 0 && n == "telegram"
         if (on) { sharing[key] = true; app.booper.service.SyncService.start(appCtx) }
         fun note(t: String) = android.os.Handler(android.os.Looper.getMainLooper()).post { android.widget.Toast.makeText(appCtx, t, android.widget.Toast.LENGTH_LONG).show() }
         note(L("Finding your position…"))
@@ -382,6 +383,7 @@ object Native : Listener {
                         ?: lm.allProviders.mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }.maxByOrNull { it.time }
                     if (l == null) { note(L("Your position could not be found. Is location turned on?")); return@launch }
                     runCatching {
+                        if (seconds > 0 && n == "whatsapp") return@launch
                         if (!native) Engine.send(key, "https://maps.google.com/?q=${l.latitude},${l.longitude}")
                         else Mobile.sendLocation(acc, n, cid, l.latitude, l.longitude, false, 0L, 0L)
                     }.onSuccess { note(L("Location sent")) }.onFailure { note(sendErr(key, it)) }
@@ -440,7 +442,9 @@ object Native : Listener {
     fun channelSound(key: String) = io.launch {
         runCatching { Mobile.channelMute(key.substringBefore('|'), chatId(key), false) }.onSuccess { Store.setChatField(key) { it.copy(mutedRemote = false) } }
     }
-    fun markRead(key: String) = io.launch { if (net(key) == "instagram" && !app.booper.data.Extra.flag("ig_seen")) return@launch; runCatching { Mobile.markRead(key.substringBefore('|'), net(key), chatId(key)) } }
+    /** Whether the network of this chat is told what was read; WhatsApp and Instagram only when that is switched on. */
+    fun tells(key: String) = when (net(key)) { "whatsapp" -> app.booper.data.Extra.flag("wa_seen"); "instagram" -> app.booper.data.Extra.flag("ig_seen"); else -> true }
+    fun markRead(key: String) = io.launch { if (!tells(key)) return@launch; runCatching { Mobile.markRead(key.substringBefore('|'), net(key), chatId(key)) } }
     /** Older messages of a chat: 1 on their way, 2 its beginning is reached, 3 no answer; without an entry they can be asked for. */
     val older = androidx.compose.runtime.mutableStateMapOf<String, Int>()
     private val olderFrom = java.util.concurrent.ConcurrentHashMap<String, Message>()
@@ -553,6 +557,8 @@ object Native : Listener {
     fun newFace(key: String) { if (net(key) == "whatsapp") io.launch { kotlinx.coroutines.delay(2500); runCatching { Mobile.refreshPictures(key.substringBefore('|'), net(key), chatId(key)) } } }
     fun leave(key: String) = io.launch { runCatching { Mobile.leaveChat(key.substringBefore('|'), net(key), chatId(key)) } }
     fun deleteMsg(key: String, id: String, remote: Boolean) = io.launch {
+        // a live location that is deleted is not shared on: the next update would bring it back
+        if (sharing[key] == true && Store.messages.value[key]?.any { it.id == id && it.out && it.text.startsWith("Location Live") } == true) stopLocation(key)
         if (remote) runCatching { Mobile.deleteMessage(key.substringBefore('|'), net(key), chatId(key), id) }
         Store.erase(key, id)
     }
@@ -983,7 +989,7 @@ object Native : Listener {
                     // after a reconnect old messages come as well: only one from after the archiving brings the chat back
                     if (m.ts == 0L || m.ts > Store.meta(key).archivedAt) AutoArchive.onIncoming(key)
                     // it is being looked at right now
-                    if (Engine.looking(key)) { val told = !Prefs.v.incognito; if (told) markRead(key); Store.markSeen(listOf(key), told) }
+                    if (Engine.looking(key)) { val told = !Prefs.v.incognito && tells(key); if (told) markRead(key); Store.markSeen(listOf(key), told) }
                     // "only when I am mentioned" also reaches through a mute that was set on the network
                     if (Notifier.named(key, m)) Notifier.native(account, key, m)
                     else if (Store.meta(key).mentions) { if (m.mention) Notifier.native(account, key, m) }
